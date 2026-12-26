@@ -6,9 +6,19 @@ export type Outline = {
   readonly points: number[];
 };
 
-export const MAX_POLYGON_VERTICES = 128;
-const ROUND_SEGMENTS = MAX_POLYGON_VERTICES;
+const MIN_ROUND_SIDES = 8;
+const MAX_ROUND_SIDES = 128;
+export const MAX_POLYGON_VERTICES = MAX_ROUND_SIDES;
+const ROUND_TOLERANCE_PX = 0.02;
 const FULL_TURN = Math.PI * 2;
+
+export function circleSides(radiusPx: number): number {
+  if (!(radiusPx > ROUND_TOLERANCE_PX)) return MIN_ROUND_SIDES;
+  const angle = 2 * Math.acos(1 - ROUND_TOLERANCE_PX / radiusPx);
+  if (!(angle > 0)) return MAX_ROUND_SIDES;
+  const sides = Math.ceil(FULL_TURN / angle);
+  return Math.min(MAX_ROUND_SIDES, Math.max(MIN_ROUND_SIDES, sides));
+}
 
 export function addSegmentRectangle(
   outline: Outline,
@@ -45,40 +55,29 @@ export function addJoin(
   smooth: boolean,
   style: StrokeStyle,
   halfWidth: number,
+  sides: number,
   buffer: Float64Array,
 ): void {
-  let join = style.join;
-  if (smooth && join === 'miter') join = 'bevel';
-  if (join === 'round') {
-    addCircle(outline, vertexX, vertexY, halfWidth, buffer);
+  const cross = inX * outY - inY * outX;
+  const dot = inX * outX + inY * outY;
+  if (smooth || style.join === 'round') {
+    addRoundJoin(outline, vertexX, vertexY, inX, inY, cross, dot, halfWidth, sides, buffer);
     return;
   }
-  const cross = inX * outY - inY * outX;
   if (cross === 0) return;
-  let outerInX: number;
-  let outerInY: number;
-  let outerOutX: number;
-  let outerOutY: number;
-  if (cross > 0) {
-    outerInX = inY;
-    outerInY = -inX;
-    outerOutX = outY;
-    outerOutY = -outX;
-  } else {
-    outerInX = -inY;
-    outerInY = inX;
-    outerOutX = -outY;
-    outerOutY = outX;
-  }
+  const direction = cross > 0 ? 1 : -1;
+  const outerInX = direction > 0 ? inY : -inY;
+  const outerInY = direction > 0 ? -inX : inX;
+  const outerOutX = direction > 0 ? outY : -outY;
+  const outerOutY = direction > 0 ? -outX : outX;
   const cornerAX = vertexX + outerInX * halfWidth;
   const cornerAY = vertexY + outerInY * halfWidth;
   const cornerBX = vertexX + outerOutX * halfWidth;
   const cornerBY = vertexY + outerOutY * halfWidth;
-  if (join === 'bevel') {
+  if (style.join === 'bevel') {
     addTriangle(outline, vertexX, vertexY, cornerAX, cornerAY, cornerBX, cornerBY, buffer);
     return;
   }
-  const dot = inX * outX + inY * outY;
   const cosine = Math.sqrt(Math.max(0, (1 + dot) / 2));
   const ratio = cosine > 0 ? 1 / cosine : Number.POSITIVE_INFINITY;
   const denominator = 1 + dot;
@@ -107,6 +106,52 @@ export function addJoin(
   );
 }
 
+function addRoundJoin(
+  outline: Outline,
+  vertexX: number,
+  vertexY: number,
+  inX: number,
+  inY: number,
+  cross: number,
+  dot: number,
+  halfWidth: number,
+  sides: number,
+  buffer: Float64Array,
+): void {
+  if (cross === 0 && dot > 0) return;
+  const direction = cross > 0 ? 1 : -1;
+  const startX = direction > 0 ? inY : -inY;
+  const startY = direction > 0 ? -inX : inX;
+  const clampedDot = Math.max(-1, Math.min(1, dot));
+  const sweep = direction * Math.acos(clampedDot);
+  addSector(outline, vertexX, vertexY, halfWidth, startX, startY, sweep, sides, buffer);
+}
+
+function addSector(
+  outline: Outline,
+  centerX: number,
+  centerY: number,
+  radius: number,
+  startX: number,
+  startY: number,
+  sweep: number,
+  sides: number,
+  buffer: Float64Array,
+): void {
+  if (sweep === 0) return;
+  const segments = Math.max(1, Math.ceil((Math.abs(sweep) * sides) / FULL_TURN));
+  const startAngle = Math.atan2(startY, startX);
+  const step = sweep / segments;
+  buffer[0] = centerX;
+  buffer[1] = centerY;
+  for (let index = 0; index <= segments; index++) {
+    const angle = startAngle + step * index;
+    buffer[(index + 1) * 2] = centerX + radius * Math.cos(angle);
+    buffer[(index + 1) * 2 + 1] = centerY + radius * Math.sin(angle);
+  }
+  addPolygon(outline, buffer, segments + 2);
+}
+
 export function addCaps(
   outline: Outline,
   startX: number,
@@ -119,12 +164,13 @@ export function addCaps(
   endDirY: number,
   cap: StrokeStyle['cap'],
   halfWidth: number,
+  sides: number,
   buffer: Float64Array,
 ): void {
   if (cap === 'butt') return;
   if (cap === 'round') {
-    addCircle(outline, startX, startY, halfWidth, buffer);
-    addCircle(outline, endX, endY, halfWidth, buffer);
+    addSector(outline, startX, startY, halfWidth, -startDirY, startDirX, Math.PI, sides, buffer);
+    addSector(outline, endX, endY, halfWidth, endDirY, -endDirX, Math.PI, sides, buffer);
     return;
   }
   addSquareCap(outline, startX, startY, -startDirX, -startDirY, halfWidth, buffer);
@@ -229,14 +275,15 @@ export function addCircle(
   centerX: number,
   centerY: number,
   radius: number,
+  sides: number,
   buffer: Float64Array,
 ): void {
-  for (let index = 0; index < ROUND_SEGMENTS; index++) {
-    const angle = (index / ROUND_SEGMENTS) * FULL_TURN;
+  for (let index = 0; index < sides; index++) {
+    const angle = (index / sides) * FULL_TURN;
     buffer[index * 2] = centerX + radius * Math.cos(angle);
     buffer[index * 2 + 1] = centerY + radius * Math.sin(angle);
   }
-  addPolygon(outline, buffer, ROUND_SEGMENTS);
+  addPolygon(outline, buffer, sides);
 }
 
 function addPolygon(outline: Outline, buffer: Float64Array, count: number): void {

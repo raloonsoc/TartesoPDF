@@ -9,7 +9,9 @@ const IDENTITY: Matrix = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
 
 const COVERAGE_ROUNDING = 0.5 / 255;
 const FLOAT_SLACK = 1e-6;
-const ROUND_CIRCLE_AREA_DEFLATION = 0.003;
+const ROUND_TOLERANCE_PX = 0.02;
+const MIN_ROUND_SIDES = 8;
+const MAX_ROUND_SIDES = 128;
 const QUARTER_TURN = Math.PI / 4;
 const CIRCLE_AREA = Math.PI;
 
@@ -110,6 +112,26 @@ function coverageAt(surface: Surface, x: number, y: number): number {
   return (255 - redAt(surface, x, y)) / 255;
 }
 
+function roundSides(radiusPx: number): number {
+  if (!(radiusPx > ROUND_TOLERANCE_PX)) return MIN_ROUND_SIDES;
+  const angle = 2 * Math.acos(1 - ROUND_TOLERANCE_PX / radiusPx);
+  if (!(angle > 0)) return MAX_ROUND_SIDES;
+  const sides = Math.ceil((Math.PI * 2) / angle);
+  return Math.min(MAX_ROUND_SIDES, Math.max(MIN_ROUND_SIDES, sides));
+}
+
+function regularPolygonArea(sides: number, radius: number): number {
+  return (sides / 2) * radius * radius * Math.sin((Math.PI * 2) / sides);
+}
+
+function roundAreaDeficit(radius: number): number {
+  return Math.PI * radius * radius - regularPolygonArea(roundSides(radius), radius);
+}
+
+function roundSectorTolerance(radius: number, fraction: number): number {
+  return roundAreaDeficit(radius) * fraction + COVERAGE_ROUNDING + FLOAT_SLACK;
+}
+
 function expectNear(actual: number, expected: number, tolerance: number): void {
   expect(Math.abs(actual - expected)).toBeLessThanOrEqual(tolerance);
 }
@@ -148,9 +170,9 @@ describe('trazos rectos y remates', () => {
 
   test('remate round añade dos semicírculos de radio medio grosor', () => {
     const surface = stroke(line, style({ cap: 'round' }), IDENTITY, 20, 10);
-    const tolerance = areaTolerance(surface) + ROUND_CIRCLE_AREA_DEFLATION;
+    const tolerance = areaTolerance(surface) + roundAreaDeficit(1);
     expectNear(surfaceArea(surface), 20 + CIRCLE_AREA, tolerance);
-    expectNear(coverageAt(surface, 4, 4), QUARTER_TURN, 0.01);
+    expectNear(coverageAt(surface, 4, 4), QUARTER_TURN, roundSectorTolerance(1, 0.25));
     expect(redAt(surface, 3, 4)).toBe(255);
   });
 });
@@ -178,9 +200,17 @@ describe('uniones', () => {
 
   test('esquina de 90° con unión redonda añade un cuarto de círculo', () => {
     const surface = stroke(corner, style({ join: 'round' }), IDENTITY, 16, 16);
-    const tolerance = areaTolerance(surface) + ROUND_CIRCLE_AREA_DEFLATION;
+    const tolerance = areaTolerance(surface) + roundAreaDeficit(1) * 0.25;
     expectNear(surfaceArea(surface), 39 + QUARTER_TURN, tolerance);
-    expectNear(coverageAt(surface, 12, 1), QUARTER_TURN, 0.01);
+    expectNear(coverageAt(surface, 12, 1), QUARTER_TURN, roundSectorTolerance(1, 0.25));
+  });
+
+  test('unión redonda en un giro de 180° es medio disco', () => {
+    const retraced = polyline([2, 5], [12, 5], [2, 5]);
+    const surface = stroke(retraced, style({ join: 'round' }), IDENTITY, 16, 10);
+    const tolerance = areaTolerance(surface) + roundAreaDeficit(1) * 0.5;
+    expectNear(surfaceArea(surface), 20 + CIRCLE_AREA * 0.5, tolerance);
+    expectNear(coverageAt(surface, 12, 4), QUARTER_TURN, roundSectorTolerance(1, 0.25));
   });
 
   test('un trazo que recorre dos veces el mismo segmento pinta una sola vez', () => {
@@ -266,6 +296,22 @@ describe('guiones', () => {
     expect(redAt(surface, 10, 7)).toBe(255);
   });
 
+  test('una línea con 20.000 guiones sigue siendo discontinua', () => {
+    const dashedLine = polyline([0, 5], [400, 5]);
+    const surface = stroke(
+      dashedLine,
+      style({ dash: { lengths: [0.01, 0.01], phase: 0 } }),
+      IDENTITY,
+      400,
+      6,
+    );
+    const area = surfaceArea(surface);
+    expect(area).toBeGreaterThan(300);
+    expect(area).toBeLessThan(500);
+    expect(coverageAt(surface, 100, 4)).toBeGreaterThan(0.25);
+    expect(coverageAt(surface, 100, 4)).toBeLessThan(0.75);
+  });
+
   test.each([
     ['vacío', [], 0],
     ['suma cero', [0, 0], 0],
@@ -313,7 +359,7 @@ describe('longitud cero y remates degenerados', () => {
   test('un trazo de longitud cero con remate redondo pinta un disco', () => {
     const dot = polyline([5, 5], [5, 5]);
     const surface = stroke(dot, style({ width: 4, cap: 'round' }), IDENTITY, 12, 12);
-    const tolerance = areaTolerance(surface) + ROUND_CIRCLE_AREA_DEFLATION * 4;
+    const tolerance = areaTolerance(surface) + roundAreaDeficit(2);
     expectNear(surfaceArea(surface), CIRCLE_AREA * 4, tolerance);
     expect(redAt(surface, 5, 5)).toBe(0);
     expect(redAt(surface, 0, 0)).toBe(255);
@@ -328,7 +374,7 @@ describe('longitud cero y remates degenerados', () => {
   test('un subpath cerrado y degenerado sigue el remate para decidir si pinta', () => {
     const dot = buildPath([PathVerb.move, [5, 5]], [PathVerb.close]);
     const round = stroke(dot, style({ width: 4, cap: 'round' }), IDENTITY, 12, 12);
-    const tolerance = areaTolerance(round) + ROUND_CIRCLE_AREA_DEFLATION * 4;
+    const tolerance = areaTolerance(round) + roundAreaDeficit(2);
     expectNear(surfaceArea(round), CIRCLE_AREA * 4, tolerance);
     expect(surfaceArea(stroke(dot, style({ width: 4, cap: 'butt' })))).toBe(0);
   });
@@ -346,10 +392,10 @@ describe('longitud cero y remates degenerados', () => {
       24,
       10,
     );
-    const tolerance = areaTolerance(surface) + ROUND_CIRCLE_AREA_DEFLATION * 2;
+    const tolerance = areaTolerance(surface) + 2 * roundAreaDeficit(1.5);
     expectNear(surfaceArea(surface), 2 * CIRCLE_AREA, tolerance);
-    expectNear(coverageAt(surface, 1, 4), QUARTER_TURN, 0.01);
-    expectNear(coverageAt(surface, 12, 4), QUARTER_TURN, 0.01);
+    expectNear(coverageAt(surface, 1, 4), QUARTER_TURN, roundSectorTolerance(1.5, 0.25));
+    expectNear(coverageAt(surface, 12, 4), QUARTER_TURN, roundSectorTolerance(1.5, 0.25));
     expect(redAt(surface, 7, 5)).toBe(255);
   });
 
@@ -476,10 +522,31 @@ describe('grosor y matriz', () => {
     const surface = stroke(circle(15, 15, radius), style({ join: 'round' }), IDENTITY, 30, 30);
     const expected = CIRCLE_AREA * ((radius + 1) ** 2 - (radius - 1) ** 2);
     const flattenBound = 4 * Math.PI * radius * 0.1;
-    const tolerance = flattenBound + areaTolerance(surface) + 4 * ROUND_CIRCLE_AREA_DEFLATION;
+    const tolerance = flattenBound + areaTolerance(surface) + roundAreaDeficit(1);
     expectNear(surfaceArea(surface), expected, tolerance);
     expect(redAt(surface, 15, 15)).toBe(255);
     expect(redAt(surface, 15, 5)).toBe(0);
     expect(redAt(surface, 15, 3)).toBe(255);
+  });
+});
+
+describe('caja del trazo', () => {
+  test('pintar un trazo pequeño no toca píxeles de fuera de su caja en fondo no blanco', () => {
+    const background: Color = { red: 10, green: 20, blue: 30 };
+    const surface = createSurface(30, 30, background);
+    strokePath(surface, polyline([10, 10], [20, 10]), style(), IDENTITY, BLACK);
+    let touchedInside = false;
+    for (let y = 0; y < surface.height; y++) {
+      for (let x = 0; x < surface.width; x++) {
+        const index = (y * surface.width + x) * 4;
+        const inside = x >= 10 && x < 20 && y >= 9 && y < 11;
+        if (inside) {
+          if (redAt(surface, x, y) !== background.red) touchedInside = true;
+          continue;
+        }
+        expect([...surface.pixels.subarray(index, index + 4)]).toEqual([10, 20, 30, 255]);
+      }
+    }
+    expect(touchedInside).toBe(true);
   });
 });

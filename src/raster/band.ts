@@ -23,8 +23,9 @@ export type Scanner = {
 };
 
 export const MAX_CROSSING_PAIRS = 2048;
-const FALLBACK_SUBBANDS = 8;
 const HALF = 0.5;
+const ROW_SAMPLES = 16;
+const SAMPLE_HEIGHT = 1 / ROW_SAMPLES;
 
 export function processBand(
   scanner: Scanner,
@@ -40,17 +41,6 @@ export function processBand(
     bandEdges[index] = edge;
     xTop[index] = edgeXAt(edges, edge, ya);
     xBottom[index] = edgeXAt(edges, edge, yb);
-  }
-
-  const pairCount = activeCount > 1 ? (activeCount * (activeCount - 1)) / 2 : 0;
-  if (pairCount > MAX_CROSSING_PAIRS) {
-    const height = (yb - ya) / FALLBACK_SUBBANDS;
-    for (let subband = 0; subband < FALLBACK_SUBBANDS; subband++) {
-      const start = ya + height * subband;
-      const end = subband === FALLBACK_SUBBANDS - 1 ? yb : ya + height * (subband + 1);
-      if (end > start) processSubBand(scanner, active, activeCount, start, end, row);
-    }
-    return;
   }
 
   let splitCount = 0;
@@ -122,6 +112,66 @@ function processSubBand(
       contributeEdge(scanner, edge, ya, yb, row, -1);
     }
   }
+}
+
+export function sampleRow(
+  scanner: Scanner,
+  rowEdges: Int32Array,
+  rowCount: number,
+  row: number,
+): void {
+  const { edges, bandEdges, keys } = scanner;
+  for (let sample = 0; sample < ROW_SAMPLES; sample++) {
+    const centerY = row + (sample + 0.5) * SAMPLE_HEIGHT;
+    const startT = sample * SAMPLE_HEIGHT;
+    const endT = startT + SAMPLE_HEIGHT;
+    let count = 0;
+    for (let index = 0; index < rowCount; index++) {
+      const edge = rowEdges[index] ?? 0;
+      const y0 = edges.y0[edge] ?? 0;
+      const y1 = edges.y1[edge] ?? 0;
+      if (y0 <= centerY && centerY < y1) {
+        bandEdges[count] = edge;
+        keys[count] = edgeXAt(edges, edge, centerY);
+        count++;
+      }
+    }
+    if (count === 0) continue;
+    sortEdgesByKey(bandEdges, keys, count);
+    if (scanner.evenOdd) {
+      let parity = 0;
+      for (let index = 0; index < count; index++) {
+        parity ^= 1;
+        const x = keys[index] ?? 0;
+        const sign = parity === 1 ? 1 : -1;
+        addSampleEdge(scanner, x, startT, endT, sign);
+      }
+      continue;
+    }
+    let winding = 0;
+    for (let index = 0; index < count; index++) {
+      const edge = bandEdges[index] ?? 0;
+      const before = winding;
+      winding += edges.direction[edge] ?? 0;
+      const x = keys[index] ?? 0;
+      if (before === 0 && winding !== 0) {
+        addSampleEdge(scanner, x, startT, endT, 1);
+      } else if (before !== 0 && winding === 0) {
+        addSampleEdge(scanner, x, startT, endT, -1);
+      }
+    }
+  }
+}
+
+function addSampleEdge(
+  scanner: Scanner,
+  x: number,
+  startT: number,
+  endT: number,
+  sign: number,
+): void {
+  const clamped = clampX(x, scanner.width);
+  distributePiece(scanner, startT, endT, clamped, clamped, sign);
 }
 
 function contributeEdge(

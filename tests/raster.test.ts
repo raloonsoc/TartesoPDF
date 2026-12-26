@@ -9,6 +9,7 @@ const BLACK: Color = { red: 0, green: 0, blue: 0 };
 
 const COVERAGE_ROUNDING = 0.5 / 255;
 const FLOAT_SLACK = 1e-6;
+const ROW_SAMPLING_TOLERANCE = 1 / 16;
 
 type Point = readonly [number, number];
 
@@ -386,6 +387,58 @@ describe('relleno', () => {
     const other = createSurface(4, 4, WHITE);
     fillPath(other, hugeTriangle, 'nonzero', BLACK);
     expectNear(surfaceArea(other), 16, areaTolerance(other));
+  });
+
+  test('muchas aristas por fila dan la misma cobertura que un solo rectángulo', () => {
+    const single = createSurface(6, 4, WHITE);
+    fillPath(single, polygon(rectangle(0.25, 0.25, 4.75, 3.75)), 'nonzero', BLACK);
+
+    const manySurface = createSurface(6, 4, WHITE);
+    const rings: Point[][] = [];
+    for (let index = 0; index < 300; index++) {
+      rings.push(rectangle(0.25, 0.25, 4.75, 3.75));
+    }
+    const manyPath = polygon(rings[0] ?? [], ...rings.slice(1));
+    fillPath(manySurface, manyPath, 'nonzero', BLACK);
+
+    for (let y = 0; y < manySurface.height; y++) {
+      for (let x = 0; x < manySurface.width; x++) {
+        const difference = Math.abs(coverageAt(single, x, y) - coverageAt(manySurface, x, y));
+        expect(difference).toBeLessThanOrEqual(
+          ROW_SAMPLING_TOLERANCE + COVERAGE_ROUNDING * 2 + FLOAT_SLACK,
+        );
+      }
+    }
+  });
+
+  test('un rectángulo que se sale por la derecha y por la izquierda cubre toda la fila', () => {
+    const surface = createSurface(8, 3, WHITE);
+    fillPath(surface, polygon(rectangle(-2, 0, 10, 3)), 'nonzero', BLACK);
+    expectNear(surfaceArea(surface), 24, areaTolerance(surface));
+    for (let y = 0; y < surface.height; y++) {
+      for (let x = 0; x < surface.width; x++) {
+        expect(redAt(surface, x, y)).toBe(0);
+      }
+    }
+  });
+
+  test('pintar una figura pequeña no toca píxeles de fuera de su caja en fondo no blanco', () => {
+    const background: Color = { red: 10, green: 20, blue: 30 };
+    const surface = createSurface(30, 30, background);
+    fillPath(surface, polygon(rectangle(5.5, 7.5, 12.5, 14.5)), 'nonzero', BLACK);
+    let touchedInside = false;
+    for (let y = 0; y < surface.height; y++) {
+      for (let x = 0; x < surface.width; x++) {
+        const index = (y * surface.width + x) * 4;
+        const inside = x >= 5 && x <= 12 && y >= 7 && y <= 14;
+        if (inside) {
+          if (redAt(surface, x, y) !== background.red) touchedInside = true;
+          continue;
+        }
+        expect([...surface.pixels.subarray(index, index + 4)]).toEqual([10, 20, 30, 255]);
+      }
+    }
+    expect(touchedInside).toBe(true);
   });
 
   test('puntos repetidos y aristas horizontales no alteran el área', () => {

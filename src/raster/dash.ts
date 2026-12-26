@@ -1,6 +1,6 @@
 import { normalizeVertices, type Subpath } from './flatten.ts';
 
-const MAX_DASHES = 10_000;
+const MAX_DASHES = 200_000;
 
 type PreparedPattern = {
   readonly pattern: number[];

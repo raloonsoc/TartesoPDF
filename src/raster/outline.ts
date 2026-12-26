@@ -6,6 +6,7 @@ import {
   addJoin,
   addOrientedSquare,
   addSegmentRectangle,
+  circleSides,
   MAX_POLYGON_VERTICES,
   type Outline,
 } from './shape.ts';
@@ -52,11 +53,13 @@ export function buildOutline(
   subpaths: readonly Subpath[],
   halfWidth: number,
   style: StrokeStyle,
+  radiusPx: number,
 ): Outline {
   const outline: Outline = { verbs: [], points: [] };
   const buffer = new Float64Array(MAX_POLYGON_VERTICES * 2);
+  const sides = circleSides(radiusPx);
   for (const subpath of subpaths) {
-    buildSubpathOutline(outline, subpath, halfWidth, style, buffer);
+    buildSubpathOutline(outline, subpath, halfWidth, style, sides, buffer);
   }
   return outline;
 }
@@ -66,6 +69,7 @@ function buildSubpathOutline(
   subpath: Subpath,
   halfWidth: number,
   style: StrokeStyle,
+  sides: number,
   buffer: Float64Array,
 ): void {
   if (subpath.zeroLengthDash) {
@@ -74,7 +78,7 @@ function buildSubpathOutline(
     const pointY = vertices.y[0];
     if (pointX === undefined || pointY === undefined) return;
     if (style.cap === 'round') {
-      addCircle(outline, pointX, pointY, halfWidth, buffer);
+      addCircle(outline, pointX, pointY, halfWidth, sides, buffer);
     } else if (style.cap === 'square') {
       addOrientedSquare(
         outline,
@@ -95,7 +99,7 @@ function buildSubpathOutline(
   if (vertexCount === 0) return;
   if (vertexCount === 1) {
     if (style.cap === 'round')
-      addCircle(outline, vertices.x[0] ?? 0, vertices.y[0] ?? 0, halfWidth, buffer);
+      addCircle(outline, vertices.x[0] ?? 0, vertices.y[0] ?? 0, halfWidth, sides, buffer);
     return;
   }
 
@@ -156,6 +160,7 @@ function buildSubpathOutline(
         (segEndSmooth[segment] ?? 0) !== 0,
         style,
         halfWidth,
+        sides,
         buffer,
       );
     }
@@ -174,6 +179,7 @@ function buildSubpathOutline(
       (segEndSmooth[segment] ?? 0) !== 0,
       style,
       halfWidth,
+      sides,
       buffer,
     );
   }
@@ -190,6 +196,7 @@ function buildSubpathOutline(
     segDirY[last] ?? 0,
     style.cap,
     halfWidth,
+    sides,
     buffer,
   );
 }

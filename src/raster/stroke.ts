@@ -35,12 +35,15 @@ export function strokePath(
   }
   if (!Number.isFinite(style.width) || style.width < 0) return;
 
-  const tolerance = FLATTEN_TOLERANCE_PX / matrixScale(matrix);
+  const scale = matrixMaxScale(matrix);
+  const tolerance = FLATTEN_TOLERANCE_PX / (scale > 0 ? scale : 1);
   const flattened = flattenPath(path, tolerance);
   const subpaths = dashSubpaths(flattened, style.dash.lengths, style.dash.phase);
   const hairline = style.width === 0;
+  const halfWidth = hairline ? HAIRLINE_HALF_WIDTH : style.width / 2;
+  const radiusPx = hairline ? HAIRLINE_HALF_WIDTH : halfWidth * scale;
   const source = hairline ? transformSubpaths(subpaths, matrix) : subpaths;
-  const outline = buildOutline(source, hairline ? HAIRLINE_HALF_WIDTH : style.width / 2, style);
+  const outline = buildOutline(source, halfWidth, style, radiusPx);
   if (outline.verbs.length === 0) return;
 
   const outlinePath: Path = {
@@ -51,7 +54,14 @@ export function strokePath(
   fillPath(surface, devicePath, 'nonzero', color);
 }
 
-function matrixScale(matrix: Matrix): number {
-  const scale = Math.hypot(matrix.a, matrix.b, matrix.c, matrix.d);
-  return Number.isFinite(scale) && scale > 0 ? scale : 1;
+function matrixMaxScale(matrix: Matrix): number {
+  const first = matrix.a * matrix.a + matrix.b * matrix.b;
+  const second = matrix.c * matrix.c + matrix.d * matrix.d;
+  const cross = matrix.a * matrix.c + matrix.b * matrix.d;
+  const trace = first + second;
+  const difference = first - second;
+  const discriminant = Math.sqrt(Math.max(0, difference * difference + 4 * cross * cross));
+  const squared = (trace + discriminant) / 2;
+  if (!Number.isFinite(squared) || !(squared > 0)) return 0;
+  return Math.sqrt(squared);
 }
