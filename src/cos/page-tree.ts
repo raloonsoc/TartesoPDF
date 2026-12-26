@@ -1,0 +1,152 @@
+import type { CosDocument } from './document.ts';
+import type { PdfDictionary, PdfObject } from './objects.ts';
+import {
+  asDictionary,
+  inheritAttributes,
+  type InheritableAttributes,
+  NO_ATTRIBUTES,
+  type PageAttributes,
+  resolveAttributes,
+} from './page-attributes.ts';
+import { PdfError } from './pdf-error.ts';
+
+export type Page = PageAttributes & {
+  readonly kind: 'page';
+  readonly dictionary: PdfDictionary;
+};
+
+export type BrokenPage = {
+  readonly kind: 'broken';
+  readonly error: PdfError;
+};
+
+const MAX_PAGE_TREE_NODES = 4_000_000;
+
+type PendingNode = {
+  readonly object: PdfObject;
+  readonly parent: InheritableAttributes;
+};
+
+type NodeRead =
+  | {
+      readonly kind: 'branch';
+      readonly dictionary: PdfDictionary;
+      readonly kids: readonly PdfObject[];
+    }
+  | { readonly kind: 'leaf'; readonly dictionary: PdfDictionary }
+  | { readonly kind: 'broken'; readonly error: PdfError };
+
+export function readPages(document: CosDocument): readonly (Page | BrokenPage)[] {
+  const root = readRoot(document);
+  const pages: (Page | BrokenPage)[] = [];
+  const visited = new Set<PdfDictionary>();
+  const pending: PendingNode[] = [{ object: root, parent: NO_ATTRIBUTES }];
+  let nodeCount = 1;
+
+  while (pending.length > 0) {
+    const node = pending.pop();
+    if (node === undefined) break;
+    const read = readNode(document, node.object);
+    if (read.kind === 'broken') {
+      pages.push(read);
+      continue;
+    }
+    const attributes = inheritAttributes(read.dictionary, node.parent);
+    if (read.kind === 'leaf') {
+      pages.push(readPage(document, read.dictionary, attributes));
+      continue;
+    }
+    if (visited.has(read.dictionary)) throw repeatedNodeError(node.object);
+    visited.add(read.dictionary);
+    nodeCount += read.kids.length;
+    if (nodeCount > MAX_PAGE_TREE_NODES) {
+      throw new PdfError('El árbol de páginas supera el máximo de nodos');
+    }
+    for (let index = read.kids.length - 1; index >= 0; index -= 1) {
+      const child = read.kids[index];
+      if (child !== undefined) pending.push({ object: child, parent: attributes });
+    }
+  }
+
+  return pages;
+}
+
+function readRoot(document: CosDocument): PdfObject {
+  const catalog = asDictionary(document.resolve(document.trailer.entries.get('Root') ?? null));
+  if (catalog === undefined) throw new PdfError('Falta el catálogo del documento');
+  const root = catalog.entries.get('Pages') ?? null;
+  if (asDictionary(document.resolve(root)) === undefined) {
+    throw new PdfError('Falta la raíz del árbol de páginas');
+  }
+  return root;
+}
+
+function readNode(document: CosDocument, object: PdfObject): NodeRead {
+  try {
+    const dictionary = asDictionary(document.resolve(object));
+    if (dictionary === undefined) {
+      return { kind: 'broken', error: new PdfError('Se esperaba un nodo del árbol de páginas') };
+    }
+    const type = readType(document, dictionary);
+    if (type === 'Page') return { kind: 'leaf', dictionary };
+    const kids = readKids(document, dictionary);
+    if (kids !== undefined) return { kind: 'branch', dictionary, kids };
+    if (type === 'Pages') {
+      return {
+        kind: 'broken',
+        error: new PdfError('Falta /Kids en un nodo del árbol de páginas'),
+      };
+    }
+    return { kind: 'leaf', dictionary };
+  } catch (error) {
+    if (error instanceof PdfError) return { kind: 'broken', error };
+    throw error;
+  }
+}
+
+function readType(document: CosDocument, dictionary: PdfDictionary): string | undefined {
+  const object = dictionary.entries.get('Type');
+  if (object === undefined) return undefined;
+  const value = document.resolve(object);
+  if (value === null || typeof value !== 'object' || value.kind !== 'name') return undefined;
+  return value.value;
+}
+
+function readKids(
+  document: CosDocument,
+  dictionary: PdfDictionary,
+): readonly PdfObject[] | undefined {
+  const object = dictionary.entries.get('Kids');
+  if (object === undefined) return undefined;
+  const value = document.resolve(object);
+  if (value === null || typeof value !== 'object' || value.kind !== 'array') return undefined;
+  return value.items;
+}
+
+function readPage(
+  document: CosDocument,
+  dictionary: PdfDictionary,
+  attributes: InheritableAttributes,
+): Page | BrokenPage {
+  try {
+    const resolved = resolveAttributes(document, attributes);
+    return {
+      kind: 'page',
+      dictionary,
+      resources: resolved.resources,
+      mediaBox: resolved.mediaBox,
+      cropBox: resolved.cropBox,
+      rotation: resolved.rotation,
+    };
+  } catch (error) {
+    if (error instanceof PdfError) return { kind: 'broken', error };
+    throw error;
+  }
+}
+
+function repeatedNodeError(object: PdfObject): PdfError {
+  if (object !== null && typeof object === 'object' && object.kind === 'reference') {
+    return new PdfError(`El árbol de páginas repite el objeto ${object.objectNumber}`);
+  }
+  return new PdfError('El árbol de páginas repite un nodo');
+}
