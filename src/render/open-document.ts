@@ -2,8 +2,7 @@ import { CosDocument } from '../cos/document.ts';
 import type { BrokenPage, Page } from '../cos/page-tree.ts';
 import { readPages } from '../cos/page-tree.ts';
 import { PdfError } from '../cos/pdf-error.ts';
-import { type FontCache, createFontCache } from '../content/simple-font.ts';
-import { IDENTITY } from '../content/matrix.ts';
+import { type FontCache, createFontCache } from '../content/font-cache.ts';
 import { type PageTextGlyph, readPageText } from '../content/page-text.ts';
 import { RasterError } from '../raster/raster-error.ts';
 import { renderPage, type RenderPageResult } from './render-page.ts';
@@ -81,7 +80,7 @@ function readIndexedPageText(
 ): PageTextGlyph[] {
   const page = pageForIndex(pages, index);
   try {
-    return readPageText(document, page, IDENTITY, fonts);
+    return readPageText(document, page, fonts);
   } catch (error) {
     if (error instanceof PdfError || error instanceof RasterError) {
       throw new PageError(error.message, { cause: error });

@@ -4,7 +4,7 @@ import { asDictionary } from '../cos/page-attributes.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { type ActiveColorSpace, BLACK_COLOR } from './color-space.ts';
 import type { Color, StrokeStyle } from './draw-target.ts';
-import { type FontCache, createFontCache } from './simple-font.ts';
+import type { FontCache } from './font-cache.ts';
 import type { Matrix } from './matrix.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
 import { createTextStateFields, type TextStateFields } from './text-state.ts';
@@ -98,7 +98,7 @@ export function applyExtGState(
   name: string,
   state: GraphicsState,
   recorder: ProblemRecorder,
-  fonts: FontCache = createFontCache(document),
+  fonts: FontCache,
 ): void {
   const extGState = readExtGStateDictionary(document, resources, name);
   let lineWidth = state.lineWidth;

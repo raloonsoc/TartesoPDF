@@ -1,4 +1,4 @@
-import type { LoadedFont } from './simple-font.ts';
+import type { LoadedFont } from './font-cache.ts';
 import { IDENTITY, type Matrix } from './matrix.ts';
 
 export const HORIZONTAL_SCALE_PERCENT = 100;

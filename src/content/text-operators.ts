@@ -1,4 +1,4 @@
-import type { PdfArray, PdfName, PdfObject } from '../cos/objects.ts';
+import type { PdfArray, PdfName, PdfObject, PdfString } from '../cos/objects.ts';
 import {
   type InterpreterContext,
   type OperatorHandler,
@@ -8,9 +8,7 @@ import {
 import { IDENTITY, type Matrix, multiply } from './matrix.ts';
 import type { Operand } from './operand-parser.ts';
 import { HORIZONTAL_SCALE_PERCENT, isTextRenderMode, translationMatrix } from './text-state.ts';
-import { MAX_GLYPHS_PER_PAGE, isStringOperand, showArray, showString } from './text-show.ts';
-
-export { MAX_GLYPHS_PER_PAGE };
+import { isStringOperand, showItems } from './text-show.ts';
 
 const POSITION_OPERANDS = 2;
 const MATRIX_OPERANDS = 6;
@@ -55,8 +53,11 @@ function opSelectFont(
     wrongOperands(context, operator);
     return;
   }
-  const loaded = context.fonts.lookupResource(context.page.resources, name.value, context.recorder);
-  context.graphics.font = loaded;
+  context.graphics.font = context.fonts.lookupResource(
+    context.page.resources,
+    name.value,
+    context.recorder,
+  );
   context.graphics.fontSize = size;
 }
 
@@ -109,12 +110,12 @@ function opShowString(
   operands: readonly Operand[],
   operator: string,
 ): void {
-  const bytes = lastStringBytes(operands);
+  const bytes = lastString(operands);
   if (bytes === undefined) {
     wrongOperands(context, operator);
     return;
   }
-  showString(context, bytes);
+  showItems(context, [bytes]);
 }
 
 function opShowArray(
@@ -127,7 +128,7 @@ function opShowArray(
     wrongOperands(context, operator);
     return;
   }
-  showArray(context, value);
+  showItems(context, value.items);
 }
 
 function opNextLineShow(
@@ -135,13 +136,13 @@ function opNextLineShow(
   operands: readonly Operand[],
   operator: string,
 ): void {
-  const bytes = lastStringBytes(operands);
+  const bytes = lastString(operands);
   if (bytes === undefined) {
     wrongOperands(context, operator);
     return;
   }
   moveToNextLine(context);
-  showString(context, bytes);
+  showItems(context, [bytes]);
 }
 
 function opSetSpacingNextLineShow(
@@ -164,7 +165,7 @@ function opSetSpacingNextLineShow(
   context.graphics.wordSpacing = wordSpacing;
   context.graphics.charSpacing = charSpacing;
   moveToNextLine(context);
-  showString(context, bytes.bytes);
+  showItems(context, [bytes]);
 }
 
 function opCharSpacing(
@@ -251,9 +252,9 @@ function isArrayOperand(operand: PdfObject | undefined): operand is PdfArray {
   );
 }
 
-function lastStringBytes(operands: readonly Operand[]): Uint8Array | undefined {
+function lastString(operands: readonly Operand[]): PdfString | undefined {
   const value = operands[operands.length - 1];
-  return isStringOperand(value) ? value.bytes : undefined;
+  return isStringOperand(value) ? value : undefined;
 }
 
 function isValidShowArray(array: PdfArray): boolean {

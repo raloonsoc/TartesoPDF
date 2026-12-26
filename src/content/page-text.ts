@@ -3,7 +3,7 @@ import type { Page } from '../cos/page-tree.ts';
 import type { DrawTarget, GlyphRun } from './draw-target.ts';
 import { interpretPage } from './interpreter.ts';
 import { IDENTITY, type Matrix, multiply } from './matrix.ts';
-import { FontCache, createFontCache } from './simple-font.ts';
+import type { FontCache } from './font-cache.ts';
 
 export type PageTextGlyph = {
   readonly text: string | undefined;
@@ -12,22 +12,7 @@ export type PageTextGlyph = {
   readonly width: number;
 };
 
-export function readPageText(
-  document: CosDocument,
-  page: Page,
-  initialMatrix?: Matrix,
-  fonts?: FontCache,
-): PageTextGlyph[];
-export function readPageText(document: CosDocument, page: Page, fonts: FontCache): PageTextGlyph[];
-export function readPageText(
-  document: CosDocument,
-  page: Page,
-  matrixOrFonts: Matrix | FontCache = IDENTITY,
-  fonts?: FontCache,
-): PageTextGlyph[] {
-  const isFonts = matrixOrFonts instanceof FontCache;
-  const initialMatrix = isFonts ? IDENTITY : matrixOrFonts;
-  const cache = isFonts ? matrixOrFonts : (fonts ?? createFontCache(document));
+export function readPageText(document: CosDocument, page: Page, fonts: FontCache): PageTextGlyph[] {
   const glyphs: PageTextGlyph[] = [];
   const target: DrawTarget = {
     fillPath() {},
@@ -36,7 +21,7 @@ export function readPageText(
       collectRun(run, glyphs);
     },
   };
-  interpretPage(document, page, initialMatrix, target, cache);
+  interpretPage(document, page, IDENTITY, target, fonts);
   return glyphs;
 }
 

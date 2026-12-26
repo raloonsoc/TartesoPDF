@@ -4,7 +4,7 @@ import type { Page } from '../cos/page-tree.ts';
 import { COLOR_HANDLERS } from './color-operators.ts';
 import { readContentBytes } from './content-stream.ts';
 import type { DrawTarget } from './draw-target.ts';
-import { type FontCache, createFontCache } from './simple-font.ts';
+import { type FontCache, createFontCache } from './font-cache.ts';
 import { createGraphicsState, createGraphicsStateStack } from './graphics-state.ts';
 import type { InterpreterContext, OperatorHandler } from './interpreter-context.ts';
 import type { Matrix } from './matrix.ts';

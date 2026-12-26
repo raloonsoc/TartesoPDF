@@ -1,6 +1,6 @@
 import type { CosDocument } from '../cos/document.ts';
 import type { Page } from '../cos/page-tree.ts';
-import { type FontCache, createFontCache } from '../content/simple-font.ts';
+import type { FontCache } from '../content/font-cache.ts';
 import { interpretPage } from '../content/interpreter.ts';
 import { createSurface, type Surface } from '../raster/surface.ts';
 import { computePageGeometry } from './page-geometry.ts';
@@ -20,7 +20,7 @@ export function renderPage(
   document: CosDocument,
   page: Page,
   longSidePixels: number,
-  fonts: FontCache = createFontCache(document),
+  fonts: FontCache,
 ): RenderPageResult {
   const geometry = computePageGeometry(page.cropBox, page.rotation, page.userUnit, longSidePixels);
   const surface = createSurface(geometry.widthPixels, geometry.heightPixels, WHITE);

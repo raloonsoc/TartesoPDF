@@ -1,7 +1,7 @@
 import type { CosDocument } from '../cos/document.ts';
 import type { Page } from '../cos/page-tree.ts';
 import type { DrawTarget } from './draw-target.ts';
-import type { FontCache } from './simple-font.ts';
+import type { FontCache } from './font-cache.ts';
 import type { GraphicsState, GraphicsStateStack } from './graphics-state.ts';
 import { lastNumbers } from './operator-reader.ts';
 import type { Operand } from './operand-parser.ts';

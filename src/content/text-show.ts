@@ -1,4 +1,4 @@
-import type { PdfArray, PdfObject, PdfString } from '../cos/objects.ts';
+import type { PdfObject, PdfString } from '../cos/objects.ts';
 import type { GlyphRun } from './draw-target.ts';
 import { strokeStyleFromState } from './graphics-state.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
@@ -64,64 +64,7 @@ function emitRun(
   context.target.showGlyphs(run);
 }
 
-export function showString(context: InterpreterContext, bytes: Uint8Array): void {
-  if (bytes.length === 0) return;
-  const loaded = context.graphics.font;
-  if (loaded === undefined || loaded.composite) return;
-  const font = loaded.font;
-  const graphics = context.graphics;
-  const fontSize = graphics.fontSize;
-  const horizontalScale = graphics.horizontalScale;
-  const rise = graphics.rise;
-  const charSpacing = graphics.charSpacing;
-  const wordSpacing = graphics.wordSpacing;
-  const textObject = context.textObject;
-  const remaining = MAX_GLYPHS_PER_PAGE - textObject.glyphCount;
-  if (remaining <= 0) {
-    reportGlyphLimit(context);
-    return;
-  }
-  const startMatrix = textObject.matrix;
-  const capacity = Math.min(bytes.length, remaining);
-  const codes = new Uint8Array(capacity);
-  const offsets = new Float64Array(capacity);
-  let count = 0;
-  let tx = 0;
-  let limited = false;
-  for (let index = 0; index < bytes.length; index++) {
-    if (count >= capacity) {
-      limited = true;
-      break;
-    }
-    const code = bytes[index];
-    if (code === undefined) continue;
-    const advance = font.advance(code);
-    const displacement =
-      (advance * fontSize + charSpacing + (code === SPACE_CODE ? wordSpacing : 0)) *
-      horizontalScale;
-    codes[count] = code;
-    offsets[count] = tx;
-    count += 1;
-    textObject.glyphCount += 1;
-    tx += displacement;
-  }
-  if (limited) reportGlyphLimit(context);
-  if (count > 0) {
-    emitRun(
-      context,
-      font,
-      capacity === count ? codes : codes.slice(0, count),
-      capacity === count ? offsets : offsets.slice(0, count),
-      startMatrix,
-      fontSize,
-      horizontalScale,
-      rise,
-    );
-  }
-  if (tx !== 0) textObject.matrix = multiply(translationMatrix(tx, 0), startMatrix);
-}
-
-export function showArray(context: InterpreterContext, array: PdfArray): void {
+export function showItems(context: InterpreterContext, items: readonly PdfObject[]): void {
   const loaded = context.graphics.font;
   if (loaded === undefined || loaded.composite) return;
   const font = loaded.font;
@@ -133,7 +76,7 @@ export function showArray(context: InterpreterContext, array: PdfArray): void {
   const wordSpacing = graphics.wordSpacing;
   const textObject = context.textObject;
   let totalLength = 0;
-  for (const item of array.items) {
+  for (const item of items) {
     if (isStringOperand(item)) totalLength += item.bytes.length;
   }
   const remaining = Math.max(0, MAX_GLYPHS_PER_PAGE - textObject.glyphCount);
@@ -148,7 +91,7 @@ export function showArray(context: InterpreterContext, array: PdfArray): void {
   let count = 0;
   let tx = 0;
   let limited = false;
-  for (const item of array.items) {
+  for (const item of items) {
     if (limited) break;
     if (typeof item === 'number') {
       tx += (-item / TJ_NUMBER_SCALE) * fontSize * horizontalScale;

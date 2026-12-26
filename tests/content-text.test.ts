@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { GlyphRun } from '../src/content/draw-target.ts';
 import { multiply } from '../src/content/matrix.ts';
-import { MAX_GLYPHS_PER_PAGE } from '../src/content/text-operators.ts';
+import { MAX_GLYPHS_PER_PAGE } from '../src/content/text-show.ts';
 import type { TestCmap } from './truetype-builder.ts';
 import { createRecordingTarget } from './content-fixtures.ts';
 import {
