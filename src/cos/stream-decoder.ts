@@ -4,7 +4,7 @@ import { undoPredictor } from '../filters/predictor.ts';
 import type { PdfDictionary, PdfObject } from './objects.ts';
 import { PdfError, PdfUnrecoverableError } from './pdf-error.ts';
 
-const MAX_FILTERS = 8;
+export const MAX_FILTERS = 8;
 const DEFAULT_PREDICTOR = 1;
 const DEFAULT_COLORS = 1;
 const DEFAULT_BITS_PER_COMPONENT = 8;
@@ -17,6 +17,7 @@ export function decodeStream(
   dictionary: PdfDictionary,
   resolve: Resolve,
   maxBytes: number,
+  allowCrypt = false,
 ): Uint8Array {
   const filter = resolve(dictionary.entries.get('Filter') ?? null);
   const filters =
@@ -44,6 +45,7 @@ export function decodeStream(
     if (typeof name !== 'object' || name?.kind !== 'name') {
       throw new PdfError('Se esperaba un nombre de filtro en /Filter');
     }
+    if (name.value === 'Crypt' && allowCrypt) continue;
     if (name.value !== 'FlateDecode') throw new PdfError(`filtro no admitido: /${name.value}`);
     const options =
       parameterList === undefined ? parameters : resolve(parameterList[index] ?? null);

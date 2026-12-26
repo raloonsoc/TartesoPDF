@@ -26,9 +26,6 @@ export function readXref(bytes: Uint8Array): {
     const isTable = lexer.consumeKeywordAtPosition('xref');
     const section = isTable ? readXrefTable(lexer, budget) : readXrefStream(bytes, lexer, budget);
     trailer ??= section.trailer;
-    if (trailer.entries.has('Encrypt')) {
-      throw new PdfUnrecoverableError('Los documentos cifrados todavía no se admiten');
-    }
     const supplemental = isTable ? section.trailer.entries.get('XRefStm') : undefined;
     if (supplemental === undefined) {
       mergeEntries(entries, section.entries);

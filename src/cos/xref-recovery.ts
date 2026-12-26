@@ -224,7 +224,7 @@ function resolveIndirectLength(
 
 function rejectEncryptedRange(bytes: Uint8Array, start: number, end: number): void {
   if (containsPdfName(bytes, start, end, 'Encrypt')) {
-    throw new PdfUnrecoverableError('Los documentos cifrados todavía no se admiten');
+    throw new PdfUnrecoverableError('La reconstrucción no admite documentos cifrados');
   }
 }
 
@@ -268,14 +268,14 @@ function inspectObject(value: PdfObject, state: ScanState): void {
 
 function inspectDictionary(dictionary: PdfDictionary, state: ScanState): void {
   if (dictionary.entries.has('Encrypt')) {
-    throw new PdfUnrecoverableError('Los documentos cifrados todavía no se admiten');
+    throw new PdfUnrecoverableError('La reconstrucción no admite documentos cifrados');
   }
   if (dictionaryType(dictionary) === 'XRef') captureTrailerRoot(dictionary, state);
 }
 
 function inspectTrailerDictionary(dictionary: PdfDictionary, state: ScanState): void {
   if (dictionary.entries.has('Encrypt')) {
-    throw new PdfUnrecoverableError('Los documentos cifrados todavía no se admiten');
+    throw new PdfUnrecoverableError('La reconstrucción no admite documentos cifrados');
   }
   captureTrailerRoot(dictionary, state);
 }
