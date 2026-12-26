@@ -4,14 +4,17 @@ import { asDictionary } from '../cos/page-attributes.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { type ActiveColorSpace, BLACK_COLOR } from './color-space.ts';
 import type { Color, StrokeStyle } from './draw-target.ts';
+import { type FontCache, createFontCache } from './simple-font.ts';
 import type { Matrix } from './matrix.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
+import { createTextStateFields, type TextStateFields } from './text-state.ts';
 
 export const MAX_GRAPHICS_STATE_DEPTH = 256;
 
 const DEFAULT_LINE_WIDTH = 1;
 const DEFAULT_MITER_LIMIT = 10;
 const DASH_PATTERN_ITEMS = 2;
+const FONT_ENTRY_ITEMS = 2;
 
 export type LineCap = StrokeStyle['cap'];
 export type LineJoin = StrokeStyle['join'];
@@ -28,7 +31,7 @@ export type GraphicsState = {
   fillColor: Color;
   strokeSpace: ActiveColorSpace;
   strokeColor: Color;
-};
+} & TextStateFields;
 
 export type GraphicsStateStack = {
   readonly saved: GraphicsState[];
@@ -53,6 +56,7 @@ export function createGraphicsState(initialMatrix: Matrix): GraphicsState {
     fillColor: BLACK_COLOR,
     strokeSpace: 'gray',
     strokeColor: BLACK_COLOR,
+    ...createTextStateFields(),
   };
 }
 
@@ -94,6 +98,7 @@ export function applyExtGState(
   name: string,
   state: GraphicsState,
   recorder: ProblemRecorder,
+  fonts: FontCache = createFontCache(document),
 ): void {
   const extGState = readExtGStateDictionary(document, resources, name);
   let lineWidth = state.lineWidth;
@@ -143,6 +148,49 @@ export function applyExtGState(
   state.miterLimit = miterLimit;
   state.dashLengths = dashLengths;
   state.dashPhase = dashPhase;
+  applyExtGStateFont(document, extGState, name, state, recorder, fonts);
+}
+
+function applyExtGStateFont(
+  document: CosDocument,
+  extGState: PdfDictionary,
+  name: string,
+  state: GraphicsState,
+  recorder: ProblemRecorder,
+  fonts: FontCache,
+): void {
+  const entry = extGState.entries.get('Font');
+  if (entry === undefined) return;
+  const value = document.resolve(entry);
+  if (!isArray(value) || value.items.length !== FONT_ENTRY_ITEMS) {
+    addProblem(recorder, `Valor inválido para /Font en el estado gráfico /${name}`);
+    return;
+  }
+  const fontObject = value.items[0];
+  const sizeObject = value.items[1];
+  if (fontObject === undefined || sizeObject === undefined) {
+    addProblem(recorder, `Valor inválido para /Font en el estado gráfico /${name}`);
+    return;
+  }
+  const size = document.resolve(sizeObject);
+  if (typeof size !== 'number' || !Number.isFinite(size)) {
+    addProblem(recorder, `Valor inválido para /Font en el estado gráfico /${name}`);
+    return;
+  }
+  try {
+    const loaded = fonts.lookupObject(fontObject, recorder);
+    state.font = loaded;
+    state.fontSize = size;
+  } catch (error) {
+    if (error instanceof PdfError) {
+      addProblem(
+        recorder,
+        `Valor inválido para /Font en el estado gráfico /${name}: ${error.message}`,
+      );
+      return;
+    }
+    throw error;
+  }
 }
 
 function readExtGStateDictionary(

@@ -137,8 +137,6 @@ test('un operador desconocido y operandos incorrectos no impiden los rellenos ve
 test('los operadores que aún no se dibujan se reconocen e ignoran sin problema', () => {
   const { recording, report } = interpretContent({
     contents:
-      'BT /F1 12 Tf 10 20 Td 0 0 TD 1 0 0 1 1 1 Tm 0 0 T* (hola) Tj ' +
-      '[(hola) -120] TJ (hola) \' 1 2 (hola) " 0 Tc 0 Tw 100 Tz 12 TL 0 Ts 0 Tr ET ' +
       '/Im1 Do /Sh1 sh /Tag BMC /Tag << /A 1 >> BDC EMC /Tag MP /X DP 0 0 d0 0 0 0 0 0 0 d1',
   });
 

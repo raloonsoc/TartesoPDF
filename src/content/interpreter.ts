@@ -4,6 +4,7 @@ import type { Page } from '../cos/page-tree.ts';
 import { COLOR_HANDLERS } from './color-operators.ts';
 import { readContentBytes } from './content-stream.ts';
 import type { DrawTarget } from './draw-target.ts';
+import { type FontCache, createFontCache } from './simple-font.ts';
 import { createGraphicsState, createGraphicsStateStack } from './graphics-state.ts';
 import type { InterpreterContext, OperatorHandler } from './interpreter-context.ts';
 import type { Matrix } from './matrix.ts';
@@ -13,6 +14,8 @@ import { PATH_HANDLERS } from './path-operators.ts';
 import { createPathState } from './path-builder.ts';
 import { addProblem, createProblemRecorder } from './problem-report.ts';
 import { STATE_HANDLERS } from './state-operators.ts';
+import { TEXT_HANDLERS } from './text-operators.ts';
+import { createTextObjectState } from './text-state.ts';
 
 export type ContentReport = {
   readonly problems: readonly string[];
@@ -22,23 +25,6 @@ export type ContentReport = {
 const MAX_NUMERIC_OPERANDS = 6;
 
 const IGNORED_OPERATORS: readonly string[] = [
-  'BT',
-  'ET',
-  'Tf',
-  'Td',
-  'TD',
-  'Tm',
-  'T*',
-  'Tj',
-  'TJ',
-  "'",
-  '"',
-  'Tc',
-  'Tw',
-  'Tz',
-  'TL',
-  'Ts',
-  'Tr',
   'Do',
   'sh',
   'BMC',
@@ -56,6 +42,7 @@ export function interpretPage(
   page: Page,
   initialMatrix: Matrix,
   target: DrawTarget,
+  fonts?: FontCache,
 ): ContentReport {
   const recorder = createProblemRecorder();
   const bytes = readContentBytes(document, page, recorder);
@@ -67,6 +54,8 @@ export function interpretPage(
     stack: createGraphicsStateStack(),
     path: createPathState(recorder),
     numbers: new Float64Array(MAX_NUMERIC_OPERANDS),
+    fonts: fonts ?? createFontCache(document),
+    textObject: createTextObjectState(),
     graphics: createGraphicsState(initialMatrix),
     bxDepth: 0,
   };
@@ -99,6 +88,7 @@ function createHandlers(): ReadonlyMap<string, OperatorHandler> {
   for (const entry of STATE_HANDLERS) handlers.set(entry[0], entry[1]);
   for (const entry of PATH_HANDLERS) handlers.set(entry[0], entry[1]);
   for (const entry of COLOR_HANDLERS) handlers.set(entry[0], entry[1]);
+  for (const entry of TEXT_HANDLERS) handlers.set(entry[0], entry[1]);
   const ignored: OperatorHandler = () => {};
   for (const name of IGNORED_OPERATORS) handlers.set(name, ignored);
   handlers.set('BX', opBeginCompatibility);
