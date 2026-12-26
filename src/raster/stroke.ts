@@ -1,0 +1,67 @@
+import { dashSubpaths } from './dash.ts';
+import { fillPath } from './fill.ts';
+import { FLATTEN_TOLERANCE_PX, flattenPath } from './flatten.ts';
+import { buildOutline, transformSubpaths } from './outline.ts';
+import { type Matrix, type Path, transformPath } from './path.ts';
+import { RasterError } from './raster-error.ts';
+import { type Color, type Surface, validateColor } from './surface.ts';
+
+export type StrokeStyle = {
+  readonly width: number;
+  readonly cap: 'butt' | 'round' | 'square';
+  readonly join: 'miter' | 'round' | 'bevel';
+  readonly miterLimit: number;
+  readonly dash: {
+    readonly lengths: readonly number[];
+    readonly phase: number;
+  };
+};
+
+const HAIRLINE_HALF_WIDTH = 0.5;
+
+export function strokePath(
+  surface: Surface,
+  path: Path,
+  style: StrokeStyle,
+  matrix: Matrix,
+  color: Color,
+): void {
+  validateColor(color);
+  if (style.cap !== 'butt' && style.cap !== 'round' && style.cap !== 'square') {
+    throw new RasterError(`Remate de trazo desconocido: ${String(style.cap)}`);
+  }
+  if (style.join !== 'miter' && style.join !== 'round' && style.join !== 'bevel') {
+    throw new RasterError(`Unión de trazo desconocida: ${String(style.join)}`);
+  }
+  if (!Number.isFinite(style.width) || style.width < 0) return;
+
+  const scale = matrixMaxScale(matrix);
+  const tolerance = FLATTEN_TOLERANCE_PX / (scale > 0 ? scale : 1);
+  const flattened = flattenPath(path, tolerance);
+  const subpaths = dashSubpaths(flattened, style.dash.lengths, style.dash.phase);
+  const hairline = style.width === 0;
+  const halfWidth = hairline ? HAIRLINE_HALF_WIDTH : style.width / 2;
+  const radiusPx = hairline ? HAIRLINE_HALF_WIDTH : halfWidth * scale;
+  const source = hairline ? transformSubpaths(subpaths, matrix) : subpaths;
+  const outline = buildOutline(source, halfWidth, style, radiusPx);
+  if (outline.verbs.length === 0) return;
+
+  const outlinePath: Path = {
+    verbs: Uint8Array.from(outline.verbs),
+    points: Float64Array.from(outline.points),
+  };
+  const devicePath = hairline ? outlinePath : transformPath(outlinePath, matrix);
+  fillPath(surface, devicePath, 'nonzero', color);
+}
+
+function matrixMaxScale(matrix: Matrix): number {
+  const first = matrix.a * matrix.a + matrix.b * matrix.b;
+  const second = matrix.c * matrix.c + matrix.d * matrix.d;
+  const cross = matrix.a * matrix.c + matrix.b * matrix.d;
+  const trace = first + second;
+  const difference = first - second;
+  const discriminant = Math.sqrt(Math.max(0, difference * difference + 4 * cross * cross));
+  const squared = (trace + discriminant) / 2;
+  if (!Number.isFinite(squared) || !(squared > 0)) return 0;
+  return Math.sqrt(squared);
+}
