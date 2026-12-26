@@ -22,6 +22,7 @@ export type PageAttributes = {
   readonly mediaBox: Rectangle;
   readonly cropBox: Rectangle;
   readonly rotation: Rotation;
+  readonly userUnit: number;
 };
 
 export const NO_ATTRIBUTES: InheritableAttributes = {
@@ -37,6 +38,7 @@ const FULL_TURN = 360;
 const QUARTER_TURN = 90;
 const HALF_TURN = 180;
 const THREE_QUARTER_TURN = 270;
+const DEFAULT_USER_UNIT = 1;
 
 export function asDictionary(value: PdfObject | undefined): PdfDictionary | undefined {
   if (value === undefined || value === null || typeof value !== 'object') return undefined;
@@ -71,6 +73,7 @@ export function inheritAttributes(
 export function resolveAttributes(
   document: CosDocument,
   attributes: InheritableAttributes,
+  dictionary: PdfDictionary,
 ): PageAttributes {
   const mediaBox = readRectangle(document, attributes.mediaBox) ?? US_LETTER;
   return {
@@ -78,7 +81,16 @@ export function resolveAttributes(
     mediaBox,
     cropBox: resolveCropBox(document, attributes.cropBox, mediaBox),
     rotation: readRotation(document, attributes.rotate),
+    userUnit: readUserUnit(document, dictionary),
   };
+}
+
+function readUserUnit(document: CosDocument, dictionary: PdfDictionary): number {
+  const entry = dictionary.entries.get('UserUnit');
+  if (entry === undefined) return DEFAULT_USER_UNIT;
+  const value = readNumber(document, entry);
+  if (value === undefined || !Number.isFinite(value) || value <= 0) return DEFAULT_USER_UNIT;
+  return value;
 }
 
 function resolveResources(
