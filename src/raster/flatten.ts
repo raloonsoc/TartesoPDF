@@ -23,7 +23,11 @@ type MutableSubpath = {
   hasSegment: boolean;
 };
 
-export function flattenPath(path: Path, tolerance: number): Subpath[] {
+export function flattenPath(
+  path: Path,
+  tolerance: number,
+  chargeExpansion?: (extra: number) => void,
+): Subpath[] {
   validatePath(path);
   const safeTolerance =
     Number.isFinite(tolerance) && tolerance > 0 ? tolerance : FLATTEN_TOLERANCE_PX;
@@ -122,7 +126,17 @@ export function flattenPath(path: Path, tolerance: number): Subpath[] {
         continue;
       }
       const subpath = ensureSubpath();
-      flattenQuadratic(subpath, currentX, currentY, controlX, controlY, endX, endY, safeTolerance);
+      flattenQuadratic(
+        subpath,
+        currentX,
+        currentY,
+        controlX,
+        controlY,
+        endX,
+        endY,
+        safeTolerance,
+        chargeExpansion,
+      );
       subpath.hasSegment = true;
       currentX = endX;
       currentY = endY;
@@ -159,6 +173,7 @@ export function flattenPath(path: Path, tolerance: number): Subpath[] {
       endX,
       endY,
       safeTolerance,
+      chargeExpansion,
     );
     subpath.hasSegment = true;
     currentX = endX;
@@ -186,9 +201,11 @@ function flattenQuadratic(
   x2: number,
   y2: number,
   tolerance: number,
+  chargeExpansion?: (extra: number) => void,
 ): void {
   const deviation = Math.hypot(x0 - 2 * x1 + x2, y0 - 2 * y1 + y2) / QUADRATIC_CHORD_DIVISOR;
   const count = curveSegmentCount(deviation, tolerance);
+  chargeExpansion?.(count - 1);
   for (let step = 1; step <= count; step++) {
     const t = step / count;
     const inverse = 1 - t;
@@ -210,11 +227,13 @@ function flattenCubic(
   x3: number,
   y3: number,
   tolerance: number,
+  chargeExpansion?: (extra: number) => void,
 ): void {
   const first = Math.hypot(x0 - 2 * x1 + x2, y0 - 2 * y1 + y2);
   const second = Math.hypot(x1 - 2 * x2 + x3, y1 - 2 * y2 + y3);
   const deviation = Math.max(first, second) * CUBIC_CHORD_ERROR_FACTOR;
   const count = curveSegmentCount(deviation, tolerance);
+  chargeExpansion?.(count - 1);
   for (let step = 1; step <= count; step++) {
     const t = step / count;
     const inverse = 1 - t;

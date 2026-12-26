@@ -1,3 +1,4 @@
+import type { Clip } from './clip-region.ts';
 import { dashSubpaths } from './dash.ts';
 import { fillPath } from './fill.ts';
 import { FLATTEN_TOLERANCE_PX, flattenPath } from './flatten.ts';
@@ -27,6 +28,7 @@ export function strokePath(
   style: StrokeStyle,
   matrix: Matrix,
   color: Color,
+  clip?: Clip,
 ): void {
   validateColor(color);
   if (style.cap !== 'butt' && style.cap !== 'round' && style.cap !== 'square') {
@@ -59,7 +61,7 @@ export function strokePath(
     points: Float64Array.from(outline.points),
   };
   const devicePath = hairline ? outlinePath : transformPath(outlinePath, matrix);
-  fillPath(surface, devicePath, 'nonzero', color);
+  fillPath(surface, devicePath, 'nonzero', color, clip);
 }
 
 function matrixMaxScale(matrix: Matrix): number {

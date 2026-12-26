@@ -72,6 +72,24 @@ export function appendLine(builder: PathBuilder, x: number, y: number): void {
   builder.pointCount += 2;
 }
 
+export function appendQuadratic(
+  builder: PathBuilder,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): void {
+  ensureVerbCapacity(builder, 1);
+  ensurePointCapacity(builder, 4);
+  builder.verbs[builder.verbCount] = PathVerb.quadratic;
+  builder.verbCount += 1;
+  builder.points[builder.pointCount] = x1;
+  builder.points[builder.pointCount + 1] = y1;
+  builder.points[builder.pointCount + 2] = x2;
+  builder.points[builder.pointCount + 3] = y2;
+  builder.pointCount += 4;
+}
+
 export function appendCubic(
   builder: PathBuilder,
   x1: number,

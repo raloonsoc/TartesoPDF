@@ -1,3 +1,4 @@
+import { type Clip, clipCoverageAt } from './clip-region.ts';
 import {
   MAX_BUFFERED_SOURCE_BYTES,
   MAX_IMAGE_DRAW_WORK,
@@ -32,6 +33,7 @@ export function drawGeneral(
   image: RasterImage,
   matrix: RasterMatrix,
   budget?: ImageDrawBudget,
+  clip?: Clip,
 ): void {
   const width = image.width;
   const height = image.height;
@@ -57,10 +59,18 @@ export function drawGeneral(
     matrix.b * width + matrix.d * height + matrix.f,
     matrix.d * height + matrix.f,
   ];
-  const minimumX = Math.max(0, Math.floor(Math.min(...cornersX)));
-  const maximumX = Math.min(surface.width, Math.ceil(Math.max(...cornersX)));
-  const minimumY = Math.max(0, Math.floor(Math.min(...cornersY)));
-  const maximumY = Math.min(surface.height, Math.ceil(Math.max(...cornersY)));
+  const minimumX = Math.max(0, clip?.left ?? 0, Math.floor(Math.min(...cornersX)));
+  const maximumX = Math.min(
+    surface.width,
+    clip?.right ?? surface.width,
+    Math.ceil(Math.max(...cornersX)),
+  );
+  const minimumY = Math.max(0, clip?.top ?? 0, Math.floor(Math.min(...cornersY)));
+  const maximumY = Math.min(
+    surface.height,
+    clip?.bottom ?? surface.height,
+    Math.ceil(Math.max(...cornersY)),
+  );
   if (minimumX >= maximumX || minimumY >= maximumY) return;
   const cellsU = Math.min(width, Math.ceil(Math.abs(inverse.a) + Math.abs(inverse.c)) + 1);
   const cellsV = Math.min(height, Math.ceil(Math.abs(inverse.b) + Math.abs(inverse.d)) + 1);
@@ -172,7 +182,12 @@ export function drawGeneral(
         }
       }
       if (totalArea <= EDGE_EPSILON) continue;
-      const coverage = Math.min(FULL_COVERAGE, totalArea * absDeterminant);
+      let coverage = Math.min(FULL_COVERAGE, totalArea * absDeterminant);
+      if (clip !== undefined) {
+        const clipValue = clipCoverageAt(clip, x, y);
+        if (clipValue <= 0) continue;
+        coverage *= clipValue;
+      }
       blendPixel(
         surface.pixels,
         (y * surface.width + x) * CHANNELS,

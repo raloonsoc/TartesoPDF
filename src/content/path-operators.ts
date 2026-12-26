@@ -16,6 +16,7 @@ import {
   discardPath,
   lineTo,
   moveTo,
+  setPendingClip,
   takePath,
 } from './path-builder.ts';
 
@@ -23,6 +24,7 @@ const POINT_OPERANDS = 2;
 const RECTANGLE_OPERANDS = 4;
 const CURVE_V_OPERANDS = 4;
 const CURVE_OPERANDS = 6;
+const EMPTY_PATH: Path = { verbs: new Uint8Array(0), points: new Float64Array(0) };
 
 export const PATH_HANDLERS: readonly (readonly [string, OperatorHandler])[] = [
   ['m', opMove],
@@ -42,11 +44,17 @@ export const PATH_HANDLERS: readonly (readonly [string, OperatorHandler])[] = [
   ['b', opCloseFillStroke],
   ['b*', opCloseFillStrokeEvenOdd],
   ['n', opEndPath],
-  ['W', ignored],
-  ['W*', ignored],
+  ['W', opClip],
+  ['W*', opClipEvenOdd],
 ];
 
-function ignored(): void {}
+function opClip(context: InterpreterContext): void {
+  setPendingClip(context.path, 'nonzero');
+}
+
+function opClipEvenOdd(context: InterpreterContext): void {
+  setPendingClip(context.path, 'even-odd');
+}
 
 function opMove(context: InterpreterContext, operands: readonly Operand[], operator: string): void {
   if (!readNumbers(context, operands, POINT_OPERANDS, operator)) return;
@@ -111,7 +119,13 @@ function opRectangle(
 }
 
 function opEndPath(context: InterpreterContext): void {
-  discardPath(context.path);
+  if (context.path.pendingClip === undefined) {
+    discardPath(context.path);
+    return;
+  }
+  const clipRule = context.path.pendingClip;
+  const path = takePath(context.path);
+  applyPendingClip(context, path, clipRule);
 }
 
 function opFill(context: InterpreterContext): void {
@@ -147,24 +161,38 @@ function opCloseFillStrokeEvenOdd(context: InterpreterContext): void {
 }
 
 function paintFill(context: InterpreterContext, rule: FillRule): void {
+  const clipRule = context.path.pendingClip;
   const path = takePath(context.path);
-  if (path === undefined) return;
-  emitFill(context, path, rule);
+  if (path !== undefined) emitFill(context, path, rule);
+  applyPendingClip(context, path, clipRule);
 }
 
 function paintStroke(context: InterpreterContext, close: boolean): void {
   if (close) closeSubpath(context.path);
+  const clipRule = context.path.pendingClip;
   const path = takePath(context.path);
-  if (path === undefined) return;
-  emitStroke(context, path);
+  if (path !== undefined) emitStroke(context, path);
+  applyPendingClip(context, path, clipRule);
 }
 
 function paintFillStroke(context: InterpreterContext, rule: FillRule, close: boolean): void {
   if (close) closeSubpath(context.path);
+  const clipRule = context.path.pendingClip;
   const path = takePath(context.path);
-  if (path === undefined) return;
-  emitFill(context, path, rule);
-  emitStroke(context, path);
+  if (path !== undefined) {
+    emitFill(context, path, rule);
+    emitStroke(context, path);
+  }
+  applyPendingClip(context, path, clipRule);
+}
+
+function applyPendingClip(
+  context: InterpreterContext,
+  path: Path | undefined,
+  rule: FillRule | undefined,
+): void {
+  if (rule === undefined) return;
+  context.target.clipPath?.(path ?? EMPTY_PATH, rule, context.graphics.ctm);
 }
 
 function emitFill(context: InterpreterContext, path: Path, rule: FillRule): void {

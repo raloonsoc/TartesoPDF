@@ -36,7 +36,7 @@ export const STATE_HANDLERS: readonly (readonly [string, OperatorHandler])[] = [
 ];
 
 function opSave(context: InterpreterContext): void {
-  saveGraphicsState(context.stack, context.graphics);
+  if (saveGraphicsState(context.stack, context.graphics)) context.target.saveClip?.();
 }
 
 function opRestore(context: InterpreterContext): void {
@@ -46,6 +46,7 @@ function opRestore(context: InterpreterContext): void {
     return;
   }
   if (result.kind === 'overflow') return;
+  context.target.restoreClip?.();
   const before = context.graphics.ctm;
   const after = result.state.ctm;
   adjustPathForCtmChange(context.path, before, after);

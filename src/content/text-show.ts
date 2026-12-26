@@ -5,7 +5,13 @@ import type { InterpreterContext } from './interpreter-context.ts';
 import { type Matrix, multiply } from './matrix.ts';
 import { addProblem } from './problem-report.ts';
 import type { DecodedCode, PdfFont, VerticalMetrics } from './simple-font.ts';
-import { renderModePaintsFill, renderModePaintsStroke, translationMatrix } from './text-state.ts';
+import { appendRunToTextClip } from './text-clip.ts';
+import {
+  renderModeClips,
+  renderModePaintsFill,
+  renderModePaintsStroke,
+  translationMatrix,
+} from './text-state.ts';
 
 export const MAX_GLYPHS_PER_PAGE = 1_000_000;
 
@@ -44,6 +50,22 @@ function emitRun(
   rise: number,
 ): void {
   const graphics = context.graphics;
+  if (renderModeClips(graphics.renderMode) && context.target.clipPath !== undefined) {
+    appendRunToTextClip(
+      context.textObject.clip,
+      context.recorder,
+      font,
+      codes,
+      codeLengths,
+      offsets,
+      yOffsets,
+      fontSize,
+      horizontalScale,
+      rise,
+      textMatrix,
+      graphics.ctm,
+    );
+  }
   const fill =
     renderModePaintsFill(graphics.renderMode) && graphics.fillSpace !== 'unsupported'
       ? graphics.fillColor
