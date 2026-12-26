@@ -12,7 +12,9 @@ const PLATFORM_WINDOWS = 3;
 const PLATFORM_MACINTOSH = 1;
 const SYMBOL_ENCODING = 0;
 const UNICODE_ENCODING = 1;
+const UNICODE_FULL_ENCODING = 10;
 const MAC_ROMAN_ENCODING = 0;
+const PLATFORM_UNICODE = 0;
 const SYMBOL_PUA_CODES = [0xf000, 0xf100, 0xf200] as const;
 const FIRST_CODE_POINT_LENGTH = 1;
 const SURROGATE_BLOCK = 0x10000;
@@ -48,14 +50,16 @@ function lookupCmap(font: TrueTypeFont, platform: number, encoding: number, code
   return 0;
 }
 
-function glyphBySymbolCmap(font: TrueTypeFont, code: number): number {
+function glyphBySymbolCmap(font: TrueTypeFont, symbolic: boolean, code: number): number {
   let glyph = lookupCmap(font, PLATFORM_WINDOWS, SYMBOL_ENCODING, code);
   if (glyph !== 0) return glyph;
   for (const prefix of SYMBOL_PUA_CODES) {
     glyph = lookupCmap(font, PLATFORM_WINDOWS, SYMBOL_ENCODING, prefix + code);
     if (glyph !== 0) return glyph;
   }
-  return lookupCmap(font, PLATFORM_MACINTOSH, MAC_ROMAN_ENCODING, code);
+  glyph = lookupCmap(font, PLATFORM_MACINTOSH, MAC_ROMAN_ENCODING, code);
+  if (glyph !== 0 || !symbolic) return glyph;
+  return lookupCmap(font, PLATFORM_WINDOWS, UNICODE_ENCODING, code);
 }
 
 function glyphByUnicode(font: TrueTypeFont, unicode: string): number {
@@ -63,7 +67,17 @@ function glyphByUnicode(font: TrueTypeFont, unicode: string): number {
   if (first === undefined) return 0;
   const firstLength = first >= SURROGATE_BLOCK ? 2 : FIRST_CODE_POINT_LENGTH;
   if (unicode.length !== firstLength) return 0;
-  return lookupCmap(font, PLATFORM_WINDOWS, UNICODE_ENCODING, first);
+  const glyph = lookupCmap(font, PLATFORM_WINDOWS, UNICODE_ENCODING, first);
+  if (glyph !== 0) return glyph;
+  for (const cmap of font.cmaps) {
+    const mapsUnicode =
+      cmap.platform === PLATFORM_UNICODE ||
+      (cmap.platform === PLATFORM_WINDOWS && cmap.encoding === UNICODE_FULL_ENCODING);
+    if (!mapsUnicode) continue;
+    const fallback = cmap.glyphFor(first);
+    if (fallback !== 0) return fallback;
+  }
+  return 0;
 }
 
 function glyphFromPost(font: TrueTypeFont, encoding: SimpleEncoding, code: number): number {
@@ -105,12 +119,14 @@ function hasUsableCmap(font: TrueTypeFont, encoding: SimpleEncoding): boolean {
 export function glyphForCode(font: TrueTypeFont, encoding: SimpleEncoding, code: number): number {
   if (!Number.isInteger(code) || code < 0 || code > MAX_CODE) return 0;
   const namesPrimary = !encoding.symbolic && encoding.names !== undefined;
-  const primary = namesPrimary ? glyphByName(font, encoding, code) : glyphBySymbolCmap(font, code);
+  const primary = namesPrimary
+    ? glyphByName(font, encoding, code)
+    : glyphBySymbolCmap(font, encoding.symbolic, code);
   const glyph =
     primary !== 0
       ? primary
       : namesPrimary
-        ? glyphBySymbolCmap(font, code)
+        ? glyphBySymbolCmap(font, encoding.symbolic, code)
         : glyphByName(font, encoding, code);
   if (glyph !== 0) return glyph;
   if (!hasUsableCmap(font, encoding)) {

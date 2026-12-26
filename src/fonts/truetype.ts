@@ -84,8 +84,7 @@ export function parseTrueType(bytes: Uint8Array): TrueTypeFont {
   const cmaps: readonly CmapTable[] =
     cmapBytes === undefined ? [] : parseCmap(cmapBytes, glyphCount);
   const postBytes = tables.get('post');
-  const names =
-    postBytes === undefined ? new Map<string, number>() : parsePost(postBytes, glyphCount);
+  let names: ReadonlyMap<string, number> | undefined;
   const advanceWidths = parseHorizontalMetrics(tables.get('hhea'), tables.get('hmtx'), glyphCount);
   const glyphs = new GlyphOutlineReader(loca, glyf, locaFormat, glyphCount);
   return {
@@ -93,6 +92,8 @@ export function parseTrueType(bytes: Uint8Array): TrueTypeFont {
     glyphCount,
     cmaps,
     glyphForName(name: string): number | undefined {
+      if (postBytes === undefined) return undefined;
+      names ??= parsePost(postBytes, glyphCount);
       return names.get(name);
     },
     advanceWidth(glyph: number): number {

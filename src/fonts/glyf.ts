@@ -71,8 +71,8 @@ function readSimpleGlyph(reader: ByteReader, numberOfContours: number, glyph: nu
     let previousEnd = -1;
     for (let index = 0; index < numberOfContours; index++) {
       const end = reader.u16();
-      if (end <= previousEnd) {
-        throw new GlyphDataError(`Contorno sin puntos o fuera de orden en el glifo ${glyph}`);
+      if (end < previousEnd) {
+        throw new GlyphDataError(`Contorno fuera de orden en el glifo ${glyph}`);
       }
       contourEnds[index] = end;
       previousEnd = end;

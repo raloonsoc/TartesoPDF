@@ -285,7 +285,7 @@ export function rawToOutline(raw: RawGlyph): Outline {
   for (let index = 0; index < raw.contourEnds.length; index++) {
     const end = raw.contourEnds[index];
     if (end === undefined) throw new FontError('Falta el punto final de un contorno');
-    if (end < start) throw new FontError('Contorno de glifo fuera de orden');
+    if (end + 1 < start) throw new FontError('Contorno de glifo fuera de orden');
     if (end - start + 1 >= MIN_CONTOUR_POINTS) appendContour(builder, raw, start, end);
     start = end + 1;
   }

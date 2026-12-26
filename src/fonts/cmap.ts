@@ -103,6 +103,44 @@ function parseFormat0(
   };
 }
 
+type SegmentTable = {
+  readonly reader: ByteReader;
+  readonly endCodeStart: number;
+  readonly startCodeStart: number;
+  readonly segCount: number;
+};
+
+function hasSortedSegments({ reader, endCodeStart, segCount }: SegmentTable): boolean {
+  for (let index = 1; index < segCount; index++) {
+    const offset = endCodeStart + index * WORD_SIZE;
+    if (reader.u16At(offset) < reader.u16At(offset - WORD_SIZE)) return false;
+  }
+  return true;
+}
+
+function searchSegment(segments: SegmentTable, code: number): number | undefined {
+  const { reader, endCodeStart, segCount } = segments;
+  let low = 0;
+  let high = segCount;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (reader.u16At(endCodeStart + middle * WORD_SIZE) < code) low = middle + 1;
+    else high = middle;
+  }
+  return low < segCount ? low : undefined;
+}
+
+function scanSegments(segments: SegmentTable, code: number): number | undefined {
+  const { reader, endCodeStart, startCodeStart, segCount } = segments;
+  for (let index = 0; index < segCount; index++) {
+    const offset = index * WORD_SIZE;
+    const containsCode =
+      reader.u16At(startCodeStart + offset) <= code && reader.u16At(endCodeStart + offset) >= code;
+    if (containsCode) return index;
+  }
+  return undefined;
+}
+
 function parseFormat4(
   reader: ByteReader,
   offset: number,
@@ -118,36 +156,12 @@ function parseFormat4(
   const idRangeOffsetStart = idDeltaStart + segCount * WORD_SIZE;
   const arraysLength = segCount * WORD_SIZE * FORMAT4_SEGMENT_WORDS + FORMAT4_PAD_SIZE;
   reader.checkRange(endCodeStart, arraysLength);
-  let previousEnd = -1;
-  for (let index = 0; index < segCount; index++) {
-    const entryOffset = index * WORD_SIZE;
-    const end = reader.u16At(endCodeStart + entryOffset);
-    const start = reader.u16At(startCodeStart + entryOffset);
-    if (end <= previousEnd || start > end) return undefined;
-    const rangeOffset = reader.u16At(idRangeOffsetStart + entryOffset);
-    if (rangeOffset !== 0) {
-      const base = idRangeOffsetStart + entryOffset + rangeOffset;
-      const maxAddress = base + (end - start) * WORD_SIZE;
-      if (base < 0 || maxAddress + WORD_SIZE > reader.length) return undefined;
-    }
-    previousEnd = end;
-  }
+  const segments: SegmentTable = { reader, endCodeStart, startCodeStart, segCount };
+  const findSegment = hasSortedSegments(segments) ? searchSegment : scanSegments;
   return (code: number): number => {
     if (!lookupArguments(code, MAX_BMP_CODE)) return 0;
-    let low = 0;
-    let high = segCount - 1;
-    let found = -1;
-    while (low <= high) {
-      const middle = Math.floor((low + high) / 2);
-      const end = reader.u16At(endCodeStart + middle * WORD_SIZE);
-      if (end < code) {
-        low = middle + 1;
-      } else {
-        found = middle;
-        high = middle - 1;
-      }
-    }
-    if (found < 0) return 0;
+    const found = findSegment(segments, code);
+    if (found === undefined) return 0;
     const entryOffset = found * WORD_SIZE;
     const start = reader.u16At(startCodeStart + entryOffset);
     if (code < start) return 0;

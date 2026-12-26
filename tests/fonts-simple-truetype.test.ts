@@ -331,3 +331,21 @@ describe('glyphForCode valida el código', () => {
     }
   });
 });
+
+describe('glyphForCode con otros cmaps de Unicode', () => {
+  test.each([
+    [0, 3],
+    [0, 4],
+    [3, 10],
+  ])('una fuente no simbólica busca el nombre en el cmap (%i,%i)', (platform, encoding) => {
+    const font = buildFont({ cmaps: [{ platform, encoding, format: 4, mappings: [[0x20ac, 9]] }] });
+    expect(glyphForCode(font, nonSymbolic([[0x80, 'Euro']]), 0x80)).toBe(9);
+  });
+
+  test('una fuente simbólica con solo un cmap (3,1) lo consulta con el código', () => {
+    const font = buildFont({
+      cmaps: [{ platform: 3, encoding: 1, format: 4, mappings: [[0x41, 7]] }],
+    });
+    expect(glyphForCode(font, SYMBOLIC, 0x41)).toBe(7);
+  });
+});

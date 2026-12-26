@@ -266,3 +266,41 @@ describe('Tabla cmap', () => {
     expect(font.cmaps.map((cmap) => cmap.glyphFor(0x41))).toEqual([1, 2]);
   });
 });
+
+function rawFormat4(
+  segments: readonly (readonly [start: number, end: number, delta: number, rangeOffset: number])[],
+): Uint8Array {
+  const bytes = new Uint8Array(16 + segments.length * 8);
+  const view = new DataView(bytes.buffer);
+  view.setUint16(0, 4);
+  view.setUint16(2, bytes.length);
+  view.setUint16(6, segments.length * 2);
+  for (const [index, [start, end, delta, rangeOffset]] of segments.entries()) {
+    view.setUint16(14 + index * 2, end);
+    view.setUint16(16 + (segments.length + index) * 2, start);
+    view.setUint16(16 + (segments.length * 2 + index) * 2, delta & 0xffff);
+    view.setUint16(16 + (segments.length * 3 + index) * 2, rangeOffset);
+  }
+  return bytes;
+}
+
+test('un segmento final del formato 4 que apunta fuera no invalida los demás', () => {
+  const raw = rawFormat4([
+    [0x41, 0x43, 10 - 0x41, 0],
+    [0xffff, 0xffff, 1, 0xffff],
+  ]);
+  const cmap = cmapFor(fontWithCmaps([{ platform: 3, encoding: 1, raw }]), 3, 1);
+  expect(cmap.glyphFor(0x42)).toBe(11);
+  expect(cmap.glyphFor(0xffff)).toBe(0);
+});
+
+test('el formato 4 encuentra los códigos aunque los segmentos estén desordenados', () => {
+  const raw = rawFormat4([
+    [0x61, 0x63, 20 - 0x61, 0],
+    [0x41, 0x43, 10 - 0x41, 0],
+    [0xffff, 0xffff, 1, 0],
+  ]);
+  const cmap = cmapFor(fontWithCmaps([{ platform: 3, encoding: 1, raw }]), 3, 1);
+  expect(cmap.glyphFor(0x41)).toBe(10);
+  expect(cmap.glyphFor(0x63)).toBe(22);
+});

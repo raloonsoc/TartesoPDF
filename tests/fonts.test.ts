@@ -728,3 +728,15 @@ describe('Fuentes truncadas', () => {
     }
   });
 });
+
+test('un contorno vacío no invalida los demás contornos del glifo', () => {
+  const data = Uint8Array.of(
+    ...[0, 2, 0, 0, 0, 0, 0, 0, 0, 0],
+    ...[0, 2, 0, 2, 0, 0],
+    ...[0x37, 0x37, 0x37],
+    ...[1, 10, 10],
+    ...[1, 10, 10],
+  );
+  const font = parseTrueType(buildTrueTypeFont({ glyphs: [{ kind: 'raw', data }] }));
+  expect(Array.from(font.outline(0).verbs)).toEqual([0, 1, 1, 4]);
+});
