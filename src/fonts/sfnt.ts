@@ -13,7 +13,14 @@ const TTC_HEADER_SIZE = 12;
 const TTC_FIRST_OFFSET_POSITION = 12;
 const MAX_TABLES = 1024;
 const GLYF_TAG = 'glyf';
+const CFF_TAG = 'CFF ';
 const TAG_BYTES = 4;
+
+type SfntDirectory = {
+  readonly reader: ByteReader;
+  readonly version: number;
+  readonly directoryOffset: number;
+};
 
 function readTag(reader: ByteReader): string {
   const first = reader.u8();
@@ -23,7 +30,7 @@ function readTag(reader: ByteReader): string {
   return String.fromCharCode(first, second, third, fourth);
 }
 
-export function readSfntTables(bytes: Uint8Array): SfntTables {
+function openSfntDirectory(bytes: Uint8Array): SfntDirectory {
   const reader = new ByteReader(bytes);
   let version = reader.u32At(0);
   let directoryOffset = 0;
@@ -35,14 +42,10 @@ export function readSfntTables(bytes: Uint8Array): SfntTables {
     reader.checkRange(directoryOffset, DIRECTORY_HEADER_SIZE);
     version = reader.u32At(directoryOffset);
   }
-  if (version === SFNT_OTTO) {
-    throw new FontError('La fuente usa contornos CFF (OTTO), que no están admitidos');
-  }
-  if (version !== SFNT_TRUETYPE && version !== SFNT_TRUE) {
-    throw new FontError(
-      `Versión de fuente no admitida: 0x${version.toString(16).padStart(8, '0')}`,
-    );
-  }
+  return { reader, version, directoryOffset };
+}
+
+function readTableCount(reader: ByteReader, directoryOffset: number): number {
   reader.seek(directoryOffset + TAG_BYTES);
   const numTables = reader.u16();
   reader.skip(6);
@@ -52,6 +55,20 @@ export function readSfntTables(bytes: Uint8Array): SfntTables {
     );
   }
   reader.checkRange(reader.offset, numTables * TABLE_RECORD_SIZE);
+  return numTables;
+}
+
+export function readSfntTables(bytes: Uint8Array): SfntTables {
+  const { reader, version, directoryOffset } = openSfntDirectory(bytes);
+  if (version === SFNT_OTTO) {
+    throw new FontError('La fuente usa contornos CFF (OTTO), que no están admitidos');
+  }
+  if (version !== SFNT_TRUETYPE && version !== SFNT_TRUE) {
+    throw new FontError(
+      `Versión de fuente no admitida: 0x${version.toString(16).padStart(8, '0')}`,
+    );
+  }
+  const numTables = readTableCount(reader, directoryOffset);
   const tables = new Map<string, Uint8Array>();
   for (let index = 0; index < numTables; index++) {
     const tag = readTag(reader);
@@ -68,4 +85,26 @@ export function readSfntTables(bytes: Uint8Array): SfntTables {
     }
   }
   return tables;
+}
+
+export function readOpenTypeCffTable(bytes: Uint8Array): Uint8Array {
+  const { reader, version, directoryOffset } = openSfntDirectory(bytes);
+  if (version !== SFNT_OTTO) {
+    throw new FontError(
+      `La fuente OpenType no tiene cabecera OTTO: 0x${version.toString(16).padStart(8, '0')}`,
+    );
+  }
+  const numTables = readTableCount(reader, directoryOffset);
+  for (let index = 0; index < numTables; index++) {
+    const tag = readTag(reader);
+    reader.skip(4);
+    const offset = reader.u32();
+    const length = reader.u32();
+    if (tag !== CFF_TAG) continue;
+    if (offset > bytes.length || length > bytes.length - offset) {
+      throw new FontError('La tabla CFF de la fuente OpenType está truncada o fuera de límites');
+    }
+    return bytes.subarray(offset, offset + length);
+  }
+  throw new FontError("La fuente OpenType no contiene la tabla 'CFF '");
 }
