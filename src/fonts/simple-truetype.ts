@@ -1,0 +1,122 @@
+import { baseEncoding } from './encodings.ts';
+import { unicodeForGlyphName } from './glyph-names.ts';
+import type { TrueTypeFont } from './truetype.ts';
+
+export type SimpleEncoding = {
+  readonly symbolic: boolean;
+  readonly names: readonly (string | undefined)[] | undefined;
+};
+
+const MAX_CODE = 255;
+const PLATFORM_WINDOWS = 3;
+const PLATFORM_MACINTOSH = 1;
+const SYMBOL_ENCODING = 0;
+const UNICODE_ENCODING = 1;
+const MAC_ROMAN_ENCODING = 0;
+const SYMBOL_PUA_CODES = [0xf000, 0xf100, 0xf200] as const;
+const FIRST_CODE_POINT_LENGTH = 1;
+const SURROGATE_BLOCK = 0x10000;
+
+let macRomanCodes: ReadonlyMap<string, number> | undefined;
+
+function nameForCode(encoding: SimpleEncoding, code: number): string | undefined {
+  const provided = encoding.names?.[code];
+  if (provided !== undefined && provided.length > 0) return provided;
+  if (!encoding.symbolic) return baseEncoding('StandardEncoding')[code];
+  return undefined;
+}
+
+function macRomanCodeForName(name: string): number | undefined {
+  if (macRomanCodes === undefined) {
+    const codes = new Map<string, number>();
+    const names = baseEncoding('MacRomanEncoding');
+    for (let code = 0; code < names.length; code++) {
+      const glyphName = names[code];
+      if (glyphName !== undefined && !codes.has(glyphName)) codes.set(glyphName, code);
+    }
+    macRomanCodes = codes;
+  }
+  return macRomanCodes.get(name);
+}
+
+function lookupCmap(font: TrueTypeFont, platform: number, encoding: number, code: number): number {
+  for (const cmap of font.cmaps) {
+    if (cmap.platform !== platform || cmap.encoding !== encoding) continue;
+    const glyph = cmap.glyphFor(code);
+    if (glyph !== 0) return glyph;
+  }
+  return 0;
+}
+
+function glyphBySymbolCmap(font: TrueTypeFont, code: number): number {
+  let glyph = lookupCmap(font, PLATFORM_WINDOWS, SYMBOL_ENCODING, code);
+  if (glyph !== 0) return glyph;
+  for (const prefix of SYMBOL_PUA_CODES) {
+    glyph = lookupCmap(font, PLATFORM_WINDOWS, SYMBOL_ENCODING, prefix + code);
+    if (glyph !== 0) return glyph;
+  }
+  return lookupCmap(font, PLATFORM_MACINTOSH, MAC_ROMAN_ENCODING, code);
+}
+
+function glyphByUnicode(font: TrueTypeFont, unicode: string): number {
+  const first = unicode.codePointAt(0);
+  if (first === undefined) return 0;
+  const firstLength = first >= SURROGATE_BLOCK ? 2 : FIRST_CODE_POINT_LENGTH;
+  if (unicode.length !== firstLength) return 0;
+  return lookupCmap(font, PLATFORM_WINDOWS, UNICODE_ENCODING, first);
+}
+
+function glyphFromPost(font: TrueTypeFont, encoding: SimpleEncoding, code: number): number {
+  const name = nameForCode(encoding, code);
+  if (name === undefined) return 0;
+  return font.glyphForName(name) ?? 0;
+}
+
+function glyphByName(font: TrueTypeFont, encoding: SimpleEncoding, code: number): number {
+  const name = nameForCode(encoding, code);
+  if (name === undefined) return 0;
+  const unicode = unicodeForGlyphName(name);
+  if (unicode !== undefined) {
+    const glyph = glyphByUnicode(font, unicode);
+    if (glyph !== 0) return glyph;
+  }
+  const macCode = macRomanCodeForName(name);
+  if (macCode !== undefined) {
+    const glyph = lookupCmap(font, PLATFORM_MACINTOSH, MAC_ROMAN_ENCODING, macCode);
+    if (glyph !== 0) return glyph;
+  }
+  return font.glyphForName(name) ?? 0;
+}
+
+function hasUsableCmap(font: TrueTypeFont, encoding: SimpleEncoding): boolean {
+  const usesNames = encoding.names !== undefined || !encoding.symbolic;
+  for (const cmap of font.cmaps) {
+    if (cmap.platform === PLATFORM_WINDOWS && cmap.encoding === SYMBOL_ENCODING) return true;
+    if (cmap.platform === PLATFORM_MACINTOSH && cmap.encoding === MAC_ROMAN_ENCODING) {
+      return true;
+    }
+    if (usesNames && cmap.platform === PLATFORM_WINDOWS && cmap.encoding === UNICODE_ENCODING) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function glyphForCode(font: TrueTypeFont, encoding: SimpleEncoding, code: number): number {
+  if (!Number.isInteger(code) || code < 0 || code > MAX_CODE) return 0;
+  const namesPrimary = !encoding.symbolic && encoding.names !== undefined;
+  const primary = namesPrimary ? glyphByName(font, encoding, code) : glyphBySymbolCmap(font, code);
+  const glyph =
+    primary !== 0
+      ? primary
+      : namesPrimary
+        ? glyphBySymbolCmap(font, code)
+        : glyphByName(font, encoding, code);
+  if (glyph !== 0) return glyph;
+  if (!hasUsableCmap(font, encoding)) {
+    const fromPost = glyphFromPost(font, encoding, code);
+    if (fromPost !== 0) return fromPost;
+    return code < font.glyphCount ? code : 0;
+  }
+  return 0;
+}
