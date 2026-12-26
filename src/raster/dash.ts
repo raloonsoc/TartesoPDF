@@ -1,6 +1,7 @@
 import { normalizeVertices, type Subpath } from './flatten.ts';
 
 const MAX_DASHES = 200_000;
+const MINIMUM_PERIOD_PX = 0.25;
 
 type PreparedPattern = {
   readonly pattern: number[];
@@ -24,8 +25,10 @@ export function dashSubpaths(
   subpaths: readonly Subpath[],
   lengths: readonly number[],
   phase: number,
+  scale: number,
+  capReach: number,
 ): readonly Subpath[] {
-  const prepared = preparePattern(lengths, phase);
+  const prepared = preparePattern(lengths, phase, scale, capReach);
   if (prepared === undefined) return subpaths;
   const output: Subpath[] = [];
   for (const subpath of subpaths) {
@@ -36,7 +39,12 @@ export function dashSubpaths(
   return output;
 }
 
-function preparePattern(lengths: readonly number[], phase: number): PreparedPattern | undefined {
+function preparePattern(
+  lengths: readonly number[],
+  phase: number,
+  scale: number,
+  capReach: number,
+): PreparedPattern | undefined {
   if (lengths.length === 0 || !Number.isFinite(phase)) return undefined;
   let originalTotal = 0;
   for (const length of lengths) {
@@ -44,12 +52,16 @@ function preparePattern(lengths: readonly number[], phase: number): PreparedPatt
     originalTotal += length;
   }
   if (!Number.isFinite(originalTotal) || !(originalTotal > 0)) return undefined;
-  const pattern = lengths.length % 2 === 1 ? [...lengths, ...lengths] : [...lengths];
+  const enlargement = Math.max(1, MINIMUM_PERIOD_PX / (originalTotal * scale));
+  if (!Number.isFinite(enlargement)) return undefined;
+  if (enlargement > 1 && originalTotal <= capReach) return undefined;
+  const enlarged = lengths.map((length) => length * enlargement);
+  const pattern = lengths.length % 2 === 1 ? [...enlarged, ...enlarged] : enlarged;
   let total = 0;
   for (const length of pattern) total += length;
   if (!Number.isFinite(total) || !(total > 0)) return undefined;
 
-  let offset = phase % total;
+  let offset = (phase * enlargement) % total;
   if (offset < 0) offset += total;
   let startIndex = 0;
   let startRemaining = pattern[0] ?? 0;
