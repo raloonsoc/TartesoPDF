@@ -36,8 +36,6 @@ export type Tally = {
   readonly total: number;
 };
 
-export type ColumnAlignment = 'left' | 'right';
-
 export type MessageCount = {
   readonly message: string;
   readonly count: number;
@@ -55,10 +53,8 @@ export class ArenaReportError extends Error {
 const PERCENT_MIN = 0;
 const PERCENT_MAX = 100;
 const EVEN_DIVISOR = 2;
-const COLUMN_SEPARATOR = '  ';
 const FIRST_PAGE = 0;
 const STDERR_PROBLEM = /^página \d+: \d+ problemas?; el primero: (.+)$/;
-const COMBINING_MARKS = /\p{M}/gu;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -336,47 +332,6 @@ export function worst(values: readonly number[]): number {
     if (value > maximum) maximum = value;
   }
   return maximum;
-}
-
-function displayWidth(text: string): number {
-  return Array.from(text.normalize('NFC').replace(COMBINING_MARKS, '')).length;
-}
-
-function alignCell(cell: string, width: number, alignment: ColumnAlignment): string {
-  const padding = Math.max(0, width - displayWidth(cell));
-  const spaces = ' '.repeat(padding);
-  return alignment === 'right' ? `${spaces}${cell}` : `${cell}${spaces}`;
-}
-
-export function formatTable(
-  headers: readonly string[],
-  rows: readonly (readonly string[])[],
-  alignments: readonly ColumnAlignment[],
-): string {
-  if (headers.length !== alignments.length) {
-    throw new ArenaReportError('la tabla necesita una alineación por columna');
-  }
-  for (const [rowIndex, row] of rows.entries()) {
-    if (row.length !== headers.length) {
-      throw new ArenaReportError(
-        `la fila ${rowIndex + 1} de la tabla tiene ${row.length} columnas y se esperaban ${headers.length}`,
-      );
-    }
-  }
-  const widths = headers.map((header, column) => {
-    let width = displayWidth(header);
-    for (const row of rows) {
-      width = Math.max(width, displayWidth(row[column] ?? ''));
-    }
-    return width;
-  });
-  const lines = [headers, ...rows].map((row) =>
-    row
-      .map((cell, column) => alignCell(cell, widths[column] ?? 0, alignments[column] ?? 'left'))
-      .join(COLUMN_SEPARATOR)
-      .trimEnd(),
-  );
-  return lines.join('\n');
 }
 
 export function rankMessages(messages: readonly string[], limit: number): readonly MessageCount[] {

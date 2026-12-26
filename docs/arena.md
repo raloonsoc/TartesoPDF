@@ -1,6 +1,8 @@
 # Medir «Páginas corrientes» y el arranque en frío
 
-`just arena RUTA` ejecuta la prueba de Páginas corrientes de la arena con el binario compilado `dist/tartesopdf` y mide el arranque en frío y el dibujo de una página. Para cada página del corpus lanza un proceso nuevo del binario (como mucho cuatro a la vez, con 30 s de límite) y compara el PPM con la respuesta de la arena. Después, una a una y sin nada en paralelo, cronometra varias páginas repartidas y el proceso mínimo (el binario sin argumentos, que sale con código 2): 15 procesos nuevos por página, con la mediana y la peor de cada medida, tomando el reloj de pared y los tiempos `s` de `abrir` y `pagina` del protocolo. Antes de cronometrar hace un lanzamiento aparte, «primer lanzamiento tras compilar», que no entra en las medianas.
+`just arena RUTA` ejecuta la prueba de Páginas corrientes de la arena con el binario compilado `dist/tartesopdf` y mide el arranque en frío y el dibujo de una página. Para cada página del corpus lanza un proceso nuevo del binario (como mucho cuatro a la vez, con 30 s de límite) y compara el PPM con la respuesta de la arena. Después, una a una y sin nada en paralelo, cronometra varias páginas repartidas y el proceso mínimo (el binario sin argumentos, que sale con código 2): 15 procesos nuevos por página, con la mediana y la peor de cada medida, tomando el reloj de pared y los tiempos `s` de `abrir` y `pagina` del protocolo. El primer lanzamiento del binario recién compilado se mide antes que nada y no entra en las medianas: el sistema lo revisa y tarda mucho más.
+
+Los tiempos solo valen con el equipo en calma. La salida indica la carga media; si se acerca al número de núcleos, hay que repetir la medición.
 
 La nota sale del criterio y del corpus de la arena, no de una ronda oficial del mantenedor.
 
@@ -41,7 +43,7 @@ Commit de la arena: 3377830e62460e115f448ae11f2a4e8cd252a0f2
 Máquina: Apple M4, 16 GB
 Bun: 1.4.5
 Nota: 3 de 320 (0.9 %)
-Clases: bien 3, mal 220, blanco 95, error 0, cierre 0, cuelgue 2
+Clases: bien 3, mal 222, blanco 95, error 0, cierre 0, cuelgue 0
 
 Por elemento (de peor a mejor):
 Elemento   Bien de total       %
@@ -106,13 +108,14 @@ partido              1 de 27  3.7 %
 incremental          1 de 25  4.0 %
 
 Tiempos en frío (15 procesos nuevos por página, uno cada vez):
-Primer lanzamiento tras compilar (fuera de la tabla): 0.080 s
+Carga media del equipo al empezar: 4.5 con 10 núcleos
+Primer lanzamiento tras compilar (fuera de la tabla): 0.825 s
 Fichero                  Pared mediana (s)  Pared peor (s)  abrir mediana (s)  abrir peor (s)  página mediana (s)  página peor (s)
-p00                                  0.036           0.098              0.002           0.010               0.011            0.053
-p106                                 0.048           0.057              0.002           0.003               0.024            0.030
-p213                                 0.078           0.097              0.002           0.004               0.053            0.063
-p319                                 0.040           0.045              0.002           0.002               0.015            0.019
-mínimo (sin argumentos)              0.024           0.027                  —               —                   —                —
+p00                                  0.019           0.021              0.001           0.001               0.005            0.006
+p106                                 0.026           0.026              0.001           0.001               0.012            0.013
+p213                                 0.040           0.040              0.001           0.001               0.026            0.027
+p319                                 0.021           0.054              0.001           0.003               0.007            0.021
+mínimo (sin argumentos)              0.011           0.011                  —               —                   —                —
 
 Problemas más repetidos (stderr y eventos de error):
 Veces  Mensaje
@@ -132,21 +135,18 @@ En la tabla por elemento, una página cuenta en cada uno de sus tres elementos, 
 
 ## Qué issue abierta cubre cada elemento que falla
 
-En esta medición falla al menos una página de todos los elementos que aparecen en la tabla por elemento. Por dónde sigue cada uno:
+Cada página mezcla tres elementos y un envoltorio, así que un elemento que ya se dibuja bien también suma fallos de sus vecinos.
 
-| Issue | Elementos |
+| Issue | Elementos que la necesitan |
 |---|---|
-| #7 · Rellenar y trazar paths | `cajas`, `cruce`, `deforme`, `desmedido`, `engano`, `escala`, `guiones`, `masa`, `plano`, `puntos`, `relleno`, `suelto`, `tabla`, `trazo` |
-| #8 · Dibujar una página en PPM | `estado` |
-| #9 · Mostrar texto con fuentes TrueType | `tabla`, `texto`, `texto_cid` |
 | #12 · Mostrar fuentes compuestas y CMaps | `texto_cid` |
-| #14 · Dibujar imágenes y JPEG | `bits`, `escaneo`, `imagen`, `repetida` |
-| #15 · Recortar con paths y con texto | `escala`, `lote`, `recorte`, `texto_cid` |
-| #16 · Componer transparencia y máscaras suaves | `alfa`, `baldosa`, `cajas`, `estado`, `fusion`, `grupo`, `mascara`, `repetida`, `sello` |
-| #17 · Pintar degradados y mosaicos | `axial`, `baldosa`, `celda`, `desmedido`, `funcion`, `lista`, `menuda`, `mosaico`, `radial`, `trama`, `tramo` |
+| #14 · Dibujar imágenes y JPEG | `aparte`, `bits`, `escaneo`, `imagen`, `repetida` |
+| #15 · Recortar con paths y con texto | `engano`, `escala`, `largo`, `lote`, `recorte`, `texto_cid` |
+| #16 · Componer transparencia y máscaras suaves | `alfa`, `baldosa`, `cajas`, `cruce`, `estado`, `fusion`, `grupo`, `mascara`, `repetida`, `sello` |
+| #17 · Pintar degradados y mosaicos | `aparte`, `axial`, `baldosa`, `celda`, `desmedido`, `menuda`, `mosaico`, `radial`, `trama`, `tramo` |
 | #23 · Completar los filtros de texto y LZW | envoltorios `ascii85` y `lzw` |
-| #26 · Completar los espacios de color y las funciones | `estado`, `funcion`, `lista` |
+| #26 · Completar los espacios de color y las funciones | `funcion`, `lista` y cualquier página con un color `Separation` |
 | #27 · Pintar mallas de color | `malla` |
-| Sin issue clara | `aparte`, `form`, `heredado`, `largo` |
+| Sin issue clara: dibujar Form XObjects con `Do` | `form`, `fusion`, `grupo`, `heredado`, `sello` y el envoltorio `form` |
 
-Por envoltorio, los fallos de `ascii85` y `lzw` son de #23; los de `form` son los Form XObjects sin issue clara; `hibrida` también queda sin issue clara. El resto de envoltorios falla por los elementos que lleva la página.
+`deforme`, `guiones`, `masa`, `plano`, `puntos`, `relleno`, `suelto`, `tabla`, `texto` y `trazo` solo usan lo que ya está implementado. En las páginas revisadas a ojo coinciden con la respuesta y el fallo viene de otro elemento.

@@ -1,27 +1,21 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
-import { cpus, tmpdir, totalmem } from 'node:os';
+import { cpus, loadavg, tmpdir, totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
-  CLASSES,
   type CompareRow,
   type CorpusIndex,
   countClasses,
   extractOutputMessages,
-  formatTable,
-  median,
-  type PageClass,
   parseCompareRows,
   parseCorpusIndex,
   parseProtocolTimings,
-  rankMessages,
   type RunOutcome,
   resolvePageResults,
   spreadPageIndexes,
-  type Tally,
   tallyByType,
   tallyByWrapper,
-  worst,
 } from './report.ts';
+import { formatReport, type TimingGroup, type TimingMeasurements } from './format-report.ts';
 
 const ARENA_CORPUS_DIR = join('out', 'corrientes');
 const ARENA_INDEX_FILE = 'indice.json';
@@ -37,14 +31,9 @@ const TIMING_PAGE_COUNT = 4;
 const TIMING_RUNS = 15;
 const KILL_GRACE_MS = 3_000;
 const MILLISECONDS_PER_SECOND = 1_000;
-const SECOND_DECIMALS = 3;
-const PERCENT_FACTOR = 100;
-const PERCENT_DECIMALS = 1;
-const MAX_MESSAGE_KINDS = 10;
 const PAGE_DIGITS = 2;
 const BYTES_PER_GIB = 2 ** 30;
 const MINIMAL_EXIT_CODE = 2;
-const DASH = '—';
 
 class MeasureError extends Error {
   override readonly name = 'MeasureError';
@@ -66,34 +55,8 @@ type DrawMeasurement = {
   readonly outcome: RunOutcome | undefined;
 };
 
-type TimingGroup = {
-  readonly label: string;
-  readonly wall: readonly number[];
-  readonly open: readonly number[];
-  readonly page: readonly number[];
-};
-
-type TimingMeasurements = {
-  readonly groups: readonly TimingGroup[];
-  readonly minimal: TimingGroup;
-  readonly firstLaunchSeconds: number;
-  readonly failedDraws: number;
-  readonly unexpectedMinimalExits: number;
-};
-
 type ScoreMeasurements = {
   readonly outcomes: ReadonlyMap<number, RunOutcome>;
-  readonly messages: readonly string[];
-};
-
-type ReportInput = {
-  readonly index: CorpusIndex;
-  readonly commit: string;
-  readonly machine: string;
-  readonly classes: Readonly<Record<PageClass, number>>;
-  readonly types: readonly Tally[];
-  readonly wrappers: readonly Tally[];
-  readonly timings: TimingMeasurements;
   readonly messages: readonly string[];
 };
 
@@ -245,16 +208,11 @@ async function measureTimings(
   corpusDir: string,
   index: CorpusIndex,
   tempDirectory: string,
+  firstLaunch: DrawMeasurement,
 ): Promise<TimingMeasurements> {
   const samplePages = spreadPageIndexes(index.pages.length, TIMING_PAGE_COUNT);
   const timingPrefix = join(tempDirectory, TIMING_PREFIX);
-  const firstPage = samplePages[0];
-  if (firstPage === undefined) throw new MeasureError('no hay páginas para medir tiempos');
-  const firstLaunch = await drawTimed(
-    join(corpusDir, `${pageName(firstPage)}.pdf`),
-    index.side,
-    timingPrefix,
-  );
+  const loadAverage = loadavg()[0] ?? 0;
   let failedDraws = firstLaunch.outcome === undefined ? 0 : 1;
   const groups: TimingGroup[] = [];
   for (const page of samplePages) {
@@ -279,6 +237,9 @@ async function measureTimings(
     if (result.exitCode !== MINIMAL_EXIT_CODE) unexpectedMinimalExits += 1;
   }
   return {
+    runs: TIMING_RUNS,
+    loadAverage,
+    processorCount: cpus().length,
     groups,
     minimal: { label: 'mínimo (sin argumentos)', wall: minimalWall, open: [], page: [] },
     firstLaunchSeconds: firstLaunch.wallSeconds,
@@ -314,116 +275,6 @@ function arenaCommit(arenaPath: string): string {
   return commit.length > 0 ? commit : 'desconocido';
 }
 
-function secondsText(value: number): string {
-  return value.toFixed(SECOND_DECIMALS);
-}
-
-function medianSeconds(values: readonly number[]): string {
-  return values.length === 0 ? DASH : secondsText(median(values));
-}
-
-function worstSeconds(values: readonly number[]): string {
-  return values.length === 0 ? DASH : secondsText(worst(values));
-}
-
-function percentText(correct: number, total: number): string {
-  if (total === 0) return DASH;
-  return `${((PERCENT_FACTOR * correct) / total).toFixed(PERCENT_DECIMALS)} %`;
-}
-
-function tallyTable(labelHeader: string, tallies: readonly Tally[]): string {
-  return formatTable(
-    [labelHeader, 'Bien de total', '%'],
-    tallies.map((entry) => [
-      entry.name,
-      `${entry.correct} de ${entry.total}`,
-      percentText(entry.correct, entry.total),
-    ]),
-    ['left', 'right', 'right'],
-  );
-}
-
-function timingRow(group: TimingGroup): readonly string[] {
-  return [
-    group.label,
-    medianSeconds(group.wall),
-    worstSeconds(group.wall),
-    medianSeconds(group.open),
-    worstSeconds(group.open),
-    medianSeconds(group.page),
-    worstSeconds(group.page),
-  ];
-}
-
-function timingTable(timings: TimingMeasurements): string {
-  const rows = timings.groups.map(timingRow);
-  rows.push(timingRow(timings.minimal));
-  return formatTable(
-    [
-      'Fichero',
-      'Pared mediana (s)',
-      'Pared peor (s)',
-      'abrir mediana (s)',
-      'abrir peor (s)',
-      'página mediana (s)',
-      'página peor (s)',
-    ],
-    rows,
-    ['left', 'right', 'right', 'right', 'right', 'right', 'right'],
-  );
-}
-
-function problemSection(messages: readonly string[]): string {
-  const ranked = rankMessages(messages, MAX_MESSAGE_KINDS);
-  if (ranked.length === 0) {
-    return 'Problemas más repetidos (stderr y eventos de error):\nSin problemas en stderr ni en eventos de error.';
-  }
-  const table = formatTable(
-    ['Veces', 'Mensaje'],
-    ranked.map((entry) => [String(entry.count), entry.message]),
-    ['right', 'left'],
-  );
-  return `Problemas más repetidos (stderr y eventos de error):\n${table}`;
-}
-
-function formatReport(input: ReportInput): string {
-  const count = input.index.pages.length;
-  const correct = input.classes.bien;
-  const classSummary = CLASSES.map((pageClass) => `${pageClass} ${input.classes[pageClass]}`).join(
-    ', ',
-  );
-  const sections: string[] = [
-    'Páginas corrientes — TartesoPDF',
-    `Semilla: ${input.index.seed}`,
-    `Lado: ${input.index.side} px`,
-    `Commit de la arena: ${input.commit}`,
-    `Máquina: ${input.machine}`,
-    `Bun: ${Bun.version}`,
-    `Nota: ${correct} de ${count} (${percentText(correct, count)})`,
-    `Clases: ${classSummary}`,
-    '',
-    `Por elemento (de peor a mejor):\n${tallyTable('Elemento', input.types)}`,
-    '',
-    `Por envoltorio (de peor a mejor):\n${tallyTable('Envoltorio', input.wrappers)}`,
-    '',
-    `Tiempos en frío (${TIMING_RUNS} procesos nuevos por página, uno cada vez):`,
-    `Primer lanzamiento tras compilar (fuera de la tabla): ${secondsText(input.timings.firstLaunchSeconds)} s`,
-    timingTable(input.timings),
-  ];
-  if (input.timings.failedDraws > 0) {
-    sections.push(
-      `Aviso: ${input.timings.failedDraws} lanzamientos de tiempo terminaron en cierre o cuelgue.`,
-    );
-  }
-  if (input.timings.unexpectedMinimalExits > 0) {
-    sections.push(
-      `Aviso: ${input.timings.unexpectedMinimalExits} lanzamientos del proceso mínimo no salieron con código ${MINIMAL_EXIT_CODE}.`,
-    );
-  }
-  sections.push('', problemSection(input.messages));
-  return `${sections.join('\n')}\n`;
-}
-
 async function main(): Promise<number> {
   const arenaArgument = process.argv[2];
   if (arenaArgument === undefined || arenaArgument.trim().length === 0) {
@@ -447,10 +298,15 @@ async function main(): Promise<number> {
   try {
     const ppmDirectory = join(tempDirectory, 'ppm');
     mkdirSync(ppmDirectory);
+    const firstLaunch = await drawTimed(
+      join(corpusDir, `${pageName(0)}.pdf`),
+      index.side,
+      join(tempDirectory, TIMING_PREFIX),
+    );
     const scored = await scorePages(corpusDir, index, ppmDirectory, tempDirectory);
     const rows = await runCompare(arenaPath, corpusDir, ppmDirectory);
     const results = resolvePageResults(index.pages.length, rows, scored.outcomes);
-    const timings = await measureTimings(corpusDir, index, tempDirectory);
+    const timings = await measureTimings(corpusDir, index, tempDirectory, firstLaunch);
     process.stdout.write(
       formatReport({
         index,

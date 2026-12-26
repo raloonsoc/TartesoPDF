@@ -3,7 +3,6 @@ import {
   ArenaReportError,
   countClasses,
   extractOutputMessages,
-  formatTable,
   median,
   parseCompareRows,
   parseCorpusIndex,
@@ -15,6 +14,7 @@ import {
   tallyByWrapper,
   worst,
 } from './arena/report.ts';
+import { formatTable } from './arena/table.ts';
 
 const INDEX_JSON = JSON.stringify({
   semilla: 525608750,
