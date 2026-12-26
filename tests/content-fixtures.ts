@@ -1,6 +1,12 @@
 import { CosDocument } from '../src/cos/document.ts';
 import { type Page, readPages } from '../src/cos/page-tree.ts';
-import type { Color, DrawTarget, FillRule, StrokeStyle } from '../src/content/draw-target.ts';
+import type {
+  Color,
+  DrawTarget,
+  FillRule,
+  GlyphRun,
+  StrokeStyle,
+} from '../src/content/draw-target.ts';
 import { type ContentReport, interpretPage } from '../src/content/interpreter.ts';
 import { IDENTITY, type Matrix } from '../src/content/matrix.ts';
 import { PathVerb, type Path } from '../src/content/path.ts';
@@ -37,6 +43,7 @@ export type Recording = {
   readonly target: DrawTarget;
   readonly fills: FillCall[];
   readonly strokes: StrokeCall[];
+  readonly runs: GlyphRun[];
   readonly calls: string[];
 };
 
@@ -97,6 +104,7 @@ export function buildContentPage(options: ContentOptions): {
 export function createRecordingTarget(): Recording {
   const fills: FillCall[] = [];
   const strokes: StrokeCall[] = [];
+  const runs: GlyphRun[] = [];
   const calls: string[] = [];
   const target: DrawTarget = {
     fillPath(path, rule, matrix, color) {
@@ -107,8 +115,12 @@ export function createRecordingTarget(): Recording {
       calls.push('stroke');
       strokes.push({ path, style, matrix, color });
     },
+    showGlyphs(run) {
+      calls.push('showGlyphs');
+      runs.push(run);
+    },
   };
-  return { target, fills, strokes, calls };
+  return { target, fills, strokes, runs, calls };
 }
 
 export function interpretContent(

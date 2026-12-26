@@ -1,11 +1,13 @@
 import type { CosDocument } from '../cos/document.ts';
 import type { Page } from '../cos/page-tree.ts';
 import type { DrawTarget } from './draw-target.ts';
+import type { FontCache } from './font-cache.ts';
 import type { GraphicsState, GraphicsStateStack } from './graphics-state.ts';
 import { lastNumbers } from './operator-reader.ts';
 import type { Operand } from './operand-parser.ts';
 import type { PathState } from './path-builder.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
+import type { TextObjectState } from './text-state.ts';
 
 export type OperatorHandler = (
   context: InterpreterContext,
@@ -21,6 +23,8 @@ export type InterpreterContext = {
   readonly stack: GraphicsStateStack;
   readonly path: PathState;
   readonly numbers: Float64Array;
+  readonly fonts: FontCache;
+  readonly textObject: TextObjectState;
   graphics: GraphicsState;
   bxDepth: number;
 };

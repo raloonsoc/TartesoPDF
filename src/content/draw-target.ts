@@ -1,5 +1,6 @@
 import type { Matrix } from './matrix.ts';
 import type { Path } from './path.ts';
+import type { PdfFont } from './simple-font.ts';
 
 export type Color = {
   readonly red: number;
@@ -17,7 +18,21 @@ export type StrokeStyle = {
   readonly dash: { readonly lengths: readonly number[]; readonly phase: number };
 };
 
+export type GlyphRun = {
+  readonly font: PdfFont;
+  readonly codes: Uint8Array;
+  readonly offsets: Float64Array;
+  readonly fontSize: number;
+  readonly horizontalScale: number;
+  readonly rise: number;
+  readonly textMatrix: Matrix;
+  readonly matrix: Matrix;
+  readonly fill: Color | undefined;
+  readonly stroke: { readonly color: Color; readonly style: StrokeStyle } | undefined;
+};
+
 export type DrawTarget = {
   fillPath(path: Path, rule: FillRule, matrix: Matrix, color: Color): void;
   strokePath(path: Path, style: StrokeStyle, matrix: Matrix, color: Color): void;
+  showGlyphs(run: GlyphRun): void;
 };

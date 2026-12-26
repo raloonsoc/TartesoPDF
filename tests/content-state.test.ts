@@ -153,7 +153,7 @@ test('aplica gs con LW, LC, LJ, ML y D e ignora las demás propiedades', () => {
       [10, '<< /GS1 11 0 R >>'],
       [
         11,
-        '<< /LW 4 /LC 1 /LJ 2 /ML 7 /D [[3 1] 2] /CA 0.5 /ca 0.5 /BM /Multiply /SMask << /S /None >> /Font [[/F1 5 0 R]] >>',
+        '<< /LW 4 /LC 1 /LJ 2 /ML 7 /D [[3 1] 2] /CA 0.5 /ca 0.5 /BM /Multiply /SMask << /S /None >> >>',
       ],
     ],
   });

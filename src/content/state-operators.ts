@@ -231,5 +231,6 @@ function opExtGState(
     name,
     context.graphics,
     context.recorder,
+    context.fonts,
   );
 }
