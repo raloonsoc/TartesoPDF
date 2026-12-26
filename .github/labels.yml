@@ -1,0 +1,84 @@
+- name: A-cos
+  color: "c5def5"
+  description: "Área: objetos del PDF, xref, object streams, cifrado y reparación"
+- name: A-filters
+  color: "c5def5"
+  description: "Área: filtros que decodifican streams"
+- name: A-fonts
+  color: "c5def5"
+  description: "Área: programas de fuente, codificaciones y CMaps"
+- name: A-images
+  color: "c5def5"
+  description: "Área: códecs de imagen y muestras"
+- name: A-content
+  color: "c5def5"
+  description: "Área: intérprete de content streams y estado gráfico"
+- name: A-raster
+  color: "c5def5"
+  description: "Área: paths, cobertura, fusión y píxeles"
+- name: A-render
+  color: "c5def5"
+  description: "Área: dibujo de páginas, workers y límites"
+- name: A-cli
+  color: "c5def5"
+  description: "Área: línea de comandos y protocolo de la arena"
+- name: A-infra
+  color: "c5def5"
+  description: "Área: herramientas, CI y compilación"
+- name: A-docs
+  color: "c5def5"
+  description: "Área: documentación, convenciones y ADR"
+- name: C-bug
+  color: "d73a4a"
+  description: "Tipo: algo no se comporta como debe"
+- name: C-feature
+  color: "a2eeef"
+  description: "Tipo: capacidad nueva o cambio de comportamiento"
+- name: C-task
+  color: "e4e669"
+  description: "Tipo: unidad de trabajo implementable dentro de una épica"
+- name: C-epic
+  color: "5319e7"
+  description: "Tipo: bloque de trabajo de producto"
+- name: C-tracking
+  color: "8a63d2"
+  description: "Tipo: agrupa tareas relacionadas de una épica"
+- name: C-performance
+  color: "f9a03f"
+  description: "Tipo: problema medible de velocidad, memoria o latencia"
+- name: P-critical
+  color: "b60205"
+  description: "Prioridad: caída, cuelgue o impacto de seguridad"
+- name: P-high
+  color: "d93f0b"
+  description: "Prioridad: bloquea la versión actual"
+- name: P-medium
+  color: "fbca04"
+  description: "Prioridad: prevista para una próxima versión"
+- name: P-low
+  color: "fef2c0"
+  description: "Prioridad: estaría bien tenerlo"
+- name: S-needs-triage
+  color: "ededed"
+  description: "Estado: aún sin revisar"
+- name: S-needs-info
+  color: "ededed"
+  description: "Estado: faltan datos de quien informó"
+- name: S-needs-design
+  color: "ededed"
+  description: "Estado: hay que acordar el enfoque antes de implementar"
+- name: S-waiting-on-upstream
+  color: "ededed"
+  description: "Estado: depende de un arreglo en Bun u otra dependencia"
+- name: O-macos
+  color: "0e8a16"
+  description: "Plataforma: solo macOS"
+- name: O-linux
+  color: "0e8a16"
+  description: "Plataforma: solo Linux"
+- name: good first issue
+  color: "7057ff"
+  description: "Bien acotada y asequible para empezar a contribuir"
+- name: help wanted
+  color: "008672"
+  description: "Se agradece una contribución externa"

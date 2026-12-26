@@ -1,0 +1,31 @@
+name: Issue de seguimiento
+description: "Mantenimiento: agrupa tareas relacionadas de una épica que ha pasado de unas diez"
+title: "EN.X · "
+labels: ["C-tracking"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reglas y motivos: [`docs/CONVENTIONS.md`](https://github.com/raloonsoc/TartesoPDF/blob/main/docs/CONVENTIONS.md).
+        Hazla subissue de su épica y madre de sus tareas. Añade la etiqueta de área del bloque.
+  - type: textarea
+    id: scope
+    attributes:
+      label: Alcance
+      description: Qué agrupa esta issue, en una sola línea.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Contexto
+      description: El principio o la restricción que comparten todas las tareas del bloque.
+    validations:
+      required: true
+  - type: textarea
+    id: done-when
+    attributes:
+      label: Hecho cuando
+      description: Un resultado observable del bloque que pueda comprobar alguien que no haya leído el código.
+    validations:
+      required: true

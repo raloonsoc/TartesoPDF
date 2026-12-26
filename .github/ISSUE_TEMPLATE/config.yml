@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Dudas y ayuda
+    url: https://github.com/raloonsoc/TartesoPDF/blob/main/.github/SUPPORT.md
+    about: Las dudas de uso no se gestionan como issues.

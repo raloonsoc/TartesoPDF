@@ -1,0 +1,62 @@
+name: Informe de error
+description: Un PDF se dibuja mal o TartesoPDF falla
+labels: ["C-bug", "S-needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Las issues son públicas. No adjuntes PDFs con datos personales ni que no puedas compartir.
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Antes de enviar
+      options:
+        - label: He buscado en las issues y este error no está registrado.
+          required: true
+        - label: Lo he reproducido con la última versión.
+          required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Resumen
+      description: Qué ha salido mal, en una o dos frases.
+    validations:
+      required: true
+  - type: textarea
+    id: sample
+    attributes:
+      label: PDF y comando
+      description: El fichero o un enlace, la página y el comando exacto.
+      placeholder: "dist/tartesopdf ejemplo.pdf 1000 out/ejemplo 1"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Resultado esperado
+      description: Si puedes, una captura de otro lector, con su nombre.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Resultado obtenido
+      description: La imagen o las líneas JSON que ha impreso.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versión o commit de TartesoPDF
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Sistema operativo
+      multiple: true
+      options:
+        - macOS
+        - Linux
+    validations:
+      required: true

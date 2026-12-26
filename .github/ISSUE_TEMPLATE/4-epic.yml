@@ -1,0 +1,31 @@
+name: Épica
+description: "Mantenimiento: un bloque de trabajo de producto que agrupa tareas o issues de seguimiento"
+title: "EN · "
+labels: ["C-epic"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reglas y motivos: [`docs/CONVENTIONS.md`](https://github.com/raloonsoc/TartesoPDF/blob/main/docs/CONVENTIONS.md).
+        Las hijas se enlazan como subissues nativas, nunca se enumeran aquí. Los detalles de implementación y las trampas van en las tareas.
+  - type: textarea
+    id: scope
+    attributes:
+      label: Alcance
+      description: Qué agrupa esta épica, en una sola línea.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Contexto
+      description: La tesis del bloque. El principio que lo guía y las restricciones ya decididas que ninguna tarea puede expresar por sí sola.
+    validations:
+      required: true
+  - type: textarea
+    id: done-when
+    attributes:
+      label: Hecho cuando
+      description: Un resultado de producto que pueda comprobar alguien que no haya leído el código.
+    validations:
+      required: true

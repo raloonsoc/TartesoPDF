@@ -1,0 +1,41 @@
+name: Tarea
+description: "Mantenimiento: una unidad de trabajo implementable dentro de una épica o issue de seguimiento"
+title: "N.M · "
+labels: ["C-task"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reglas y motivos: [`docs/CONVENTIONS.md`](https://github.com/raloonsoc/TartesoPDF/blob/main/docs/CONVENTIONS.md).
+        Enlaza la issue madre con subissues nativas y las dependencias con `blocked by`. Nunca las escribas en el texto.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Resumen
+      description: Qué es, en una o dos frases.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Por qué
+      description: La restricción, el riesgo o la decisión que el código no revela por sí solo. Si la trampa y el motivo son lo mismo, escríbelo solo aquí.
+    validations:
+      required: true
+  - type: textarea
+    id: trap
+    attributes:
+      label: ⚠️ Trampa
+      description: Lo que muerde al implementar aunque la decisión esté clara. Déjalo vacío si no es real.
+  - type: textarea
+    id: approach
+    attributes:
+      label: Pista de enfoque
+      description: Módulo afectado, frontera o firma clave. Un punto de partida para el plan, no un contrato.
+  - type: textarea
+    id: done-when
+    attributes:
+      label: Hecho cuando
+      description: Una frase observable que pueda fallar, escrita desde el fallo que evita. No nombres ficheros ni funciones.
+    validations:
+      required: true

@@ -1,0 +1,29 @@
+name: Propuesta de función
+description: Propón una capacidad nueva o un cambio de comportamiento
+labels: ["C-feature", "S-needs-triage"]
+body:
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Antes de enviar
+      options:
+        - label: He buscado en las issues y nadie lo ha propuesto todavía.
+          required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problema
+      description: Qué quieres hacer y qué te lo impide hoy. Describe la necesidad, no la solución.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Solución propuesta
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Más contexto
+      description: Apartados de ISO 32000, PDFs de ejemplo que puedas compartir o alternativas que hayas valorado.
