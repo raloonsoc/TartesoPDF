@@ -19,4 +19,7 @@ test:
 build:
     bun build --compile --minify --outfile {{binary}} src/cli/main.ts
 
+arena ruta: build
+    bun tests/arena/measure.ts {{ruta}}
+
 release-preflight: format-check lint test build

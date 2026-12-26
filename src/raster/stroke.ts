@@ -4,6 +4,7 @@ import { FLATTEN_TOLERANCE_PX, flattenPath } from './flatten.ts';
 import { buildOutline, transformSubpaths } from './outline.ts';
 import { type Matrix, type Path, transformPath } from './path.ts';
 import { RasterError } from './raster-error.ts';
+import { simplifySubpath } from './simplify.ts';
 import { type Color, type Surface, validateColor } from './surface.ts';
 
 export type StrokeStyle = {
@@ -18,6 +19,7 @@ export type StrokeStyle = {
 };
 
 const HAIRLINE_HALF_WIDTH = 0.5;
+const SIMPLIFY_TOLERANCE_PX = 0.025;
 
 export function strokePath(
   surface: Surface,
@@ -36,9 +38,15 @@ export function strokePath(
   if (!Number.isFinite(style.width) || style.width < 0) return;
 
   const scale = matrixMaxScale(matrix);
-  const tolerance = FLATTEN_TOLERANCE_PX / (scale > 0 ? scale : 1);
+  const safeScale = scale > 0 ? scale : 1;
+  const tolerance = FLATTEN_TOLERANCE_PX / safeScale;
   const flattened = flattenPath(path, tolerance);
-  const subpaths = dashSubpaths(flattened, style.dash.lengths, style.dash.phase);
+  const simplifyTolerance = SIMPLIFY_TOLERANCE_PX / safeScale;
+  const { lengths, phase } = style.dash;
+  const capReach = style.cap === 'butt' ? 0 : style.width;
+  const subpaths = dashSubpaths(flattened, lengths, phase, safeScale, capReach).map((subpath) =>
+    simplifySubpath(subpath, simplifyTolerance),
+  );
   const hairline = style.width === 0;
   const halfWidth = hairline ? HAIRLINE_HALF_WIDTH : style.width / 2;
   const radiusPx = hairline ? HAIRLINE_HALF_WIDTH : halfWidth * scale;
