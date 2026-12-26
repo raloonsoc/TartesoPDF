@@ -6,4 +6,5 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 
 ### Añadido
 
-- Abre PDFs bien formados y sin cifrar y cuenta sus páginas, aunque todavía no las dibuja.
+- Abre PDFs bien formados y sin cifrar y cuenta sus páginas.
+- Dibuja formas y colores de cada página y escribe cada imagen en formato PPM.

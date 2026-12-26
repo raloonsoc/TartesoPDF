@@ -53,6 +53,7 @@ test('lee las mismas páginas y atributos en un PDF clásico y en uno comprimido
     mediaBox: { left: 0, bottom: 0, right: 600, top: 800 },
     cropBox: { left: 10, bottom: 20, right: 580, top: 780 },
     rotation: 270,
+    userUnit: 1,
     resources: rootResources,
   };
   expect(classic).toEqual([
@@ -62,6 +63,7 @@ test('lee las mismas páginas y atributos en un PDF clásico y en uno comprimido
       mediaBox: { left: 0, bottom: 0, right: 500, top: 700 },
       cropBox: { left: 0, bottom: 0, right: 450, top: 650 },
       rotation: 90,
+      userUnit: 1,
       resources: { kind: 'dictionary', entries: new Map([['ID', 6]]) },
     },
     {
@@ -76,6 +78,7 @@ test('lee las mismas páginas y atributos en un PDF clásico y en uno comprimido
       mediaBox: { left: -30, bottom: -40, right: 30, top: 10 },
       cropBox: { left: -20, bottom: -10, right: 20, top: 0 },
       rotation: 0,
+      userUnit: 1,
       resources: undefined,
     },
     last,
@@ -189,6 +192,25 @@ test.each([
   );
   expect(page).toMatchObject({ kind: 'page', mediaBox: media, cropBox: media, rotation: 0 });
   if (page?.kind === 'page') expect(Object.is(page.rotation, -0)).toBe(false);
+});
+
+test.each([
+  { name: 'válido', page: '/UserUnit 2', userUnit: 2 },
+  { name: 'ausente', page: '', userUnit: 1 },
+  { name: 'cero', page: '/UserUnit 0', userUnit: 1 },
+  { name: 'negativo', page: '/UserUnit -2', userUnit: 1 },
+  { name: 'no numérico', page: '/UserUnit /Dos', userUnit: 1 },
+  { name: 'indirecto', page: '/UserUnit 8 0 R', userUnit: 1.5 },
+])('lee /UserUnit $name sin heredarlo', ({ page, userUnit }) => {
+  const pages = readClassic(
+    new Map([
+      [1, CATALOG],
+      [2, `<< /Type /Pages /Kids [3 0 R] /UserUnit 3 >>`],
+      [3, `<< /Type /Page ${page} >>`],
+      [8, '1.5'],
+    ]),
+  );
+  expect(pages[0]).toMatchObject({ kind: 'page', userUnit });
 });
 
 test('un árbol vacío no tiene páginas aunque /Count indique lo contrario', () => {

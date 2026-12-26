@@ -129,7 +129,7 @@ function readPage(
   attributes: InheritableAttributes,
 ): Page | BrokenPage {
   try {
-    const resolved = resolveAttributes(document, attributes);
+    const resolved = resolveAttributes(document, attributes, dictionary);
     return {
       kind: 'page',
       dictionary,
@@ -137,6 +137,7 @@ function readPage(
       mediaBox: resolved.mediaBox,
       cropBox: resolved.cropBox,
       rotation: resolved.rotation,
+      userUnit: resolved.userUnit,
     };
   } catch (error) {
     if (error instanceof PdfError) return { kind: 'broken', error };

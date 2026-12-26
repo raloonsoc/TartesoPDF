@@ -1,19 +1,30 @@
 import { readFileSync, writeSync } from 'node:fs';
 import manifest from '../../package.json';
-import { DocumentError, openDocument } from '../render/open-document.ts';
+import {
+  DocumentError,
+  type OpenedDocument,
+  openDocument,
+  PageError,
+} from '../render/open-document.ts';
+import type { RenderPageResult } from '../render/render-page.ts';
 import { parseArguments, type RenderRequest, UsageError } from './arguments.ts';
+import { writePpm } from './ppm.ts';
 import { type ArenaEvent, serializeEvent } from './protocol.ts';
 
 const ENGINE_NAME = 'TartesoPDF';
 const STDOUT = 1;
 const STDERR = 2;
+const EXIT_SUCCESS = 0;
 const EXIT_FAILURE = 1;
 const EXIT_USAGE = 2;
 const MILLISECONDS_PER_SECOND = 1000;
-const NOT_IMPLEMENTED = 'dibujar páginas todavía no está implementado';
 
 type OpenOutcome =
-  | { readonly kind: 'opened'; readonly seconds: number; readonly pageCount: number }
+  | {
+      readonly kind: 'opened';
+      readonly seconds: number;
+      readonly document: OpenedDocument;
+    }
   | { readonly kind: 'failed'; readonly message: string };
 
 type ReadOutcome =
@@ -39,9 +50,63 @@ function main(args: readonly string[]): number {
     emit({ paso: 'abrir', error: outcome.message });
     return EXIT_FAILURE;
   }
-  emit({ paso: 'abrir', s: outcome.seconds, paginas: outcome.pageCount });
-  for (const n of request.pages) emit(pageEvent(n, outcome.pageCount));
-  return EXIT_FAILURE;
+  const document = outcome.document;
+  emit({ paso: 'abrir', s: outcome.seconds, paginas: document.pageCount });
+  let failed = false;
+  for (const n of request.pages) {
+    if (!renderRequestedPage(document, request, n)) failed = true;
+  }
+  return failed ? EXIT_FAILURE : EXIT_SUCCESS;
+}
+
+function renderRequestedPage(document: OpenedDocument, request: RenderRequest, n: number): boolean {
+  if (n > document.pageCount) {
+    emit({
+      paso: 'pagina',
+      n,
+      error: `la página ${n} no existe; el documento tiene ${document.pageCount}`,
+    });
+    return false;
+  }
+  const start = performance.now();
+  let rendered: RenderPageResult;
+  try {
+    rendered = document.renderPage(n - 1, request.longSidePixels);
+  } catch (error) {
+    if (error instanceof PageError) {
+      emit({ paso: 'pagina', n, error: error.message });
+      return false;
+    }
+    throw error;
+  }
+  const seconds = (performance.now() - start) / MILLISECONDS_PER_SECOND;
+  if (rendered.problemCount > 0) {
+    writeSync(
+      STDERR,
+      `página ${n}: ${rendered.problemCount} problemas; el primero: ${rendered.problems[0] ?? ''}\n`,
+    );
+  }
+  try {
+    writePpm(request.outputPrefix, n, rendered.surface);
+  } catch (error) {
+    if (isSystemError(error)) {
+      emit({
+        paso: 'pagina',
+        n,
+        error: `no se puede escribir el PPM (${error.code})`,
+      });
+      return false;
+    }
+    throw error;
+  }
+  emit({
+    paso: 'pagina',
+    n,
+    s: seconds,
+    pt: [rendered.widthPoints, rendered.heightPoints],
+    px: [rendered.surface.width, rendered.surface.height],
+  });
+  return true;
 }
 
 function openRequest(request: RenderRequest): OpenOutcome {
@@ -55,7 +120,7 @@ function openRequest(request: RenderRequest): OpenOutcome {
     return {
       kind: 'opened',
       seconds: (performance.now() - start) / MILLISECONDS_PER_SECOND,
-      pageCount: document.pageCount,
+      document,
     };
   } catch (error) {
     if (error instanceof DocumentError) return { kind: 'failed', message: error.message };
@@ -74,17 +139,6 @@ function readFile(file: string): ReadOutcome {
 
 function isSystemError(error: unknown): error is Error & { readonly code: string } {
   return error instanceof Error && 'code' in error && typeof error.code === 'string';
-}
-
-function pageEvent(n: number, pageCount: number): ArenaEvent {
-  if (n > pageCount) {
-    return {
-      paso: 'pagina',
-      n,
-      error: `la página ${n} no existe; el documento tiene ${pageCount}`,
-    };
-  }
-  return { paso: 'pagina', n, error: NOT_IMPLEMENTED };
 }
 
 process.exitCode = main(Bun.argv.slice(2));
