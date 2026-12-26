@@ -1,5 +1,6 @@
 import type { CosDocument } from '../cos/document.ts';
 import { PdfError } from '../cos/pdf-error.ts';
+import type { PdfStream } from '../cos/objects.ts';
 import type { Page } from '../cos/page-tree.ts';
 import { COLOR_HANDLERS } from './color-operators.ts';
 import { readContentBytes } from './content-stream.ts';
@@ -10,7 +11,7 @@ import { createPageImageState } from './image-cache.ts';
 import { IMAGE_HANDLERS } from './image-operators.ts';
 import type { InterpreterContext, OperatorHandler } from './interpreter-context.ts';
 import type { Matrix } from './matrix.ts';
-import { readContentOperators } from './operator-reader.ts';
+import { createOperatorBudget, readContentOperators } from './operator-reader.ts';
 import type { Operand } from './operand-parser.ts';
 import { PATH_HANDLERS } from './path-operators.ts';
 import { createPathState } from './path-builder.ts';
@@ -52,6 +53,13 @@ export function interpretPage(
 ): ContentReport {
   const recorder = createProblemRecorder();
   const bytes = readContentBytes(document, page, recorder);
+  const operatorBudget = createOperatorBudget();
+  const formState = {
+    active: new Set<PdfStream>(),
+    failed: new Set<PdfStream>(),
+    invocations: 0,
+    bytes: 0,
+  };
   const context: InterpreterContext = {
     document,
     page,
@@ -64,12 +72,24 @@ export function interpretPage(
     textObject: createTextObjectState(),
     imageState: createPageImageState(),
     drawImages: options?.drawImages !== false,
+    operatorBudget,
+    formState,
     graphics: createGraphicsState(initialMatrix),
+    resources: page.resources,
     bxDepth: 0,
+    interpretContent: () => {},
   };
-  readContentOperators(bytes, recorder, (operator, operands) => {
-    dispatch(context, operator, operands);
-  });
+  context.interpretContent = (contentBytes) => {
+    readContentOperators(
+      contentBytes,
+      recorder,
+      (operator, operands) => {
+        dispatch(context, operator, operands);
+      },
+      operatorBudget,
+    );
+  };
+  context.interpretContent(bytes);
   return { problems: recorder.problems, problemCount: recorder.problemCount };
 }
 
