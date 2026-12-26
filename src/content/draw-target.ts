@@ -20,8 +20,11 @@ export type StrokeStyle = {
 
 export type GlyphRun = {
   readonly font: PdfFont;
-  readonly codes: Uint8Array;
+  readonly codes: Uint32Array;
+  readonly codeLengths: Uint8Array;
   readonly offsets: Float64Array;
+  readonly yOffsets: Float64Array;
+  readonly vertical: boolean;
   readonly fontSize: number;
   readonly horizontalScale: number;
   readonly rise: number;

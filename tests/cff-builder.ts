@@ -200,6 +200,162 @@ export function wrapOtto(cffBytes: Uint8Array, options: WrapOttoOptions = {}): U
   return output;
 }
 
+export type CidCffFontDictSpec = {
+  readonly localSubrs?: readonly Uint8Array[];
+  readonly defaultWidthX?: number;
+  readonly nominalWidthX?: number;
+};
+
+export type BuildCidCffOptions = {
+  readonly glyphs: readonly Uint8Array[];
+  readonly cids: readonly number[];
+  readonly fdSelect: readonly number[];
+  readonly fontDicts: readonly CidCffFontDictSpec[];
+  readonly registry?: string;
+  readonly ordering?: string;
+  readonly supplement?: number;
+  readonly globalSubrs?: readonly Uint8Array[];
+  readonly charsetFormat?: 0 | 1 | 2;
+  readonly fdSelectFormat?: 0 | 3;
+  readonly name?: string;
+};
+
+function encodeFdSelect(
+  fdSelect: readonly number[],
+  format: 0 | 3,
+  glyphCount: number,
+): Uint8Array {
+  if (format === 0) {
+    const bytes = new Uint8Array(1 + glyphCount);
+    bytes[0] = 0;
+    for (let glyph = 0; glyph < glyphCount; glyph++) {
+      bytes[1 + glyph] = fdSelect[glyph] ?? 0;
+    }
+    return bytes;
+  }
+  const ranges: { readonly first: number; readonly fd: number }[] = [];
+  let previous = -1;
+  for (let glyph = 0; glyph < glyphCount; glyph++) {
+    const fd = fdSelect[glyph] ?? 0;
+    if (fd !== previous) {
+      ranges.push({ first: glyph, fd });
+      previous = fd;
+    }
+  }
+  const bytes = new Uint8Array(1 + 2 + ranges.length * 3 + 2);
+  bytes[0] = 3;
+  const writeU16 = (offset: number, value: number): void => {
+    bytes[offset] = (value >>> 8) & 0xff;
+    bytes[offset + 1] = value & 0xff;
+  };
+  writeU16(1, ranges.length);
+  let cursor = 3;
+  for (const range of ranges) {
+    writeU16(cursor, range.first);
+    bytes[cursor + 2] = range.fd;
+    cursor += 3;
+  }
+  writeU16(cursor, glyphCount);
+  return bytes;
+}
+
+export function buildCidCff(options: BuildCidCffOptions): Uint8Array {
+  const glyphCount = options.glyphs.length;
+  if (glyphCount === 0) throw new Error('La fuente CFF CID necesita glifos');
+  if (options.cids.length !== glyphCount || options.fdSelect.length !== glyphCount) {
+    throw new Error('Las tablas CID y FDSelect deben cubrir todos los glifos');
+  }
+  if (options.fontDicts.length === 0 || options.fontDicts.length > 256) {
+    throw new Error('El FDArray de prueba necesita entre 1 y 256 diccionarios');
+  }
+  for (const fd of options.fdSelect) {
+    if (!Number.isInteger(fd) || fd < 0 || fd >= options.fontDicts.length) {
+      throw new Error(`Índice FDSelect fuera de rango: ${fd}`);
+    }
+  }
+  const registry = options.registry ?? 'Adobe';
+  const ordering = options.ordering ?? 'Identity';
+  const supplement = options.supplement ?? 0;
+  const encoder = new TextEncoder();
+  const nameIndex = encodeIndex([encoder.encode(options.name ?? 'TestCidFont')]);
+  const stringIndex = encodeIndex([encoder.encode(registry), encoder.encode(ordering)]);
+  const registrySid = STANDARD_STRINGS.length;
+  const orderingSid = STANDARD_STRINGS.length + 1;
+  const globalSubrs = encodeIndex(options.globalSubrs ?? []);
+  const charStrings = encodeIndex(options.glyphs);
+  const charset = encodeCharset(options.cids, options.charsetFormat ?? 0);
+  const fdSelect = encodeFdSelect(options.fdSelect, options.fdSelectFormat ?? 0, glyphCount);
+
+  const topPlaceholder = encodeIndex([
+    encodeDict([
+      [1230, [0, 0, 0]],
+      [17, [0]],
+      [15, [0]],
+      [1236, [0]],
+      [1237, [0]],
+    ]),
+  ]);
+  const charStringsOffset =
+    4 + nameIndex.length + topPlaceholder.length + stringIndex.length + globalSubrs.length;
+  const charsetOffset = charStringsOffset + charStrings.length;
+  const fdSelectOffset = charsetOffset + charset.length;
+  const fdArrayOffset = fdSelectOffset + fdSelect.length;
+  const fontDictPlaceholders = options.fontDicts.map(() => encodeDict([[18, [0, 0]]]));
+  const fdArrayPlaceholder = encodeIndex(fontDictPlaceholders);
+  let privateCursor = fdArrayOffset + fdArrayPlaceholder.length;
+  const privateBlocks: Uint8Array[] = [];
+  const fontDictEntries: Uint8Array[] = [];
+  for (const fontDict of options.fontDicts) {
+    const defaultWidthX = fontDict.defaultWidthX ?? 0;
+    const nominalWidthX = fontDict.nominalWidthX ?? 0;
+    const localSubrs = encodeIndex(fontDict.localSubrs ?? []);
+    const privateTemplate = encodeDict([
+      [20, [defaultWidthX]],
+      [21, [nominalWidthX]],
+      [19, [0]],
+    ]);
+    const privateDict = encodeDict([
+      [20, [defaultWidthX]],
+      [21, [nominalWidthX]],
+      [19, [privateTemplate.length]],
+    ]);
+    if (privateDict.length !== privateTemplate.length) {
+      throw new Error('El Private DICT CFF de prueba cambió de tamaño');
+    }
+    const privateSize = privateDict.length + localSubrs.length;
+    fontDictEntries.push(encodeDict([[18, [privateSize, privateCursor]]]));
+    privateBlocks.push(concat([privateDict, localSubrs]));
+    privateCursor += privateSize;
+  }
+  const fontDictIndex = encodeIndex(fontDictEntries);
+  if (fontDictIndex.length !== fdArrayPlaceholder.length) {
+    throw new Error('El Font DICT INDEX CFF de prueba cambió de tamaño');
+  }
+  const topDict = encodeDict([
+    [1230, [registrySid, orderingSid, supplement]],
+    [17, [charStringsOffset]],
+    [15, [charsetOffset]],
+    [1236, [fdArrayOffset]],
+    [1237, [fdSelectOffset]],
+  ]);
+  const topIndex = encodeIndex([topDict]);
+  if (topIndex.length !== topPlaceholder.length) {
+    throw new Error('El Top DICT CFF CID de prueba cambió de tamaño');
+  }
+  return concat([
+    Uint8Array.of(1, 0, 4, 1),
+    nameIndex,
+    topIndex,
+    stringIndex,
+    globalSubrs,
+    charStrings,
+    charset,
+    fdSelect,
+    fontDictIndex,
+    ...privateBlocks,
+  ]);
+}
+
 export function buildCff(options: BuildCffOptions): Uint8Array {
   if (options.glyphs.length === 0) throw new Error('La fuente CFF de prueba necesita glifos');
   const customStrings: string[] = [];

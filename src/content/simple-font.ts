@@ -8,18 +8,33 @@ import { unicodeForGlyphName } from '../fonts/glyph-names.ts';
 import type { OutlineFont } from '../fonts/outline-font.ts';
 import { glyphForOutlineCode } from '../fonts/simple-outline.ts';
 import { glyphForCode, type SimpleEncoding } from '../fonts/simple-truetype.ts';
+import { type ToUnicodeMap, parseToUnicodeMap } from '../fonts/to-unicode-map.ts';
 import { type TrueTypeFont, parseTrueType } from '../fonts/truetype.ts';
 import { parseType1 } from '../fonts/type1.ts';
 import type { ParsedWidths } from './font-widths.ts';
 import type { Path } from './path.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
-import { parseToUnicode } from './to-unicode.ts';
+
+export type DecodedCode = {
+  code: number;
+  length: number;
+};
+
+export type VerticalMetrics = {
+  displacement: number;
+  originX: number;
+  originY: number;
+};
 
 export type PdfFont = {
-  readonly bytesPerCode: 1;
-  advance(code: number): number;
-  outline(code: number): Path | undefined;
-  unicode(code: number): string | undefined;
+  readonly composite: boolean;
+  readonly vertical: boolean;
+  readonly usable: boolean;
+  decode(bytes: Uint8Array, offset: number, end: number, out: DecodedCode): boolean;
+  advance(code: number, length: number): number;
+  verticalMetrics(code: number, length: number, out: VerticalMetrics): void;
+  outline(code: number, length: number): Path | undefined;
+  unicode(code: number, length: number): string | undefined;
 };
 
 export class FontProblemReporter {
@@ -65,7 +80,9 @@ export function createSimpleFont(options: SimpleFontOptions): PdfFont {
 }
 
 class SimpleFont implements PdfFont {
-  readonly bytesPerCode: 1 = 1;
+  readonly composite = false;
+  readonly vertical = false;
+  readonly usable = true;
   private readonly outlines = new Map<number, Path | undefined>();
   private readonly unicodeCache = new Map<number, string | undefined>();
   private readonly glyphs = new Map<number, number>();
@@ -73,11 +90,25 @@ class SimpleFont implements PdfFont {
   private program: LoadedProgram | undefined;
   private programIssue: string | undefined;
   private toUnicodeChecked = false;
-  private toUnicodeMap: readonly (string | undefined)[] | undefined;
+  private toUnicodeMap: ToUnicodeMap | undefined;
 
   constructor(private readonly options: SimpleFontOptions) {}
 
-  advance(code: number): number {
+  decode(bytes: Uint8Array, offset: number, end: number, out: DecodedCode): boolean {
+    if (!Number.isInteger(offset) || !Number.isInteger(end)) return false;
+    if (offset < 0 || offset >= end || end > bytes.length) return false;
+    out.code = bytes[offset] ?? 0;
+    out.length = 1;
+    return true;
+  }
+
+  verticalMetrics(_code: number, _length: number, out: VerticalMetrics): void {
+    out.displacement = 0;
+    out.originX = 0;
+    out.originY = 0;
+  }
+
+  advance(code: number, _length: number): number {
     if (!Number.isInteger(code) || code < 0) return 0;
     const widths = this.options.widths;
     if (widths.present) {
@@ -103,7 +134,7 @@ class SimpleFont implements PdfFont {
     }
   }
 
-  outline(code: number): Path | undefined {
+  outline(code: number, _length: number): Path | undefined {
     if (!Number.isInteger(code) || code < 0 || code >= SIMPLE_CODE_COUNT) return undefined;
     if (this.outlines.has(code)) {
       const cached = this.outlines.get(code);
@@ -117,7 +148,7 @@ class SimpleFont implements PdfFont {
     return value;
   }
 
-  unicode(code: number): string | undefined {
+  unicode(code: number, _length: number): string | undefined {
     if (!Number.isInteger(code) || code < 0 || code >= SIMPLE_CODE_COUNT) return undefined;
     if (this.unicodeCache.has(code)) return this.unicodeCache.get(code);
     const value = this.computeUnicode(code);
@@ -213,7 +244,7 @@ class SimpleFont implements PdfFont {
 
   private computeUnicode(code: number): string | undefined {
     this.ensureToUnicode();
-    const mapped = this.toUnicodeMap?.[code];
+    const mapped = this.toUnicodeMap?.lookup(code, 1);
     if (mapped !== undefined) return mapped;
     const names = this.options.encodingNames;
     let name = names?.[code];
@@ -245,8 +276,8 @@ class SimpleFont implements PdfFont {
         throw new FontError('El /ToUnicode no es un stream');
       }
       const bytes = this.options.document.readStream(value);
-      const result = parseToUnicode(bytes);
-      this.toUnicodeMap = result.entries;
+      const result = parseToUnicodeMap(bytes);
+      this.toUnicodeMap = result.map;
       if (result.error !== undefined) {
         this.options.reporter.report(
           `No se pudo leer /ToUnicode de la fuente /${this.options.name}: ${result.error}`,

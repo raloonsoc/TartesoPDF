@@ -1,5 +1,12 @@
-import { readCffCharset, readCffEncoding } from './cff-encoding.ts';
-import { type CffDict, dictNumber, dictOperands, parseDict, parseIndex } from './cff-index.ts';
+import { readCffCharset, readCffCidCharset, readCffEncoding } from './cff-encoding.ts';
+import {
+  type CffDict,
+  dictNumber,
+  dictOperands,
+  parseDict,
+  parseIndex,
+  readU16,
+} from './cff-index.ts';
 import { baseEncoding } from './encodings.ts';
 import { FontError } from './font-error.ts';
 import type { Outline } from './outline.ts';
@@ -10,6 +17,7 @@ import { runType2Charstring, type Type2Context } from './type-2-charstring.ts';
 const HEADER_MIN_SIZE = 4;
 const CFF_MAJOR = 1;
 const MAX_GLYPHS = 65_535;
+const MAX_FONT_DICTS = 256;
 const TOP_CHARSET = 15;
 const TOP_ENCODING = 16;
 const TOP_CHARSTRINGS = 17;
@@ -17,6 +25,8 @@ const TOP_PRIVATE = 18;
 const TOP_FONT_MATRIX = 1207;
 const TOP_CHARSTRING_TYPE = 1206;
 const TOP_ROS = 1230;
+const TOP_FDARRAY = 1236;
+const TOP_FDSELECT = 1237;
 const PRIVATE_SUBRS = 19;
 const PRIVATE_DEFAULT_WIDTH = 20;
 const PRIVATE_NOMINAL_WIDTH = 21;
@@ -28,21 +38,29 @@ const MAX_SEAC_DEPTH = 8;
 const MAX_OUTLINE_VERBS = 200_000;
 const OTTO_BYTES = [0x4f, 0x54, 0x54, 0x4f] as const;
 const EMPTY_OUTLINE: Outline = { verbs: new Uint8Array(0), points: new Float64Array(0) };
+const FD_SELECT_FORMAT_0 = 0;
+const FD_SELECT_FORMAT_3 = 3;
 
 type GlyphResult = {
   readonly outline: Outline;
   readonly advanceWidth: number;
 };
 
+type CffFontDict = {
+  readonly localSubrs: readonly Uint8Array[];
+  readonly defaultWidthX: number;
+  readonly nominalWidthX: number;
+};
+
 type CffData = {
   readonly charStrings: readonly Uint8Array[];
-  readonly localSubrs: readonly Uint8Array[];
+  readonly fonts: readonly CffFontDict[];
+  readonly fdSelect: Uint16Array | undefined;
   readonly globalSubrs: readonly Uint8Array[];
   readonly charsetNames: readonly (string | undefined)[];
   readonly nameToGlyph: ReadonlyMap<string, number>;
   readonly codeToGlyph: Int32Array;
-  readonly defaultWidthX: number;
-  readonly nominalWidthX: number;
+  readonly cidToGlyph: ReadonlyMap<number, number> | undefined;
   readonly unitsPerEm: number;
 };
 
@@ -54,14 +72,7 @@ function requireOffset(dict: CffDict, key: number, label: string): number {
   return value;
 }
 
-function readPrivate(
-  bytes: Uint8Array,
-  top: CffDict,
-): {
-  defaultWidthX: number;
-  nominalWidthX: number;
-  localSubrs: readonly Uint8Array[];
-} {
+function readPrivate(bytes: Uint8Array, top: CffDict): CffFontDict {
   const privateOperands = dictOperands(top, TOP_PRIVATE);
   if (privateOperands === undefined) {
     return { defaultWidthX: 0, nominalWidthX: 0, localSubrs: [] };
@@ -95,6 +106,87 @@ function readPrivate(
     localSubrs = parseIndex(bytes, absolute).entries;
   }
   return { defaultWidthX, nominalWidthX, localSubrs };
+}
+
+function readFdSelect(
+  bytes: Uint8Array,
+  offset: number,
+  glyphCount: number,
+  fontDictCount: number,
+): Uint16Array {
+  if (!Number.isInteger(offset) || offset < 0 || offset >= bytes.length) {
+    throw new FontError('El FDSelect CFF apunta fuera del fichero');
+  }
+  const format = bytes[offset] ?? 0;
+  const select = new Uint16Array(glyphCount);
+  if (format === FD_SELECT_FORMAT_0) {
+    if (offset + 1 + glyphCount > bytes.length) {
+      throw new FontError('El FDSelect CFF formato 0 está truncado');
+    }
+    for (let glyph = 0; glyph < glyphCount; glyph++) {
+      const fd = bytes[offset + 1 + glyph] ?? 0;
+      if (fd >= fontDictCount) {
+        throw new FontError(`El FDSelect CFF apunta a un Font DICT fuera de rango: ${fd}`);
+      }
+      select[glyph] = fd;
+    }
+    return select;
+  }
+  if (format !== FD_SELECT_FORMAT_3) {
+    throw new FontError(`Formato FDSelect CFF desconocido: ${format}`);
+  }
+  if (offset + 3 > bytes.length) throw new FontError('El FDSelect CFF formato 3 está truncado');
+  const rangeCount = readU16(bytes, offset + 1);
+  if (rangeCount === 0) throw new FontError('El FDSelect CFF formato 3 no tiene rangos');
+  const rangesStart = offset + 3;
+  const sentinelOffset = rangesStart + rangeCount * 3;
+  if (sentinelOffset + 2 > bytes.length) {
+    throw new FontError('El FDSelect CFF formato 3 está truncado');
+  }
+  let nextFirst = 0;
+  let currentFd = 0;
+  for (let index = 0; index < rangeCount; index++) {
+    const rangeOffset = rangesStart + index * 3;
+    const first = readU16(bytes, rangeOffset);
+    const fd = bytes[rangeOffset + 2] ?? 0;
+    if (fd >= fontDictCount) {
+      throw new FontError(`El FDSelect CFF apunta a un Font DICT fuera de rango: ${fd}`);
+    }
+    if (index === 0 && first !== 0) {
+      throw new FontError('El FDSelect CFF formato 3 no empieza en el glifo 0');
+    }
+    if (first < nextFirst || first >= glyphCount) {
+      throw new FontError('El FDSelect CFF formato 3 tiene rangos desordenados o fuera de rango');
+    }
+    if (index > 0) {
+      for (let glyph = nextFirst; glyph < first; glyph++) select[glyph] = currentFd;
+    }
+    currentFd = fd;
+    nextFirst = first;
+  }
+  const sentinel = readU16(bytes, sentinelOffset);
+  if (sentinel !== glyphCount) {
+    throw new FontError('El FDSelect CFF formato 3 tiene un centinela inválido');
+  }
+  for (let glyph = nextFirst; glyph < glyphCount; glyph++) select[glyph] = currentFd;
+  return select;
+}
+
+function readCidFontDicts(bytes: Uint8Array, top: CffDict): CffFontDict[] {
+  const fdArrayOffset = requireOffset(top, TOP_FDARRAY, 'Font DICT INDEX');
+  if (fdArrayOffset >= bytes.length) {
+    throw new FontError('El Font DICT INDEX CFF se sale del fichero');
+  }
+  const fdArray = parseIndex(bytes, fdArrayOffset).entries;
+  if (fdArray.length === 0 || fdArray.length > MAX_FONT_DICTS) {
+    throw new FontError(`La fuente CFF CID-keyed tiene un FDArray inválido: ${fdArray.length}`);
+  }
+  const fonts: CffFontDict[] = [];
+  for (const entry of fdArray) {
+    const fontDict = parseDict(entry);
+    fonts.push(readPrivate(bytes, fontDict));
+  }
+  return fonts;
 }
 
 function parseFontMatrix(top: CffDict): number {
@@ -132,7 +224,7 @@ function parseCffData(bytes: Uint8Array): CffData {
   const topBytes = topIndex.entries[0];
   if (topBytes === undefined) throw new FontError('La fuente CFF no tiene Top DICT');
   const top = parseDict(topBytes);
-  if (top.has(TOP_ROS)) throw new FontError('Las fuentes CFF CID-keyed no están admitidas');
+  const isCidKeyed = top.has(TOP_ROS);
   const charstringType = dictNumber(top, TOP_CHARSTRING_TYPE) ?? 2;
   if (charstringType !== 2) {
     throw new FontError(`CharstringType CFF no admitido: ${charstringType}`);
@@ -144,6 +236,29 @@ function parseCffData(bytes: Uint8Array): CffData {
   if (charStrings.length === 0 || charStrings.length > MAX_GLYPHS) {
     throw new FontError(`La fuente CFF tiene un número de glifos inválido: ${charStrings.length}`);
   }
+  const unitsPerEm = parseFontMatrix(top);
+  if (isCidKeyed) {
+    const fonts = readCidFontDicts(bytes, top);
+    const fdSelectOffset = requireOffset(top, TOP_FDSELECT, 'FDSelect');
+    const fdSelect = readFdSelect(bytes, fdSelectOffset, charStrings.length, fonts.length);
+    const cids = readCffCidCharset(bytes, dictNumber(top, TOP_CHARSET) ?? 0, charStrings.length);
+    const cidToGlyph = new Map<number, number>();
+    for (let glyph = 0; glyph < cids.length; glyph++) {
+      const cid = cids[glyph] ?? 0;
+      if (!cidToGlyph.has(cid)) cidToGlyph.set(cid, glyph);
+    }
+    return {
+      charStrings,
+      fonts,
+      fdSelect,
+      globalSubrs,
+      charsetNames: [],
+      nameToGlyph: new Map(),
+      codeToGlyph: new Int32Array(BYTE_LIMIT),
+      cidToGlyph,
+      unitsPerEm,
+    };
+  }
   const charset = readCffCharset(
     bytes,
     dictNumber(top, TOP_CHARSET) ?? 0,
@@ -154,14 +269,14 @@ function parseCffData(bytes: Uint8Array): CffData {
   const privateData = readPrivate(bytes, top);
   return {
     charStrings,
-    localSubrs: privateData.localSubrs,
+    fonts: [privateData],
+    fdSelect: undefined,
     globalSubrs,
     charsetNames: charset.names,
     nameToGlyph: charset.nameToGlyph,
     codeToGlyph,
-    defaultWidthX: privateData.defaultWidthX,
-    nominalWidthX: privateData.nominalWidthX,
-    unitsPerEm: parseFontMatrix(top),
+    cidToGlyph: undefined,
+    unitsPerEm,
   };
 }
 
@@ -195,13 +310,16 @@ export function parseCff(input: Uint8Array): OutlineFont {
     if (activeGlyphs.has(glyph)) throw new FontError('Ciclo entre glifos CFF');
     const charstring = data.charStrings[glyph];
     if (charstring === undefined) throw new FontError(`Glifo CFF fuera de rango: ${glyph}`);
+    const fdIndex = data.fdSelect === undefined ? 0 : (data.fdSelect[glyph] ?? 0);
+    const font = data.fonts[fdIndex];
+    if (font === undefined) throw new FontError(`Font DICT CFF fuera de rango: ${fdIndex}`);
     activeGlyphs.add(glyph);
     try {
       const context: Type2Context = {
-        localSubrs: data.localSubrs,
+        localSubrs: font.localSubrs,
         globalSubrs: data.globalSubrs,
-        defaultWidthX: data.defaultWidthX,
-        nominalWidthX: data.nominalWidthX,
+        defaultWidthX: font.defaultWidthX,
+        nominalWidthX: font.nominalWidthX,
         resolveSeac(baseCode, accentCode) {
           const baseGlyph = glyphForStandardCode(baseCode);
           const accentGlyph = glyphForStandardCode(accentCode);
@@ -233,12 +351,17 @@ export function parseCff(input: Uint8Array): OutlineFont {
   return {
     unitsPerEm: data.unitsPerEm,
     glyphCount: data.charStrings.length,
+    isCidKeyed: data.cidToGlyph !== undefined,
     glyphForName(name: string): number | undefined {
       return data.nameToGlyph.get(name);
     },
     glyphForEncodingCode(code: number): number {
       if (!Number.isInteger(code) || code < 0 || code >= BYTE_LIMIT) return 0;
       return data.codeToGlyph[code] ?? 0;
+    },
+    glyphForCid(cid: number): number | undefined {
+      if (!Number.isInteger(cid) || cid < 0) return undefined;
+      return data.cidToGlyph?.get(cid);
     },
     encodingNameForCode(code: number): string | undefined {
       if (!Number.isInteger(code) || code < 0 || code >= BYTE_LIMIT) return undefined;
