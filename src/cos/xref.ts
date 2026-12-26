@@ -1,6 +1,6 @@
 import { isWhitespace, Lexer } from './lexer.ts';
 import type { PdfDictionary, PdfObject } from './objects.ts';
-import { PdfError } from './pdf-error.ts';
+import { PdfError, PdfUnrecoverableError } from './pdf-error.ts';
 import { type XrefEntry, XrefEntryBudget } from './xref-section.ts';
 import { readXrefStream } from './xref-stream.ts';
 import { readXrefTable } from './xref-table.ts';
@@ -27,7 +27,7 @@ export function readXref(bytes: Uint8Array): {
     const section = isTable ? readXrefTable(lexer, budget) : readXrefStream(bytes, lexer, budget);
     trailer ??= section.trailer;
     if (trailer.entries.has('Encrypt')) {
-      throw new PdfError('Los documentos cifrados todavía no se admiten');
+      throw new PdfUnrecoverableError('Los documentos cifrados todavía no se admiten');
     }
     const supplemental = isTable ? section.trailer.entries.get('XRefStm') : undefined;
     if (supplemental === undefined) {
@@ -69,7 +69,8 @@ function readOffset(value: PdfObject | undefined, length: number, name: string):
 }
 
 function nextSection(count: number): number {
-  if (count >= MAX_XREF_SECTIONS) throw new PdfError('Tope de secciones xref superado');
+  if (count >= MAX_XREF_SECTIONS)
+    throw new PdfUnrecoverableError('Tope de secciones xref superado');
   return count + 1;
 }
 

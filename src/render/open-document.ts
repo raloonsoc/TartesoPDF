@@ -1,11 +1,11 @@
+import { createFontCache, type FontCache } from '../content/font-cache.ts';
+import { type PageTextGlyph, readPageText } from '../content/page-text.ts';
 import { CosDocument } from '../cos/document.ts';
 import type { BrokenPage, Page } from '../cos/page-tree.ts';
 import { readPages } from '../cos/page-tree.ts';
-import { PdfError } from '../cos/pdf-error.ts';
-import { type FontCache, createFontCache } from '../content/font-cache.ts';
-import { type PageTextGlyph, readPageText } from '../content/page-text.ts';
+import { PdfError, PdfOffsetError } from '../cos/pdf-error.ts';
 import { RasterError } from '../raster/raster-error.ts';
-import { renderPage, type RenderPageResult } from './render-page.ts';
+import { type RenderPageResult, renderPage } from './render-page.ts';
 
 export type OpenedDocument = {
   readonly pageCount: number;
@@ -26,7 +26,15 @@ export function openDocument(bytes: Uint8Array): OpenedDocument {
   let pages: readonly (Page | BrokenPage)[];
   try {
     document = CosDocument.open(bytes);
-    pages = readPages(document);
+    try {
+      pages = readPages(document);
+    } catch (error) {
+      if (!(error instanceof PdfOffsetError)) throw error;
+      const rebuilt = CosDocument.openRebuilt(bytes);
+      if (rebuilt === undefined) throw error;
+      document = rebuilt;
+      pages = readPages(document);
+    }
   } catch (error) {
     if (error instanceof PdfError) throw new DocumentError(error.message, { cause: error });
     throw error;

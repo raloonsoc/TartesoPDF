@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { CosDocument } from '../src/cos/document.ts';
 import { PdfError } from '../src/cos/pdf-error.ts';
 import { RasterError } from '../src/raster/raster-error.ts';
 import type { Surface } from '../src/raster/surface.ts';
@@ -6,6 +7,7 @@ import { DocumentError, openDocument, PageError } from '../src/render/open-docum
 import { buildClassicPdf, buildCompressedPdf } from './pdf-builder.ts';
 
 const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 const CATALOG = '<< /Type /Catalog /Pages 2 0 R >>';
 const WHITE = [255, 255, 255, 255] as const;
 const RED = [255, 0, 0, 255] as const;
@@ -71,6 +73,26 @@ test('abre un PDF clásico de tres páginas', () => {
 
 test('abre un PDF comprimido de tres páginas', () => {
   expect(openDocument(buildCompressedPdf(threePages(), '/Root 1 0 R')).pageCount).toBe(3);
+});
+
+test('no sustituye el catálogo al superar la profundidad máxima en su contenido', () => {
+  const objects = threePages();
+  objects.set(1, '['.repeat(257) + ']'.repeat(257));
+  objects.set(6, CATALOG);
+  expect(() => openDocument(buildClassicPdf(objects, '/Root 1 0 R'))).toThrow(/Profundidad máxima/);
+});
+
+test('reconstruye una xref legible con la entrada del catálogo desplazada', () => {
+  const original = decoder.decode(buildClassicPdf(threePages(), '/Root 1 0 R'));
+  const marker = '\n1 1\n';
+  const start = original.indexOf(marker) + marker.length;
+  const offset = Number(original.slice(start, start + 10));
+  const shifted = String(offset + 1).padStart(10, '0');
+  const damaged = encoder.encode(original.slice(0, start) + shifted + original.slice(start + 10));
+  expect(() =>
+    CosDocument.open(damaged).resolve({ kind: 'reference', objectNumber: 1, generation: 0 }),
+  ).toThrow(PdfError);
+  expect(openDocument(damaged).pageCount).toBe(3);
 });
 
 test('cuenta las páginas rotas', () => {

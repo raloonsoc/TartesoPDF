@@ -1,6 +1,6 @@
 import type { Lexer, Token } from './lexer.ts';
 import type { PdfArray, PdfDictionary, PdfObject } from './objects.ts';
-import { PdfError } from './pdf-error.ts';
+import { PdfError, PdfOffsetError, PdfUnrecoverableError } from './pdf-error.ts';
 
 const MAX_NESTING_DEPTH = 256;
 
@@ -21,7 +21,7 @@ export class ObjectParser {
     value: PdfObject;
   } {
     if (mode === 'at-offset' && !this.lexer.atUnsignedIntegerStart()) {
-      throw new PdfError(
+      throw new PdfOffsetError(
         'El desplazamiento no apunta al inicio de un objeto indirecto',
         this.position,
       );
@@ -30,7 +30,7 @@ export class ObjectParser {
     const generation = this.readIndirectInteger('Se esperaba la generación del objeto indirecto');
     const opener = this.lexer.nextToken();
     if (opener.kind !== 'keyword' || opener.value !== 'obj') {
-      throw new PdfError('Se esperaba obj', this.lexer.tokenStart);
+      throw new PdfOffsetError('Se esperaba obj', this.lexer.tokenStart);
     }
 
     const value = this.parseObject();
@@ -57,7 +57,7 @@ export class ObjectParser {
   private readIndirectInteger(message: string): number {
     const token = this.lexer.nextToken();
     if (token.kind !== 'number' || !token.isInteger || !this.lexer.tokenStartsWithDigit) {
-      throw new PdfError(message, this.lexer.tokenStart);
+      throw new PdfOffsetError(message, this.lexer.tokenStart);
     }
     return token.value;
   }
@@ -72,7 +72,10 @@ export class ObjectParser {
       case 'array-open':
       case 'dictionary-open':
         if (depth >= MAX_NESTING_DEPTH) {
-          throw new PdfError('Profundidad máxima de objetos superada', this.lexer.tokenStart);
+          throw new PdfUnrecoverableError(
+            'Profundidad máxima de objetos superada',
+            this.lexer.tokenStart,
+          );
         }
         return token.kind === 'array-open'
           ? this.readArray(depth + 1)
