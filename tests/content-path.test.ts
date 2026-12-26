@@ -185,7 +185,19 @@ test('cm en medio de un path transforma también los controles de una curva', ()
   ]);
 });
 
-test('un cm singular anota un problema y se ignora', () => {
+test('un cm singular aplasta lo que se pinta hasta el Q', () => {
+  const { recording, report } = interpretContent({
+    contents: 'q 0 0 0 0 5 6 cm 0 0 10 10 re f Q 0 0 10 10 re f',
+  });
+
+  expect(report.problemCount).toBe(0);
+  expect(recording.fills.map((fill) => fill.matrix)).toEqual([
+    { a: 0, b: 0, c: 0, d: 0, e: 5, f: 6 },
+    { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
+  ]);
+});
+
+test('un cm singular en medio de un path anota un problema', () => {
   const { recording, report } = interpretContent({
     contents: '0 0 m 10 0 l 0 0 0 0 0 0 cm 10 0 l S',
   });
@@ -193,7 +205,7 @@ test('un cm singular anota un problema y se ignora', () => {
   expect(report.problemCount).toBe(1);
   const [stroke] = recording.strokes;
   if (stroke === undefined) throw new Error('Falta el trazo');
-  expect(stroke.matrix).toEqual({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 });
+  expect(stroke.matrix).toEqual({ a: 0, b: 0, c: 0, d: 0, e: 0, f: 0 });
   expect(describePath(stroke.path)).toEqual([
     ['move', 0, 0],
     ['line', 10, 0],

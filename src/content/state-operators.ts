@@ -86,12 +86,14 @@ function opConcatMatrix(
     e: numbers[4] ?? 0,
     f: numbers[5] ?? 0,
   };
-  const inverse = invert(matrix);
-  if (inverse === undefined) {
-    addProblem(context.recorder, 'Matriz singular en el operador cm');
-    return;
+  if (context.path.hasCurrentPoint) {
+    const inverse = invert(matrix);
+    if (inverse === undefined) {
+      addProblem(context.recorder, 'Matriz singular en el operador cm en medio de un path');
+    } else {
+      transformPath(context.path, inverse);
+    }
   }
-  transformPath(context.path, inverse);
   context.graphics.ctm = multiply(matrix, context.graphics.ctm);
 }
 

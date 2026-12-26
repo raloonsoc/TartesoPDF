@@ -15,7 +15,7 @@ import {
 } from './path.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
 
-export const MAX_PATH_SEGMENTS = 65_536;
+export const MAX_PATH_SEGMENTS = 2_000_000;
 
 const RECTANGLE_VERBS = 5;
 const RECTANGLE_REPLACEMENT_VERBS = 4;

@@ -8,7 +8,7 @@ import { type Operand, readOperand } from './operand-parser.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
 
 export const MAX_OPERANDS = 64;
-export const MAX_OPERATORS = 1_000_000;
+export const MAX_OPERATORS = 8_000_000;
 
 const MAX_INLINE_IMAGE_TOKENS = 64;
 const E_BYTE = 0x45;
