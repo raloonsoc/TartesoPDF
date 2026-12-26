@@ -62,22 +62,27 @@ function glyphBySymbolCmap(font: TrueTypeFont, symbolic: boolean, code: number):
   return lookupCmap(font, PLATFORM_WINDOWS, UNICODE_ENCODING, code);
 }
 
-function glyphByUnicode(font: TrueTypeFont, unicode: string): number {
-  const first = unicode.codePointAt(0);
-  if (first === undefined) return 0;
-  const firstLength = first >= SURROGATE_BLOCK ? 2 : FIRST_CODE_POINT_LENGTH;
-  if (unicode.length !== firstLength) return 0;
-  const glyph = lookupCmap(font, PLATFORM_WINDOWS, UNICODE_ENCODING, first);
+export function glyphForUnicodeCodePoint(font: TrueTypeFont, codePoint: number): number {
+  if (!Number.isInteger(codePoint) || codePoint < 0 || codePoint > 0x10ffff) return 0;
+  const glyph = lookupCmap(font, PLATFORM_WINDOWS, UNICODE_ENCODING, codePoint);
   if (glyph !== 0) return glyph;
   for (const cmap of font.cmaps) {
     const mapsUnicode =
       cmap.platform === PLATFORM_UNICODE ||
       (cmap.platform === PLATFORM_WINDOWS && cmap.encoding === UNICODE_FULL_ENCODING);
     if (!mapsUnicode) continue;
-    const fallback = cmap.glyphFor(first);
+    const fallback = cmap.glyphFor(codePoint);
     if (fallback !== 0) return fallback;
   }
   return 0;
+}
+
+function glyphByUnicode(font: TrueTypeFont, unicode: string): number {
+  const first = unicode.codePointAt(0);
+  if (first === undefined) return 0;
+  const firstLength = first >= SURROGATE_BLOCK ? 2 : FIRST_CODE_POINT_LENGTH;
+  if (unicode.length !== firstLength) return 0;
+  return glyphForUnicodeCodePoint(font, first);
 }
 
 function glyphFromPost(font: TrueTypeFont, encoding: SimpleEncoding, code: number): number {

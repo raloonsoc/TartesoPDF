@@ -81,6 +81,10 @@ export type EmbeddedFontSpec = {
   readonly missingWidth?: number;
   readonly omitWidths?: boolean;
   readonly omitDescriptor?: boolean;
+  readonly descriptorFontName?: string;
+  readonly fontWeight?: number;
+  readonly italicAngle?: number;
+  readonly descriptorExtra?: string;
   readonly toUnicode?: string | Uint8Array | StreamFixture;
   readonly extraEntries?: string;
 };
@@ -162,10 +166,13 @@ function addFontObjects(
   if (spec.omitDescriptor !== true) {
     const descriptorParts: string[] = [
       '/Type /FontDescriptor',
-      `/FontName /${name}`,
+      `/FontName /${spec.descriptorFontName ?? name}`,
       `/Flags ${spec.flags ?? 32}`,
     ];
+    if (spec.fontWeight !== undefined) descriptorParts.push(`/FontWeight ${spec.fontWeight}`);
+    if (spec.italicAngle !== undefined) descriptorParts.push(`/ItalicAngle ${spec.italicAngle}`);
     if (spec.missingWidth !== undefined) descriptorParts.push(`/MissingWidth ${spec.missingWidth}`);
+    if (spec.descriptorExtra !== undefined) descriptorParts.push(spec.descriptorExtra);
     if (entry !== undefined) {
       const fileObject = base + 2;
       objects.set(fileObject, { dictionary: '', data: programBytesFor(spec, entry) });
