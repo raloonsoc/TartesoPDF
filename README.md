@@ -2,7 +2,7 @@
 
 **Un motor de PDF escrito desde cero en TypeScript, sobre Bun.**
 
-*En sus comienzos: ya existen el comando y la estructura del proyecto, pero todavía no abre ningún PDF.*
+*En sus comienzos: ya abre PDFs bien formados y sin cifrar y cuenta sus páginas, pero todavía no las dibuja.*
 
 [Objetivos](#objetivos) · [Primeros pasos](#primeros-pasos) · [Arquitectura](#arquitectura) · [Hoja de ruta](#hoja-de-ruta) · [Contribuir](#contribuir)
 
@@ -34,7 +34,7 @@ Esto compila un ejecutable independiente, `dist/tartesopdf`, que sigue el protoc
 dist/tartesopdf FICHERO.pdf LADO_PX PREFIJO PÁGINA [PÁGINA...]
 ```
 
-Su cometido es escribir cada página en `PREFIJO_pN.ppm` e imprimir una línea JSON por paso. De momento avisa de que aún no sabe abrir documentos.
+Su cometido es escribir cada página en `PREFIJO_pN.ppm` e imprimir una línea JSON por paso. De momento abre PDFs bien formados y sin cifrar y cuenta sus páginas, pero todavía no las dibuja.
 
 ## Arquitectura
 

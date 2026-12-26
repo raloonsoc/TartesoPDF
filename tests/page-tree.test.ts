@@ -1,0 +1,216 @@
+import { expect, test } from 'bun:test';
+import { CosDocument } from '../src/cos/document.ts';
+import type { PdfDictionary, PdfObject } from '../src/cos/objects.ts';
+import { type Page, readPages } from '../src/cos/page-tree.ts';
+import { PdfError } from '../src/cos/pdf-error.ts';
+import { buildClassicPdf, buildCompressedPdf } from './pdf-builder.ts';
+
+const ROOT = '/Root 1 0 R';
+const CATALOG = '<< /Type /Catalog /Pages 2 0 R >>';
+
+function requireDictionary(value: PdfObject): PdfDictionary {
+  if (typeof value === 'object' && value !== null && value.kind === 'dictionary') return value;
+  throw new Error('Se esperaba un diccionario');
+}
+
+function readClassic(objects: ReadonlyMap<number, string>, trailer = ROOT) {
+  return readPages(CosDocument.open(buildClassicPdf(objects, trailer)));
+}
+
+test('lee las mismas páginas y atributos en un PDF clásico y en uno comprimido', () => {
+  const fixtures = new Map([
+    [1, CATALOG],
+    [
+      2,
+      '<< /Type /Pages /Count 99 /Kids 10 0 R /MediaBox [0 0 600 800] /CropBox [10 20 580 780] /Rotate -90 /Resources 9 0 R >>',
+    ],
+    [3, '<< /Kids [6 0 R 7 0 R] /MediaBox [500 700 0 0] /Rotate 450 >>'],
+    [4, '<< /Type /Page /Kids [2 0 R] >>'],
+    [5, '<< /ID 5 >>'],
+    [6, '<< /Type /Pages /Kids [5 0 R] /CropBox [450 650 -10 -20] /Resources << /ID 6 >> >>'],
+    [
+      7,
+      '<< /Type /Page /MediaBox [8 0 R 10 -30 -40] /CropBox [20 0 -20 -10] /Rotate 45 /Resources [] >>',
+    ],
+    [8, '30'],
+    [9, '<< /ID 9 >>'],
+    [10, '[3 0 R 4 0 R 4 0 R]'],
+  ]);
+  const classic = readClassic(fixtures);
+  const compressed = readPages(CosDocument.open(buildCompressedPdf(fixtures, ROOT)));
+  expect(compressed).toEqual(classic);
+
+  const rootResources: PdfDictionary = { kind: 'dictionary', entries: new Map([['ID', 9]]) };
+  const last: Page = {
+    kind: 'page',
+    dictionary: {
+      kind: 'dictionary',
+      entries: new Map<string, PdfObject>([
+        ['Type', { kind: 'name', value: 'Page' }],
+        ['Kids', { kind: 'array', items: [{ kind: 'reference', objectNumber: 2, generation: 0 }] }],
+      ]),
+    },
+    mediaBox: { left: 0, bottom: 0, right: 600, top: 800 },
+    cropBox: { left: 10, bottom: 20, right: 580, top: 780 },
+    rotation: 270,
+    resources: rootResources,
+  };
+  expect(classic).toEqual([
+    {
+      kind: 'page',
+      dictionary: { kind: 'dictionary', entries: new Map([['ID', 5]]) },
+      mediaBox: { left: 0, bottom: 0, right: 500, top: 700 },
+      cropBox: { left: 0, bottom: 0, right: 450, top: 650 },
+      rotation: 90,
+      resources: { kind: 'dictionary', entries: new Map([['ID', 6]]) },
+    },
+    {
+      kind: 'page',
+      dictionary: requireDictionary(
+        CosDocument.open(buildClassicPdf(fixtures, ROOT)).resolve({
+          kind: 'reference',
+          objectNumber: 7,
+          generation: 0,
+        }),
+      ),
+      mediaBox: { left: -30, bottom: -40, right: 30, top: 10 },
+      cropBox: { left: -20, bottom: -10, right: 20, top: 0 },
+      rotation: 0,
+      resources: undefined,
+    },
+    last,
+    last,
+  ]);
+});
+
+test.each([
+  { name: 'un nodo que se contiene a sí mismo', nodes: ['<< /Kids [2 0 R] >>'], repeated: 2 },
+  {
+    name: 'un ciclo de dos nodos',
+    nodes: ['<< /Kids [3 0 R] >>', '<< /Kids [2 0 R] >>'],
+    repeated: 2,
+  },
+  {
+    name: 'un ciclo por una referencia a otra referencia',
+    nodes: ['<< /Kids [3 0 R] >>', '2 0 R'],
+    repeated: 3,
+  },
+  {
+    name: 'una rama compartida',
+    nodes: ['<< /Kids [3 0 R 4 0 R] >>', '<< /Kids [] >>', '3 0 R'],
+    repeated: 4,
+  },
+])('rechaza el documento cuando hay $name', ({ nodes, repeated }) => {
+  const objects = new Map([
+    [1, CATALOG],
+    ...nodes.map((node, index): [number, string] => [index + 2, node]),
+  ]);
+  expect(() => readClassic(objects)).toThrow(PdfError);
+  expect(() => readClassic(objects)).toThrow(`objeto ${repeated}`);
+});
+
+test('recorre cien mil niveles sin agotar la pila', () => {
+  const levels = 100_000;
+  const objects = new Map([[1, CATALOG]]);
+  for (let number = 2; number < levels + 2; number += 1) {
+    objects.set(number, `<< /Type /Pages /Kids [${number + 1} 0 R] >>`);
+  }
+  objects.set(levels + 2, '<< /Type /Page >>');
+
+  expect(readClassic(objects).map((page) => page.kind)).toEqual(['page']);
+});
+
+test('conserva la posición de cada hijo roto y sigue leyendo las páginas restantes', () => {
+  const pages = readClassic(
+    new Map([
+      [1, CATALOG],
+      [2, '<< /Kids [<< /Type /Page >> 3 0 R 4 0 R 5 0 R 6 0 R 7 0 R 8 0 R << /ID 9 >>] >>'],
+      [3, '<< /Truncado'],
+      [4, '42'],
+      [5, '<< /Type /Pages /Kids 42 >>'],
+      [6, '<< /Type /Pages >>'],
+      [7, '<< /Type /Page /MediaBox [0 0 3 0 R 200] >>'],
+    ]),
+  );
+
+  expect(pages.map((page) => page.kind)).toEqual([
+    'page',
+    'broken',
+    'broken',
+    'broken',
+    'broken',
+    'broken',
+    'broken',
+    'page',
+  ]);
+  for (const page of pages) {
+    if (page.kind === 'broken') expect(page.error).toBeInstanceOf(PdfError);
+  }
+});
+
+test.each([
+  { name: 'falta el catálogo', trailer: '', catalog: CATALOG },
+  { name: 'el catálogo no es un diccionario', trailer: ROOT, catalog: '42' },
+  { name: 'falta /Pages', trailer: ROOT, catalog: '<< /Type /Catalog >>' },
+  { name: '/Pages no es un diccionario', trailer: ROOT, catalog: '<< /Pages 42 >>' },
+  { name: 'la raíz del árbol es ilegible', trailer: ROOT, catalog: CATALOG },
+])('rechaza el documento cuando $name', ({ trailer, catalog }) => {
+  expect(() =>
+    readClassic(
+      new Map([
+        [1, catalog],
+        [2, '<< /Truncado'],
+      ]),
+      trailer,
+    ),
+  ).toThrow(PdfError);
+});
+
+test.each([
+  { attributes: '', media: { left: 0, bottom: 0, right: 612, top: 792 } },
+  {
+    attributes: '/MediaBox [0 0 0 20] /CropBox [null 10 20 30]',
+    media: { left: 0, bottom: 0, right: 612, top: 792 },
+  },
+  {
+    attributes: '/MediaBox [0 0 60 80] /CropBox [60 0 90 80]',
+    media: { left: 0, bottom: 0, right: 60, top: 80 },
+  },
+  {
+    attributes: '/MediaBox [0 0 60] /CropBox [700 800 900 1000]',
+    media: { left: 0, bottom: 0, right: 612, top: 792 },
+  },
+])('usa cajas válidas por omisión con los atributos $attributes', ({ attributes, media }) => {
+  const [page] = readClassic(
+    new Map([
+      [1, CATALOG],
+      [2, `<< /Kids [<< /Type /Page /Rotate -360 ${attributes} >>] >>`],
+    ]),
+  );
+  expect(page).toMatchObject({ kind: 'page', mediaBox: media, cropBox: media, rotation: 0 });
+  if (page?.kind === 'page') expect(Object.is(page.rotation, -0)).toBe(false);
+});
+
+test('un árbol vacío no tiene páginas aunque /Count indique lo contrario', () => {
+  expect(
+    readClassic(
+      new Map([
+        [1, CATALOG],
+        [2, '<< /Type /Pages /Kids [] /Count 5 >>'],
+      ]),
+    ),
+  ).toEqual([]);
+});
+
+test('resuelve los atributos heredados solo si la hoja los necesita', () => {
+  const pages = readClassic(
+    new Map([
+      [1, CATALOG],
+      [2, '<< /Kids [<< /Resources 42 >> << >>] /Resources 3 0 R >>'],
+      [3, '3 0 R'],
+    ]),
+  );
+  expect(pages.map((page) => page.kind)).toEqual(['page', 'broken']);
+  expect(pages[0]).toMatchObject({ resources: undefined });
+  expect(pages[1]).toMatchObject({ error: expect.any(PdfError) });
+});
