@@ -34,8 +34,18 @@ export type GlyphRun = {
   readonly stroke: { readonly color: Color; readonly style: StrokeStyle } | undefined;
 };
 
+export type ImageFormat = 'rgb' | 'rgba-premultiplied';
+
+export type DrawImage = {
+  readonly width: number;
+  readonly height: number;
+  readonly format: ImageFormat;
+  rows(): Iterator<Uint8Array>;
+};
+
 export type DrawTarget = {
   fillPath(path: Path, rule: FillRule, matrix: Matrix, color: Color): void;
   strokePath(path: Path, style: StrokeStyle, matrix: Matrix, color: Color): void;
   showGlyphs(run: GlyphRun): void;
+  drawImage(image: DrawImage, matrix: Matrix): void;
 };

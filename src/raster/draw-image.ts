@@ -1,0 +1,61 @@
+import { drawAligned } from './draw-image-aligned.ts';
+import { drawGeneral } from './draw-image-general.ts';
+import type { ImageDrawBudget, RasterImage, RasterMatrix } from './image-draw-types.ts';
+import { RasterError } from './raster-error.ts';
+import type { Surface } from './surface.ts';
+
+export type { RasterImage, RasterMatrix } from './image-draw-types.ts';
+
+const AXIS_TOLERANCE = 1e-9;
+
+export function drawImage(
+  surface: Surface,
+  image: RasterImage,
+  matrix: RasterMatrix,
+  budget?: ImageDrawBudget,
+): void {
+  if (
+    !Number.isInteger(image.width) ||
+    !Number.isInteger(image.height) ||
+    image.width < 1 ||
+    image.height < 1
+  ) {
+    throw new RasterError('La imagen tiene dimensiones no válidas');
+  }
+  if (
+    !Number.isFinite(matrix.a) ||
+    !Number.isFinite(matrix.b) ||
+    !Number.isFinite(matrix.c) ||
+    !Number.isFinite(matrix.d) ||
+    !Number.isFinite(matrix.e) ||
+    !Number.isFinite(matrix.f)
+  ) {
+    throw new RasterError('La matriz de imagen no es finita');
+  }
+  const determinant = matrix.a * matrix.d - matrix.b * matrix.c;
+  if (!Number.isFinite(determinant)) throw new RasterError('Determinante de imagen no finito');
+  if (determinant === 0) throw new RasterError('La matriz de imagen es singular');
+  const scale = Math.max(
+    Math.abs(matrix.a),
+    Math.abs(matrix.b),
+    Math.abs(matrix.c),
+    Math.abs(matrix.d),
+    1,
+  );
+  const tolerance = scale * AXIS_TOLERANCE;
+  const noSwap = Math.abs(matrix.b) <= tolerance && Math.abs(matrix.c) <= tolerance;
+  const swapped =
+    Math.abs(matrix.a) <= tolerance &&
+    Math.abs(matrix.d) <= tolerance &&
+    Math.abs(matrix.b) > tolerance &&
+    Math.abs(matrix.c) > tolerance;
+  if (noSwap) {
+    drawAligned(surface, image, matrix, false, budget);
+    return;
+  }
+  if (swapped) {
+    drawAligned(surface, image, matrix, true, budget);
+    return;
+  }
+  drawGeneral(surface, image, matrix, budget);
+}

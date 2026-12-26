@@ -5,6 +5,8 @@ import { interpretPage } from './interpreter.ts';
 import { IDENTITY, type Matrix, multiply } from './matrix.ts';
 import type { FontCache } from './font-cache.ts';
 
+const WITHOUT_IMAGES = { drawImages: false };
+
 export type PageTextGlyph = {
   readonly text: string | undefined;
   readonly x: number;
@@ -20,8 +22,9 @@ export function readPageText(document: CosDocument, page: Page, fonts: FontCache
     showGlyphs(run) {
       collectRun(run, glyphs);
     },
+    drawImage() {},
   };
-  interpretPage(document, page, IDENTITY, target, fonts);
+  interpretPage(document, page, IDENTITY, target, fonts, WITHOUT_IMAGES);
   return glyphs;
 }
 

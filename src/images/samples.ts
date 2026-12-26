@@ -1,0 +1,183 @@
+import { ImageError } from './image-error.ts';
+import {
+  MAX_BITS_PER_COMPONENT,
+  MAX_IMAGE_COMPONENTS,
+  MAX_IMAGE_DIMENSION,
+  MAX_IMAGE_PIXELS,
+} from './image-limits.ts';
+
+export type SampleOptions = {
+  readonly width: number;
+  readonly height: number;
+  readonly bitsPerComponent: number;
+  readonly components: number;
+  readonly decode: readonly number[];
+};
+
+export type SampleImage = {
+  readonly width: number;
+  readonly height: number;
+  readonly components: number;
+  rows(): Iterator<Uint8Array>;
+};
+
+const MIN_BITS_PER_COMPONENT = 1;
+const MIN_COMPONENTS = 1;
+const MIN_DIMENSION = 1;
+const BITS_PER_BYTE = 8;
+
+export function unpackSamples(data: Uint8Array, options: SampleOptions): SampleImage {
+  const { width, height, bitsPerComponent, components, decode } = options;
+  validateDimensions(width, height);
+  if (
+    !Number.isInteger(bitsPerComponent) ||
+    bitsPerComponent < MIN_BITS_PER_COMPONENT ||
+    bitsPerComponent > MAX_BITS_PER_COMPONENT
+  ) {
+    throw new ImageError(`Bits por componente no admitidos: ${bitsPerComponent}`);
+  }
+  if (
+    !Number.isInteger(components) ||
+    components < MIN_COMPONENTS ||
+    components > MAX_IMAGE_COMPONENTS
+  ) {
+    throw new ImageError(`Número de componentes no admitido: ${components}`);
+  }
+  if (decode.length !== components * 2) {
+    throw new ImageError('La tabla /Decode no tiene dos entradas por componente');
+  }
+  for (const value of decode) {
+    if (!Number.isFinite(value))
+      throw new ImageError('La tabla /Decode contiene un valor no finito');
+  }
+  const rowBits = width * components * bitsPerComponent;
+  if (!Number.isSafeInteger(rowBits)) throw new ImageError('Ancho de fila de imagen desbordado');
+  const rowBytes = Math.ceil(rowBits / BITS_PER_BYTE);
+  const totalBytes = rowBytes * height;
+  if (!Number.isSafeInteger(totalBytes) || data.length < totalBytes) {
+    throw new ImageError(
+      `Los datos de imagen están truncados: se esperaban ${totalBytes} bytes y hay ${data.length}`,
+    );
+  }
+  const decodeValues = Float64Array.from(decode, (value) => clamp01(value));
+  return {
+    width,
+    height,
+    components,
+    rows() {
+      return createRowReader(
+        data,
+        rowBytes,
+        width,
+        height,
+        components,
+        bitsPerComponent,
+        decodeValues,
+      );
+    },
+  };
+}
+
+function validateDimensions(width: number, height: number): void {
+  if (
+    !Number.isInteger(width) ||
+    !Number.isInteger(height) ||
+    width < MIN_DIMENSION ||
+    height < MIN_DIMENSION
+  ) {
+    throw new ImageError(`Dimensiones de imagen no válidas: ${width} × ${height}`);
+  }
+  if (
+    width > MAX_IMAGE_DIMENSION ||
+    height > MAX_IMAGE_DIMENSION ||
+    width * height > MAX_IMAGE_PIXELS
+  ) {
+    throw new ImageError(`La imagen supera los límites admitidos: ${width} × ${height}`);
+  }
+}
+
+function createRowReader(
+  data: Uint8Array,
+  rowBytes: number,
+  width: number,
+  height: number,
+  components: number,
+  bitsPerComponent: number,
+  decode: Float64Array,
+): Iterator<Uint8Array> {
+  let rowIndex = 0;
+  return {
+    next(): IteratorResult<Uint8Array> {
+      if (rowIndex >= height) return { done: true, value: undefined };
+      const row = unpackRow(
+        data,
+        rowIndex * rowBytes,
+        width * components,
+        bitsPerComponent,
+        components,
+        decode,
+      );
+      rowIndex += 1;
+      return { done: false, value: row };
+    },
+  };
+}
+
+export function unpackRow(
+  data: Uint8Array,
+  rowStart: number,
+  sampleCount: number,
+  bitsPerComponent: number,
+  components: number,
+  decode: Float64Array,
+): Uint8Array {
+  const output = new Uint8Array(sampleCount);
+  if (bitsPerComponent === 8) {
+    for (let index = 0; index < sampleCount; index++) {
+      const component = index % components;
+      const normalized = (data[rowStart + index] ?? 0) / 255;
+      output[index] = applyDecode(normalized, component, decode, 255);
+    }
+    return output;
+  }
+  if (bitsPerComponent === 16) {
+    for (let index = 0; index < sampleCount; index++) {
+      const offset = rowStart + index * 2;
+      const sample = ((data[offset] ?? 0) << 8) | (data[offset + 1] ?? 0);
+      const component = index % components;
+      output[index] = applyDecode(sample / 65535, component, decode, 255);
+    }
+    return output;
+  }
+  const maxSample = (1 << bitsPerComponent) - 1;
+  let bitPosition = rowStart * 8;
+  for (let index = 0; index < sampleCount; index++) {
+    let sample = 0;
+    for (let bit = 0; bit < bitsPerComponent; bit++) {
+      const byte = Math.floor(bitPosition / 8);
+      const shift = 7 - (bitPosition % 8);
+      sample = (sample << 1) | (((data[byte] ?? 0) >> shift) & 1);
+      bitPosition += 1;
+    }
+    const component = index % components;
+    output[index] = applyDecode(sample / maxSample, component, decode, 255);
+  }
+  return output;
+}
+
+export function applyDecode(
+  normalized: number,
+  component: number,
+  decode: Float64Array,
+  outputMax: number,
+): number {
+  const low = decode[component * 2] ?? 0;
+  const high = decode[component * 2 + 1] ?? 1;
+  return Math.round(clamp01(low + normalized * (high - low)) * outputMax);
+}
+
+function clamp01(value: number): number {
+  if (!(value > 0)) return 0;
+  if (value > 1) return 1;
+  return value;
+}

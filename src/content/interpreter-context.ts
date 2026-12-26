@@ -3,6 +3,7 @@ import type { Page } from '../cos/page-tree.ts';
 import type { DrawTarget } from './draw-target.ts';
 import type { FontCache } from './font-cache.ts';
 import type { GraphicsState, GraphicsStateStack } from './graphics-state.ts';
+import type { PageImageState } from './image-cache.ts';
 import { lastNumbers } from './operator-reader.ts';
 import type { Operand } from './operand-parser.ts';
 import type { PathState } from './path-builder.ts';
@@ -25,6 +26,8 @@ export type InterpreterContext = {
   readonly numbers: Float64Array;
   readonly fonts: FontCache;
   readonly textObject: TextObjectState;
+  readonly imageState: PageImageState;
+  readonly drawImages: boolean;
   graphics: GraphicsState;
   bxDepth: number;
 };

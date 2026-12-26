@@ -6,6 +6,8 @@ import { readContentBytes } from './content-stream.ts';
 import type { DrawTarget } from './draw-target.ts';
 import { type FontCache, createFontCache } from './font-cache.ts';
 import { createGraphicsState, createGraphicsStateStack } from './graphics-state.ts';
+import { createPageImageState } from './image-cache.ts';
+import { IMAGE_HANDLERS } from './image-operators.ts';
 import type { InterpreterContext, OperatorHandler } from './interpreter-context.ts';
 import type { Matrix } from './matrix.ts';
 import { readContentOperators } from './operator-reader.ts';
@@ -22,10 +24,13 @@ export type ContentReport = {
   readonly problemCount: number;
 };
 
+export type InterpretOptions = {
+  readonly drawImages?: boolean;
+};
+
 const MAX_NUMERIC_OPERANDS = 6;
 
 const IGNORED_OPERATORS: readonly string[] = [
-  'Do',
   'sh',
   'BMC',
   'BDC',
@@ -43,6 +48,7 @@ export function interpretPage(
   initialMatrix: Matrix,
   target: DrawTarget,
   fonts?: FontCache,
+  options?: InterpretOptions,
 ): ContentReport {
   const recorder = createProblemRecorder();
   const bytes = readContentBytes(document, page, recorder);
@@ -56,6 +62,8 @@ export function interpretPage(
     numbers: new Float64Array(MAX_NUMERIC_OPERANDS),
     fonts: fonts ?? createFontCache(document),
     textObject: createTextObjectState(),
+    imageState: createPageImageState(),
+    drawImages: options?.drawImages !== false,
     graphics: createGraphicsState(initialMatrix),
     bxDepth: 0,
   };
@@ -89,6 +97,7 @@ function createHandlers(): ReadonlyMap<string, OperatorHandler> {
   for (const entry of PATH_HANDLERS) handlers.set(entry[0], entry[1]);
   for (const entry of COLOR_HANDLERS) handlers.set(entry[0], entry[1]);
   for (const entry of TEXT_HANDLERS) handlers.set(entry[0], entry[1]);
+  for (const entry of IMAGE_HANDLERS) handlers.set(entry[0], entry[1]);
   const ignored: OperatorHandler = () => {};
   for (const name of IGNORED_OPERATORS) handlers.set(name, ignored);
   handlers.set('BX', opBeginCompatibility);

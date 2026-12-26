@@ -1,0 +1,102 @@
+import type { CosDocument } from '../cos/document.ts';
+import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
+import { PdfError } from '../cos/pdf-error.ts';
+import { ImageError } from '../images/image-error.ts';
+import type { DrawImage } from './draw-target.ts';
+import {
+  createImageXObjectSource,
+  findImageXObjectStream,
+  readImageHeader,
+} from './image-xobject.ts';
+
+export const MAX_CACHED_IMAGE_PIXELS = 1_000_000;
+export const MAX_CACHED_IMAGE_BYTES = 16 * 1024 * 1024;
+export const MAX_PAGE_IMAGE_WORK = 1 << 26;
+
+export type PageImageState = {
+  readonly entries: Map<PdfDictionary | undefined, Map<PdfStream, DrawImage>>;
+  cachedBytes: number;
+  work: number;
+};
+
+export function createPageImageState(): PageImageState {
+  return { entries: new Map(), cachedBytes: 0, work: 0 };
+}
+
+export function loadPageImage(
+  document: CosDocument,
+  resources: PdfDictionary | undefined,
+  name: string,
+  state: PageImageState,
+): DrawImage {
+  const stream = findImageXObjectStream(document, resources, name);
+  const resourceKey = resources;
+  let byStream = state.entries.get(resourceKey);
+  const cached = byStream?.get(stream);
+  if (cached !== undefined) return cached;
+  try {
+    const header = readImageHeader(document, stream, name);
+    const work = header.width * header.height;
+    if (state.work + work > MAX_PAGE_IMAGE_WORK) {
+      throw new PdfError('Se agotó el presupuesto de trabajo de imágenes de la página');
+    }
+    state.work += work;
+    const source = createImageXObjectSource(document, stream, resources, name);
+    const channels = source.format === 'rgba-premultiplied' ? 4 : 3;
+    const pixels = source.width * source.height;
+    const bytes = pixels * channels;
+    if (
+      pixels <= MAX_CACHED_IMAGE_PIXELS &&
+      bytes <= MAX_CACHED_IMAGE_BYTES &&
+      state.cachedBytes + bytes <= MAX_CACHED_IMAGE_BYTES
+    ) {
+      const materialized = materializeImage(source);
+      state.cachedBytes += bytes;
+      if (byStream === undefined) {
+        byStream = new Map();
+        state.entries.set(resourceKey, byStream);
+      }
+      byStream.set(stream, materialized);
+      return materialized;
+    }
+    return source;
+  } catch (error) {
+    if (error instanceof ImageError) {
+      throw new PdfError(`Imagen /${name} inválida: ${error.message}`, undefined, {
+        cause: error,
+      });
+    }
+    throw error;
+  }
+}
+
+function materializeImage(source: DrawImage): DrawImage {
+  const channels = source.format === 'rgba-premultiplied' ? 4 : 3;
+  const rowBytes = source.width * channels;
+  const data = new Uint8Array(rowBytes * source.height);
+  const iterator = source.rows();
+  for (let y = 0; y < source.height; y++) {
+    const next = iterator.next();
+    if (next.done) throw new ImageError('La imagen termina antes de entregar todas sus filas');
+    if (next.value.length < rowBytes) {
+      throw new ImageError('Una fila de imagen tiene menos píxeles de los declarados');
+    }
+    data.set(next.value.subarray(0, rowBytes), y * rowBytes);
+  }
+  return {
+    width: source.width,
+    height: source.height,
+    format: source.format,
+    rows() {
+      let row = 0;
+      return {
+        next(): IteratorResult<Uint8Array> {
+          if (row >= source.height) return { done: true, value: undefined };
+          const value = data.subarray(row * rowBytes, (row + 1) * rowBytes);
+          row += 1;
+          return { done: false, value };
+        },
+      };
+    },
+  };
+}
