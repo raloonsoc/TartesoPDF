@@ -4,6 +4,7 @@ import { openDocument } from '../src/render/open-document.ts';
 import { buildCff, cffOp, cffProgram, wrapOtto } from './cff-builder.ts';
 import { buildTextPdf, type EmbeddedFontSpec } from './text-fixtures.ts';
 import { buildType1, type1Op, type1Program } from './type1-builder.ts';
+import { inkBounds } from './surface-ink.ts';
 
 const BLACK = [0, 0, 0, 255] as const;
 const WHITE = [255, 255, 255, 255] as const;
@@ -145,6 +146,8 @@ function type1Font(overrides: Partial<EmbeddedFontSpec> = {}): EmbeddedFontSpec 
   };
 }
 
+const SUBSTITUTE_GLYPH_BOX = { left: 45, right: 70, top: 30, bottom: 55 };
+
 describe('Dibujo con fuentes CFF Type1C incrustadas', () => {
   test('dibuja los glifos, respeta /Widths PDF y conserva el Unicode perezoso', () => {
     const document = openDocument(
@@ -204,7 +207,7 @@ describe('Dibujo con fuentes CFF Type1C incrustadas', () => {
     const result = document.renderPage(0, 100);
     expect(result.problemCount).toBe(1);
     expect(pixel(result.surface, 20, 80)).toEqual(RED);
-    expect(pixel(result.surface, 55, 45)).toEqual(WHITE);
+    expect(inkBounds(result.surface, SUBSTITUTE_GLYPH_BOX)).toBeDefined();
     expect(document.pageText(0).map((item) => item.text)).toEqual(['A']);
   });
 
@@ -301,7 +304,7 @@ describe('Dibujo con fuentes CFF Type1C incrustadas', () => {
     const result = document.renderPage(0, 100);
     expect(result.problemCount).toBe(1);
     expect(pixel(result.surface, 20, 80)).toEqual(RED);
-    expect(pixel(result.surface, 55, 45)).toEqual(WHITE);
+    expect(inkBounds(result.surface, SUBSTITUTE_GLYPH_BOX)).toBeDefined();
     expect(document.pageText(0).map((item) => item.text)).toEqual(['A']);
   });
 });

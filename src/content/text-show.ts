@@ -142,8 +142,8 @@ function appendGlyph(
   accumulator.codeLengths[index] = length;
   if (vertical) {
     font.verticalMetrics(code, length, metrics);
-    accumulator.offsets[index] = accumulator.tx + metrics.originX * fontSize * horizontalScale;
-    accumulator.yOffsets[index] = accumulator.ty + metrics.originY * fontSize;
+    accumulator.offsets[index] = accumulator.tx - metrics.originX * fontSize * horizontalScale;
+    accumulator.yOffsets[index] = accumulator.ty - metrics.originY * fontSize;
     accumulator.count = index + 1;
     accumulator.ty += metrics.displacement * fontSize + charSpacing + (isSpace ? wordSpacing : 0);
     return;

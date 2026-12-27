@@ -21,6 +21,7 @@ function request(
     flags: undefined,
     fontWeight: undefined,
     italicAngle: undefined,
+    readable: false,
     ...overrides,
   };
 }
@@ -143,8 +144,14 @@ describe('Selección de fuentes de repuesto estándar', () => {
     const serif = requireFallback(request(['Desconocida'], { flags: 2 }));
     expect(serif.advanceForCode(105, undefined)).toBe(0.278);
 
-    expect(resolveStandardFallback(request(['Desconocida'], { flags: 32 }))).toBeUndefined();
-    expect(resolveStandardFallback(request(['Desconocida'], { flags: 0 }))).toBeUndefined();
+    for (const flags of [undefined, 0, 32]) {
+      const sans = requireFallback(request(['Desconocida'], { flags }));
+      expect(sans.advanceForCode(105, undefined)).toBe(0.222);
+    }
+    expect(resolveStandardFallback(request(['Desconocida'], { flags: 4 }))).toBeUndefined();
+    expect(
+      resolveStandardFallback(request(['Desconocida'], { flags: 4, readable: true })),
+    ).toBeDefined();
   });
 
   test('respeta /Encoding y /Differences al resolver Unicode y glifos', () => {

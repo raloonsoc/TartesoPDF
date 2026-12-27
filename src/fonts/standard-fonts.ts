@@ -1,6 +1,8 @@
 import { baseEncoding } from './encodings.ts';
 import { type FallbackAssetId, readFallbackAsset } from './fallback-assets.ts';
+import { type Family, familyFromName, styleFromName, type TextFamily } from './font-family.ts';
 import { unicodeForGlyphName } from './glyph-names.ts';
+import type { Outline } from './outline.ts';
 import { glyphForUnicodeCodePoint } from './simple-truetype.ts';
 import {
   builtInEncodingName,
@@ -12,7 +14,12 @@ import {
 } from './standard-encodings.ts';
 import { type TrueTypeFont, parseTrueType } from './truetype.ts';
 
-export type StandardFallbackFont = {
+export type UnicodeFallbackFont = {
+  glyphForUnicode(text: string): FallbackGlyph | undefined;
+};
+
+export type StandardFallbackFont = UnicodeFallbackFont & {
+  readonly knownFamily: boolean;
   readonly builtInEncoding: StandardBuiltInEncoding | undefined;
   unicodeForCode(
     code: number,
@@ -26,11 +33,17 @@ export type StandardFallbackFont = {
     code: number,
     names: readonly (string | undefined)[] | undefined,
   ): number | undefined;
-  glyphForUnicode(text: string): FallbackGlyph | undefined;
+};
+
+export type FallbackFontProgram = {
+  readonly unitsPerEm: number;
+  readonly glyphCount: number;
+  advanceWidth(glyph: number): number;
+  outline(glyph: number): Outline;
 };
 
 export type FallbackGlyph = {
-  readonly font: TrueTypeFont;
+  readonly font: FallbackFontProgram;
   readonly glyph: number;
 };
 
@@ -40,14 +53,15 @@ export type StandardFallbackRequest = {
   readonly flags: number | undefined;
   readonly fontWeight: number | undefined;
   readonly italicAngle: number | undefined;
+  readonly readable: boolean;
 };
 
-type TextFamily = 'sans' | 'serif' | 'mono';
-type Family = TextFamily | 'symbol' | 'dingbats';
 type TextStyle = 'regular' | 'bold' | 'italic' | 'boldItalic';
 
 const FLAG_FIXED_PITCH = 1;
 const FLAG_SERIF = 2;
+const FLAG_SYMBOLIC = 4;
+const FLAG_NONSYMBOLIC = 32;
 const FLAG_ITALIC = 64;
 const FLAG_FORCE_BOLD = 1 << 18;
 const BOLD_WEIGHT_THRESHOLD = 600;
@@ -57,8 +71,6 @@ const MAX_UNICODE = 0x10ffff;
 const SURROGATE_START = 0xd800;
 const SURROGATE_END = 0xdfff;
 const MAX_FONT_NAME_LENGTH = 256;
-const SUBSET_PREFIX = /^[A-Z]{6}\+/;
-const NON_ALPHANUMERIC = /[^a-z0-9]/g;
 
 const SYMBOL_DRAWING_ALIAS_NAMES: ReadonlyMap<string, number> = new Map([
   ['radicalex', 0x203e],
@@ -136,72 +148,8 @@ function loadTrueTypeAsset(asset: FallbackAssetId): TrueTypeFont {
   return font;
 }
 
-function stripSubsetPrefix(name: string): string {
-  return name.replace(SUBSET_PREFIX, '');
-}
-
-function compactName(name: string): string {
-  return stripSubsetPrefix(name).toLowerCase().replace(NON_ALPHANUMERIC, '');
-}
-
-function familyFromName(name: string): Family | undefined {
-  const compact = compactName(name);
-  if (
-    compact === 'symbol' ||
-    compact === 'symbolmt' ||
-    compact === 'symbolps' ||
-    compact === 'standardsymbols' ||
-    compact === 'standardsymbolsl'
-  ) {
-    return 'symbol';
-  }
-  if (
-    compact === 'zapfdingbats' ||
-    compact === 'zapfdingbatsitc' ||
-    compact === 'zapfdingbatsmt' ||
-    compact === 'dingbats'
-  ) {
-    return 'dingbats';
-  }
-  if (
-    compact.startsWith('helvetica') ||
-    compact.startsWith('arial') ||
-    compact.startsWith('liberationsans') ||
-    compact.startsWith('nimbussan')
-  ) {
-    return 'sans';
-  }
-  if (
-    compact.startsWith('times') ||
-    compact.startsWith('liberationserif') ||
-    compact.startsWith('nimbusrom')
-  ) {
-    return 'serif';
-  }
-  if (
-    compact.startsWith('courier') ||
-    compact.startsWith('liberationmono') ||
-    compact.startsWith('nimbusmon')
-  ) {
-    return 'mono';
-  }
-  return undefined;
-}
-
 function isFiniteNumber(value: number | undefined): value is number {
   return value !== undefined && Number.isFinite(value);
-}
-
-function styleFromName(name: string): { readonly bold: boolean; readonly italic: boolean } {
-  const lower = stripSubsetPrefix(name).toLowerCase();
-  return {
-    bold:
-      lower.includes('bold') ||
-      lower.includes('black') ||
-      lower.includes('heavy') ||
-      lower.includes('demi'),
-    italic: lower.includes('ital') || lower.includes('obl'),
-  };
 }
 
 function singleCodePoint(text: string): number | undefined {
@@ -241,6 +189,7 @@ function builtInCodeUnicode(
 function createStandardFallback(
   chain: readonly FallbackAssetId[],
   builtInEncoding: StandardBuiltInEncoding | undefined,
+  knownFamily: boolean,
 ): StandardFallbackFont {
   const glyphCache = new Map<number, FallbackGlyph | undefined>();
   const advanceCache = new Map<number, number | undefined>();
@@ -342,12 +291,21 @@ function createStandardFallback(
   }
 
   return {
+    knownFamily,
     builtInEncoding,
     unicodeForCode,
     glyphForCode,
     advanceForCode,
     glyphForUnicode: glyphForUnicodeUncached,
   };
+}
+
+function genericFamily(flags: number | undefined, readable: boolean): TextFamily | undefined {
+  if (flags === undefined) return 'sans';
+  if ((flags & FLAG_FIXED_PITCH) !== 0) return 'mono';
+  if ((flags & FLAG_SERIF) !== 0) return 'serif';
+  const symbolic = (flags & FLAG_SYMBOLIC) !== 0 && (flags & FLAG_NONSYMBOLIC) === 0;
+  return symbolic && !readable ? undefined : 'sans';
 }
 
 export function resolveStandardFallback(
@@ -368,14 +326,13 @@ export function resolveStandardFallback(
     }
   }
   const flags = isFiniteNumber(request.flags) ? request.flags : undefined;
-  if (family === undefined && flags !== undefined) {
-    if ((flags & FLAG_FIXED_PITCH) !== 0) family = 'mono';
-    else if ((flags & FLAG_SERIF) !== 0) family = 'serif';
-  }
-  if (family === undefined) return undefined;
+  const knownFamily = family !== undefined;
+  family ??= genericFamily(flags, request.readable);
+  if (family === undefined || family === 'pictographs') return undefined;
 
-  if (family === 'symbol') return createStandardFallback(SYMBOL_CHAIN, 'Symbol');
-  if (family === 'dingbats') return createStandardFallback(DINGBATS_CHAIN, 'ZapfDingbats');
+  if (family === 'symbol') return createStandardFallback(SYMBOL_CHAIN, 'Symbol', knownFamily);
+  if (family === 'dingbats')
+    return createStandardFallback(DINGBATS_CHAIN, 'ZapfDingbats', knownFamily);
 
   let nameBold = false;
   let nameItalic = false;
@@ -394,5 +351,5 @@ export function resolveStandardFallback(
   const italic = nameItalic || descriptorItalic;
   const style: TextStyle = bold ? (italic ? 'boldItalic' : 'bold') : italic ? 'italic' : 'regular';
   const asset = FAMILY_ASSETS[family][style];
-  return createStandardFallback([asset], undefined);
+  return createStandardFallback([asset], undefined, knownFamily);
 }
