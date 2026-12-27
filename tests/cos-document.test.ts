@@ -341,7 +341,7 @@ test('no oculta un tráiler truncado con /Encrypt sin cerrar al reconstruir', ()
   const damaged = encoder.encode(
     `${base.slice(0, cut)}trailer\n<< /Size 4 /Root 1 0 R /Encrypt 9 0 R\n%%EOF\n`,
   );
-  expect(() => CosDocument.open(damaged)).toThrow(/documentos cifrados/);
+  expect(() => CosDocument.open(damaged)).toThrow(/Diccionario de cifrado/);
 });
 
 test('rechaza reconstrucción ambigua si un stream sin cierre exacto encuentra otro stream', () => {
@@ -383,7 +383,7 @@ test('no oculta cifrado en un objeto XRef truncado sin cierre al reconstruir', (
     '%PDF-1.7\n' +
     '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n' +
     '4 0 obj\n<< /Type /XRef /Size 5 /W [1 2 1] /Root 1 0 R /Encrypt 9 0 R\n';
-  expect(() => CosDocument.open(encoder.encode(pdf))).toThrow(/documentos cifrados/);
+  expect(() => CosDocument.open(encoder.encode(pdf))).toThrow(/Diccionario de cifrado/);
 });
 
 test('no oculta una subsección xref fuera de rango cuando existe un catálogo recuperable', () => {
@@ -401,7 +401,7 @@ test('no oculta el cifrado cuando el tráiler existe pero falta la xref', () => 
   const damaged = encoder.encode(
     `${base.slice(0, cut - 1)}\ntrailer\n<< /Size 4 /Root 1 0 R /Encrypt 9 0 R >>\n%%EOF\n`,
   );
-  expect(() => CosDocument.open(damaged)).toThrow(/documentos cifrados/);
+  expect(() => CosDocument.open(damaged)).toThrow(/Diccionario de cifrado/);
 });
 
 test('una longitud que depende del mismo stream de objetos es siempre un ciclo', () => {

@@ -24,11 +24,14 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 - Dibuja las imágenes JPEG 2000 (JPXDecode), en ficheros JP2 o como codestream suelto, también con el espacio de color, la paleta o la transparencia dentro de la imagen.
 - Dibuja las fuentes Type 3, oculta las capas de contenido opcional apagadas y dibuja la apariencia de las anotaciones: sellos, firmas y campos de formulario.
 - Dibuja las imágenes escaneadas en blanco y negro comprimidas con CCITTFaxDecode (Grupo 3 y Grupo 4) y JBIG2Decode, incluidos los segmentos compartidos de /JBIG2Globals.
+- Los campos de formulario sin apariencia, o que `/NeedAppearances` pide rehacer, muestran su valor: textos, listas, casillas, botones de opción y pulsadores.
+- Dibuja sin apariencia los resaltados, subrayados, formas, líneas, tinta, texto libre, notas y bordes de enlace; oculta las anotaciones no estándar con `Invisible` y no gira el icono de las notas.
 - TartesoPDF estrena logo, icono y guía de marca, con una cara tallada en piedra inspirada en la civilización tartésica.
 - Dibuja el texto CJK de las fuentes `Identity` sin incrustar y los símbolos de Wingdings, Webdings y Marlett, y distingue la negrita al sustituir fuentes CJK.
 
 ### Corregido
 
+- Un documento cifrado sin contraseña de apertura y con la tabla xref dañada ya se abre: se reconstruye y se descifra con el `/Encrypt` y el `/ID` que de verdad autentican.
 - Un ciclo en el árbol de páginas ya no tumba el documento: se salta el `/Kids` que apunta a un antecesor, y una rama repetida sin ciclo cuenta sus páginas cada vez.
 - En una imagen truncada no se pinta ninguna fila que falte, tenga la máscara que tenga; las filas que faltan en una máscara suave son transparentes, y un predictor conserva las filas enteras aunque sobren bytes.
 - Los content streams, formularios, patrones e imágenes truncados o dañados ya no desaparecen: se usa lo que se pudo leer y se anota el problema. Un stream Flate que acaba en un vaciado sincronizado, sin bloque final, se lee entero.

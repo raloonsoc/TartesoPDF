@@ -354,12 +354,3 @@ test('rechaza un stream AES con longitud inválida al leerlo', () => {
   const document = CosDocument.open(buildClassicEncryptedPdf(security, objects));
   expect(() => document.readStream(resolveStream(document, 4))).toThrow(PdfError);
 });
-
-test('la reconstrucción no oculta un documento cifrado sin startxref', () => {
-  const security = createSecurityFixture({ family: 'r4-aes' });
-  const bytes = buildClassicEncryptedPdf(security, sampleObjects(security));
-  const text = decoder.decode(bytes);
-  const cut = text.lastIndexOf('startxref');
-  expect(cut).toBeGreaterThan(0);
-  expect(() => CosDocument.open(encoder.encode(text.slice(0, cut)))).toThrow(/documentos cifrados/);
-});
