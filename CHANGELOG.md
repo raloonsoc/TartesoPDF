@@ -30,6 +30,7 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 
 ### Corregido
 
+- Un documento cifrado sin contraseña de apertura y con la tabla xref dañada ya se abre: se reconstruye y se descifra con el `/Encrypt` y el `/ID` que de verdad autentican.
 - Un ciclo en el árbol de páginas ya no tumba el documento: se salta el `/Kids` que apunta a un antecesor, y una rama repetida sin ciclo cuenta sus páginas cada vez.
 - En una imagen truncada no se pinta ninguna fila que falte, tenga la máscara que tenga; las filas que faltan en una máscara suave son transparentes, y un predictor conserva las filas enteras aunque sobren bytes.
 - Los content streams, formularios, patrones e imágenes truncados o dañados ya no desaparecen: se usa lo que se pudo leer y se anota el problema. Un stream Flate que acaba en un vaciado sincronizado, sin bloque final, se lee entero.
