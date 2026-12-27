@@ -29,8 +29,7 @@ const MANTISSA_SCALE = 2048;
 const BLOCK_WORK = 256;
 const PASS_SAMPLE_WORK = 2;
 const BYTE_WORK = 16;
-const SYNTHESIS_WORK = 8;
-const ROWS_PER_CHARGE = 64;
+const SYNTHESIS_WORK = 4;
 
 export function createScratch(budget: JpxBudget): Scratch {
   return { decoder: new BlockDecoder(), budget, problem: undefined };
@@ -75,12 +74,9 @@ function spread(previous: Level, target: Samples, grid: Grid): void {
 }
 
 function synthesize(budget: JpxBudget, samples: Samples, grid: Grid, reversible: boolean): void {
-  const rows = Math.ceil(grid.height / ROWS_PER_CHARGE);
-  for (let part = 0; part < rows; part++) {
-    spendWork(budget, grid.width * Math.min(ROWS_PER_CHARGE, grid.height) * SYNTHESIS_WORK);
-  }
-  if (samples instanceof Int32Array && reversible) synthesizeReversible(samples, grid);
-  else if (samples instanceof Float32Array) synthesizeIrreversible(samples, grid);
+  const charge = (count: number) => spendWork(budget, count * SYNTHESIS_WORK);
+  if (samples instanceof Int32Array && reversible) synthesizeReversible(samples, grid, charge);
+  else if (samples instanceof Float32Array) synthesizeIrreversible(samples, grid, charge);
 }
 
 function decodeBands(

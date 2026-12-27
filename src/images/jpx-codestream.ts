@@ -70,6 +70,11 @@ const TILE_BYTES = 1024;
 const MAX_SHORT_COMPONENTS = 256;
 const PART_BYTES = 128;
 const MARKER_WORK = 64;
+const PROGRESSION_BYTES = 128;
+const STYLE_BYTES = 320;
+const QUANTIZATION_BYTES = 256;
+const QUANTIZATION_ENTRY_BYTES = 16;
+const SHIFT_BYTES = 64;
 const TRUNCATED = 'JPX: el codestream está truncado';
 
 export function readCodestream(data: Uint8Array, budget: JpxBudget): Codestream {
@@ -123,7 +128,7 @@ function readMainHeader(cursor: ByteCursor, budget: JpxBudget): MainHeader {
     }
     const segment = readSegment(cursor);
     if (marker === PACKED_MAIN) packed[segment[0] ?? 0] = segment.subarray(1);
-    else readParameterMarker(marker, segment, parameters, componentBytes, true);
+    else readParameterMarker(marker, segment, parameters, componentBytes, true, budget);
   }
   throw new ImageError('JPX: demasiados marcadores en la cabecera');
 }
@@ -138,9 +143,15 @@ function readParameterMarker(
   parameters: CodingParameters,
   componentBytes: number,
   codingAllowed: boolean,
+  budget: JpxBudget,
 ): void {
-  if (marker === PROGRESSION) readProgressions(segment, parameters, componentBytes);
+  if (marker === PROGRESSION) {
+    const entries = Math.floor(segment.length / (5 + 2 * componentBytes));
+    spendMemory(budget, entries * PROGRESSION_BYTES);
+    readProgressions(segment, parameters, componentBytes);
+  }
   if (!codingAllowed) return;
+  spendMemory(budget, parameterBytes(marker, segment));
   if (marker === CODING_DEFAULT) readCodingDefault(segment, parameters);
   if (marker === CODING_COMPONENT) readCodingComponent(segment, parameters, componentBytes);
   if (marker === QUANTIZATION_DEFAULT) readQuantizationDefault(segment, parameters);
@@ -148,6 +159,14 @@ function readParameterMarker(
     readQuantizationComponent(segment, parameters, componentBytes);
   }
   if (marker === REGION) readRegionShift(segment, parameters, componentBytes);
+}
+
+function parameterBytes(marker: number, segment: Uint8Array): number {
+  if (marker === CODING_DEFAULT || marker === CODING_COMPONENT) return STYLE_BYTES;
+  if (marker === QUANTIZATION_DEFAULT || marker === QUANTIZATION_COMPONENT) {
+    return QUANTIZATION_BYTES + segment.length * QUANTIZATION_ENTRY_BYTES;
+  }
+  return marker === REGION ? SHIFT_BYTES : 0;
 }
 
 function readTileParts(parsing: Parsing): string | undefined {
@@ -218,7 +237,7 @@ function readTileHeader(parsing: Parsing, tile: TileStream, first: boolean): voi
     if (marker === START_OF_DATA) break;
     const segment = readSegment(cursor);
     if (marker === PACKED_TILE) headers[segment[0] ?? 0] = segment.subarray(1);
-    else readParameterMarker(marker, segment, tile.parameters, componentBytes, first);
+    else readParameterMarker(marker, segment, tile.parameters, componentBytes, first, budget);
   }
   if (headers.length > 0) {
     tile.packedHeaders = true;

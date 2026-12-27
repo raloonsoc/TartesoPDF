@@ -1,6 +1,7 @@
 import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
+import type { JpxBudget } from '../images/jpx-budget.ts';
 import { unpackStencil } from '../images/stencil.ts';
 import type { ImagePlane } from './draw-target.ts';
 import type { ImageDimensions } from './image-fields.ts';
@@ -19,10 +20,11 @@ export function readStencil(
   stream: PdfStream,
   { width, height }: ImageDimensions,
   label: string,
+  budget: JpxBudget,
 ): ImagePlane {
   const dictionary = stream.dictionary;
   if (isJpxStream(document, dictionary)) {
-    return readJpxStencil(document, stream, readPaintedBit(document, dictionary));
+    return readJpxStencil(document, stream, readPaintedBit(document, dictionary), budget);
   }
   const bitsEntry = dictionary.entries.get('BitsPerComponent');
   if (bitsEntry !== undefined && document.resolve(bitsEntry) !== BITS_PER_STENCIL) {

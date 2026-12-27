@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { fromBase64 } from './ccitt-fixtures.ts';
+import { createImageXObjectSource, findImageXObjectStream } from '../src/content/image-xobject.ts';
+import type { JpxBudget } from '../src/images/jpx-budget.ts';
 import { openDocument } from '../src/render/open-document.ts';
-import { interpretContent } from './content-fixtures.ts';
+import { buildContentPage, interpretContent } from './content-fixtures.ts';
 import { buildClassicPdf, type PdfFixture } from './pdf-builder.ts';
-import { channelDefinitions, enumeratedColor, jp2 } from './jpx-builder.ts';
+import { box, channelDefinitions, enumeratedColor, jp2, uint } from './jpx-builder.ts';
 import {
   BYPASS,
   QUAD_IRREVERSIBLE,
@@ -268,5 +270,136 @@ describe('presupuesto de página con JPEG 2000', () => {
     expect(result.problems.join(' ')).toContain('presupuesto de trabajo');
     expect(result.problems.join(' ')).not.toContain('Imagen /Im');
     expect([...result.surface.pixels.subarray(0, 3)]).toEqual([255, 0, 0]);
+  });
+});
+
+const PALETTE = box(
+  'pclr',
+  uint(256, 2),
+  [3, 7, 7, 7],
+  Array.from({ length: 256 }, (_, index) => [index, 255 - index, 7]).flat(),
+);
+const PALETTED = jp2(
+  GRAY,
+  enumeratedColor(16),
+  PALETTE,
+  box('cmap', [0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 2]),
+);
+
+describe('paleta y color del JP2 con /ColorSpace', () => {
+  test('un /ColorSpace que no es Indexed aplica la paleta', () => {
+    const { rows, problems } = drawJpx(PALETTED, '/ColorSpace /DeviceRGB', 40, 32);
+
+    expect(problems).toEqual([]);
+    expect(rows[0]?.slice(3, 6)).toEqual([value(1, 0), 255 - value(1, 0), 7]);
+  });
+
+  test('como /SMask la opacidad sale de la paleta y no de los índices', () => {
+    const inverted = box(
+      'pclr',
+      uint(256, 2),
+      [1, 7],
+      Array.from({ length: 256 }, (_, index) => 255 - index),
+    );
+    const soft = jp2(GRAY, enumeratedColor(17), inverted, box('cmap', [0, 0, 1, 0]));
+    const mask: Extra = [
+      5,
+      { dictionary: `${RAW_GRAY} /Width 40 /Height 32 /Filter /JPXDecode`, data: soft },
+    ];
+
+    const { rows } = drawJpx(
+      new Uint8Array(40 * 32).fill(255),
+      '/ColorSpace /DeviceGray /BitsPerComponent 8 /SMask 5 0 R',
+      40,
+      32,
+      [mask],
+      '',
+    );
+
+    expect(rows[0]?.[7]).toBe(255 - value(1, 0));
+  });
+
+  test.each([
+    ['sRGB con un solo canal', jp2(GRAY, enumeratedColor(16)), 40, value(1, 0)],
+    ['gris con tres canales', jp2(RGB, enumeratedColor(17)), 16, value(1, 0, 0)],
+  ])('un colr %s se ignora y el espacio sale de los canales', (_name, data, width, red) => {
+    const { rows, problems } = drawJpx(data, '', width, 32);
+
+    expect(problems).toEqual([]);
+    expect(rows[0]?.[3]).toBe(red);
+  });
+});
+
+describe('transparencia del fichero frente a /Mask', () => {
+  test.each([
+    [
+      'una máscara de imagen',
+      '/SMaskInData 1 /Mask 5 0 R',
+      [
+        5,
+        {
+          dictionary:
+            '/Type /XObject /Subtype /Image /ImageMask true /BitsPerComponent 1 /Width 8 /Height 1',
+          data: Uint8Array.of(0x0f),
+        },
+      ] as Extra,
+    ],
+    ['un rango de color', '/SMaskInData 1 /Mask [0 255]', undefined],
+  ])('/SMaskInData gana a %s', (_name, entries, mask) => {
+    const { image, rows } = drawJpx(ALPHA, entries, 16, 12, mask === undefined ? [] : [mask]);
+
+    expect(image?.coverage).toBeUndefined();
+    expect(rows[1]?.[11]).toBe(value(2, 1, 1));
+  });
+});
+
+describe('presupuesto compartido entre la imagen y su máscara', () => {
+  const dictionary = '/Type /XObject /Subtype /Image /Width 40 /Height 32 /Filter /JPXDecode';
+
+  function fits(entries: string, capacity: number): boolean {
+    const { document } = buildContentPage({
+      contents: '',
+      resources: '<< /XObject << /Im 4 0 R >> >>',
+      extraObjects: [
+        [4, { dictionary: `${dictionary} ${entries}`, data: GRAY }],
+        [5, { dictionary: `${dictionary} /ColorSpace /DeviceGray`, data: GRAY }],
+      ],
+    });
+    const resources = {
+      kind: 'dictionary' as const,
+      entries: new Map([
+        [
+          'XObject',
+          {
+            kind: 'dictionary' as const,
+            entries: new Map([
+              ['Im', { kind: 'reference' as const, objectNumber: 4, generation: 0 }],
+            ]),
+          },
+        ],
+      ]),
+    };
+    const stream = findImageXObjectStream(document, resources, 'Im');
+    const budget: JpxBudget = { retained: capacity, work: 2 ** 33, chargeWork: undefined };
+    try {
+      createImageXObjectSource(document, stream, resources, 'Im', budget);
+      return true;
+    } catch (error) {
+      if (!(error instanceof Error) || !error.message.includes('memoria')) throw error;
+      return false;
+    }
+  }
+
+  test('una imagen que cabe sola deja de caber con una máscara igual', () => {
+    let low = 0;
+    let high = 1 << 22;
+    while (high - low > 1) {
+      const middle = Math.floor((low + high) / 2);
+      if (fits('', middle)) high = middle;
+      else low = middle;
+    }
+
+    expect(fits('', high)).toBe(true);
+    expect(fits('/SMask 5 0 R', high)).toBe(false);
   });
 });

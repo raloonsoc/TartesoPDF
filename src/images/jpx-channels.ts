@@ -1,7 +1,7 @@
 import type { ChargeWork } from './charge-work.ts';
 import { ImageError } from './image-error.ts';
 import type { JpxContainer } from './jpx-boxes.ts';
-import type { Plane } from './jpx-tile.ts';
+import { createLineReader, type Plane, type PlaneSamples } from './jpx-plane.ts';
 
 export type Channel = {
   readonly plane: Plane;
@@ -55,23 +55,25 @@ export function createRows(
   const depth = Math.max(1, ...picked.map((channel) => channel.depth));
   const maximum = 2 ** depth - 1;
   const columns = picked.map((channel) => sampleColumns(frame, channel.plane));
+  const lines = picked.map((channel) => createLineReader(channel.plane));
   const convert =
     luminanceChroma !== undefined &&
     selected.length >= 3 &&
     selected.slice(0, 3).every((index, at) => luminanceChroma[at] === index);
   const stride = picked.length;
+  const length = frame.width * stride;
+  const row = depth > 8 ? new Uint16Array(length) : new Uint8Array(length);
   let y = 0;
   return {
     next(): IteratorResult<Uint8Array | Uint16Array> {
       if (y >= frame.height) return { done: true, value: undefined };
-      const length = frame.width * stride;
       chargeWork?.(length);
-      const row = depth > 8 ? new Uint16Array(length) : new Uint8Array(length);
       for (let at = 0; at < stride; at++) {
         const channel = picked[at];
         const positions = columns[at];
-        if (channel === undefined || positions === undefined) continue;
-        writeChannel(row, at, stride, channel, positions, frame.y0 + y, maximum);
+        const line = lines[at];
+        if (channel === undefined || positions === undefined || line === undefined) continue;
+        writeChannel(row, at, stride, channel, positions, line, frame.y0 + y, maximum);
       }
       if (convert) toRgb(row, stride, maximum);
       y += 1;
@@ -96,6 +98,7 @@ function writeChannel(
   stride: number,
   channel: Channel,
   columns: Int32Array,
+  readLine: (line: number) => PlaneSamples,
   y: number,
   maximum: number,
 ): void {
@@ -103,11 +106,11 @@ function writeChannel(
   const height = plane.y1 - plane.y0;
   if (height < 1 || plane.x1 <= plane.x0) return;
   const line = Math.min(height - 1, Math.max(0, Math.floor(y / plane.yStep) - plane.y0));
-  const start = line * (plane.x1 - plane.x0);
+  const samples = readLine(line);
   const scale = maximum / (2 ** depth - 1);
   const last = table === undefined ? 0 : table.length - 1;
   for (let x = 0; x < columns.length; x++) {
-    let value = plane.data[start + (columns[x] ?? 0)] ?? 0;
+    let value = samples[columns[x] ?? 0] ?? 0;
     if (table !== undefined) value = table[Math.min(last, value)] ?? 0;
     row[x * stride + offset] = scale === 1 ? value : Math.round(value * scale);
   }

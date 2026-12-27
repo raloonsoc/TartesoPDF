@@ -3,6 +3,7 @@ import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import { asDictionary } from '../cos/page-attributes.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { ImageError } from '../images/image-error.ts';
+import { createJpxBudget } from '../images/jpx-budget.ts';
 import { type ColorSpace, defaultDecode, withoutIccIdentity } from './color-space.ts';
 import { resolveColorSpace } from './color-space-parse.ts';
 import type { DrawImage } from './draw-target.ts';
@@ -72,16 +73,17 @@ export function createImageXObjectSource(
   stream: PdfStream,
   resources: PdfDictionary | undefined,
   name: string,
+  budget = createJpxBudget((units) => document.chargeWork(units)),
 ): DrawImage {
   const dictionary = stream.dictionary;
   const base = readImageHeader(document, stream, name);
   if (isStencilImage(document, dictionary)) {
-    const stencil = readStencil(document, stream, base, `La máscara de imagen /${name}`);
+    const stencil = readStencil(document, stream, base, `La máscara de imagen /${name}`, budget);
     const { width, height, problem } = stencil;
     return { width, height, format: 'stencil', problem, rows: () => stencil.rows() };
   }
   const jpx = isJpxStream(document, dictionary)
-    ? readJpxSource(document, stream, declaredSpace(document, dictionary, resources))
+    ? readJpxSource(document, stream, declaredSpace(document, dictionary, resources), budget)
     : undefined;
   const size = jpx === undefined ? base : { width: jpx.width, height: jpx.height };
   const space = jpx?.space ?? requireSpace(document, dictionary, resources);
@@ -89,13 +91,14 @@ export function createImageXObjectSource(
   const bitsPerComponent = jpx?.bitsPerComponent ?? readBitsPerComponent(document, dictionary);
   const decode = readDecodeArray(document, dictionary, defaultDecode(space, bitsPerComponent));
   const matteComponents = space.kind === 'indexed' ? space.base.components : components;
+  const softMask = document.resolve(dictionary.entries.get('SMask') ?? null);
+  const inBand = softMask === null ? jpx?.opacity(matteComponents) : undefined;
   const mask =
-    readImageMasks(document, stream, dictionary, matteComponents, resources) ??
-    jpx?.opacity(matteComponents);
+    inBand ?? readImageMasks(document, stream, dictionary, matteComponents, resources, budget);
   const sameGrid = mask?.width === size.width && mask.height === size.height;
   const masks = sameGrid ? mask : undefined;
   const coverage = sameGrid ? undefined : mask;
-  const colorKey = findColorKey(document, dictionary);
+  const colorKey = inBand === undefined ? findColorKey(document, dictionary) : undefined;
   const device = colorKey === undefined ? deviceKind(space) : undefined;
   const layout = { ...size, components, bitsPerComponent };
   if (device === undefined) {

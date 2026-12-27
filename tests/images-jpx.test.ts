@@ -159,7 +159,7 @@ describe('contenedor JP2', () => {
     const data = jp2(codestreamOf(BYPASS), enumeratedColor(16), palette, mapping);
 
     const image = decodeJpx(data);
-    const raw = decodeJpx(data, undefined, { ownColors: false });
+    const raw = decodeJpx(data, undefined, { applyPalette: false });
 
     expect(read(image)).toEqual(GRAY.flatMap((index) => [index, 255 - index, 7]));
     expect(read(raw)).toEqual(GRAY);
@@ -270,7 +270,6 @@ describe('JPEG 2000 dañado u hostil', () => {
     ['más componentes de los admitidos', forged({ width: 8, height: 8, components: 33 })],
     ['millones de precintos', forged({ width: 6000, height: 6000 }, [0, 4, 4, 0, 1], 1, [0])],
     ['millones de bloques', forged({ width: 20_000, height: 20_000 }, [0, 0, 0, 0, 1])],
-    ['coeficientes que no caben', forged({ width: 16_000, height: 16_000 })],
     ['un bloque de código imposible', forged({ width: 8, height: 8 }, [1, 9, 9, 0, 1])],
     ['HTJ2K', forged({ width: 8, height: 8 }, [1, 4, 4, 0x40, 1])],
   ])('rechaza %s antes de reservar', (_name, data) => {

@@ -11,10 +11,17 @@ export type Grid = {
   readonly y0: number;
 };
 
-export function synthesizeReversible(data: Int32Array, { width, height, x0, y0 }: Grid): void {
+type Charge = (samples: number) => void;
+
+export function synthesizeReversible(
+  data: Int32Array,
+  { width, height, x0, y0 }: Grid,
+  charge: Charge,
+): void {
   const evenColumn = x0 & 1;
   if (width > 1) {
     for (let row = 0; row < height; row++) {
+      charge(width);
       const start = row * width;
       updateEven(data, start, 1, width, evenColumn);
       predictOdd(data, start, 1, width, evenColumn ^ 1);
@@ -30,6 +37,7 @@ export function synthesizeReversible(data: Int32Array, { width, height, x0, y0 }
     return;
   }
   for (let row = evenRow; row < height; row += 2) {
+    charge(width);
     const above = (row === 0 ? 1 : row - 1) * width;
     const below = (row === height - 1 ? height - 2 : row + 1) * width;
     const start = row * width;
@@ -39,6 +47,7 @@ export function synthesizeReversible(data: Int32Array, { width, height, x0, y0 }
     }
   }
   for (let row = evenRow ^ 1; row < height; row += 2) {
+    charge(width);
     const above = (row === 0 ? 1 : row - 1) * width;
     const below = (row === height - 1 ? height - 2 : row + 1) * width;
     const start = row * width;
@@ -79,10 +88,15 @@ function predictOdd(
   }
 }
 
-export function synthesizeIrreversible(data: Float32Array, { width, height, x0, y0 }: Grid): void {
+export function synthesizeIrreversible(
+  data: Float32Array,
+  { width, height, x0, y0 }: Grid,
+  charge: Charge,
+): void {
   const evenColumn = x0 & 1;
   if (width > 1) {
     for (let row = 0; row < height; row++) {
+      charge(width);
       const start = row * width;
       for (let x = 0; x < width; x++) {
         data[start + x] =
@@ -104,14 +118,15 @@ export function synthesizeIrreversible(data: Float32Array, { width, height, x0, 
     return;
   }
   for (let row = 0; row < height; row++) {
+    charge(width);
     const factor = ((row + evenRow) & 1) === 0 ? SCALE : 1 / SCALE;
     const start = row * width;
     for (let x = 0; x < width; x++) data[start + x] = (data[start + x] ?? 0) * factor;
   }
-  liftColumns(data, width, height, evenRow, DELTA);
-  liftColumns(data, width, height, evenRow ^ 1, GAMMA);
-  liftColumns(data, width, height, evenRow, BETA);
-  liftColumns(data, width, height, evenRow ^ 1, ALPHA);
+  liftColumns(data, width, height, evenRow, DELTA, charge);
+  liftColumns(data, width, height, evenRow ^ 1, GAMMA, charge);
+  liftColumns(data, width, height, evenRow, BETA, charge);
+  liftColumns(data, width, height, evenRow ^ 1, ALPHA, charge);
 }
 
 function liftRow(
@@ -134,8 +149,10 @@ function liftColumns(
   height: number,
   first: number,
   factor: number,
+  charge: Charge,
 ): void {
   for (let row = first; row < height; row += 2) {
+    charge(width);
     const above = (row === 0 ? 1 : row - 1) * width;
     const below = (row === height - 1 ? height - 2 : row + 1) * width;
     const start = row * width;

@@ -1,16 +1,11 @@
 import type { ChargeWork } from './charge-work.ts';
 import { type JpxColorSpace, readContainer } from './jpx-boxes.ts';
-import {
-  createJpxBudget,
-  type JpxBudget,
-  JpxDataError,
-  spendMemory,
-  spendWork,
-} from './jpx-budget.ts';
+import { createJpxBudget, type JpxBudget, JpxDataError } from './jpx-budget.ts';
 import { assembleChannels, type Channel, createRows } from './jpx-channels.ts';
 import { type Codestream, readCodestream } from './jpx-codestream.ts';
 import { scaleArea } from './jpx-geometry.ts';
-import { decodeTile, type Plane } from './jpx-tile.ts';
+import type { Plane } from './jpx-plane.ts';
+import { decodeTile } from './jpx-tile.ts';
 
 export type JpxImage = {
   readonly width: number;
@@ -24,24 +19,25 @@ export type JpxImage = {
 };
 
 export type JpxOptions = {
-  readonly ownColors: boolean;
+  readonly applyPalette?: boolean;
+  readonly convertYcc?: boolean;
+  readonly budget?: JpxBudget;
 };
-
-const FILL_WORK_SHIFT = 4;
 
 export function decodeJpx(
   data: Uint8Array,
   chargeWork?: ChargeWork,
   options?: JpxOptions,
 ): JpxImage {
-  const budget = createJpxBudget(chargeWork);
-  const ownColors = options?.ownColors ?? true;
+  const budget = options?.budget ?? createJpxBudget(chargeWork);
+  const applyPalette = options?.applyPalette ?? true;
+  const convertYcc = options?.convertYcc ?? true;
   const container = readContainer(data);
   const codestream = readCodestream(container.codestream, budget);
-  const planes = createPlanes(codestream, budget);
+  const planes = createPlanes(codestream);
   const problem = decodeTiles(codestream, planes, budget);
   const { size } = codestream;
-  const channels: readonly Channel[] = assembleChannels(container, planes, ownColors);
+  const channels: readonly Channel[] = assembleChannels(container, planes, applyPalette);
   const frame = { x0: size.x0, y0: size.y0, width: size.x1 - size.x0, height: size.y1 - size.y0 };
   const { colors, opacity, colorSpace } = describeChannels(container, channels);
   return {
@@ -57,7 +53,7 @@ export function decodeJpx(
         frame,
         channels,
         selected,
-        ownColors && colorSpace === 'sycc' ? colors : undefined,
+        convertYcc && colorSpace === 'sycc' ? colors : undefined,
         chargeWork,
       ),
   };
@@ -76,26 +72,22 @@ function describeChannels(
       ? undefined
       : { channel: marked.channel, premultiplied: marked.type === 2 };
   const order = new Map<number, number>();
+  const others = new Set<number>();
   for (const { channel, type, association } of container.definitions) {
-    if (type === 0 && association > 0) order.set(channel, association);
+    if (type !== 0) others.add(channel);
+    else if (association > 0) order.set(channel, association);
   }
   const colors = channels
     .map((_, index) => index)
-    .filter((index) => index !== opacity?.channel)
+    .filter((index) => !others.has(index))
     .sort((left, right) => (order.get(left) ?? left + 1) - (order.get(right) ?? right + 1));
   return { colors, opacity, colorSpace: container.color };
 }
 
-function createPlanes(codestream: Codestream, budget: JpxBudget): Plane[] {
-  const { size } = codestream;
+function createPlanes({ size }: Codestream): Plane[] {
   return size.components.map(({ depth, xStep, yStep }) => {
     const area = scaleArea(size, xStep, yStep);
-    const samples = (area.x1 - area.x0) * (area.y1 - area.y0);
-    spendMemory(budget, samples * (depth > 8 ? 2 : 1));
-    spendWork(budget, samples >>> FILL_WORK_SHIFT);
-    const data = depth > 8 ? new Uint16Array(samples) : new Uint8Array(samples);
-    data.fill(2 ** (depth - 1));
-    return { ...area, depth, xStep, yStep, data };
+    return { ...area, depth, xStep, yStep, grid: size, tiles: new Map() };
   });
 }
 

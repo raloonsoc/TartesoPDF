@@ -2,6 +2,7 @@ import type { CosDocument } from '../cos/document.ts';
 import { type ColorSpace, DEVICE_GRAY, withoutIccIdentity } from './color-space.ts';
 import type { PdfDictionary, PdfObject, PdfStream } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
+import type { JpxBudget } from '../images/jpx-budget.ts';
 import type { ImagePlane } from './draw-target.ts';
 import { resolveColorSpace } from './color-space-parse.ts';
 import { createComponentRows } from './image-component-rows.ts';
@@ -19,14 +20,15 @@ export function readImageMasks(
   dictionary: PdfDictionary,
   baseComponents: number,
   resources: PdfDictionary | undefined,
+  budget: JpxBudget,
 ): ImageMaskSet | undefined {
   const softEntry = dictionary.entries.get('SMask');
   if (softEntry !== undefined) {
-    return readSoftMask(document, baseStream, softEntry, baseComponents, resources);
+    return readSoftMask(document, baseStream, softEntry, baseComponents, resources, budget);
   }
   const maskEntry = dictionary.entries.get('Mask');
   if (maskEntry === undefined || isColorKey(document, maskEntry)) return undefined;
-  return { ...readStencilMask(document, baseStream, maskEntry), matte: undefined };
+  return { ...readStencilMask(document, baseStream, maskEntry, budget), matte: undefined };
 }
 
 function isColorKey(document: CosDocument, entry: PdfObject): boolean {
@@ -40,6 +42,7 @@ function readSoftMask(
   entry: PdfObject,
   baseComponents: number,
   resources: PdfDictionary | undefined,
+  budget: JpxBudget,
 ): ImageMaskSet {
   const stream = resolveMaskStream(document, baseStream, entry, '/SMask');
   rejectNestedMasks(document, stream, baseStream, '/SMask', ['SMask', 'Mask']);
@@ -50,7 +53,7 @@ function readSoftMask(
   }
   const size = readImageDimensions(document, dictionary, '/SMask');
   if (isJpxStream(document, dictionary)) {
-    const source = readJpxSource(document, stream, DEVICE_GRAY);
+    const source = readJpxSource(document, stream, DEVICE_GRAY, budget);
     const decode = readDecodeArray(document, dictionary, [0, 1]);
     const rows = source.components(decode);
     const matte = readMatte(document, dictionary, baseComponents);
@@ -81,6 +84,7 @@ function readStencilMask(
   document: CosDocument,
   baseStream: PdfStream,
   entry: PdfObject,
+  budget: JpxBudget,
 ): ImagePlane {
   const stream = resolveMaskStream(document, baseStream, entry, '/Mask');
   rejectNestedMasks(document, stream, baseStream, '/Mask', ['SMask']);
@@ -90,7 +94,7 @@ function readStencilMask(
     throw new PdfError('/Mask debe ser un stream de imagen con /ImageMask true');
   }
   const size = readImageDimensions(document, dictionary, '/Mask');
-  const stencil = readStencil(document, stream, size, '/Mask de imagen');
+  const stencil = readStencil(document, stream, size, '/Mask de imagen', budget);
   return stencil;
 }
 

@@ -10,6 +10,7 @@ import type { Codestream, TileStream } from './jpx-codestream.ts';
 import { type Area, buildTile, type Tile, tileArea, type TileComponent } from './jpx-geometry.ts';
 import type { PacketStyle, Progression } from './jpx-markers.ts';
 import { type PacketReading, readPacket } from './jpx-packets.ts';
+import { type Plane, planeTile, type PlaneTile } from './jpx-plane.ts';
 import { visitPackets } from './jpx-progression.ts';
 import {
   createScratch,
@@ -18,13 +19,6 @@ import {
   type Scratch,
 } from './jpx-tile-component.ts';
 import { inverseColorTransform } from './jpx-transform.ts';
-
-export type Plane = Area & {
-  readonly depth: number;
-  readonly xStep: number;
-  readonly yStep: number;
-  readonly data: Uint8Array | Uint16Array;
-};
 
 const DEFAULT_RESOLUTION_END = 33;
 const DEFAULT_COMPONENT_END = 16_384;
@@ -58,7 +52,7 @@ export function decodeTile(
     problem = error.message;
   }
   const scratch = createScratch(budget);
-  decodeSamples(scratch, tile, style, planes);
+  decodeSamples(scratch, index, tile, style, planes);
   releaseMemory(budget, bytes + reading.bytes);
   return problem ?? scratch.problem;
 }
@@ -113,6 +107,7 @@ function progressionsOf(
 
 function decodeSamples(
   scratch: Scratch,
+  index: number,
   tile: Tile,
   style: PacketStyle,
   planes: readonly Plane[],
@@ -123,11 +118,11 @@ function decodeSamples(
   }
   let first = 0;
   if (transformed) {
-    decodeGroup(scratch, tile, 0, TRANSFORMED, planes, true);
+    decodeGroup(scratch, index, tile, 0, TRANSFORMED, planes, true);
     first = TRANSFORMED;
   }
-  for (let index = first; index < tile.components.length; index++) {
-    decodeGroup(scratch, tile, index, 1, planes, false);
+  for (let component = first; component < tile.components.length; component++) {
+    decodeGroup(scratch, index, tile, component, 1, planes, false);
   }
 }
 
@@ -146,6 +141,7 @@ function canTransform(tile: Tile): boolean {
 
 function decodeGroup(
   scratch: Scratch,
+  index: number,
   tile: Tile,
   start: number,
   count: number,
@@ -154,11 +150,10 @@ function decodeGroup(
 ): void {
   const components = tile.components.slice(start, start + count);
   const reference = components[0];
-  if (reference === undefined) return;
+  if (reference === undefined || !components.some(hasCodedBlocks)) return;
   const { budget } = scratch;
   const size = areaOf(reference);
-  const lower = reference.resolutions[reference.resolutions.length - 2];
-  const halfSize = lower === undefined ? 0 : areaOf(lower);
+  const halfSize = Math.max(...components.map(halfSizeOf));
   const bytes = (size * count + halfSize) * SAMPLE_BYTES;
   spendMemory(budget, bytes);
   const create = (length: number): Samples =>
@@ -176,7 +171,8 @@ function decodeGroup(
   }
   for (const [offset, buffer] of buffers.entries()) {
     const plane = planes[start + offset];
-    if (plane !== undefined) store(budget, reference, buffer, plane);
+    if (plane === undefined) continue;
+    store(budget, buffer, plane, planeTile(plane, index, reference, budget));
   }
   releaseMemory(budget, bytes);
 }
@@ -185,18 +181,30 @@ function areaOf(area: Area): number {
   return (area.x1 - area.x0) * (area.y1 - area.y0);
 }
 
-function store(budget: JpxBudget, component: TileComponent, samples: Samples, plane: Plane): void {
-  const width = component.x1 - component.x0;
-  const height = component.y1 - component.y0;
-  const stride = plane.x1 - plane.x0;
+function halfSizeOf({ resolutions }: TileComponent): number {
+  const lower = resolutions[resolutions.length - 2];
+  return lower === undefined ? 0 : areaOf(lower);
+}
+
+function hasCodedBlocks({ resolutions }: TileComponent): boolean {
+  return resolutions.some((resolution) =>
+    resolution.precincts.some((precinct) =>
+      precinct.bands.some(({ blocks }) => blocks.some((block) => block.passes > 0)),
+    ),
+  );
+}
+
+function store(budget: JpxBudget, samples: Samples, plane: Plane, tile: PlaneTile): void {
+  const width = tile.x1 - tile.x0;
+  const height = tile.y1 - tile.y0;
   const offset = 2 ** (plane.depth - 1);
   const maximum = 2 ** plane.depth - 1;
   for (let row = 0; row < height; row++) {
     spendWork(budget, width * STORE_WORK);
-    const target = (component.y0 - plane.y0 + row) * stride + component.x0 - plane.x0;
-    for (let x = 0; x < width; x++) {
-      const value = Math.round((samples[row * width + x] ?? 0) + offset);
-      plane.data[target + x] = value < 0 ? 0 : Math.min(value, maximum);
+    const start = row * width;
+    for (let x = start; x < start + width; x++) {
+      const value = Math.round((samples[x] ?? 0) + offset);
+      tile.data[x] = value < 0 ? 0 : Math.min(value, maximum);
     }
   }
 }

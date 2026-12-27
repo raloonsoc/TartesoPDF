@@ -2,8 +2,9 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { ImageError } from '../images/image-error.ts';
-import { decodeJpx, type JpxImage } from '../images/jpx.ts';
+import { decodeJpx, type JpxImage, type JpxOptions } from '../images/jpx.ts';
 import type { JpxColorSpace } from '../images/jpx-boxes.ts';
+import type { JpxBudget } from '../images/jpx-budget.ts';
 import { type ColorSpace, DEVICE_CMYK, DEVICE_GRAY, DEVICE_RGB } from './color-space.ts';
 import type { ImagePlane } from './draw-target.ts';
 import type { ComponentRows, SampleRows } from './image-component-rows.ts';
@@ -28,16 +29,19 @@ export function isJpxStream(document: CosDocument, dictionary: PdfDictionary): b
   return filter.value === 'JPXDecode';
 }
 
-function readJpx(document: CosDocument, stream: PdfStream, ownColors = true): JpxImage {
+function readJpx(document: CosDocument, stream: PdfStream, options: JpxOptions): JpxImage {
   const image = document.readImageStream(stream);
   if (image.kind !== 'jpx') throw new PdfError('Se esperaba una imagen JPXDecode');
   const chargeWork = (units: number) => document.chargeWork(units);
-  return decodeJpx(image.data, chargeWork, { ownColors });
+  return decodeJpx(image.data, chargeWork, options);
 }
 
 function jpxColorSpace(image: JpxImage): ColorSpace {
-  if (image.colorSpace !== undefined) return SPACES[image.colorSpace];
   const count = image.colors.length;
+  const named = image.colorSpace === undefined ? undefined : SPACES[image.colorSpace];
+  if (named !== undefined && (count === named.components || count === named.components + 1)) {
+    return named;
+  }
   if (count >= 4) return DEVICE_CMYK;
   return count === 3 ? DEVICE_RGB : DEVICE_GRAY;
 }
@@ -67,12 +71,14 @@ export function jpxByteRows(
     });
   });
   const rows = image.rows(channels);
+  let buffer = new Uint8Array(0);
   return {
     next(): IteratorResult<Uint8Array> {
       const next = rows.next();
       if (next.done) return { done: true, value: undefined };
       const input = next.value;
-      const output = new Uint8Array(input.length);
+      if (buffer.length !== input.length) buffer = new Uint8Array(input.length);
+      const output = buffer;
       for (let component = 0; component < stride; component++) {
         const table = tables[component];
         for (let at = component; at < input.length; at += stride) {
@@ -98,8 +104,13 @@ export function readJpxSource(
   document: CosDocument,
   stream: PdfStream,
   declared: ColorSpace | undefined,
+  budget: JpxBudget,
 ): JpxSource {
-  const image = readJpx(document, stream, declared === undefined);
+  const image = readJpx(document, stream, {
+    applyPalette: declared?.kind !== 'indexed',
+    convertYcc: declared === undefined,
+    budget,
+  });
   const space = declared ?? jpxColorSpace(image);
   const channels = jpxColorChannels(image, space.components);
   const depth = image.depth(channels);
@@ -143,8 +154,9 @@ export function readJpxStencil(
   document: CosDocument,
   stream: PdfStream,
   paintedBit: 0 | 1,
+  budget: JpxBudget,
 ): ImagePlane {
-  const image = readJpx(document, stream);
+  const image = readJpx(document, stream, { budget });
   const channels = jpxColorChannels(image, 1);
   const { width, height, problem } = image;
   return {
