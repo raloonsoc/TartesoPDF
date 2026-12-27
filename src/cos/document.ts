@@ -105,6 +105,12 @@ export class CosDocument {
     );
   }
 
+  createInlineStream(dictionary: PdfDictionary, data: Uint8Array): PdfStream {
+    const stream: PdfStream = { kind: 'stream', dictionary, dataStart: 0 };
+    this.streamBytes.set(stream, data);
+    return stream;
+  }
+
   readImageStream(stream: PdfStream): DecodedImageStream {
     const data = this.readEncodedStream(stream);
     return decodeStreamForImage(

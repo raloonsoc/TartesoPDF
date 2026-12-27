@@ -78,6 +78,10 @@ const BYTE_BASE = 256;
 const OPERATOR_KEYS = new Map<number, string>();
 for (const name of KNOWN_OPERATORS) OPERATOR_KEYS.set(textKey(name), name);
 
+export function isKnownOperator(name: string): boolean {
+  return KNOWN_OPERATORS.includes(name);
+}
+
 export function canonicalOperatorName(
   bytes: Uint8Array,
   start: number,

@@ -19,3 +19,21 @@ export function decodeFlate(data: Uint8Array, maxOutputBytes: number): Uint8Arra
     throw cause;
   }
 }
+
+export function flateEnd(data: Uint8Array, maxOutputBytes: number): number | undefined {
+  try {
+    const result: unknown = inflateSync(data, { info: true, maxOutputLength: maxOutputBytes });
+    return consumedBytes(result);
+  } catch (cause) {
+    if (!(cause instanceof Error)) throw cause;
+    return undefined;
+  }
+}
+
+function consumedBytes(result: unknown): number | undefined {
+  if (typeof result !== 'object' || result === null || !('engine' in result)) return undefined;
+  const { engine } = result;
+  if (typeof engine !== 'object' || engine === null || !('bytesWritten' in engine))
+    return undefined;
+  return typeof engine.bytesWritten === 'number' ? engine.bytesWritten : undefined;
+}
