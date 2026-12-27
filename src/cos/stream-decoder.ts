@@ -83,6 +83,16 @@ const BYTE_FILTERS: ReadonlyMap<string, ByteFilter> = new Map<string, ByteFilter
   ],
 ]);
 
+const FILTER_ABBREVIATIONS: ReadonlyMap<string, string> = new Map([
+  ['AHx', 'ASCIIHexDecode'],
+  ['A85', 'ASCII85Decode'],
+  ['LZW', 'LZWDecode'],
+  ['Fl', 'FlateDecode'],
+  ['RL', 'RunLengthDecode'],
+  ['CCF', 'CCITTFaxDecode'],
+  ['DCT', 'DCTDecode'],
+]);
+
 const IMAGE_FILTERS: ReadonlyMap<string, ImageFilter> = new Map<string, ImageFilter>([
   ['DCTDecode', { decode: readDct, end: ({ data }) => jpegEnd(data) }],
 ]);
@@ -140,18 +150,19 @@ function decodeStreamInternal(
 
   let output = data;
   for (const [index, item] of filters.entries()) {
-    const name = resolve(item);
-    if (typeof name !== 'object' || name?.kind !== 'name') {
+    const nameObject = resolve(item);
+    if (typeof nameObject !== 'object' || nameObject?.kind !== 'name') {
       throw new PdfError('Se esperaba un nombre de filtro en /Filter');
     }
-    if (name.value === 'Crypt' && allowCrypt) continue;
-    const imageFilter = stopAtDct ? IMAGE_FILTERS.get(name.value) : undefined;
+    const name = fullFilterName(nameObject.value);
+    if (name === 'Crypt' && allowCrypt) continue;
+    const imageFilter = stopAtDct ? IMAGE_FILTERS.get(name) : undefined;
     if (imageFilter !== undefined && index !== filters.length - 1) {
-      throw new PdfError(`${name.value} debe ser el último filtro del stream`);
+      throw new PdfError(`${name} debe ser el último filtro del stream`);
     }
-    const byteFilter = BYTE_FILTERS.get(name.value);
+    const byteFilter = BYTE_FILTERS.get(name);
     if (imageFilter === undefined && byteFilter === undefined) {
-      throw new PdfError(`filtro no admitido: /${name.value}`);
+      throw new PdfError(`filtro no admitido: /${name}`);
     }
     const options =
       parameterList === undefined ? parameters : resolve(parameterList[index] ?? null);
@@ -171,6 +182,10 @@ function decodeStreamInternal(
   return { kind: 'data', data: output };
 }
 
+export function canFindEncodedEnd(filterName: string): boolean {
+  return endFinder(filterName) !== undefined;
+}
+
 export function findEncodedEnd(
   data: Uint8Array,
   filterName: string,
@@ -178,7 +193,7 @@ export function findEncodedEnd(
   resolve: Resolve,
   maxBytes: number,
 ): number | undefined {
-  const filter = BYTE_FILTERS.get(filterName) ?? IMAGE_FILTERS.get(filterName);
+  const filter = endFinder(filterName);
   if (filter === undefined) return undefined;
   try {
     return filter.end({ data, options, resolve, maxBytes });
@@ -186,6 +201,15 @@ export function findEncodedEnd(
     if (cause instanceof FilterError || cause instanceof PdfError) return undefined;
     throw cause;
   }
+}
+
+function endFinder(filterName: string): Pick<ByteFilter, 'end'> | undefined {
+  const name = fullFilterName(filterName);
+  return BYTE_FILTERS.get(name) ?? IMAGE_FILTERS.get(name);
+}
+
+function fullFilterName(name: string): string {
+  return FILTER_ABBREVIATIONS.get(name) ?? name;
 }
 
 function runFilter(filter: ByteFilter, input: FilterInput): Uint8Array {

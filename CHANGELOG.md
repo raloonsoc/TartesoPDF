@@ -6,7 +6,7 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 
 ### Añadido
 
-- Lee streams con los filtros ASCIIHex, ASCII85, RunLength y LZW, también encadenados, y dibuja las imágenes en línea.
+- Lee streams con los filtros ASCIIHex, ASCII85, RunLength y LZW, también encadenados y con sus nombres abreviados, y dibuja las imágenes en línea.
 - Abre PDFs bien formados y sin cifrar y cuenta sus páginas.
 - Dibuja formas y colores de cada página y escribe cada imagen en formato PPM.
 - Dibuja texto con fuentes TrueType incrustadas y permite recuperar su texto y posición.

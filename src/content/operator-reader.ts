@@ -1,5 +1,6 @@
 import { createContentTokenizer, nextContentToken } from './content-tokenizer.ts';
-import { createInlineImageReader, type InlineComponents, readInlineImage } from './inline-image.ts';
+import { readInlineImage } from './inline-image.ts';
+import { createInlineImageReader, type InlineComponents } from './inline-image-end.ts';
 import { type Operand, readOperand } from './operand-parser.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
 

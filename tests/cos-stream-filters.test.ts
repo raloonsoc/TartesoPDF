@@ -61,14 +61,21 @@ describe('cadenas de filtros', () => {
     expect(broken).not.toThrow(PdfUnrecoverableError);
   });
 
-  test.each(['AHx', 'A85', 'LZW', 'Fl', 'RL'])(
-    'no admite la abreviatura /%s fuera de una imagen en línea',
-    (filter) => {
-      expect(() => decode(new Uint8Array(), { Filter: name(filter) })).toThrow(
-        `filtro no admitido: /${filter}`,
-      );
-    },
-  );
+  test.each([
+    ['AHx', encodeHex(original)],
+    ['A85', encodeAscii85(original)],
+    ['LZW', encodeLzw(original)],
+    ['Fl', deflateSync(original)],
+    ['RL', Uint8Array.of(...splitLiterals(original), 128)],
+  ])('admite la abreviatura /%s en cualquier stream', (filter, data) => {
+    expect(decode(data, { Filter: name(filter) })).toEqual(original);
+  });
+
+  test('admite la abreviatura /DCT en un stream de imagen', () => {
+    const jpeg = Uint8Array.of(0xff, 0xd8, 0xff, 0xd9);
+    const dictionary = dictionaryOf({ Filter: name('DCT') });
+    expect(decodeStreamForImage(jpeg, dictionary, identity, 100)).toMatchObject({ kind: 'dct' });
+  });
 });
 
 describe('LZW en un stream', () => {

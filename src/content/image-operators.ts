@@ -1,9 +1,8 @@
-import { resolveImageColorSpace } from './color-space.ts';
+import { declaredComponentCount } from './color-component-count.ts';
 import type { DrawImage } from './draw-target.ts';
 import { drawFormXObject, readXObjectSubtype } from './form-xobject.ts';
 import { fillPaintFromState } from './graphics-state.ts';
 import { loadInlineImage, loadPageImage } from './image-cache.ts';
-import { PdfError } from '../cos/pdf-error.ts';
 import type { PdfObject } from '../cos/objects.ts';
 import { findImageXObjectStream } from './image-xobject.ts';
 import type { InterpreterContext, OperatorHandler } from './interpreter-context.ts';
@@ -21,19 +20,7 @@ export function inlineColorComponents(
   context: InterpreterContext,
   colorSpace: PdfObject,
 ): number | undefined {
-  if (colorSpace !== null && typeof colorSpace === 'object' && colorSpace.kind === 'array') {
-    const family = colorSpace.items[0];
-    if (family !== null && typeof family === 'object' && family.kind === 'name') {
-      if (family.value === 'Indexed') return 1;
-    }
-  }
-  try {
-    const resolved = resolveImageColorSpace(context.document, context.resources, colorSpace);
-    return resolved.kind === 'supported' ? resolved.components : undefined;
-  } catch (error) {
-    if (error instanceof PdfError) return undefined;
-    throw error;
-  }
+  return declaredComponentCount(context.document, context.resources, colorSpace);
 }
 
 function opDrawXObject(

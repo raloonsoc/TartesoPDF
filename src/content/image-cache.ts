@@ -36,6 +36,7 @@ export function loadPageImage(
   if (cached !== undefined) return cached;
   const source = buildImage(document, resources, stream, name, state);
   if (source.kind === 'large') return source.image;
+  state.cachedBytes += source.bytes;
   if (byStream === undefined) {
     byStream = new Map();
     state.entries.set(resourceKey, byStream);
@@ -53,7 +54,9 @@ export function loadInlineImage(
   return buildImage(document, resources, stream, 'en línea', state).image;
 }
 
-type BuiltImage = { readonly kind: 'cacheable' | 'large'; readonly image: DrawImage };
+type BuiltImage =
+  | { readonly kind: 'cacheable'; readonly image: DrawImage; readonly bytes: number }
+  | { readonly kind: 'large'; readonly image: DrawImage };
 
 function buildImage(
   document: CosDocument,
@@ -78,9 +81,7 @@ function buildImage(
       bytes <= MAX_CACHED_IMAGE_BYTES &&
       state.cachedBytes + bytes <= MAX_CACHED_IMAGE_BYTES
     ) {
-      const materialized = materializeImage(source);
-      state.cachedBytes += bytes;
-      return { kind: 'cacheable', image: materialized };
+      return { kind: 'cacheable', image: materializeImage(source), bytes };
     }
     return { kind: 'large', image: source };
   } catch (error) {

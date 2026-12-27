@@ -127,6 +127,37 @@ describe.each([0, 1] as const)('LZW con /EarlyChange %i', (earlyChange) => {
   });
 });
 
+describe.each([
+  [0, [255, 512, 1024, 8]],
+  [1, [254, 512, 1024, 8]],
+] as const)('LZW con /EarlyChange %i y anchuras fijadas a mano', (earlyChange, runs) => {
+  test.each([
+    [10, 2],
+    [11, 3],
+    [12, 4],
+  ])('pasa a %i bits en el código exacto', (_bits, widths) => {
+    const codes: [number, number][] = [[256, 9]];
+    const expected: number[] = [];
+    for (const [index, count] of runs.slice(0, widths).entries()) {
+      const length = index === widths - 1 ? 8 : count;
+      for (let item = 0; item < length; item++) {
+        const literal = (expected.length * 7) % 256;
+        codes.push([literal, 9 + index]);
+        expected.push(literal);
+      }
+    }
+    codes.push([257, 8 + widths]);
+    expect(decodeLzw(packCodes(codes), 4096, earlyChange)).toEqual(Uint8Array.from(expected));
+  });
+});
+
+function packCodes(codes: readonly (readonly [number, number])[]): Uint8Array {
+  const bits = codes.map(([code, width]) => code.toString(2).padStart(width, '0')).join('');
+  return Uint8Array.from({ length: Math.ceil(bits.length / 8) }, (_, index) =>
+    Number.parseInt(bits.slice(index * 8, index * 8 + 8).padEnd(8, '0'), 2),
+  );
+}
+
 describe('LZW', () => {
   test('el valor de /EarlyChange cambia lo que se decodifica', () => {
     const data = pseudoRandom(700, 256);

@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { deflateSync } from 'node:zlib';
-import { type ContentOptions, interpretContent } from './content-fixtures.ts';
+import { createPageImageState, loadInlineImage } from '../src/content/image-cache.ts';
+import type { PdfObject } from '../src/cos/objects.ts';
+import { buildContentPage, type ContentOptions, interpretContent } from './content-fixtures.ts';
 import { encodeAscii85, encodeLzw } from './filter-fixtures.ts';
 import { bytesFromBase64, GRAY_BASELINE } from './jpeg-fixtures.ts';
 
@@ -124,19 +126,139 @@ describe('imágenes en línea', () => {
     expect(report.problems).toEqual(['Imagen en línea sin EI']);
   });
 
-  test('la extracción de texto la salta sin decodificarla', () => {
-    const { recording, report } = interpretContent(
-      { contents: 'BI /W 1 /H 1 /CS /G /BPC 8 ID a EI' },
-      undefined,
-      { drawImages: false },
+  test('sin dibujar imágenes salta los datos comprimidos sin construir la imagen', () => {
+    const contents = join(
+      'BI /W 1000 /H 1000 /CS /G /BPC 8 /F /Fl ID ',
+      deflateSync(GRAY),
+      '\nEI',
+      FILL,
     );
+    const { recording, report } = interpretContent({ contents }, undefined, { drawImages: false });
     expect(report.problems).toEqual([]);
-    expect(recording.images).toEqual([]);
+    expect(recording.calls).toEqual(['fill']);
   });
 
   test('muchos EI sin contenido válido detrás no disparan el tiempo', () => {
     const contents = 'BI /F /CCF ID a EI zz '.repeat(5000);
-    const { report } = interpretContent({ contents: contents + FILL });
+    const { recording, report } = interpretContent({ contents: contents + FILL });
     expect(report.problemCount).toBeGreaterThan(0);
+    expect(recording.calls).toEqual(['fill']);
+  });
+
+  test('con CR y LF tras ID lee el LF como dato si así EI queda separado', () => {
+    expectImage(draw('/W 1 /H 1 /BPC 8 /CS /G', '', {}, '\r\n', ' EI'), 1, [10, 10, 10]);
+  });
+
+  test('con CR y LF tras ID da al filtro el LF si así EI queda donde toca', () => {
+    const data = join('abcdefghijk', Uint8Array.of(128));
+    const result = draw('/W 11 /H 1 /CS /G /BPC 8 /F /RL', data, {}, '\r\n', ' EI');
+    expectImage(result, 11, grayAsRgb(encoder.encode('abcdefghijk')));
+  });
+
+  test.each([
+    ['sin filtro', '', GRAY],
+    ['con Flate', '/F /Fl', deflateSync(GRAY)],
+  ])('con CR y LF tras ID y antes de EI, %s, no toca los datos', (_description, filter, data) => {
+    const result = draw(`/W 6 /H 1 /CS /G /BPC 8 ${filter}`, data, {}, '\r\n', '\r\nEI');
+    expectImage(result, 6, grayAsRgb(GRAY));
+  });
+
+  test.each([
+    ['W', '1', 'Width', '2', 'A'],
+    ['H', '1', 'Height', '2', 'A'],
+    ['CS', '/G', 'ColorSpace', '/RGB', 'A'],
+    ['BPC', '8', 'BitsPerComponent', '4', 'A'],
+    ['D', '[0 1]', 'Decode', '[1 0]', 'A'],
+    ['IM', 'false', 'ImageMask', 'true', 'A'],
+    ['F', '/AHx', 'Filter', '/Fl', '41>'],
+  ])(
+    '/%s gana a su nombre completo en cualquier orden',
+    (short, shortValue, full, fullValue, data) => {
+      const entries = new Map([
+        ['W', '1'],
+        ['H', '1'],
+        ['CS', '/G'],
+        ['BPC', '8'],
+      ]);
+      entries.delete(short);
+      const rest = [...entries].map(([key, value]) => `/${key} ${value}`).join(' ');
+      const first = `/${short} ${shortValue}`;
+      const second = `/${full} ${fullValue}`;
+      for (const pair of [`${first} ${second}`, `${second} ${first}`]) {
+        const result = draw(`${rest} ${pair}`, data);
+        expectImage(result, 1, [65, 65, 65]);
+        expect(result.recording.images[0]?.image.height).toBe(1);
+      }
+    },
+  );
+
+  test('/DP gana a /DecodeParms en cualquier orden', () => {
+    const first = '/DP << /Predictor 11 >>';
+    const second = '/DecodeParms << /Predictor 3 >>';
+    for (const pair of [`${first} ${second}`, `${second} ${first}`]) {
+      const data = deflateSync(Uint8Array.of(0, 65));
+      expectImage(draw(`/W 1 /H 1 /CS /G /F /Fl ${pair}`, data), 1, [65, 65, 65]);
+    }
+  });
+
+  test('mide una imagen Flate de más de 1 MiB codificado con un EI falso dentro', () => {
+    const result = draw('/W 1024 /H 1024 /CS /G /BPC 8 /F /Fl', bigStored(1024 * 1024));
+    expect(result.report.problems).toEqual([]);
+    expect(result.recording.calls).toEqual(['drawImage', 'fill']);
+  });
+
+  test.each([
+    ['sin medidor', 'BI /F /CCF ID a EI '],
+    ['con los datos dañados', 'BI /W 1 /H 1 /CS /G /F /Fl ID zz EI '],
+  ])('muchas imágenes %s no impiden medir las siguientes', (_description, broken) => {
+    const contents = join(
+      broken.repeat(40),
+      'BI /W 64 /H 1 /CS /G /F /Fl ID ',
+      bigStored(64),
+      '\nEI',
+      FILL,
+    );
+    const { recording } = interpretContent({ contents });
+    expect(recording.calls).toEqual(['drawImage', 'fill']);
+  });
+
+  test('al agotar el presupuesto de medida no ejecuta lo que queda del stream', () => {
+    const broken = 'BI /W 60000 /H 30000 /CS /G /F /Fl ID x EI ';
+    const { recording, report } = interpretContent({ contents: broken.repeat(5) + FILL });
+    expect(recording.calls).toEqual([]);
+    expect(report.problems.at(-1)).toContain('presupuesto');
+  });
+
+  test('salta los datos de una imagen Indexed de los recursos aunque no la dibuje', () => {
+    const result = draw('/W 6 /H 1 /CS /Pal /BPC 8', GRAY, {
+      resources: '<< /ColorSpace << /Pal [/Indexed /DeviceRGB 1 <000000ffffff>] >> >>',
+    });
+    expect(result.report.problems.filter((problem) => !problem.includes('Indexed'))).toEqual([]);
+    expect(result.recording.calls.filter((call) => call === 'fill')).toHaveLength(1);
+  });
+
+  test('no gasta presupuesto de caché en imágenes que no guarda', () => {
+    const { document } = buildContentPage({ contents: '' });
+    const stream = document.createInlineStream(
+      {
+        kind: 'dictionary',
+        entries: new Map<string, PdfObject>([
+          ['Subtype', { kind: 'name', value: 'Image' }],
+          ['Width', 1],
+          ['Height', 1],
+          ['ColorSpace', { kind: 'name', value: 'DeviceGray' }],
+        ]),
+      },
+      Uint8Array.of(9),
+    );
+    const state = createPageImageState();
+    loadInlineImage(document, undefined, stream, state);
+    expect(state.cachedBytes).toBe(0);
   });
 });
+
+function bigStored(length: number): Uint8Array {
+  const raw = new Uint8Array(length).fill(128);
+  raw.set(encoder.encode(' EI 0 0 1 1 re f %').subarray(0, length), 8);
+  return deflateSync(raw, { level: 0 });
+}
