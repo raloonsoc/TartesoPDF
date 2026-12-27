@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { ImageError } from '../src/images/image-error.ts';
 import { decodeJpx, type JpxImage } from '../src/images/jpx.ts';
 import { createJpxBudget, JpxMemoryError } from '../src/images/jpx-budget.ts';
 import { fromBase64 } from './ccitt-fixtures.ts';
@@ -215,6 +216,29 @@ describe('decodificación de JPEG 2000 a escala', () => {
     const data = buildFlatJpx({ width: 12_608, height: 16_806, components: 3, levels: 1 });
 
     expect(scaleOf(decodeJpx(data, undefined, { budget, reducible: true }))).toBe(2);
+  });
+
+  function chargedWithin(fixture: string, work: number): { charged: number; decoded: boolean } {
+    let charged = 0;
+    const budget = { ...createJpxBudget((units) => (charged += units)), work };
+    try {
+      decodeJpx(fromBase64(fixture), undefined, { budget, reducible: true });
+      return { charged, decoded: true };
+    } catch (error) {
+      if (!(error instanceof ImageError)) throw error;
+      return { charged, decoded: false };
+    }
+  }
+
+  test('los reintentos no multiplican el trabajo por el número de niveles', () => {
+    const attempts = Array.from({ length: 400 }, (_, index) => 25 * (index + 1)).map((work) => ({
+      work,
+      ...chargedWithin(RAMP_LAYERS, work),
+    }));
+    const failed = attempts.filter(({ decoded }) => !decoded);
+
+    expect(failed.length).toBeGreaterThan(0);
+    expect(failed.filter(({ charged, work }) => charged > 3 * work)).toEqual([]);
   });
 
   test('si cabe entera entrega los mismos píxeles que sin permiso para reducir', () => {

@@ -1,4 +1,4 @@
-import { type JpxBudget, JpxDataError, JpxMemoryError, JpxWorkError } from './jpx-budget.ts';
+import { type JpxBudget, JpxDataError } from './jpx-budget.ts';
 import type { Codestream, TileStream } from './jpx-codestream.ts';
 import { scaleArea } from './jpx-geometry.ts';
 import { type Plane, planeTileBytes } from './jpx-plane.ts';
@@ -33,8 +33,7 @@ export function estimateHalvings(
   }));
   const trial = { ...budget };
   for (const [index, stream] of codestream.tiles) {
-    const parsed = parseWithin(codestream, index, stream, trial);
-    if (parsed === 'exhausted') return 0;
+    const parsed = parseReadable(codestream, index, stream, trial);
     if (parsed === undefined) continue;
     const held = budget.retained - trial.retained;
     for (const level of levels) addTile(level, parsed, held);
@@ -56,16 +55,15 @@ function cannotExhaust({ size }: Codestream, { work, retained }: JpxBudget): boo
   return samples * MAX_WORK_PER_SAMPLE <= work && samples * MAX_BYTES_PER_SAMPLE <= retained;
 }
 
-function parseWithin(
+function parseReadable(
   codestream: Codestream,
   index: number,
   stream: TileStream,
   budget: JpxBudget,
-): ParsedTile | 'exhausted' | undefined {
+): ParsedTile | undefined {
   try {
     return parseTile(codestream, index, stream, budget);
   } catch (error) {
-    if (error instanceof JpxMemoryError || error instanceof JpxWorkError) return 'exhausted';
     if (error instanceof JpxDataError) return undefined;
     throw error;
   }

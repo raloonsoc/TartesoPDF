@@ -10,8 +10,8 @@ import {
   JpxWorkError,
   spendMemory,
 } from './jpx-budget.ts';
-import { type CielabEncoding, cielabEncoding } from './jpx-cielab.ts';
 import { assembleChannels, type Channel, createRows } from './jpx-channels.ts';
+import { type CielabEncoding, cielabEncoding } from './jpx-cielab.ts';
 import { type Codestream, readCodestream } from './jpx-codestream.ts';
 import { estimateHalvings } from './jpx-estimate.ts';
 import type { Plane } from './jpx-plane.ts';
@@ -42,6 +42,7 @@ export type JpxOptions = {
 };
 
 const ROW_BYTES_PER_COLUMN = 16;
+const MAX_ATTEMPTS_WORK = 2;
 const CIELAB_COMPONENTS = 3;
 
 export function decodeJpx(
@@ -55,10 +56,13 @@ export function decodeJpx(
   const reducible = options?.reducible === true && container.palette === undefined;
   const limit = reducible ? maxHalvings(codestream) : 0;
   const { retained, work } = budget;
+  let allowance = work * MAX_ATTEMPTS_WORK;
   const available = (halvings: number) =>
     halvings > 0 && halvings < limit ? Math.min(retained, MAX_JPX_REDUCED_BYTES) : retained;
   for (let halvings = estimateHalvings(codestream, limit, budget, available); ; halvings++) {
     const reserved = retained - available(halvings);
+    const granted = Math.min(work, allowance);
+    budget.work = granted;
     budget.retained = retained - reserved;
     try {
       const image = decodeReduced(container, codestream, halvings, budget, chargeWork, options);
@@ -66,8 +70,8 @@ export function decodeJpx(
       return image;
     } catch (error) {
       const exhausted = error instanceof JpxMemoryError || error instanceof JpxWorkError;
-      if (!exhausted || halvings >= limit) throw error;
-      budget.work = work;
+      allowance -= granted - Math.max(0, budget.work);
+      if (!exhausted || halvings >= limit || allowance <= 0) throw error;
     }
   }
 }
