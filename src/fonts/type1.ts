@@ -68,6 +68,7 @@ export function parseType1(input: Uint8Array): OutlineFont {
     unitsPerEm,
     glyphCount: charStrings.length,
     isCidKeyed: false,
+    damage: [],
     glyphForName(name: string): number | undefined {
       return glyphByName.get(name);
     },

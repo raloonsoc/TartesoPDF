@@ -8,6 +8,7 @@ const MAX_CID_TO_GID_BYTES = 512 * 1024;
 
 export type CidToGidMap = {
   glyphForCid(cid: number): number;
+  remaps(): boolean;
 };
 
 type MapState = 'identity' | 'stream' | 'invalid';
@@ -36,6 +37,11 @@ class LazyCidToGidMap implements CidToGidMap {
     const index = cid * 2;
     if (!Number.isSafeInteger(index) || index + 1 >= bytes.length) return 0;
     return (bytes[index] ?? 0) * 256 + (bytes[index + 1] ?? 0);
+  }
+
+  remaps(): boolean {
+    this.ensure();
+    return this.state !== 'identity';
   }
 
   private ensure(): void {

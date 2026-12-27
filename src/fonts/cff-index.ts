@@ -24,6 +24,9 @@ const REAL_NIBBLE_EXPONENT = 0xb;
 const REAL_NIBBLE_EXPONENT_NEGATIVE = 0xc;
 const REAL_NIBBLE_MINUS = 0xe;
 const MAX_REAL_TEXT_LENGTH = 64;
+const MAX_ENTRY_BYTES_PER_DATA_BYTE = 2;
+const MAX_BROKEN_OPERANDS = 64;
+const MAX_DAMAGE_NOTES = 16;
 
 export function readU16(data: Uint8Array, offset: number): number {
   if (!Number.isInteger(offset) || offset < 0 || offset + 2 > data.length) {
@@ -53,7 +56,11 @@ function readOffset(data: Uint8Array, offset: number, size: number): number {
   return value;
 }
 
-export function parseIndex(data: Uint8Array, start: number): CffIndex {
+function noteDamage(damage: string[] | undefined, note: string): void {
+  if (damage !== undefined && damage.length < MAX_DAMAGE_NOTES) damage.push(note);
+}
+
+export function parseIndex(data: Uint8Array, start: number, damage?: string[]): CffIndex {
   if (!Number.isInteger(start) || start < 0 || start + INDEX_COUNT_SIZE > data.length) {
     throw new FontError(`Índice CFF fuera de los límites en el desplazamiento ${start}`);
   }
@@ -75,32 +82,33 @@ export function parseIndex(data: Uint8Array, start: number): CffIndex {
     );
   }
   const dataStart = offsetsStart + offsetsLength;
+  const base = dataStart - 1;
+  const limit = data.length - base;
   const offsets = new Uint32Array(count + 1);
+  let highest = 1;
   for (let index = 0; index <= count; index++) {
-    offsets[index] = readOffset(data, offsetsStart + index * offSize, offSize);
-  }
-  const first = offsets[0] ?? 0;
-  if (first < 1) throw new FontError(`Desplazamiento inicial de índice CFF inválido: ${first}`);
-  const endOffset = offsets[count] ?? 0;
-  if (endOffset < first)
-    throw new FontError('Los desplazamientos del índice CFF no son crecientes');
-  const dataLength = endOffset - 1;
-  if (dataStart + dataLength > data.length) {
-    throw new FontError('Los datos del índice CFF se salen del fichero');
+    const offset = readOffset(data, offsetsStart + index * offSize, offSize);
+    offsets[index] = offset;
+    if (offset > highest && offset <= limit) highest = offset;
   }
   const entries: Uint8Array[] = [];
+  let lost = 0;
+  let budget = limit * MAX_ENTRY_BYTES_PER_DATA_BYTE;
   for (let index = 0; index < count; index++) {
     const begin = offsets[index] ?? 0;
     const end = offsets[index + 1] ?? 0;
-    if (end < begin) throw new FontError('Los desplazamientos del índice CFF no son crecientes');
-    const localStart = begin - first;
-    const localEnd = end - first;
-    if (localEnd > dataLength) {
-      throw new FontError('Una entrada del índice CFF se sale de su bloque de datos');
+    if (begin < 1 || end < begin || end > limit || end - begin > budget) {
+      entries.push(data.subarray(dataStart, dataStart));
+      lost++;
+      continue;
     }
-    entries.push(data.subarray(dataStart + localStart, dataStart + localEnd));
+    budget -= end - begin;
+    entries.push(data.subarray(base + begin, base + end));
   }
-  return { entries, next: dataStart + dataLength };
+  if (lost > 0) noteDamage(damage, `${lost} entradas perdidas en un INDEX`);
+  const declaredEnd = offsets[count] ?? 0;
+  const endOffset = declaredEnd >= 1 && declaredEnd <= limit ? declaredEnd : highest;
+  return { entries, next: base + endOffset };
 }
 
 function readReal(data: Uint8Array, start: number): { value: number; next: number } {
@@ -182,41 +190,66 @@ function readNumber(
   return undefined;
 }
 
-export function parseDict(data: Uint8Array): CffDict {
+function skipReal(data: Uint8Array, start: number): number {
+  for (let position = start; position < data.length; position++) {
+    const byte = data[position] ?? 0;
+    if (byte >> 4 === REAL_NIBBLE_END || (byte & 0x0f) === REAL_NIBBLE_END) return position + 1;
+  }
+  return data.length;
+}
+
+function readOperand(
+  data: Uint8Array,
+  position: number,
+): { value: number; next: number } | { value: undefined; next: number; problem: string } {
+  const byte = data[position] ?? 0;
+  try {
+    const number = readNumber(data, position);
+    if (number !== undefined) return number;
+    return { value: undefined, next: position + 1, problem: `Byte reservado en Dict CFF: ${byte}` };
+  } catch (error) {
+    if (!(error instanceof FontError)) throw error;
+    const next = byte === REAL ? skipReal(data, position + 1) : data.length;
+    return { value: undefined, next, problem: error.message };
+  }
+}
+
+export function parseDict(data: Uint8Array, damage?: string[]): CffDict {
   const result = new Map<number, readonly number[]>();
   const operands: number[] = [];
+  let problem: string | undefined;
   let position = 0;
-  while (position < data.length) {
+  let broken = 0;
+  while (position < data.length && broken < MAX_BROKEN_OPERANDS) {
     const byte = data[position] ?? 0;
     if (byte <= 21) {
       position++;
       let key = byte;
       if (byte === ESCAPE) {
         const second = data[position];
-        if (second === undefined) throw new FontError('Operador escapado del Dict CFF truncado');
+        if (second === undefined) {
+          problem = 'Operador escapado del Dict CFF truncado';
+          break;
+        }
         position++;
         key = ESCAPED_OPERATOR_BASE + second;
       }
-      result.set(key, operands.slice());
+      if (problem === undefined) result.set(key, operands.slice());
+      else noteDamage(damage, problem);
       operands.length = 0;
+      problem = undefined;
       continue;
     }
-    if (byte === 22 || byte === 23 || byte === 24 || byte === 25 || byte === 26 || byte === 27) {
-      throw new FontError(`Byte reservado en Dict CFF: ${byte}`);
-    }
-    const number = readNumber(data, position);
-    if (number === undefined) {
-      throw new FontError(`Operador inválido en Dict CFF: ${byte}`);
-    }
-    if (operands.length >= DICT_OPERAND_LIMIT) {
-      throw new FontError(`Demasiados operandos en una entrada del Dict CFF`);
-    }
-    operands.push(number.value);
-    position = number.next;
+    const operand = readOperand(data, position);
+    position = operand.next;
+    if (operand.value === undefined) {
+      broken++;
+      problem ??= operand.problem;
+    } else if (operands.length < DICT_OPERAND_LIMIT) operands.push(operand.value);
+    else problem ??= 'Demasiados operandos en una entrada del Dict CFF';
   }
-  if (operands.length > 0) {
-    throw new FontError('Dict CFF con operandos sin operador al final');
-  }
+  if (problem !== undefined) noteDamage(damage, problem);
+  else if (operands.length > 0) noteDamage(damage, 'Dict CFF con operandos sin operador al final');
   return result;
 }
 

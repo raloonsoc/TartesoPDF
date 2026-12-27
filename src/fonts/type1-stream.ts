@@ -276,9 +276,7 @@ export function decryptCipher(ciphertext: Uint8Array, key: number): Uint8Array {
 
 export function decryptCharstring(ciphertext: Uint8Array, lenIV: number): Uint8Array {
   if (lenIV === -1) return ciphertext;
-  if (ciphertext.length < lenIV) {
-    throw new FontError('Charstring Type 1 más corta que lenIV');
-  }
+  if (ciphertext.length < lenIV) return ciphertext.subarray(0, 0);
   const plain = decryptCipher(ciphertext, CHARSTRING_KEY);
   return plain.slice(lenIV);
 }

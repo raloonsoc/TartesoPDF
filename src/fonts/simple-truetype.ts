@@ -41,7 +41,12 @@ function macRomanCodeForName(name: string): number | undefined {
   return macRomanCodes.get(name);
 }
 
-function lookupCmap(font: TrueTypeFont, platform: number, encoding: number, code: number): number {
+function lookupCmap(
+  font: CmapGlyphSource,
+  platform: number,
+  encoding: number,
+  code: number,
+): number {
   for (const cmap of font.cmaps) {
     if (cmap.platform !== platform || cmap.encoding !== encoding) continue;
     const glyph = cmap.glyphFor(code);
@@ -50,7 +55,7 @@ function lookupCmap(font: TrueTypeFont, platform: number, encoding: number, code
   return 0;
 }
 
-function glyphBySymbolCmap(font: TrueTypeFont, symbolic: boolean, code: number): number {
+function glyphBySymbolCmap(font: CmapGlyphSource, symbolic: boolean, code: number): number {
   let glyph = lookupCmap(font, PLATFORM_WINDOWS, SYMBOL_ENCODING, code);
   if (glyph !== 0) return glyph;
   for (const prefix of SYMBOL_PUA_CODES) {
@@ -62,7 +67,7 @@ function glyphBySymbolCmap(font: TrueTypeFont, symbolic: boolean, code: number):
   return lookupCmap(font, PLATFORM_WINDOWS, UNICODE_ENCODING, code);
 }
 
-export function glyphForUnicodeCodePoint(font: TrueTypeFont, codePoint: number): number {
+export function glyphForUnicodeCodePoint(font: CmapGlyphSource, codePoint: number): number {
   if (!Number.isInteger(codePoint) || codePoint < 0 || codePoint > 0x10ffff) return 0;
   const glyph = lookupCmap(font, PLATFORM_WINDOWS, UNICODE_ENCODING, codePoint);
   if (glyph !== 0) return glyph;
@@ -77,7 +82,7 @@ export function glyphForUnicodeCodePoint(font: TrueTypeFont, codePoint: number):
   return 0;
 }
 
-function glyphByUnicode(font: TrueTypeFont, unicode: string): number {
+function glyphByUnicode(font: CmapGlyphSource, unicode: string): number {
   const first = unicode.codePointAt(0);
   if (first === undefined) return 0;
   const firstLength = first >= SURROGATE_BLOCK ? 2 : FIRST_CODE_POINT_LENGTH;
@@ -85,13 +90,13 @@ function glyphByUnicode(font: TrueTypeFont, unicode: string): number {
   return glyphForUnicodeCodePoint(font, first);
 }
 
-function glyphFromPost(font: TrueTypeFont, encoding: SimpleEncoding, code: number): number {
+function glyphFromPost(font: CmapGlyphSource, encoding: SimpleEncoding, code: number): number {
   const name = nameForCode(encoding, code);
   if (name === undefined) return 0;
   return font.glyphForName(name) ?? 0;
 }
 
-function glyphByName(font: TrueTypeFont, encoding: SimpleEncoding, code: number): number {
+function glyphByName(font: CmapGlyphSource, encoding: SimpleEncoding, code: number): number {
   const name = nameForCode(encoding, code);
   if (name === undefined) return 0;
   const unicode = unicodeForGlyphName(name);
@@ -107,7 +112,7 @@ function glyphByName(font: TrueTypeFont, encoding: SimpleEncoding, code: number)
   return font.glyphForName(name) ?? 0;
 }
 
-function hasUsableCmap(font: TrueTypeFont, encoding: SimpleEncoding): boolean {
+function hasUsableCmap(font: CmapGlyphSource, encoding: SimpleEncoding): boolean {
   const usesNames = encoding.names !== undefined || !encoding.symbolic;
   for (const cmap of font.cmaps) {
     if (cmap.platform === PLATFORM_WINDOWS && cmap.encoding === SYMBOL_ENCODING) return true;
@@ -121,7 +126,13 @@ function hasUsableCmap(font: TrueTypeFont, encoding: SimpleEncoding): boolean {
   return false;
 }
 
-export function glyphForCode(font: TrueTypeFont, encoding: SimpleEncoding, code: number): number {
+export type CmapGlyphSource = Pick<TrueTypeFont, 'cmaps' | 'glyphCount' | 'glyphForName'>;
+
+export function glyphForCode(
+  font: CmapGlyphSource,
+  encoding: SimpleEncoding,
+  code: number,
+): number {
   if (!Number.isInteger(code) || code < 0 || code > MAX_CODE) return 0;
   const namesPrimary = !encoding.symbolic && encoding.names !== undefined;
   const primary = namesPrimary

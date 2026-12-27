@@ -190,7 +190,7 @@ describe('Dibujo con fuentes CFF Type1C incrustadas', () => {
     const cff = cffBytes();
     const font = cffFont({
       programBytes: wrapOtto(cff, {
-        data: cff.subarray(0, cff.length - 8),
+        data: cff.subarray(0, 20),
         declaredLength: cff.length,
       }),
     });

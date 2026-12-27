@@ -74,10 +74,15 @@ describe('CFF CID-keyed con ROS, FDArray, FDSelect y Subrs locales', () => {
     expect(values(font.outline(2)).points).toEqual([0, 0, 500, 0, 250, 500]);
   });
 
-  test('cada prefijo truncado de la CFF CID lanza FontError', () => {
+  test('cada prefijo truncado de la CFF CID solo lanza FontError', () => {
     const bytes = cidCff({ fdSelectFormat: 3 });
     for (let length = 0; length < bytes.length; length++) {
-      expect(() => parseCff(bytes.subarray(0, length))).toThrow(FontError);
+      try {
+        const font = parseCff(bytes.subarray(0, length));
+        for (let glyph = 0; glyph < font.glyphCount; glyph++) font.outline(glyph);
+      } catch (error) {
+        expect(error).toBeInstanceOf(FontError);
+      }
     }
     expect(parseCff(bytes).glyphForCid(9)).toBe(2);
   });

@@ -46,6 +46,15 @@ function type2(
   });
 }
 
+function expectOnlyFontErrors(bytes: Uint8Array): void {
+  try {
+    const font = parseCff(bytes);
+    for (let glyph = 0; glyph < font.glyphCount; glyph++) font.outline(glyph);
+  } catch (error) {
+    expect(error).toBeInstanceOf(FontError);
+  }
+}
+
 describe('parseCff', () => {
   test('lee charset, codificación, avances y contorno de un cuadrado', () => {
     const bytes = buildCff({
@@ -170,10 +179,11 @@ describe('parseCff', () => {
     expect(font.glyphForEncodingCode(65)).toBe(1);
     expect(values(font.outline(1)).points).toEqual([0, 0, 500, 0, 500, 500, 0, 500]);
     const truncatedData = wrapOtto(cff, { data: cff.subarray(0, cff.length - 4) });
-    expect(() => parseCff(truncatedData)).toThrow(FontError);
+    expect(parseCff(truncatedData).damage).toContain('La Private DICT CFF está truncada');
     expect(() => parseCff(otto.subarray(0, 24))).toThrow(FontError);
     expect(() => parseCff(wrapOtto(cff, { tag: 'glyf' }))).toThrow(FontError);
-    expect(() => parseCff(wrapOtto(cff, { declaredLength: cff.length + 100 }))).toThrow(FontError);
+    const overlong = parseCff(wrapOtto(cff, { declaredLength: cff.length + 100 }));
+    expect(overlong.glyphForName('A')).toBe(1);
   });
 
   test('acepta reales CFF normales y corta los que superan el tope antes de concatenar', () => {
@@ -183,8 +193,9 @@ describe('parseCff', () => {
     huge[0] = 30;
     huge.fill(0x11, 1, 999);
     huge[999] = 0xf0;
-    expect(() => parseDict(huge)).toThrow(FontError);
-    expect(() => parseDict(huge)).toThrow(/largo/);
+    const damage: string[] = [];
+    expect(parseDict(huge, damage).size).toBe(0);
+    expect(damage[0]).toMatch(/largo/);
   });
 
   test('admite ExpertEncoding y codificaciones propias con rangos', () => {
@@ -217,7 +228,7 @@ describe('parseCff', () => {
     expect(ranged.glyphForEncodingCode(67)).toBe(3);
   });
 
-  test('cada prefijo truncado de una CFF lanza FontError', () => {
+  test('cada prefijo truncado de una CFF solo lanza FontError', () => {
     const bytes = buildCff({
       glyphs: [
         { name: '.notdef', charstring: EMPTY },
@@ -227,7 +238,7 @@ describe('parseCff', () => {
       encoding: { kind: 'format0', codes: [65] },
     });
     for (let length = 0; length < bytes.length; length++) {
-      expect(() => parseCff(bytes.subarray(0, length))).toThrow(FontError);
+      expectOnlyFontErrors(bytes.subarray(0, length));
     }
     expect(parseCff(bytes).glyphForName('A')).toBe(1);
   });
@@ -246,7 +257,7 @@ describe('parseCff', () => {
     });
     const corrupted = bytes.slice();
     corrupted[corrupted.length - 1] = 0xff;
-    expect(() => parseCff(corrupted)).toThrow(FontError);
+    expect(parseCff(corrupted).damage).not.toEqual([]);
   });
 });
 

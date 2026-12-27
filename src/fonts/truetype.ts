@@ -6,7 +6,7 @@ import { GlyphOutlineReader, type LocaFormat } from './glyf.ts';
 import { parseHorizontalMetrics } from './hmtx.ts';
 import type { Outline } from './outline.ts';
 import { parsePost } from './post.ts';
-import { readSfntTables } from './sfnt.ts';
+import { readSfntTables, type SfntTables } from './sfnt.ts';
 
 export type { CmapTable };
 
@@ -24,6 +24,7 @@ const HEAD_UNITS_PER_EM_OFFSET = 18;
 const HEAD_INDEX_TO_LOC_FORMAT_OFFSET = 50;
 const MAXP_MIN_LENGTH = 6;
 const MAXP_NUM_GLYPHS_OFFSET = 4;
+const MAX_GLYPHS = 65_535;
 const MIN_UNITS_PER_EM = 16;
 const MAX_UNITS_PER_EM = 16384;
 const SHORT_LOCA_ENTRY_SIZE = 2;
@@ -37,7 +38,7 @@ function requiredTable(tables: ReadonlyMap<string, Uint8Array>, tag: string): Ui
   return table;
 }
 
-function parseHead(head: Uint8Array): { unitsPerEm: number; locaFormat: LocaFormat } {
+function parseHead(head: Uint8Array): { unitsPerEm: number; locaFormat: LocaFormat | undefined } {
   if (head.length < HEAD_MIN_LENGTH) {
     throw new FontError(
       `La tabla head está truncada: ${head.length} bytes, se necesitan ${HEAD_MIN_LENGTH}`,
@@ -53,15 +54,11 @@ function parseHead(head: Uint8Array): { unitsPerEm: number; locaFormat: LocaForm
   const locaFormat = reader.i16At(HEAD_INDEX_TO_LOC_FORMAT_OFFSET);
   if (locaFormat === SHORT_LOCA_FORMAT) return { unitsPerEm, locaFormat: 'short' };
   if (locaFormat === LONG_LOCA_FORMAT) return { unitsPerEm, locaFormat: 'long' };
-  throw new FontError(`La tabla head declara un formato de loca desconocido: ${locaFormat}`);
+  return { unitsPerEm, locaFormat: undefined };
 }
 
-function parseMaxpGlyphs(maxp: Uint8Array): number {
-  if (maxp.length < MAXP_MIN_LENGTH) {
-    throw new FontError(
-      `La tabla maxp está truncada: ${maxp.length} bytes, se necesitan ${MAXP_MIN_LENGTH}`,
-    );
-  }
+function parseMaxpGlyphs(maxp: Uint8Array | undefined): number | undefined {
+  if (maxp === undefined || maxp.length < MAXP_MIN_LENGTH) return undefined;
   return new ByteReader(maxp).u16At(MAXP_NUM_GLYPHS_OFFSET);
 }
 
@@ -69,17 +66,52 @@ function locaEntrySize(format: LocaFormat): number {
   return format === 'long' ? LONG_LOCA_ENTRY_SIZE : SHORT_LOCA_ENTRY_SIZE;
 }
 
+function looksLikeLongLoca(loca: Uint8Array, glyfLength: number): boolean {
+  if (loca.length % LONG_LOCA_ENTRY_SIZE !== 0) return false;
+  const reader = new ByteReader(loca);
+  let previous = 0;
+  for (let offset = 0; offset < loca.length; offset += LONG_LOCA_ENTRY_SIZE) {
+    const value = reader.u32At(offset);
+    if (value < previous || value > glyfLength) return false;
+    previous = value;
+  }
+  return true;
+}
+
+function deduceLocaFormat(
+  loca: Uint8Array,
+  glyfLength: number,
+  declaredGlyphs: number | undefined,
+): LocaFormat {
+  if (declaredGlyphs === undefined) {
+    return looksLikeLongLoca(loca, glyfLength) ? 'long' : 'short';
+  }
+  return loca.length >= (declaredGlyphs + 1) * LONG_LOCA_ENTRY_SIZE ? 'long' : 'short';
+}
+
+function countGlyphs(locaEntries: number, declaredGlyphs: number | undefined): number {
+  const complete = Math.min(Math.max(0, locaEntries - 1), MAX_GLYPHS);
+  if (declaredGlyphs === undefined) return complete;
+  if (declaredGlyphs === locaEntries) return declaredGlyphs;
+  return Math.min(declaredGlyphs, complete);
+}
+
 export function parseTrueType(bytes: Uint8Array): TrueTypeFont {
-  const tables = readSfntTables(bytes);
+  return parseTrueTypeTables(readSfntTables(bytes));
+}
+
+export function parseTrueTypeTables(tables: SfntTables): TrueTypeFont {
+  if (!tables.has('glyf') && tables.has('CFF ')) {
+    throw new FontError('La fuente usa contornos CFF (OTTO) y no tiene tabla glyf');
+  }
   const head = requiredTable(tables, 'head');
-  const maxp = requiredTable(tables, 'maxp');
   const loca = requiredTable(tables, 'loca');
   const glyf = requiredTable(tables, 'glyf');
-  const { unitsPerEm, locaFormat } = parseHead(head);
-  const maxpGlyphs = parseMaxpGlyphs(maxp);
+  const { unitsPerEm, locaFormat: declaredFormat } = parseHead(head);
+  const declaredGlyphs = parseMaxpGlyphs(tables.get('maxp'));
+  const locaFormat = declaredFormat ?? deduceLocaFormat(loca, glyf.length, declaredGlyphs);
   const locaEntries = Math.floor(loca.length / locaEntrySize(locaFormat));
-  const locaGlyphs = Math.max(0, locaEntries - 1);
-  const glyphCount = Math.min(maxpGlyphs, locaGlyphs);
+  const glyphCount = countGlyphs(locaEntries, declaredGlyphs);
   const cmapBytes = tables.get('cmap');
   const cmaps: readonly CmapTable[] =
     cmapBytes === undefined ? [] : parseCmap(cmapBytes, glyphCount);
@@ -100,6 +132,9 @@ export function parseTrueType(bytes: Uint8Array): TrueTypeFont {
       return advanceWidths(glyph);
     },
     outline(glyph: number): Outline {
+      if (glyph >= glyphCount && glyph < (declaredGlyphs ?? glyphCount)) {
+        throw new FontError(`El glifo ${glyph} no tiene entrada en la tabla loca`);
+      }
       return glyphs.outline(glyph);
     },
   };

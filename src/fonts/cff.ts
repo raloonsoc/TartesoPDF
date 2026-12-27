@@ -1,4 +1,10 @@
-import { readCffCharset, readCffCidCharset, readCffEncoding } from './cff-encoding.ts';
+import {
+  identityCffCharset,
+  identitySids,
+  readCffCharset,
+  readCffCidCharset,
+  readCffEncoding,
+} from './cff-encoding.ts';
 import {
   type CffDict,
   dictNumber,
@@ -11,7 +17,7 @@ import { baseEncoding } from './encodings.ts';
 import { FontError } from './font-error.ts';
 import type { Outline } from './outline.ts';
 import type { OutlineFont } from './outline-font.ts';
-import { readOpenTypeCffTable } from './sfnt.ts';
+import { readSfntTables } from './sfnt.ts';
 import { runType2Charstring, type Type2Context } from './type-2-charstring.ts';
 
 const HEADER_MIN_SIZE = 4;
@@ -62,7 +68,20 @@ type CffData = {
   readonly codeToGlyph: Int32Array;
   readonly cidToGlyph: ReadonlyMap<number, number> | undefined;
   readonly unitsPerEm: number;
+  readonly damage: readonly string[];
 };
+
+const DEFAULT_FONT_DICT: CffFontDict = { defaultWidthX: 0, nominalWidthX: 0, localSubrs: [] };
+
+function tolerate<T>(damage: string[], read: () => T, fallback: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    if (!(error instanceof FontError)) throw error;
+    damage.push(error.message);
+    return fallback();
+  }
+}
 
 function requireOffset(dict: CffDict, key: number, label: string): number {
   const value = dictNumber(dict, key);
@@ -72,40 +91,50 @@ function requireOffset(dict: CffDict, key: number, label: string): number {
   return value;
 }
 
-function readPrivate(bytes: Uint8Array, top: CffDict): CffFontDict {
+function readLocalSubrs(
+  bytes: Uint8Array,
+  offset: number,
+  subrsOffset: number | undefined,
+  damage: string[],
+): readonly Uint8Array[] {
+  if (subrsOffset === undefined) return [];
+  return tolerate<readonly Uint8Array[]>(
+    damage,
+    () => {
+      if (!Number.isInteger(subrsOffset) || subrsOffset < 0) {
+        throw new FontError('La entrada Subrs de la Private DICT CFF no es válida');
+      }
+      return parseIndex(bytes, offset + subrsOffset, damage).entries;
+    },
+    () => [],
+  );
+}
+
+function readPrivate(bytes: Uint8Array, top: CffDict, damage: string[]): CffFontDict {
   const privateOperands = dictOperands(top, TOP_PRIVATE);
-  if (privateOperands === undefined) {
-    return { defaultWidthX: 0, nominalWidthX: 0, localSubrs: [] };
-  }
-  if (privateOperands.length < 2) {
-    throw new FontError('La entrada Private del Dict CFF necesita tamaño y desplazamiento');
-  }
-  const size = privateOperands[privateOperands.length - 2] ?? 0;
-  const offset = privateOperands[privateOperands.length - 1] ?? 0;
+  if (privateOperands === undefined) return DEFAULT_FONT_DICT;
+  const size = privateOperands[privateOperands.length - 2];
+  const offset = privateOperands[privateOperands.length - 1];
   if (
+    size === undefined ||
+    offset === undefined ||
     !Number.isInteger(size) ||
     !Number.isInteger(offset) ||
     size < 0 ||
     offset < 0 ||
-    offset + size > bytes.length
+    offset > bytes.length
   ) {
-    throw new FontError('La entrada Private del Dict CFF se sale del fichero');
+    damage.push('La entrada Private del Dict CFF no es válida');
+    return DEFAULT_FONT_DICT;
   }
-  if (size === 0) return { defaultWidthX: 0, nominalWidthX: 0, localSubrs: [] };
-  const privateDict = parseDict(bytes.subarray(offset, offset + size));
-  const defaultWidthX = dictNumber(privateDict, PRIVATE_DEFAULT_WIDTH) ?? 0;
-  const nominalWidthX = dictNumber(privateDict, PRIVATE_NOMINAL_WIDTH) ?? 0;
-  const subrsOffset = dictNumber(privateDict, PRIVATE_SUBRS);
-  let localSubrs: readonly Uint8Array[] = [];
-  if (subrsOffset !== undefined) {
-    if (!Number.isInteger(subrsOffset) || subrsOffset < 0) {
-      throw new FontError('La entrada Subrs de la Private DICT CFF no es válida');
-    }
-    const absolute = offset + subrsOffset;
-    if (absolute >= bytes.length) throw new FontError('Los Subrs locales CFF se salen del fichero');
-    localSubrs = parseIndex(bytes, absolute).entries;
-  }
-  return { defaultWidthX, nominalWidthX, localSubrs };
+  if (offset + size > bytes.length) damage.push('La Private DICT CFF está truncada');
+  if (size === 0) return DEFAULT_FONT_DICT;
+  const privateDict = parseDict(bytes.subarray(offset, offset + size), damage);
+  return {
+    defaultWidthX: dictNumber(privateDict, PRIVATE_DEFAULT_WIDTH) ?? 0,
+    nominalWidthX: dictNumber(privateDict, PRIVATE_NOMINAL_WIDTH) ?? 0,
+    localSubrs: readLocalSubrs(bytes, offset, dictNumber(privateDict, PRIVATE_SUBRS), damage),
+  };
 }
 
 function readFdSelect(
@@ -172,21 +201,13 @@ function readFdSelect(
   return select;
 }
 
-function readCidFontDicts(bytes: Uint8Array, top: CffDict): CffFontDict[] {
+function readCidFontDicts(bytes: Uint8Array, top: CffDict, damage: string[]): CffFontDict[] {
   const fdArrayOffset = requireOffset(top, TOP_FDARRAY, 'Font DICT INDEX');
-  if (fdArrayOffset >= bytes.length) {
-    throw new FontError('El Font DICT INDEX CFF se sale del fichero');
-  }
-  const fdArray = parseIndex(bytes, fdArrayOffset).entries;
+  const fdArray = parseIndex(bytes, fdArrayOffset, damage).entries;
   if (fdArray.length === 0 || fdArray.length > MAX_FONT_DICTS) {
     throw new FontError(`La fuente CFF CID-keyed tiene un FDArray inválido: ${fdArray.length}`);
   }
-  const fonts: CffFontDict[] = [];
-  for (const entry of fdArray) {
-    const fontDict = parseDict(entry);
-    fonts.push(readPrivate(bytes, fontDict));
-  }
-  return fonts;
+  return fdArray.map((entry) => readPrivate(bytes, parseDict(entry, damage), damage));
 }
 
 function parseFontMatrix(top: CffDict): number {
@@ -212,18 +233,22 @@ function parseCffData(bytes: Uint8Array): CffData {
   if (headerOffSize < 1 || headerOffSize > 4) {
     throw new FontError(`Cabecera CFF inválida: offSize ${headerOffSize}`);
   }
+  const damage: string[] = [];
   let cursor = headerSize;
-  const namesIndex = parseIndex(bytes, cursor);
+  const namesIndex = parseIndex(bytes, cursor, damage);
   cursor = namesIndex.next;
-  const topIndex = parseIndex(bytes, cursor);
+  const topIndex = parseIndex(bytes, cursor, damage);
   cursor = topIndex.next;
-  const stringIndex = parseIndex(bytes, cursor);
+  const stringIndex = parseIndex(bytes, cursor, damage);
   cursor = stringIndex.next;
-  const globalSubrs = parseIndex(bytes, cursor).entries;
-  if (topIndex.entries.length === 0) throw new FontError('La fuente CFF no tiene Top DICT');
+  const globalSubrs = tolerate<readonly Uint8Array[]>(
+    damage,
+    () => parseIndex(bytes, cursor, damage).entries,
+    () => [],
+  );
   const topBytes = topIndex.entries[0];
   if (topBytes === undefined) throw new FontError('La fuente CFF no tiene Top DICT');
-  const top = parseDict(topBytes);
+  const top = parseDict(topBytes, damage);
   const isCidKeyed = top.has(TOP_ROS);
   const charstringType = dictNumber(top, TOP_CHARSTRING_TYPE) ?? 2;
   if (charstringType !== 2) {
@@ -232,16 +257,31 @@ function parseCffData(bytes: Uint8Array): CffData {
   const charStringsOffset = requireOffset(top, TOP_CHARSTRINGS, 'CharStrings');
   if (charStringsOffset >= bytes.length)
     throw new FontError('Los CharStrings CFF se salen del fichero');
-  const charStrings = parseIndex(bytes, charStringsOffset).entries;
+  const charStrings = parseIndex(bytes, charStringsOffset, damage).entries;
   if (charStrings.length === 0 || charStrings.length > MAX_GLYPHS) {
     throw new FontError(`La fuente CFF tiene un número de glifos inválido: ${charStrings.length}`);
   }
   const unitsPerEm = parseFontMatrix(top);
+  const charsetOffset = dictNumber(top, TOP_CHARSET) ?? 0;
   if (isCidKeyed) {
-    const fonts = readCidFontDicts(bytes, top);
-    const fdSelectOffset = requireOffset(top, TOP_FDSELECT, 'FDSelect');
-    const fdSelect = readFdSelect(bytes, fdSelectOffset, charStrings.length, fonts.length);
-    const cids = readCffCidCharset(bytes, dictNumber(top, TOP_CHARSET) ?? 0, charStrings.length);
+    const fonts = tolerate(
+      damage,
+      () => readCidFontDicts(bytes, top, damage),
+      () => [DEFAULT_FONT_DICT],
+    );
+    const fdSelect = tolerate(
+      damage,
+      () => {
+        const offset = requireOffset(top, TOP_FDSELECT, 'FDSelect');
+        return readFdSelect(bytes, offset, charStrings.length, fonts.length);
+      },
+      () => new Uint16Array(charStrings.length),
+    );
+    const cids = tolerate(
+      damage,
+      () => readCffCidCharset(bytes, charsetOffset, charStrings.length),
+      () => identitySids(charStrings.length),
+    );
     const cidToGlyph = new Map<number, number>();
     for (let glyph = 0; glyph < cids.length; glyph++) {
       const cid = cids[glyph] ?? 0;
@@ -257,19 +297,22 @@ function parseCffData(bytes: Uint8Array): CffData {
       codeToGlyph: new Int32Array(BYTE_LIMIT),
       cidToGlyph,
       unitsPerEm,
+      damage,
     };
   }
-  const charset = readCffCharset(
-    bytes,
-    dictNumber(top, TOP_CHARSET) ?? 0,
-    charStrings.length,
-    stringIndex.entries,
+  const charset = tolerate(
+    damage,
+    () => readCffCharset(bytes, charsetOffset, charStrings.length, stringIndex.entries),
+    () => identityCffCharset(charStrings.length, stringIndex.entries),
   );
-  const codeToGlyph = readCffEncoding(bytes, dictNumber(top, TOP_ENCODING) ?? 0, charset);
-  const privateData = readPrivate(bytes, top);
+  const codeToGlyph = tolerate(
+    damage,
+    () => readCffEncoding(bytes, dictNumber(top, TOP_ENCODING) ?? 0, charset),
+    () => readCffEncoding(bytes, 0, charset),
+  );
   return {
     charStrings,
-    fonts: [privateData],
+    fonts: [readPrivate(bytes, top, damage)],
     fdSelect: undefined,
     globalSubrs,
     charsetNames: charset.names,
@@ -277,6 +320,7 @@ function parseCffData(bytes: Uint8Array): CffData {
     codeToGlyph,
     cidToGlyph: undefined,
     unitsPerEm,
+    damage,
   };
 }
 
@@ -289,7 +333,8 @@ function hasOttoHeader(bytes: Uint8Array): boolean {
 }
 
 export function parseCff(input: Uint8Array): OutlineFont {
-  const bytes = hasOttoHeader(input) ? readOpenTypeCffTable(input) : input;
+  const bytes = hasOttoHeader(input) ? readSfntTables(input).get('CFF ') : input;
+  if (bytes === undefined) throw new FontError("La fuente OpenType no contiene la tabla 'CFF '");
   const data = parseCffData(bytes);
   const cache = new Map<number, GlyphResult>();
   const activeGlyphs = new Set<number>();
@@ -352,6 +397,7 @@ export function parseCff(input: Uint8Array): OutlineFont {
     unitsPerEm: data.unitsPerEm,
     glyphCount: data.charStrings.length,
     isCidKeyed: data.cidToGlyph !== undefined,
+    damage: data.damage,
     glyphForName(name: string): number | undefined {
       return data.nameToGlyph.get(name);
     },
