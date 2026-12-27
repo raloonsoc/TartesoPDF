@@ -15,7 +15,6 @@ import {
 } from './image-component-rows.ts';
 import { readBitsPerComponent, readDecodeArray, readImageDimensions } from './image-fields.ts';
 import { type ImageMaskSet, readImageMasks } from './image-mask.ts';
-import { resampleRows } from './image-resample.ts';
 import { isStencilImage, readStencil } from './image-stencil.ts';
 
 const MAX_COMPONENT_VALUE = 255;
@@ -91,8 +90,10 @@ export function createImageXObjectSource(
   const bitsPerComponent = readBitsPerComponent(document, dictionary);
   const decode = readDecodeArray(document, dictionary, defaultDecode(space, bitsPerComponent));
   const matteComponents = space.kind === 'indexed' ? space.base.components : components;
-  const masks = readImageMasks(document, stream, dictionary, base, matteComponents, resources);
-  const size = masks === undefined ? base : { width: masks.width, height: masks.height };
+  const mask = readImageMasks(document, stream, dictionary, matteComponents, resources);
+  const sameGrid = mask?.width === base.width && mask.height === base.height;
+  const masks = sameGrid ? mask : undefined;
+  const coverage = sameGrid ? undefined : mask;
   const colorKey = findColorKey(document, dictionary);
   const device = colorKey === undefined ? deviceKind(space) : undefined;
   const layout = { ...base, components, bitsPerComponent };
@@ -102,35 +103,36 @@ export function createImageXObjectSource(
       colorKey === undefined
         ? undefined
         : readColorKey(document, colorKey, components, bitsPerComponent, samples.maxSample);
-    const wide = samples.maxSample > MAX_COMPONENT_VALUE;
-    const rows = () =>
-      resampleRows(samples.rows(), base, size, components, (length) =>
-        wide ? new Uint16Array(length) : new Uint8Array(length),
-      );
     const opaque = masks === undefined && bounds === undefined && space.kind !== 'none';
     return {
-      ...size,
+      ...base,
+      coverage,
       format: opaque ? 'rgb' : 'rgba-premultiplied',
       rows: () =>
-        createConvertedRows(size.width, space, decode, rows(), masks, samples.maxSample, bounds),
+        createConvertedRows(
+          base.width,
+          space,
+          decode,
+          samples.rows(),
+          masks,
+          samples.maxSample,
+          bounds,
+        ),
     };
   }
-  const decodedRows = createComponentRows(document, stream, { ...layout, decode });
-  const baseRows: ComponentRows = {
-    rows: () =>
-      resampleRows(decodedRows.rows(), base, size, components, (length) => new Uint8Array(length)),
-  };
+  const baseRows = createComponentRows(document, stream, { ...layout, decode });
   if (masks === undefined) {
     return {
-      ...size,
+      ...base,
+      coverage,
       format: 'rgb',
-      rows: () => createRgbRows(size.width, components, device, baseRows.rows()),
+      rows: () => createRgbRows(base.width, components, device, baseRows.rows()),
     };
   }
   return {
-    ...size,
+    ...base,
     format: 'rgba-premultiplied',
-    rows: () => createMaskedRows(size.width, components, device, baseRows, masks),
+    rows: () => createMaskedRows(base.width, components, device, baseRows, masks),
   };
 }
 

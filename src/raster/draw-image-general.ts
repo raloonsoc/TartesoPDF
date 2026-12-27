@@ -4,29 +4,21 @@ import {
   MAX_BUFFERED_SOURCE_BYTES,
   MAX_IMAGE_DRAW_WORK,
   type ImageDrawBudget,
+  bufferRows,
   chargeImageWork,
+  deviceBounds,
   type RasterImage,
   type RasterMatrix,
   imageChannels,
 } from './image-draw-types.ts';
+import { footprintAreaWithin, setPixelFootprint } from './image-cell-area.ts';
 import { blendPixel, type StencilInk } from './image-draw-pixels.ts';
 import { RasterError } from './raster-error.ts';
 import type { Surface } from './surface.ts';
 
 const MAX_CHANNEL = 255;
-const HALF = 0.5;
 const EDGE_EPSILON = 1e-9;
 const FULL_COVERAGE = 1 - 1e-9;
-const MAX_POLYGON_VERTICES = 16;
-
-const SCRATCH_A_X = new Float64Array(MAX_POLYGON_VERTICES);
-const SCRATCH_A_Y = new Float64Array(MAX_POLYGON_VERTICES);
-const SCRATCH_B_X = new Float64Array(MAX_POLYGON_VERTICES);
-const SCRATCH_B_Y = new Float64Array(MAX_POLYGON_VERTICES);
-const SCRATCH_C_X = new Float64Array(MAX_POLYGON_VERTICES);
-const SCRATCH_C_Y = new Float64Array(MAX_POLYGON_VERTICES);
-const SCRATCH_D_X = new Float64Array(MAX_POLYGON_VERTICES);
-const SCRATCH_D_Y = new Float64Array(MAX_POLYGON_VERTICES);
 
 export function drawGeneral(
   surface: Surface,
@@ -49,29 +41,12 @@ export function drawGeneral(
     e: (matrix.c * matrix.f - matrix.d * matrix.e) / determinant,
     f: (matrix.b * matrix.e - matrix.a * matrix.f) / determinant,
   };
-  const cornersX = [
-    matrix.e,
-    matrix.a * width + matrix.e,
-    matrix.a * width + matrix.c * height + matrix.e,
-    matrix.c * height + matrix.e,
-  ];
-  const cornersY = [
-    matrix.f,
-    matrix.b * width + matrix.f,
-    matrix.b * width + matrix.d * height + matrix.f,
-    matrix.d * height + matrix.f,
-  ];
-  const minimumX = Math.max(0, clip?.left ?? 0, Math.floor(Math.min(...cornersX)));
-  const maximumX = Math.min(
-    surface.width,
-    clip?.right ?? surface.width,
-    Math.ceil(Math.max(...cornersX)),
-  );
-  const minimumY = Math.max(0, clip?.top ?? 0, Math.floor(Math.min(...cornersY)));
-  const maximumY = Math.min(
-    surface.height,
-    clip?.bottom ?? surface.height,
-    Math.ceil(Math.max(...cornersY)),
+  const { minimumX, maximumX, minimumY, maximumY } = deviceBounds(
+    surface,
+    width,
+    height,
+    matrix,
+    clip,
   );
   if (minimumX >= maximumX || minimumY >= maximumY) return;
   const cellsU = Math.min(width, Math.ceil(Math.abs(inverse.a) + Math.abs(inverse.c)) + 1);
@@ -83,16 +58,7 @@ export function drawGeneral(
   if (!Number.isSafeInteger(sourceBytes) || sourceBytes > MAX_BUFFERED_SOURCE_BYTES) {
     throw new RasterError('La imagen rotada o inclinada supera el tope de memoria intermedia');
   }
-  const source = new Uint8Array(sourceBytes);
-  const iterator = image.rows();
-  for (let y = 0; y < height; y++) {
-    const next = iterator.next();
-    if (next.done) throw new RasterError('La imagen no entrega todas sus filas');
-    if (next.value.length < width * channels) {
-      throw new RasterError('Una fila de imagen tiene menos píxeles de los declarados');
-    }
-    source.set(next.value.subarray(0, width * channels), y * width * channels);
-  }
+  const source = bufferRows(image.rows(), width * channels, height);
   const absDeterminant = Math.abs(determinant);
   let work = 0;
   for (let y = minimumY; y < maximumY; y++) {
@@ -125,54 +91,10 @@ export function drawGeneral(
       let sumGreen = 0;
       let sumBlue = 0;
       let sumAlpha = 0;
+      setPixelFootprint(u0, v0, u1, v1, u2, v2, u3, v3);
       for (let sourceY = firstY; sourceY <= lastY; sourceY++) {
         for (let sourceX = firstX; sourceX <= lastX; sourceX++) {
-          prepareCellPolygon(u0, v0, u1, v1, u2, v2, u3, v3);
-          let count = clipPolygon(
-            SCRATCH_A_X,
-            SCRATCH_A_Y,
-            4,
-            0,
-            sourceX,
-            true,
-            SCRATCH_B_X,
-            SCRATCH_B_Y,
-          );
-          if (count < 3) continue;
-          count = clipPolygon(
-            SCRATCH_B_X,
-            SCRATCH_B_Y,
-            count,
-            0,
-            sourceX + 1,
-            false,
-            SCRATCH_C_X,
-            SCRATCH_C_Y,
-          );
-          if (count < 3) continue;
-          count = clipPolygon(
-            SCRATCH_C_X,
-            SCRATCH_C_Y,
-            count,
-            1,
-            sourceY,
-            true,
-            SCRATCH_D_X,
-            SCRATCH_D_Y,
-          );
-          if (count < 3) continue;
-          count = clipPolygon(
-            SCRATCH_D_X,
-            SCRATCH_D_Y,
-            count,
-            1,
-            sourceY + 1,
-            false,
-            SCRATCH_A_X,
-            SCRATCH_A_Y,
-          );
-          if (count < 3) continue;
-          const area = polygonArea(count);
+          const area = footprintAreaWithin(sourceX, sourceX + 1, sourceY, sourceY + 1);
           if (area <= EDGE_EPSILON) continue;
           const offset = (sourceY * width + sourceX) * channels;
           totalArea += area;
@@ -208,85 +130,4 @@ export function drawGeneral(
       );
     }
   }
-}
-
-function prepareCellPolygon(
-  u0: number,
-  v0: number,
-  u1: number,
-  v1: number,
-  u2: number,
-  v2: number,
-  u3: number,
-  v3: number,
-): void {
-  SCRATCH_A_X[0] = u0;
-  SCRATCH_A_Y[0] = v0;
-  SCRATCH_A_X[1] = u1;
-  SCRATCH_A_Y[1] = v1;
-  SCRATCH_A_X[2] = u2;
-  SCRATCH_A_Y[2] = v2;
-  SCRATCH_A_X[3] = u3;
-  SCRATCH_A_Y[3] = v3;
-}
-
-function clipPolygon(
-  inX: Float64Array,
-  inY: Float64Array,
-  count: number,
-  axis: 0 | 1,
-  value: number,
-  keepGreater: boolean,
-  outX: Float64Array,
-  outY: Float64Array,
-): number {
-  if (count <= 0) return 0;
-  let outCount = 0;
-  let previousX = inX[count - 1] ?? 0;
-  let previousY = inY[count - 1] ?? 0;
-  let previousCoordinate = axis === 0 ? previousX : previousY;
-  let previousInside = keepGreater ? previousCoordinate >= value : previousCoordinate <= value;
-  for (let index = 0; index < count; index++) {
-    const currentX = inX[index] ?? 0;
-    const currentY = inY[index] ?? 0;
-    const currentCoordinate = axis === 0 ? currentX : currentY;
-    const currentInside = keepGreater ? currentCoordinate >= value : currentCoordinate <= value;
-    if (currentInside !== previousInside) {
-      const denominator = currentCoordinate - previousCoordinate;
-      if (denominator !== 0) {
-        const fraction = (value - previousCoordinate) / denominator;
-        const intersectX = previousX + (currentX - previousX) * fraction;
-        const intersectY = previousY + (currentY - previousY) * fraction;
-        if (outCount < MAX_POLYGON_VERTICES) {
-          outX[outCount] = axis === 0 ? value : intersectX;
-          outY[outCount] = axis === 0 ? intersectY : value;
-          outCount += 1;
-        }
-      }
-    }
-    if (currentInside && outCount < MAX_POLYGON_VERTICES) {
-      outX[outCount] = currentX;
-      outY[outCount] = currentY;
-      outCount += 1;
-    }
-    previousX = currentX;
-    previousY = currentY;
-    previousCoordinate = currentCoordinate;
-    previousInside = currentInside;
-  }
-  return outCount;
-}
-
-function polygonArea(count: number): number {
-  let twiceArea = 0;
-  let previousX = SCRATCH_A_X[count - 1] ?? 0;
-  let previousY = SCRATCH_A_Y[count - 1] ?? 0;
-  for (let index = 0; index < count; index++) {
-    const currentX = SCRATCH_A_X[index] ?? 0;
-    const currentY = SCRATCH_A_Y[index] ?? 0;
-    twiceArea += previousX * currentY - currentX * previousY;
-    previousX = currentX;
-    previousY = currentY;
-  }
-  return Math.abs(twiceArea) * HALF;
 }

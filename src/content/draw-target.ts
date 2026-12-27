@@ -116,11 +116,15 @@ export type StencilPaint = {
   readonly source?: PaintSource | undefined;
 };
 
-export type DrawImage = {
+export type ImagePlane = {
   readonly width: number;
   readonly height: number;
-  readonly format: ImageFormat;
   rows(): Iterator<Uint8Array>;
+};
+
+export type DrawImage = ImagePlane & {
+  readonly format: ImageFormat;
+  readonly coverage?: ImagePlane | undefined;
 };
 
 export type DrawTarget = {

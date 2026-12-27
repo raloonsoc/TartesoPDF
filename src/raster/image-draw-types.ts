@@ -1,12 +1,18 @@
+import type { Clip } from './clip-region.ts';
 import { RasterError } from './raster-error.ts';
+import type { Surface } from './surface.ts';
 
 export type ImageFormat = 'rgb' | 'rgba-premultiplied' | 'stencil';
 
-export type RasterImage = {
+export type ImagePlane = {
   readonly width: number;
   readonly height: number;
-  readonly format?: ImageFormat;
   rows(): Iterator<Uint8Array>;
+};
+
+export type RasterImage = ImagePlane & {
+  readonly format?: ImageFormat;
+  readonly coverage?: ImagePlane | undefined;
 };
 
 export type RasterMatrix = {
@@ -38,4 +44,61 @@ export type ImageChannels = 1 | 3 | 4;
 export function imageChannels(image: RasterImage): ImageChannels {
   if (image.format === 'stencil') return 1;
   return image.format === 'rgba-premultiplied' ? 4 : 3;
+}
+
+export function deviceBounds(
+  surface: Surface,
+  width: number,
+  height: number,
+  matrix: RasterMatrix,
+  clip: Clip | undefined,
+): {
+  readonly minimumX: number;
+  readonly maximumX: number;
+  readonly minimumY: number;
+  readonly maximumY: number;
+} {
+  const cornersX = [
+    matrix.e,
+    matrix.a * width + matrix.e,
+    matrix.a * width + matrix.c * height + matrix.e,
+    matrix.c * height + matrix.e,
+  ];
+  const cornersY = [
+    matrix.f,
+    matrix.b * width + matrix.f,
+    matrix.b * width + matrix.d * height + matrix.f,
+    matrix.d * height + matrix.f,
+  ];
+  return {
+    minimumX: Math.max(0, clip?.left ?? 0, Math.floor(Math.min(...cornersX))),
+    maximumX: Math.min(
+      surface.width,
+      clip?.right ?? surface.width,
+      Math.ceil(Math.max(...cornersX)),
+    ),
+    minimumY: Math.max(0, clip?.top ?? 0, Math.floor(Math.min(...cornersY))),
+    maximumY: Math.min(
+      surface.height,
+      clip?.bottom ?? surface.height,
+      Math.ceil(Math.max(...cornersY)),
+    ),
+  };
+}
+
+export function bufferRows(
+  rows: Iterator<Uint8Array>,
+  rowBytes: number,
+  height: number,
+): Uint8Array {
+  const buffer = new Uint8Array(rowBytes * height);
+  for (let y = 0; y < height; y++) {
+    const next = rows.next();
+    if (next.done) throw new RasterError('La imagen no entrega todas sus filas');
+    if (next.value.length < rowBytes) {
+      throw new RasterError('Una fila de imagen tiene menos píxeles de los declarados');
+    }
+    buffer.set(next.value.subarray(0, rowBytes), y * rowBytes);
+  }
+  return buffer;
 }

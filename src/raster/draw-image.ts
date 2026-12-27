@@ -1,5 +1,6 @@
 import type { Clip } from './clip-region.ts';
 import type { PaintOptions } from './composite.ts';
+import { drawCovered } from './draw-image-covered.ts';
 import { drawAligned } from './draw-image-aligned.ts';
 import { drawGeneral } from './draw-image-general.ts';
 import type { StencilInk } from './image-draw-pixels.ts';
@@ -58,6 +59,20 @@ export function drawImage(
     Math.abs(matrix.d) <= tolerance &&
     Math.abs(matrix.b) > tolerance &&
     Math.abs(matrix.c) > tolerance;
+  const { coverage } = image;
+  if (coverage !== undefined) {
+    if (
+      !Number.isInteger(coverage.width) ||
+      !Number.isInteger(coverage.height) ||
+      coverage.width < 1 ||
+      coverage.height < 1
+    ) {
+      throw new RasterError('La máscara de la imagen tiene dimensiones no válidas');
+    }
+    const orientation = noSwap ? 'straight' : swapped ? 'swapped' : 'oblique';
+    drawCovered(surface, image, coverage, matrix, orientation, budget, clip, paint);
+    return;
+  }
   if (noSwap) {
     drawAligned(surface, image, matrix, false, budget, clip, paint, ink);
     return;

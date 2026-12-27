@@ -2,7 +2,7 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { ImageError } from '../images/image-error.ts';
-import type { DrawImage } from './draw-target.ts';
+import type { DrawImage, ImagePlane } from './draw-target.ts';
 import {
   createImageXObjectSource,
   findImageXObjectStream,
@@ -74,13 +74,14 @@ function buildImage(
     state.work += work;
     const source = createImageXObjectSource(document, stream, resources, name);
     const channels = channelCount(source);
-    const pixels = source.width * source.height;
-    const enlargement = pixels - work;
-    if (state.work + enlargement > MAX_PAGE_IMAGE_WORK) {
+    const { coverage } = source;
+    const coveragePixels = coverage === undefined ? 0 : coverage.width * coverage.height;
+    if (state.work + coveragePixels > MAX_PAGE_IMAGE_WORK) {
       throw new PdfError('Se agotó el presupuesto de trabajo de imágenes de la página');
     }
-    state.work += enlargement;
-    const bytes = pixels * channels;
+    state.work += coveragePixels;
+    const pixels = source.width * source.height + coveragePixels;
+    const bytes = source.width * source.height * channels + coveragePixels;
     if (
       pixels <= MAX_CACHED_IMAGE_PIXELS &&
       bytes <= MAX_CACHED_IMAGE_BYTES &&
@@ -100,8 +101,24 @@ function buildImage(
 }
 
 function materializeImage(source: DrawImage): DrawImage {
-  const channels = channelCount(source);
-  const rowBytes = source.width * channels;
+  const { coverage } = source;
+  return {
+    width: source.width,
+    height: source.height,
+    format: source.format,
+    rows: materializeRows(source, source.width * channelCount(source)),
+    coverage:
+      coverage === undefined
+        ? undefined
+        : {
+            width: coverage.width,
+            height: coverage.height,
+            rows: materializeRows(coverage, coverage.width),
+          },
+  };
+}
+
+function materializeRows(source: ImagePlane, rowBytes: number): () => Iterator<Uint8Array> {
   const data = new Uint8Array(rowBytes * source.height);
   const iterator = source.rows();
   for (let y = 0; y < source.height; y++) {
@@ -112,21 +129,16 @@ function materializeImage(source: DrawImage): DrawImage {
     }
     data.set(next.value.subarray(0, rowBytes), y * rowBytes);
   }
-  return {
-    width: source.width,
-    height: source.height,
-    format: source.format,
-    rows() {
-      let row = 0;
-      return {
-        next(): IteratorResult<Uint8Array> {
-          if (row >= source.height) return { done: true, value: undefined };
-          const value = data.subarray(row * rowBytes, (row + 1) * rowBytes);
-          row += 1;
-          return { done: false, value };
-        },
-      };
-    },
+  return () => {
+    let row = 0;
+    return {
+      next(): IteratorResult<Uint8Array> {
+        if (row >= source.height) return { done: true, value: undefined };
+        const value = data.subarray(row * rowBytes, (row + 1) * rowBytes);
+        row += 1;
+        return { done: false, value };
+      },
+    };
   };
 }
 

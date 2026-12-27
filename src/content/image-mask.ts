@@ -2,30 +2,13 @@ import type { CosDocument } from '../cos/document.ts';
 import { type ColorSpace, withoutIccIdentity } from './color-space.ts';
 import type { PdfDictionary, PdfObject, PdfStream } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
+import type { ImagePlane } from './draw-target.ts';
 import { resolveColorSpace } from './color-space-parse.ts';
 import { createComponentRows } from './image-component-rows.ts';
-import {
-  type ImageDimensions,
-  readBitsPerComponent,
-  readDecodeArray,
-  readImageDimensions,
-} from './image-fields.ts';
-import { resampleRows } from './image-resample.ts';
+import { readBitsPerComponent, readDecodeArray, readImageDimensions } from './image-fields.ts';
 import { isStencilImage, readStencil } from './image-stencil.ts';
 
-const MAX_CHANNEL = 255;
-const MASK_ENTRIES: readonly string[] = ['SMask', 'Mask'];
-
-export type ImageMaskSet = ImageDimensions & {
-  rows(): Iterator<Uint8Array>;
-  readonly matte: readonly number[] | undefined;
-};
-
-type MaskPlane = ImageDimensions & {
-  readonly rows: () => Iterator<Uint8Array>;
-};
-
-type SoftMask = MaskPlane & {
+export type ImageMaskSet = ImagePlane & {
   readonly matte: readonly number[] | undefined;
 };
 
@@ -33,36 +16,20 @@ export function readImageMasks(
   document: CosDocument,
   baseStream: PdfStream,
   dictionary: PdfDictionary,
-  base: ImageDimensions,
   baseComponents: number,
   resources: PdfDictionary | undefined,
 ): ImageMaskSet | undefined {
   const softEntry = dictionary.entries.get('SMask');
+  if (softEntry !== undefined) {
+    return readSoftMask(document, baseStream, softEntry, baseComponents, resources);
+  }
   const maskEntry = dictionary.entries.get('Mask');
-  const stencilEntry = isColorKey(document, maskEntry) ? undefined : maskEntry;
-  const stencil =
-    stencilEntry === undefined ? undefined : readStencilMask(document, baseStream, stencilEntry);
-  const soft =
-    softEntry === undefined
-      ? undefined
-      : readSoftMask(document, baseStream, softEntry, baseComponents, resources);
-  const planes: MaskPlane[] = [];
-  if (soft !== undefined) planes.push(soft);
-  if (stencil !== undefined) planes.push(stencil);
-  if (planes.length === 0) return undefined;
-  const size = {
-    width: Math.max(base.width, ...planes.map((plane) => plane.width)),
-    height: Math.max(base.height, ...planes.map((plane) => plane.height)),
-  };
-  return {
-    ...size,
-    matte: soft?.matte,
-    rows: () => createAlphaRows(size, soft, stencil),
-  };
+  if (maskEntry === undefined || isColorKey(document, maskEntry)) return undefined;
+  return { ...readStencilMask(document, baseStream, maskEntry), matte: undefined };
 }
 
-function isColorKey(document: CosDocument, entry: PdfObject | undefined): boolean {
-  const value = document.resolve(entry ?? null);
+function isColorKey(document: CosDocument, entry: PdfObject): boolean {
+  const value = document.resolve(entry);
   return value !== null && typeof value === 'object' && value.kind === 'array';
 }
 
@@ -72,9 +39,9 @@ function readSoftMask(
   entry: PdfObject,
   baseComponents: number,
   resources: PdfDictionary | undefined,
-): SoftMask {
+): ImageMaskSet {
   const stream = resolveMaskStream(document, baseStream, entry, '/SMask');
-  rejectNestedMasks(document, stream, baseStream, '/SMask');
+  rejectNestedMasks(document, stream, baseStream, '/SMask', ['SMask', 'Mask']);
   const dictionary = stream.dictionary;
   validateMaskSubtype(document, dictionary, '/SMask');
   if (isStencilImage(document, dictionary)) {
@@ -104,16 +71,13 @@ function readStencilMask(
   document: CosDocument,
   baseStream: PdfStream,
   entry: PdfObject,
-): MaskPlane {
+): ImagePlane {
   const stream = resolveMaskStream(document, baseStream, entry, '/Mask');
-  rejectNestedMasks(document, stream, baseStream, '/Mask');
+  rejectNestedMasks(document, stream, baseStream, '/Mask', ['SMask']);
   const dictionary = stream.dictionary;
   validateMaskSubtype(document, dictionary, '/Mask');
   if (!isStencilImage(document, dictionary)) {
     throw new PdfError('/Mask debe ser un stream de imagen con /ImageMask true');
-  }
-  if (dictionary.entries.get('ColorSpace') !== undefined) {
-    throw new PdfError('/Mask de imagen no puede tener /ColorSpace');
   }
   const size = readImageDimensions(document, dictionary, '/Mask');
   const stencil = readStencil(document, stream, size, '/Mask de imagen');
@@ -141,9 +105,10 @@ function rejectNestedMasks(
   stream: PdfStream,
   baseStream: PdfStream,
   label: string,
+  keys: readonly string[],
 ): void {
   const dictionary = stream.dictionary;
-  for (const key of MASK_ENTRIES) {
+  for (const key of keys) {
     const nested = dictionary.entries.get(key);
     if (nested === undefined) continue;
     let resolved: PdfObject;
@@ -205,38 +170,6 @@ function readMatte(
     matte.push(number);
   }
   return matte;
-}
-
-function createAlphaRows(
-  size: ImageDimensions,
-  soft: MaskPlane | undefined,
-  stencil: MaskPlane | undefined,
-): Iterator<Uint8Array> {
-  const resample = (plane: MaskPlane): Iterator<Uint8Array> =>
-    resampleRows(plane.rows(), plane, size, 1, (length) => new Uint8Array(length));
-  if (soft === undefined || stencil === undefined) {
-    const plane = soft ?? stencil;
-    if (plane === undefined) throw new PdfError('Máscara de imagen vacía');
-    return resample(plane);
-  }
-  const softRows = resample(soft);
-  const stencilRows = resample(stencil);
-  return {
-    next(): IteratorResult<Uint8Array> {
-      const softNext = softRows.next();
-      const stencilNext = stencilRows.next();
-      if (softNext.done === true || stencilNext.done === true) {
-        return { done: true, value: undefined };
-      }
-      const output = new Uint8Array(size.width);
-      for (let x = 0; x < size.width; x++) {
-        output[x] = Math.round(
-          ((softNext.value[x] ?? 0) * (stencilNext.value[x] ?? 0)) / MAX_CHANNEL,
-        );
-      }
-      return { done: false, value: output };
-    },
-  };
 }
 
 function isGray(space: ColorSpace): boolean {

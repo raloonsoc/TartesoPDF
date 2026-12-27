@@ -106,13 +106,33 @@ describe('Máscaras de imagen de un bit', () => {
     expectColor(surface, 30, 20, BLUE);
   });
 
-  test('respeta el alfa, el recorte y la máscara suave del estado gráfico', () => {
+  test('respeta el alfa y el recorte del estado gráfico', () => {
     const { surface, problemCount } = render({
       content: `${BACKGROUND} 1 0 0 rg /GS gs 0 0 40 20 re W n q 40 0 0 40 0 0 cm /Im Do Q`,
       resources: '/ExtGState << /GS << /ca 0.5 >> >>',
     });
     expect(problemCount).toBe(0);
     expectColor(surface, 10, 30, HALF_RED);
+    expectColor(surface, 10, 10, BLUE);
+  });
+
+  test('respeta la máscara suave del estado gráfico', () => {
+    const { surface, problemCount } = render({
+      content: `${BACKGROUND} 1 0 0 rg /GS gs q 40 0 0 40 0 0 cm /Im Do Q`,
+      resources: '/ExtGState << /GS << /SMask << /S /Alpha /G 10 0 R >> >> >>',
+      objects: [
+        [
+          10,
+          {
+            dictionary:
+              '/Type /XObject /Subtype /Form /BBox [0 0 40 40] /Group << /S /Transparency /CS /DeviceGray >>',
+            data: encoder.encode('0 g 0 0 40 20 re f'),
+          },
+        ],
+      ],
+    });
+    expect(problemCount).toBe(0);
+    expectColor(surface, 10, 30, RED);
     expectColor(surface, 10, 10, BLUE);
   });
 
@@ -181,10 +201,12 @@ describe('Máscaras de imagen de un bit', () => {
   });
 
   test('con más de un bit por componente cuesta solo la imagen', () => {
-    const { surface, problemCount } = render({
-      image: '/Width 2 /Height 1 /ImageMask true /BitsPerComponent 8',
-    });
-    expect(problemCount).toBe(1);
+    const image = '/Width 2 /Height 1 /ImageMask true /BitsPerComponent';
+    expectColor(render({ image: `${image} 1` }).surface, 10, 20, RED);
+
+    const { surface, problems } = render({ image: `${image} 8` });
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('/BitsPerComponent 1');
     expectColor(surface, 10, 20, BLUE);
   });
 });
@@ -233,11 +255,11 @@ describe('Máscara por rango de color', () => {
     expectColor(narrow.surface, 30, 20, BLUE);
 
     const wide = render({
-      image: '/Width 2 /Height 1 /BitsPerComponent 16 /ColorSpace /DeviceGray /Mask [257 257]',
-      data: Uint8Array.of(0, 0, 1, 1),
+      image: '/Width 2 /Height 1 /BitsPerComponent 16 /ColorSpace /DeviceGray /Mask [256 256]',
+      data: Uint8Array.of(1, 0, 1, 1),
     });
-    expectColor(wide.surface, 10, 20, [0, 0, 0]);
-    expectColor(wide.surface, 30, 20, BLUE);
+    expectColor(wide.surface, 10, 20, BLUE);
+    expectColor(wide.surface, 30, 20, [1, 1, 1]);
   });
 
   test('el color enmascarado no contamina al promediar', () => {
@@ -270,9 +292,59 @@ describe('Máscara por rango de color', () => {
   });
 
   test('con un número de entradas incorrecto cuesta solo la imagen', () => {
-    const { surface, problemCount } = render({ image: `${RGB} /Mask [0 0]`, data: RED_GREEN });
-    expect(problemCount).toBe(1);
+    const valid = render({ image: `${RGB} /Mask [0 0 255 255 0 0]`, data: RED_GREEN });
+    expectColor(valid.surface, 10, 20, RED);
+
+    const { surface, problems } = render({ image: `${RGB} /Mask [0 0]`, data: RED_GREEN });
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('dos entradas por componente');
     expectColor(surface, 10, 20, BLUE);
+  });
+});
+
+describe('/SMask y /Mask a la vez', () => {
+  test.each([
+    ['un /Mask válido', '/Width 1 /Height 1 /ImageMask true'],
+    ['un /Mask roto', '/Width 1 /Height 1'],
+  ])('con %s solo se aplica /SMask', (_name, stencil) => {
+    const { surface, problemCount } = render({
+      image:
+        '/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /SMask 5 0 R /Mask 6 0 R',
+      data: Uint8Array.of(0),
+      objects: [
+        [
+          5,
+          maskObject(
+            '/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8',
+            Uint8Array.of(255),
+          ),
+        ],
+        [6, maskObject(stencil, Uint8Array.of(0x80))],
+      ],
+    });
+    expect(problemCount).toBe(0);
+    expectColor(surface, 20, 20, [0, 0, 0]);
+  });
+});
+
+describe('/Mask explícita', () => {
+  test('ignora /ColorSpace y /Mask en su diccionario', () => {
+    const { surface, problemCount } = render({
+      image: '/Width 2 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Mask 5 0 R',
+      data: Uint8Array.of(0, 0),
+      objects: [
+        [
+          5,
+          maskObject(
+            '/Width 2 /Height 1 /ImageMask true /ColorSpace /DeviceGray /Mask 5 0 R',
+            Uint8Array.of(0b01000000),
+          ),
+        ],
+      ],
+    });
+    expect(problemCount).toBe(0);
+    expectColor(surface, 10, 20, [0, 0, 0]);
+    expectColor(surface, 30, 20, BLUE);
   });
 });
 
@@ -325,13 +397,96 @@ describe('Máscaras de tamaño distinto al de la imagen', () => {
     expectColor(surface, 30, 20, BLUE);
   });
 
-  test('una combinación que excede el presupuesto de la página cuesta solo la imagen', () => {
+  const THREE_BY_ONE = '/Width 3 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8';
+
+  function softMasked(image: string, data: Uint8Array, mask: string, alpha: Uint8Array) {
+    return {
+      image: `${image} /SMask 5 0 R`,
+      data,
+      objects: [[5, maskObject(`${mask} ${GRAY}`, alpha)]],
+    } as const;
+  }
+
+  test('cada borde queda donde lo pone su propia rejilla', () => {
+    const { surface, problemCount } = render(
+      softMasked(THREE_BY_ONE, new Uint8Array(9), '/Width 2 /Height 1', Uint8Array.of(255, 0)),
+    );
+    expect(problemCount).toBe(0);
+    expectColor(surface, 19, 20, [0, 0, 0]);
+    expectColor(surface, 20, 20, BLUE);
+  });
+
+  test('una máscara uniforme de otra proporción no mueve las columnas', () => {
+    const black = [0, 0, 0];
+    const white = [255, 255, 255];
+    const row = [...black, ...white];
+    const { surface, problemCount } = render(
+      softMasked(
+        '/Width 2 /Height 3 /ColorSpace /DeviceRGB /BitsPerComponent 8',
+        Uint8Array.from([...row, ...row, ...row]),
+        '/Width 3 /Height 2',
+        new Uint8Array(6).fill(255),
+      ),
+    );
+    expect(problemCount).toBe(0);
+    expectColor(surface, 15, 20, [0, 0, 0]);
+    expectColor(surface, 19, 5, [0, 0, 0]);
+    expectColor(surface, 20, 35, [255, 255, 255]);
+  });
+
+  test('al reducir promedia el color ponderado por el alfa', () => {
     const { surface, problemCount } = render({
-      image: '/Width 60000 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /SMask 5 0 R',
-      data: new Uint8Array(60000),
-      objects: [[5, maskObject(`/Width 1 /Height 60000 ${GRAY}`, new Uint8Array(60000))]],
+      ...softMasked(
+        '/Width 2 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8',
+        Uint8Array.of(255, 0, 0, 0, 255, 0),
+        '/Width 3 /Height 1',
+        Uint8Array.of(255, 255, 0),
+      ),
+      content: `${BACKGROUND} q 1 0 0 1 0 0 cm /Im Do Q`,
     });
-    expect(problemCount).toBe(1);
+    expect(problemCount).toBe(0);
+    expectColor(surface, 0, 39, [128, 43, 85]);
+  });
+
+  test('los píxeles ocultos no tiñen el borde al reducir', () => {
+    const { surface, problemCount } = render({
+      ...softMasked(
+        '/Width 2 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8',
+        Uint8Array.of(255, 0, 0, 0, 255, 0),
+        '/Width 4 /Height 1',
+        Uint8Array.of(255, 255, 0, 0),
+      ),
+      content: `${BACKGROUND} q 1 0 0 1 0 0 cm /Im Do Q`,
+    });
+    expect(problemCount).toBe(0);
+    expectColor(surface, 0, 39, [128, 0, 128]);
+  });
+
+  test.each([
+    ['girada un cuarto de vuelta', '0 40 -40 0 40 0', [20, 21], [20, 19]],
+    ['reflejada', '-40 0 0 40 40 0', [20, 20], [19, 20]],
+    ['inclinada', '40 0 20 40 0 0', [28, 20], [31, 20]],
+  ] as const)('respeta las dos rejillas con la imagen %s', (_name, matrix, black, blue) => {
+    const { surface, problemCount } = render({
+      ...softMasked(THREE_BY_ONE, new Uint8Array(9), '/Width 2 /Height 1', Uint8Array.of(255, 0)),
+      content: `${BACKGROUND} q ${matrix} cm /Im Do Q`,
+    });
+    expect(problemCount).toBe(0);
+    expectColor(surface, black[0], black[1], [0, 0, 0]);
+    expectColor(surface, blue[0], blue[1], BLUE);
+  });
+
+  test('dos rejillas cruzadas enormes agotan el dibujo sin reservar su producto', () => {
+    const { surface, problems } = render(
+      softMasked(
+        '/Width 65535 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8',
+        new Uint8Array(65535),
+        '/Width 1 /Height 65535',
+        new Uint8Array(65535).fill(255),
+      ),
+    );
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('dibujo de imagen');
     expectColor(surface, 10, 20, BLUE);
   });
 });
