@@ -115,6 +115,7 @@ describe('máscaras aparte y conversión de color con CCITTFaxDecode y JBIG2Deco
     expect(whole.problems).toEqual([]);
     expect(rowsOf(whole.image?.coverage)).toEqual(opaqueWhere(1));
     expect(broken.problems).toHaveLength(1);
+    expect(broken.image?.coverage?.problem).toBeDefined();
   });
 
   test.each([

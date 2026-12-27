@@ -125,6 +125,7 @@ function materializeImage(source: DrawImage): DrawImage {
         : {
             width: coverage.width,
             height: coverage.height,
+            problem: coverage.problem,
             rows: materializeRows(coverage, coverage.width),
           },
   };

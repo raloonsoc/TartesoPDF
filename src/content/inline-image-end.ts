@@ -131,7 +131,7 @@ function measureFiltered(
       : null;
   const lengths = starts.map((start) => {
     const data = bytes.subarray(start, start + limit);
-    if (fax && isCount(height)) return findFaxEnd(data, options, needed, height);
+    if (fax && isCount(height)) return findFaxEnd(data, options, needed, height, reader.charge);
     return findEncodedEnd(data, name.value, options, (object) => object, limit);
   });
   const damaged = lengths.every((length) => length === undefined);
@@ -146,11 +146,12 @@ function findFaxEnd(
   options: PdfDictionary | null,
   needed: number,
   height: number,
+  chargeWork: InlineImageReader['charge'],
 ): number | undefined {
   try {
     const parameters = readCcittParameters(options, (object) => object);
     const rows = Math.min(height, Math.ceil(needed / Math.ceil(parameters.columns / 8)));
-    const image = decodeCcitt(data, parameters, rows);
+    const image = decodeCcitt(data, parameters, rows, chargeWork);
     return image.problem === undefined ? image.bytesRead : undefined;
   } catch (cause) {
     if (cause instanceof ImageError || cause instanceof PdfError) return undefined;

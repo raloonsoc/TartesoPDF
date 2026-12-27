@@ -9,6 +9,7 @@ import {
   type OpenedEncryption,
   openDocumentEncryption,
 } from './encryption.ts';
+import { type ImageStream, withGlobals } from './jbig2-globals.ts';
 import { Lexer } from './lexer.ts';
 import { ObjectParser } from './object-parser.ts';
 import { type ObjectStream, readCompressedObject, readObjectStream } from './object-stream.ts';
@@ -39,14 +40,6 @@ type StreamContext = {
   readonly generation: number;
   readonly decrypt: boolean;
 };
-
-type ImageStream =
-  | Exclude<DecodedImageStream, { readonly kind: 'jbig2' }>
-  | {
-      readonly kind: 'jbig2';
-      readonly data: Uint8Array;
-      readonly globals: Uint8Array | undefined;
-    };
 
 export class CosDocument {
   private readonly objects = new Map<number, PdfObject>();
@@ -198,17 +191,7 @@ export class CosDocument {
       if (error instanceof PdfStreamLimitError) this.chargeWork(MAX_DECODED_STREAM_BYTES);
       throw error;
     }
-    if (decoded.kind !== 'jbig2') return decoded;
-    return { ...decoded, globals: this.readGlobals(decoded.globals) };
-  }
-
-  private readGlobals(reference: PdfObject): Uint8Array | undefined {
-    const value = this.resolve(reference);
-    if (value === null) return undefined;
-    if (typeof value !== 'object' || value.kind !== 'stream') {
-      throw new PdfError('/JBIG2Globals no es un stream');
-    }
-    return this.readStream(value);
+    return withGlobals(this, decoded);
   }
 
   private chargeDecodedStage(bytes: number): number {

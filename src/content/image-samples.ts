@@ -16,10 +16,15 @@ export function readImageData(
   const image = document.readImageStream(stream);
   if (image.kind === 'dct') return image;
   if (image.kind === 'decoded') return { kind: 'decoded', data: image.data, problem: undefined };
+  const chargeWork = (units: number) => document.chargeWork(units);
   if (image.kind === 'jbig2') {
-    const { bitmap, problem } = decodeJbig2(image.data, image.globals, width, height);
+    const { data, globals } = image;
+    const { bitmap, problem } = decodeJbig2(data, globals, width, height, chargeWork);
     return { kind: 'decoded', data: bitmap.data.map((byte) => ~byte), problem };
   }
   const byteLength = Math.ceil(width / 8) * height;
-  return { kind: 'decoded', ...decodeCcittSamples(image.data, image.parameters, byteLength) };
+  return {
+    kind: 'decoded',
+    ...decodeCcittSamples(image.data, image.parameters, byteLength, chargeWork),
+  };
 }
