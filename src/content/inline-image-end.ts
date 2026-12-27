@@ -1,7 +1,11 @@
 import { isWhitespace } from '../cos/lexer.ts';
+import { readCcittParameters } from '../cos/image-filters.ts';
 import type { PdfDictionary, PdfObject } from '../cos/objects.ts';
+import { PdfError } from '../cos/pdf-error.ts';
 import { MAX_DECODED_STREAM_BYTES } from '../cos/stream-data.ts';
-import { canFindEncodedEnd, findEncodedEnd } from '../cos/stream-decoder.ts';
+import { canFindEncodedEnd, findEncodedEnd, fullFilterName } from '../cos/stream-decoder.ts';
+import { decodeCcitt } from '../images/ccitt.ts';
+import { ImageError } from '../images/image-error.ts';
 import {
   MAX_BITS_PER_COMPONENT,
   MAX_IMAGE_COMPONENTS,
@@ -108,7 +112,10 @@ function measureFiltered(
   if (name === null || typeof name !== 'object' || name.kind !== 'name') {
     return { kind: 'unmeasurable' };
   }
-  if (!canFindEncodedEnd(name.value)) return { kind: 'unmeasurable' };
+  const fax = fullFilterName(name.value) === 'CCITTFaxDecode';
+  const height = dictionary.entries.get('Height');
+  const measurable = fax ? isCount(height) : canFindEncodedEnd(name.value);
+  if (!measurable) return { kind: 'unmeasurable' };
   const needed =
     imageBytes(dictionary, (space) => reader.components(space) ?? MAX_IMAGE_COMPONENTS) ??
     UNKNOWN_IMAGE_BYTES;
@@ -122,20 +129,34 @@ function measureFiltered(
     parameters !== null && typeof parameters === 'object' && parameters.kind === 'dictionary'
       ? parameters
       : null;
-  const lengths = starts.map((start) =>
-    findEncodedEnd(
-      bytes.subarray(start, start + limit),
-      name.value,
-      options,
-      (object) => object,
-      limit,
-    ),
-  );
+  const lengths = starts.map((start) => {
+    const data = bytes.subarray(start, start + limit);
+    if (fax && isCount(height)) return findFaxEnd(data, options, needed, height, reader.charge);
+    return findEncodedEnd(data, name.value, options, (object) => object, limit);
+  });
   const damaged = lengths.every((length) => length === undefined);
   const measured = damaged ? limit : Math.min(needed, limit);
   reader.measureBudget -= measured;
   reader.charge?.(measured);
   return damaged ? { kind: 'damaged' } : { kind: 'measured', lengths };
+}
+
+function findFaxEnd(
+  data: Uint8Array,
+  options: PdfDictionary | null,
+  needed: number,
+  height: number,
+  chargeWork: InlineImageReader['charge'],
+): number | undefined {
+  try {
+    const parameters = readCcittParameters(options, (object) => object);
+    const rows = Math.min(height, Math.ceil(needed / Math.ceil(parameters.columns / 8)));
+    const image = decodeCcitt(data, parameters, rows, chargeWork);
+    return image.problem === undefined ? image.bytesRead : undefined;
+  } catch (cause) {
+    if (cause instanceof ImageError || cause instanceof PdfError) return undefined;
+    throw cause;
+  }
 }
 
 function imageBytes(dictionary: PdfDictionary, components: InlineComponents): number | undefined {

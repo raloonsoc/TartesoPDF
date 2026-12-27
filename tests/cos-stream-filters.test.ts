@@ -137,3 +137,52 @@ function splitLiterals(data: Uint8Array): number[] {
   }
   return output;
 }
+
+describe('filtros de imagen en blanco y negro', () => {
+  const data = Uint8Array.of(1, 2, 3);
+
+  test('entrega CCITTFaxDecode sin decodificar con sus valores por defecto', () => {
+    expect(
+      decodeStreamForImage(data, dictionaryOf({ Filter: name('CCF') }), identity, 100),
+    ).toEqual({
+      kind: 'ccitt',
+      data,
+      parameters: {
+        k: 0,
+        endOfLine: false,
+        encodedByteAlign: false,
+        columns: 1728,
+        rows: 0,
+        endOfBlock: true,
+        blackIs1: false,
+      },
+    });
+  });
+
+  test('lee los /DecodeParms de CCITTFaxDecode y rechaza los que no son booleanos', () => {
+    const read = (entries: Record<string, PdfObject>) =>
+      decodeStreamForImage(
+        data,
+        dictionaryOf({ Filter: name('CCITTFaxDecode'), DecodeParms: dictionaryOf(entries) }),
+        identity,
+        100,
+      );
+
+    expect(read({ K: -1, Columns: 8, BlackIs1: true })).toMatchObject({
+      parameters: { k: -1, columns: 8, blackIs1: true },
+    });
+    expect(() => read({ BlackIs1: 1 })).toThrow('/BlackIs1');
+    expect(() => read({ DamagedRowsBeforeError: name('x') })).not.toThrow();
+  });
+
+  test('entrega JBIG2Decode con la referencia a sus segmentos comunes', () => {
+    const parameters = dictionaryOf({ JBIG2Globals: 7 });
+    const dictionary = dictionaryOf({ Filter: name('JBIG2Decode'), DecodeParms: parameters });
+
+    expect(decodeStreamForImage(data, dictionary, identity, 100)).toEqual({
+      kind: 'jbig2',
+      data,
+      globals: 7,
+    });
+  });
+});

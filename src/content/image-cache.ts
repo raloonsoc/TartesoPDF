@@ -117,6 +117,7 @@ function materializeImage(source: DrawImage): DrawImage {
     width: source.width,
     height: source.height,
     format: source.format,
+    problem: source.problem,
     rows: materializeRows(source, source.width * channelCount(source)),
     coverage:
       coverage === undefined
@@ -124,6 +125,7 @@ function materializeImage(source: DrawImage): DrawImage {
         : {
             width: coverage.width,
             height: coverage.height,
+            problem: coverage.problem,
             rows: materializeRows(coverage, coverage.width),
           },
   };

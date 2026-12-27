@@ -66,6 +66,7 @@ function paintImage(context: InterpreterContext, image: DrawImage, ownSoftMask: 
     e: 0,
     f: 1,
   };
+  if (image.problem !== undefined) addProblem(context.recorder, image.problem);
   const matrix = multiply(unitMatrix, context.graphics.ctm);
   const paint = fillPaintFromState(context.graphics);
   if (image.format === 'stencil') {

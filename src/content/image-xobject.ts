@@ -76,7 +76,8 @@ export function createImageXObjectSource(
   const base = readImageHeader(document, stream, name);
   if (isStencilImage(document, dictionary)) {
     const stencil = readStencil(document, stream, base, `La máscara de imagen /${name}`);
-    return { ...base, format: 'stencil', rows: () => stencil.rows() };
+    const { problem } = stencil;
+    return { ...base, format: 'stencil', problem, rows: () => stencil.rows() };
   }
   const colorSpaceObject = dictionary.entries.get('ColorSpace');
   if (colorSpaceObject === undefined) throw new PdfError('La imagen no tiene /ColorSpace');
@@ -108,6 +109,7 @@ export function createImageXObjectSource(
       ...base,
       coverage,
       format: opaque ? 'rgb' : 'rgba-premultiplied',
+      problem: samples.problem ?? mask?.problem,
       rows: () =>
         createConvertedRows(
           base.width,
@@ -126,12 +128,14 @@ export function createImageXObjectSource(
       ...base,
       coverage,
       format: 'rgb',
+      problem: baseRows.problem ?? mask?.problem,
       rows: () => createRgbRows(base.width, components, device, baseRows.rows()),
     };
   }
   return {
     ...base,
     format: 'rgba-premultiplied',
+    problem: baseRows.problem ?? mask?.problem,
     rows: () => createMaskedRows(base.width, components, device, baseRows, masks),
   };
 }
