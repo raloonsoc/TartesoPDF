@@ -48,6 +48,7 @@ export type SecurityOptions = {
   readonly streamFilter?: 'StdCF' | 'Identity';
   readonly stringFilter?: 'StdCF' | 'Identity';
   readonly modernHashLength?: 48 | 127;
+  readonly withoutId?: boolean;
   readonly corruptPerms?: 'magic' | 'permissions' | 'metadata' | 'upperBits';
 };
 
@@ -206,7 +207,7 @@ function buildClassicSecurity(options: SecurityOptions): SecurityFixture {
   const encryptMetadata = options.encryptMetadata ?? true;
   const streamFilter = options.streamFilter ?? 'StdCF';
   const stringFilter = options.stringFilter ?? 'StdCF';
-  const id = fixedBytes('id', 16);
+  const id = options.withoutId ? new Uint8Array() : fixedBytes('id', 16);
   const id2 = fixedBytes('id2', 16);
   const permissions = -3904;
   const oDigest = padPassword(options.ownerPassword ?? 'owner');
@@ -269,6 +270,7 @@ function buildClassicSecurity(options: SecurityOptions): SecurityFixture {
     encryptDictionary,
     id,
     id2,
+    withoutId: options.withoutId ?? false,
     encryptMetadata,
     encryptObjectNumber: DEFAULT_ENCRYPT_OBJECT_NUMBER,
     stringFilter,
@@ -347,6 +349,7 @@ function buildAes256Security(options: SecurityOptions): SecurityFixture {
     encryptDictionary,
     id,
     id2,
+    withoutId: options.withoutId ?? false,
     encryptMetadata,
     encryptObjectNumber: DEFAULT_ENCRYPT_OBJECT_NUMBER,
     stringFilter,
@@ -366,6 +369,7 @@ type FixtureInput = {
   readonly encryptDictionary: string;
   readonly id: Uint8Array;
   readonly id2: Uint8Array;
+  readonly withoutId: boolean;
   readonly encryptMetadata: boolean;
   readonly encryptObjectNumber: number;
   readonly stringFilter: 'StdCF' | 'Identity';
@@ -389,7 +393,7 @@ function makeSecurityFixture(input: FixtureInput): SecurityFixture {
   return {
     encryptObjectNumber: input.encryptObjectNumber,
     encryptDictionary: input.encryptDictionary,
-    trailerEntries: `/ID [<${hex(input.id)}> <${hex(input.id2)}>]`,
+    trailerEntries: input.withoutId ? '' : `/ID [<${hex(input.id)}> <${hex(input.id2)}>]`,
     string(bytes, objectNumber, generation = 0) {
       const data = typeof bytes === 'string' ? encoder.encode(bytes) : bytes;
       const kind = input.stringFilter === 'Identity' ? 'identity' : input.cryptFilterKind('StdCF');

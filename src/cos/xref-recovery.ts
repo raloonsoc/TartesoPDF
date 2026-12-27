@@ -1,13 +1,11 @@
+import type { DocumentEncryption, OpenedEncryption } from './encryption.ts';
 import { Lexer } from './lexer.ts';
 import { ObjectParser } from './object-parser.ts';
 import {
   asReference,
-  collectIndirectNumberCandidates,
-  containsPdfName,
   containsStreamHeader,
   dictionaryType,
   findNextCandidate,
-  type IndirectNumberCandidate,
   isCatalog,
   isDictionary,
   isStream,
@@ -15,14 +13,19 @@ import {
   type ScanCandidate,
 } from './object-scan.ts';
 import { type ObjectStream, readCompressedObject, readObjectStream } from './object-stream.ts';
-import type { PdfDictionary, PdfObject, PdfReference, PdfStream } from './objects.ts';
+import type { PdfDictionary, PdfObject, PdfReference } from './objects.ts';
 import { PdfError, PdfUnrecoverableError } from './pdf-error.ts';
+import { recoverEncryption } from './recovery-encryption.ts';
 import {
-  locateExactStreamData,
-  locateStreamData,
-  MAX_DECODED_STREAM_BYTES,
-  type StreamData,
-} from './stream-data.ts';
+  createRecoveryFindings,
+  noteDamagedTrailer,
+  noteDamagedXrefStream,
+  noteDefinition,
+  noteTrailer,
+  type RecoveryFindings,
+} from './recovery-findings.ts';
+import { type LengthLookup, type NumericValue, resolveStreamLength } from './recovery-length.ts';
+import { locateStreamData, MAX_DECODED_STREAM_BYTES, type StreamData } from './stream-data.ts';
 import { decodeStream } from './stream-decoder.ts';
 import { MAX_OBJECT_NUMBER, type XrefEntry } from './xref-section.ts';
 
@@ -37,21 +40,25 @@ type CatalogCandidate = {
   order: number;
 };
 
-type NumericValue = {
-  generation: number;
-  value: number;
-};
-
 type RebuiltXref = {
   entries: Map<number, XrefEntry>;
   trailer: PdfDictionary;
+  encryption: OpenedEncryption | undefined;
+};
+
+type Scan = {
+  entries: Map<number, XrefEntry>;
+  findings: RecoveryFindings;
+  root: { objectNumber: number; generation: number } | undefined;
 };
 
 type ScanState = {
   readonly entries: Map<number, XrefEntry>;
   readonly catalogs: Map<number, CatalogCandidate>;
   readonly numericValues: Map<number, NumericValue>;
-  indirectNumbers: ReadonlyMap<string, readonly IndirectNumberCandidate[]> | undefined;
+  indirectNumbers: LengthLookup['indirectNumbers'];
+  readonly findings: RecoveryFindings;
+  readonly handler: DocumentEncryption | undefined;
   trailerRoot: PdfReference | undefined;
   definitionOrder: number;
   scannedObjects: number;
@@ -65,11 +72,35 @@ export function rebuildXref(
   bytes: Uint8Array,
   checkDeadline: () => void = () => {},
 ): RebuiltXref | undefined {
+  let scan = scanObjects(bytes, checkDeadline, undefined);
+  if (scan === undefined) return undefined;
+  const encryption = recoverEncryption(bytes, scan.entries, scan.findings, checkDeadline);
+  if (encryption !== undefined) scan = scanObjects(bytes, checkDeadline, encryption.handler);
+  if (scan?.root === undefined) return undefined;
+  const { entries, root } = scan;
+  let highest = 0;
+  for (const number of entries.keys()) {
+    if (number > highest) highest = number;
+  }
+  const trailerEntries = new Map<string, PdfObject>([
+    ['Size', highest + 1],
+    ['Root', { kind: 'reference', objectNumber: root.objectNumber, generation: root.generation }],
+  ]);
+  return { entries, trailer: { kind: 'dictionary', entries: trailerEntries }, encryption };
+}
+
+function scanObjects(
+  bytes: Uint8Array,
+  checkDeadline: () => void,
+  handler: DocumentEncryption | undefined,
+): Scan | undefined {
   const state: ScanState = {
     entries: new Map(),
     catalogs: new Map(),
     numericValues: new Map(),
     indirectNumbers: undefined,
+    findings: createRecoveryFindings(),
+    handler,
     trailerRoot: undefined,
     definitionOrder: 0,
     scannedObjects: 0,
@@ -90,7 +121,7 @@ export function rebuildXref(
     }
     const parsed = parseIndirect(bytes, candidate.headerStart);
     if (parsed === undefined) {
-      rejectEncryptedAfterObject(bytes, candidate);
+      noteDamagedXrefStream(bytes, candidate.keywordEnd, state.findings);
       registerFailedCandidate(state);
       position = candidate.keywordEnd;
       continue;
@@ -112,6 +143,7 @@ export function rebuildXref(
       throw new PdfUnrecoverableError('Tope de objetos reconstruidos superado');
     }
     inspectObject(parsed.value, state);
+    noteDefinition(state.findings, parsed, candidate.headerStart);
     recordDefinition(parsed.objectNumber, parsed.generation, parsed.value, state);
     state.entries.set(parsed.objectNumber, {
       kind: 'offset',
@@ -120,6 +152,9 @@ export function rebuildXref(
     });
 
     const value = parsed.value;
+    if (isStream(value) && dictionaryType(value.dictionary) === 'XRef') {
+      noteTrailer(state.findings, value.dictionary);
+    }
     if (!isStream(value)) {
       position = parsed.end;
       continue;
@@ -144,20 +179,7 @@ export function rebuildXref(
     }
   }
 
-  const root = recoveredCatalog(state);
-  if (root === undefined) return undefined;
-  let highest = 0;
-  for (const number of state.entries.keys()) {
-    if (number > highest) highest = number;
-  }
-  const trailerEntries = new Map<string, PdfObject>([
-    ['Size', highest + 1],
-    ['Root', { kind: 'reference', objectNumber: root.objectNumber, generation: root.generation }],
-  ]);
-  return {
-    entries: state.entries,
-    trailer: { kind: 'dictionary', entries: trailerEntries },
-  };
+  return { entries: state.entries, findings: state.findings, root: recoveredCatalog(state) };
 }
 
 function registerFailedCandidate(state: ScanState): void {
@@ -184,82 +206,19 @@ function recordDefinition(
   }
 }
 
-function resolveStreamLength(
-  bytes: Uint8Array,
-  stream: PdfStream,
-  state: ScanState,
-): number | undefined {
-  const rawLength = stream.dictionary.entries.get('Length');
-  if (typeof rawLength === 'number') return rawLength;
-  const reference = asReference(rawLength);
-  if (reference === undefined) return undefined;
-  return resolveIndirectLength(bytes, stream, reference, state);
-}
-
-function resolveIndirectLength(
-  bytes: Uint8Array,
-  stream: PdfStream,
-  reference: PdfReference,
-  state: ScanState,
-): number {
-  const known = state.numericValues.get(reference.objectNumber);
-  if (
-    known !== undefined &&
-    known.generation === reference.generation &&
-    locateExactStreamData(bytes, stream, known.value, bytes.length) !== undefined
-  ) {
-    return known.value;
-  }
-  const key = `${reference.objectNumber} ${reference.generation}`;
-  state.indirectNumbers ??= collectIndirectNumberCandidates(bytes);
-  const candidates = state.indirectNumbers.get(key) ?? [];
-  for (let index = candidates.length - 1; index >= 0; index -= 1) {
-    const candidate = candidates[index];
-    if (candidate === undefined) continue;
-    const exact = locateExactStreamData(bytes, stream, candidate.value, bytes.length);
-    if (exact === undefined) continue;
-    if (
-      candidate.offset > stream.dataStart &&
-      candidate.offset < stream.dataStart + candidate.value
-    ) {
-      continue;
-    }
-    if (candidate.offset >= stream.dataStart && candidate.offset < exact.objectEnd) continue;
-    return candidate.value;
-  }
-  throw new PdfError(
-    'La reconstrucción de la xref es ambigua: /Length indirecto sin candidato válido',
-  );
-}
-
-function rejectEncryptedRange(bytes: Uint8Array, start: number, end: number): void {
-  if (containsPdfName(bytes, start, end, 'Encrypt')) {
-    throw new PdfUnrecoverableError('La reconstrucción no admite documentos cifrados');
-  }
-}
-
-function rejectEncryptedAfterObject(
-  bytes: Uint8Array,
-  candidate: Extract<ScanCandidate, { kind: 'object' }>,
-): void {
-  const next = findNextCandidate(bytes, candidate.keywordEnd);
-  rejectEncryptedRange(bytes, candidate.keywordEnd, next?.start ?? bytes.length);
-}
-
 function scanTrailer(
   bytes: Uint8Array,
   candidate: Extract<ScanCandidate, { kind: 'trailer' }>,
   state: ScanState,
 ): number {
-  const next = findNextCandidate(bytes, candidate.keywordEnd);
-  rejectEncryptedRange(bytes, candidate.keywordEnd, next?.start ?? bytes.length);
   if (state.failedTrailerBytes <= 0) return candidate.keywordEnd;
   const end = Math.min(bytes.length, candidate.keywordEnd + MAX_TRAILER_BYTES);
   try {
     const lexer = new Lexer(bytes.subarray(0, end), candidate.keywordEnd);
     const value = new ObjectParser(lexer).parseObject();
     if (isDictionary(value)) {
-      inspectTrailerDictionary(value, state);
+      captureTrailerRoot(value, state);
+      noteTrailer(state.findings, value);
       return lexer.position;
     }
   } catch (error) {
@@ -267,6 +226,7 @@ function scanTrailer(
     if (!(error instanceof PdfError)) throw error;
   }
   state.failedTrailerBytes -= end - candidate.keywordEnd;
+  noteDamagedTrailer(bytes, candidate.keywordEnd, state.findings);
   return candidate.keywordEnd;
 }
 
@@ -280,17 +240,7 @@ function inspectObject(value: PdfObject, state: ScanState): void {
 }
 
 function inspectDictionary(dictionary: PdfDictionary, state: ScanState): void {
-  if (dictionary.entries.has('Encrypt')) {
-    throw new PdfUnrecoverableError('La reconstrucción no admite documentos cifrados');
-  }
   if (dictionaryType(dictionary) === 'XRef') captureTrailerRoot(dictionary, state);
-}
-
-function inspectTrailerDictionary(dictionary: PdfDictionary, state: ScanState): void {
-  if (dictionary.entries.has('Encrypt')) {
-    throw new PdfUnrecoverableError('La reconstrucción no admite documentos cifrados');
-  }
-  captureTrailerRoot(dictionary, state);
 }
 
 function captureTrailerRoot(dictionary: PdfDictionary, state: ScanState): void {
@@ -305,9 +255,11 @@ function scanObjectStream(
   state: ScanState,
 ): void {
   const limit = Math.min(MAX_DECODED_STREAM_BYTES, state.remainingObjectStreamBytes);
+  const { handler } = state;
   let decoded: Uint8Array;
   try {
-    decoded = decodeStream(encoded, dictionary, identity, limit, false, {
+    const data = handler?.decryptStream(dictionary, encoded, streamNumber, 0, identity) ?? encoded;
+    decoded = decodeStream(data, dictionary, identity, limit, handler !== undefined, {
       work: state.checkDeadline,
     });
   } catch (error) {
