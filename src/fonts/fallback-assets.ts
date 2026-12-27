@@ -3,6 +3,10 @@ import notoSansJpRegular from './cjk/NotoSansJP-Regular.otf' with { type: 'file'
 import notoSansKrRegular from './cjk/NotoSansKR-Regular.otf' with { type: 'file' };
 import notoSansScRegular from './cjk/NotoSansSC-Regular.otf' with { type: 'file' };
 import notoSansTcRegular from './cjk/NotoSansTC-Regular.otf' with { type: 'file' };
+import notoSerifJpRegular from './cjk/NotoSerifJP-Regular.otf' with { type: 'file' };
+import notoSerifKrRegular from './cjk/NotoSerifKR-Regular.otf' with { type: 'file' };
+import notoSerifScRegular from './cjk/NotoSerifSC-Regular.otf' with { type: 'file' };
+import notoSerifTcRegular from './cjk/NotoSerifTC-Regular.otf' with { type: 'file' };
 import liberationMonoBold from './fallback/LiberationMono-Bold.ttf' with { type: 'file' };
 import liberationMonoBoldItalic from './fallback/LiberationMono-BoldItalic.ttf' with {
   type: 'file',
@@ -43,9 +47,13 @@ const ASSET_PATHS = {
   NotoSansSymbols: notoSansSymbols,
   'NotoSansSymbols2-Regular': notoSansSymbols2Regular,
   'NotoSansJP-Regular': notoSansJpRegular,
+  'NotoSerifJP-Regular': notoSerifJpRegular,
   'NotoSansKR-Regular': notoSansKrRegular,
+  'NotoSerifKR-Regular': notoSerifKrRegular,
   'NotoSansSC-Regular': notoSansScRegular,
+  'NotoSerifSC-Regular': notoSerifScRegular,
   'NotoSansTC-Regular': notoSansTcRegular,
+  'NotoSerifTC-Regular': notoSerifTcRegular,
 } as const;
 
 export type FallbackAssetId = keyof typeof ASSET_PATHS;

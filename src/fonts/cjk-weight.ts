@@ -8,6 +8,7 @@ const MAX_WEIGHT = 1000;
 const BOLD_STROKE_PER_WEIGHT = 0.045 / (BLACK_WEIGHT - REGULAR_WEIGHT);
 const THIN_STROKE_PER_WEIGHT = 0.0001;
 const MAX_THINNING = 0.025;
+const MAX_SERIF_THINNING = 0.012;
 
 const STEM_WEIGHTS: readonly (readonly [number, number])[] = [
   [100, REGULAR_WEIGHT],
@@ -82,4 +83,8 @@ export function emboldeningFor(request: WeightRequest): number {
   const difference = requestedWeight(request) - REGULAR_WEIGHT;
   if (difference >= 0) return difference * BOLD_STROKE_PER_WEIGHT;
   return Math.max(-MAX_THINNING, difference * THIN_STROKE_PER_WEIGHT);
+}
+
+export function serifEmboldening(emboldening: number): number {
+  return Math.max(-MAX_SERIF_THINNING, emboldening);
 }

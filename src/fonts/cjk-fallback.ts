@@ -1,5 +1,7 @@
 import type { CidCollection } from './cid-unicode.ts';
 import { isCjkText, REGION_ORDER, regionFromName, regionFromTexts } from './cjk-region.ts';
+import type { CjkStyle } from './cjk-style.ts';
+import { serifEmboldening } from './cjk-weight.ts';
 import { type FallbackAssetId, readFallbackAsset } from './fallback-assets.ts';
 import { FontError } from './font-error.ts';
 import { parseFontProgram } from './font-program.ts';
@@ -9,11 +11,19 @@ import { cmapSource } from './simple-outline.ts';
 import { glyphForUnicodeCodePoint } from './simple-truetype.ts';
 import type { FallbackGlyph, UnicodeFallbackFont } from './standard-fonts.ts';
 
-const ASSETS: Readonly<Record<CidCollection, FallbackAssetId>> = {
-  Japan1: 'NotoSansJP-Regular',
-  GB1: 'NotoSansSC-Regular',
-  CNS1: 'NotoSansTC-Regular',
-  Korea1: 'NotoSansKR-Regular',
+const ASSETS: Readonly<Record<CjkStyle, Readonly<Record<CidCollection, FallbackAssetId>>>> = {
+  sans: {
+    Japan1: 'NotoSansJP-Regular',
+    GB1: 'NotoSansSC-Regular',
+    CNS1: 'NotoSansTC-Regular',
+    Korea1: 'NotoSansKR-Regular',
+  },
+  serif: {
+    Japan1: 'NotoSerifJP-Regular',
+    GB1: 'NotoSerifSC-Regular',
+    CNS1: 'NotoSerifTC-Regular',
+    Korea1: 'NotoSerifKR-Regular',
+  },
 };
 
 const SUPPLEMENTARY_START = 0x10000;
@@ -23,13 +33,12 @@ type CjkProgram = {
   readonly horizontal: UnicodeFallbackFont;
 };
 
-const programs = new Map<CidCollection, CjkProgram>();
-const verticals = new Map<CidCollection, UnicodeFallbackFont>();
+const programs = new Map<FallbackAssetId, CjkProgram>();
+const verticals = new Map<FallbackAssetId, UnicodeFallbackFont>();
 
-function loadProgram(collection: CidCollection): CjkProgram {
-  const cached = programs.get(collection);
+function loadProgram(asset: FallbackAssetId): CjkProgram {
+  const cached = programs.get(asset);
   if (cached !== undefined) return cached;
-  const asset = ASSETS[collection];
   const bytes = readFallbackAsset(asset);
   const program = parseFontProgram(bytes);
   if (program.kind !== 'outline') {
@@ -46,14 +55,14 @@ function loadProgram(collection: CidCollection): CjkProgram {
     },
   };
   const loaded = { bytes, horizontal };
-  programs.set(collection, loaded);
+  programs.set(asset, loaded);
   return loaded;
 }
 
-function loadVertical(collection: CidCollection): UnicodeFallbackFont {
-  const cached = verticals.get(collection);
+function loadVertical(asset: FallbackAssetId): UnicodeFallbackFont {
+  const cached = verticals.get(asset);
   if (cached !== undefined) return cached;
-  const { bytes, horizontal } = loadProgram(collection);
+  const { bytes, horizontal } = loadProgram(asset);
   const table = readSfntTables(bytes).get('GSUB');
   const substitute = table === undefined ? undefined : parseVerticalSubstitutions(table);
   const font: UnicodeFallbackFont = {
@@ -63,18 +72,38 @@ function loadVertical(collection: CidCollection): UnicodeFallbackFont {
       return { font: found.font, glyph: substitute(found.glyph) };
     },
   };
-  verticals.set(collection, font);
+  verticals.set(asset, font);
   return font;
 }
 
+export type CjkLook = {
+  readonly style: CjkStyle;
+  readonly vertical: boolean;
+  readonly emboldening: number;
+};
+
 type RegionLookup = (region: CidCollection, text: string) => FallbackGlyph | undefined;
 
-function regionLookup(vertical: boolean, emboldening: number): RegionLookup {
+function styleLookup(style: CjkStyle, { vertical, emboldening }: CjkLook): RegionLookup {
+  const stroke = style === 'serif' ? serifEmboldening(emboldening) : emboldening;
   return (region, text) => {
-    const font = vertical ? loadVertical(region) : loadProgram(region).horizontal;
+    const asset = ASSETS[style][region];
+    const font = vertical ? loadVertical(asset) : loadProgram(asset).horizontal;
     const found = font.glyphForUnicode(text);
-    return found === undefined || emboldening === 0 ? found : { ...found, emboldening };
+    return found === undefined || stroke === 0 ? found : { ...found, emboldening: stroke };
   };
+}
+
+type RegionLookups = {
+  readonly own: RegionLookup;
+  readonly other: RegionLookup;
+};
+
+function regionLookups(look: CjkLook): RegionLookups {
+  const sans = styleLookup('sans', look);
+  if (look.style === 'sans') return { own: sans, other: sans };
+  const serif = styleLookup('serif', look);
+  return { own: (region, text) => serif(region, text) ?? sans(region, text), other: sans };
 }
 
 function inOtherRegion(
@@ -93,42 +122,36 @@ function reportsMissing(text: string): boolean {
   return isCjkText(text) && [...text].length === 1;
 }
 
-export function resolveCjkFallback(
-  collection: CidCollection,
-  vertical: boolean,
-  emboldening: number,
-): UnicodeFallbackFont {
-  const lookup = regionLookup(vertical, emboldening);
+export function resolveCjkFallback(collection: CidCollection, look: CjkLook): UnicodeFallbackFont {
+  const { own, other } = regionLookups(look);
   return {
     glyphForUnicode(text) {
-      const found = lookup(collection, text);
+      const found = own(collection, text);
       if (found !== undefined || !isCjkText(text)) return found;
-      return inOtherRegion(lookup, collection, text);
+      return inOtherRegion(other, collection, text);
     },
     reportsMissing,
   };
 }
 
-export type ExtendedFallbackOptions = {
+export type ExtendedFallbackOptions = CjkLook & {
   readonly latin: UnicodeFallbackFont | undefined;
   readonly names: readonly (string | undefined)[];
   readonly texts: () => Iterable<string>;
-  readonly vertical: boolean;
-  readonly emboldening: number;
 };
 
 export function extendWithCjk(options: ExtendedFallbackOptions): UnicodeFallbackFont {
   const named = regionFromName(options.names);
-  const lookup = regionLookup(options.vertical, options.emboldening);
+  const { own, other } = regionLookups(options);
   let fromTexts: CidCollection | undefined;
   return {
     glyphForUnicode(text) {
       const latin = options.latin?.glyphForUnicode(text);
       if (latin !== undefined || !isCjkText(text)) return latin;
-      const preferred = named === undefined ? undefined : lookup(named, text);
+      const preferred = named === undefined ? undefined : own(named, text);
       if (preferred !== undefined) return preferred;
       fromTexts ??= regionFromTexts(options.texts());
-      return lookup(fromTexts, text) ?? inOtherRegion(lookup, fromTexts, text);
+      return own(fromTexts, text) ?? inOtherRegion(other, fromTexts, text);
     },
     reportsMissing,
   };
