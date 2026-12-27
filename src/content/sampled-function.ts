@@ -14,7 +14,7 @@ import {
 } from './function-values.ts';
 import type { CompiledFunction } from './pdf-function.ts';
 
-const MAX_FUNCTION_INPUTS = 4;
+const MAX_SAMPLED_INPUTS = 8;
 const MAX_SAMPLED_FUNCTION_SAMPLES = 1 << 20;
 const MAX_SAMPLED_FUNCTION_BYTES = 16 * 1024 * 1024;
 const VALID_SAMPLE_BITS = new Set([1, 2, 4, 8, 12, 16, 24, 32]);
@@ -23,8 +23,8 @@ export function compileSampledFunction(document: CosDocument, stream: PdfStream)
   const dictionary = stream.dictionary;
   const sizes = readSize(document, dictionary);
   const inputCount = sizes.length;
-  if (inputCount > MAX_FUNCTION_INPUTS) {
-    throw new PdfError(`La función muestreada supera los ${MAX_FUNCTION_INPUTS} entradas`);
+  if (inputCount > MAX_SAMPLED_INPUTS) {
+    throw new PdfError(`La función muestreada supera los ${MAX_SAMPLED_INPUTS} entradas`);
   }
   const bits = requireNumber(document, dictionary, 'BitsPerSample', 'función muestreada');
   if (!VALID_SAMPLE_BITS.has(bits)) {

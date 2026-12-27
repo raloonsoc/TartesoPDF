@@ -1,0 +1,159 @@
+import { describe, expect, test } from 'bun:test';
+import { compileFunction } from '../src/content/pdf-function.ts';
+import { buildContentPage } from './content-fixtures.ts';
+
+const encoder = new TextEncoder();
+
+function compileCalculator(program: string, inputs: number, outputs: number, limit = 1000) {
+  const domain = Array.from({ length: inputs }, () => `${-limit} ${limit}`).join(' ');
+  const range = Array.from({ length: outputs }, () => `${-limit} ${limit}`).join(' ');
+  return compileDictionary(`/FunctionType 4 /Domain [${domain}] /Range [${range}]`, program);
+}
+
+function compileDictionary(dictionary: string, program: string) {
+  const { document, page } = buildContentPage({
+    resources: '<< /F 10 0 R >>',
+    extraObjects: [[10, { dictionary, data: encoder.encode(program) }]],
+  });
+  const entry = page.resources?.entries.get('F');
+  if (entry === undefined) throw new Error('Falta la función de la prueba');
+  return compileFunction(document, entry);
+}
+
+function run(program: string, inputs: readonly number[], outputCount = 1): number[] {
+  const compiled = compileCalculator(program, Math.max(inputs.length, 1), outputCount);
+  const outputs = new Float64Array(outputCount);
+  compiled.evaluate(Float64Array.from(inputs), outputs, 0);
+  return [...outputs];
+}
+
+describe('función PDF de tipo 4', () => {
+  test.each([
+    ['{ 3 add }', [2], 5],
+    ['{ 3 sub }', [2], -1],
+    ['{ 3 mul }', [2], 6],
+    ['{ 4 div }', [2], 0.5],
+    ['{ pop 7 2 idiv }', [0], 3],
+    ['{ pop -7 2 idiv }', [0], -3],
+    ['{ pop -7 3 mod }', [0], -1],
+    ['{ neg }', [2], -2],
+    ['{ abs }', [-2.5], 2.5],
+    ['{ ceiling }', [-4.5], -4],
+    ['{ floor }', [-4.5], -5],
+    ['{ round }', [-4.5], -4],
+    ['{ round }', [4.5], 5],
+    ['{ truncate }', [-4.5], -4],
+    ['{ sqrt }', [9], 3],
+    ['{ pop 2 8 exp }', [0], 256],
+    ['{ log }', [100], 2],
+    ['{ ln }', [1], 0],
+    ['{ sin }', [90], 1],
+    ['{ cos }', [180], -1],
+    ['{ pop 1 0 atan }', [0], 90],
+    ['{ pop -100 0 atan }', [0], 270],
+    ['{ pop 4 4 atan }', [0], 45],
+    ['{ cvi }', [-3.9], -3],
+    ['{ cvr 2 div }', [5], 2.5],
+    ['{ pop 6 3 and }', [0], 2],
+    ['{ pop 6 3 or }', [0], 7],
+    ['{ pop 6 3 xor }', [0], 5],
+    ['{ pop 5 not }', [0], -6],
+    ['{ pop 1 3 bitshift }', [0], 8],
+    ['{ pop 16 -3 bitshift }', [0], 2],
+    ['{ pop true false or { 1 } { 2 } ifelse }', [0], 1],
+    ['{ pop true not { 1 } { 2 } ifelse }', [0], 2],
+    ['{ dup 2 eq { pop 10 } if }', [2], 10],
+    ['{ dup 2 ne { pop 10 } if }', [2], 2],
+    ['{ dup 2 ge { pop 1 } { pop 0 } ifelse }', [2], 1],
+    ['{ dup 2 gt { pop 1 } { pop 0 } ifelse }', [2], 0],
+    ['{ dup 2 le { pop 1 } { pop 0 } ifelse }', [3], 0],
+    ['{ dup 2 lt { pop 1 } { pop 0 } ifelse }', [1], 1],
+    ['{ dup 0 gt { dup 5 gt { pop 2 } { pop 1 } ifelse } { pop 0 } ifelse }', [7], 2],
+    ['% comentario\n{ 1.5e1 add } % otro', [1], 16],
+  ] as const)('%s con %j da %d', (program, inputs, expected) => {
+    expect(run(program, inputs)[0]).toBeCloseTo(expected, 9);
+  });
+
+  test.each([
+    ['{ dup }', [1], [1, 1]],
+    ['{ exch }', [1, 2], [2, 1]],
+    ['{ 2 copy pop pop }', [1, 2], [1, 2]],
+    ['{ 1 index exch pop exch pop }', [1, 2], [1]],
+    ['{ 3 1 roll }', [1, 2, 3], [3, 1, 2]],
+    ['{ 3 -1 roll }', [1, 2, 3], [2, 3, 1]],
+    ['{ 2 copy }', [1, 2], [1, 2, 1, 2]],
+  ] as const)('las operaciones de pila de %s con %j dejan %j', (program, inputs, expected) => {
+    expect(run(program, inputs, expected.length)).toEqual([...expected]);
+  });
+
+  test('distingue enteros de reales en las operaciones de bits', () => {
+    expect(run('{ pop 6 3 and }', [0])).toEqual([2]);
+    expect(run('{ pop 2 3 add 1 and }', [0])).toEqual([1]);
+    expect(run('{ pop true true and { 1 } { 0 } ifelse }', [0])).toEqual([1]);
+  });
+
+  test('recorta las entradas a /Domain y los resultados a /Range', () => {
+    const compiled = compileDictionary(
+      '/FunctionType 4 /Domain [0 1] /Range [0.25 0.75]',
+      '{ 2 mul }',
+    );
+    const outputs = new Float64Array(1);
+    compiled.evaluate(Float64Array.of(9), outputs, 0);
+    expect(outputs[0]).toBe(0.75);
+    compiled.evaluate(Float64Array.of(-9), outputs, 0);
+    expect(outputs[0]).toBe(0.25);
+    compiled.evaluate(Float64Array.of(0.3), outputs, 0);
+    expect(outputs[0]).toBeCloseTo(0.6, 12);
+  });
+
+  test('evalúa un programa de 300 000 operadores', () => {
+    const program = `{ ${'1 add '.repeat(150_000)} }`;
+    const compiled = compileCalculator(program, 1, 1, 1_000_000);
+    const outputs = new Float64Array(1);
+    compiled.evaluate(Float64Array.of(1), outputs, 0);
+    expect(outputs[0]).toBe(150_001);
+  });
+
+  test.each([
+    ['vacío', ''],
+    ['sin llaves', '1 add'],
+    ['truncado', '{ 1 add'],
+    ['con una llave de más', '{ 1 add } }'],
+    ['con un operador desconocido', '{ for }'],
+    ['con un bloque suelto', '{ { 1 } }'],
+    ['con if sin bloque', '{ true if }'],
+    ['con demasiadas llaves', `${'{ true '.repeat(100)}${'} if '.repeat(100)}`],
+    ['demasiado largo', `{ ${'0 pop '.repeat(700_000)} }`],
+  ])('rechaza un programa %s', (_name, program) => {
+    expect(() => compileCalculator(program, 1, 1)).toThrow(/tipo 4/);
+  });
+
+  test('no falla al vaciar o desbordar la pila', () => {
+    expect(run('{ pop pop pop add }', [1])).toEqual([0]);
+    expect(run(`{ ${'dup '.repeat(5000)} }`, [1])).toEqual([1]);
+    expect(run('{ 1000000000 copy 2000000000 index 5 1000000000 roll }', [1])).toHaveLength(1);
+    expect(run('{ 0 div }', [1])).toEqual([0]);
+  });
+
+  test('exige que sea un stream con /Domain y /Range', () => {
+    expect(() => compileDictionary('/FunctionType 4 /Domain [0 1]', '{ }')).toThrow(/Range/);
+  });
+});
+
+test('una función de empalme admite 1500 tramos y encuentra el de cada valor', () => {
+  const count = 1500;
+  const children = Array.from(
+    { length: count },
+    (_, index) => `<< /FunctionType 2 /Domain [0 1] /N 1 /C0 [${index}] /C1 [${index + 1}] >>`,
+  ).join(' ');
+  const bounds = Array.from({ length: count - 1 }, (_, index) => index + 1).join(' ');
+  const compiled = compileDictionary(
+    `/FunctionType 3 /Domain [0 ${count}] /Functions [${children}] /Bounds [${bounds}] /Encode [${'0 1 '.repeat(count)}]`,
+    '',
+  );
+  const outputs = new Float64Array(1);
+  for (const x of [0, 0.5, 1, 749.25, 1023, 1499.5, 1500]) {
+    compiled.evaluate(Float64Array.of(x), outputs, 0);
+    expect(outputs[0]).toBeCloseTo(x, 9);
+  }
+});

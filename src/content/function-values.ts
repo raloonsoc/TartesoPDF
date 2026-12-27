@@ -2,7 +2,8 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfObject } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 
-export const MAX_FUNCTION_OUTPUTS = 16;
+export const MAX_FUNCTION_INPUTS = 32;
+export const MAX_FUNCTION_OUTPUTS = 32;
 
 export function readRequiredDomain(
   document: CosDocument,
@@ -33,6 +34,21 @@ function readDomainEntry(
     domain[2 * index + 1] = high;
   }
   return domain;
+}
+
+export function readDomain(
+  document: CosDocument,
+  dictionary: PdfDictionary,
+  maxInputs: number,
+  what: string,
+): Float64Array {
+  const entry = dictionary.entries.get('Domain');
+  if (entry === undefined) throw new PdfError(`Falta /Domain en la ${what}`);
+  const inputCount = readNumbersArray(document, entry, `/Domain de la ${what}`).length / 2;
+  if (!Number.isInteger(inputCount) || inputCount < 1 || inputCount > maxInputs) {
+    throw new PdfError(`/Domain de la ${what} tiene una longitud inválida`);
+  }
+  return readDomainEntry(document, entry, inputCount, what);
 }
 
 export function readRequiredRange(
