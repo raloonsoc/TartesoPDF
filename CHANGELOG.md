@@ -36,6 +36,10 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 - Cada página tarda menos en empezar a dibujarse: el ejecutable se compila con el bytecode de Bun y ya no analiza el JavaScript al arrancar. A cambio, ocupa unos 3 MB más.
 - Los escaneos y fotografías mucho mayores que su tamaño en la página se dibujan mucho antes cuando están girados o sesgados: se promedian primero hasta entre cuatro y ocho muestras por píxel. Uno de 8696 × 9136 girado pasa de 15 s a unos 2 s.
 
+### Cambiado
+
+- Las páginas con mucho texto o muchas figuras se dibujan más deprisa (entre un 18 % y un 25 % menos de tiempo total en las pruebas en frío, todavía provisionales), sin cambiar ni un píxel. Las que se van en imágenes, degradados o funciones PostScript tardan lo mismo.
+
 ### Corregido
 
 - Los degradados cuya función declara un `/Domain` mayor que 1 llegan a su color final.
