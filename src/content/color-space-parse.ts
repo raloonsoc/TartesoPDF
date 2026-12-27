@@ -30,10 +30,11 @@ type ParseState = {
 
 type CachedSpace = {
   readonly resources: PdfDictionary | undefined;
-  readonly resolution: ColorSpaceResolution;
+  readonly outcome: Parsed | PdfError;
 };
 
 const MAX_COLOR_SPACE_DEPTH = 8;
+const NAMED_DEPTH = 1;
 const MAX_HIVAL = 255;
 const MAX_LOOKUP_BYTES = 1 << 20;
 const D50_WHITE: WhitePoint = [0.9642, 1, 0.8249];
@@ -48,19 +49,12 @@ export function resolveColorSpace(
   resources: PdfDictionary | undefined,
   object: PdfObject,
 ): ColorSpaceResolution {
-  const value = document.resolve(object);
-  const array = isArray(value) ? value : undefined;
-  const cached = array === undefined ? undefined : cache.get(array);
-  if (cached !== undefined && cached.resources === resources) return cached.resolution;
-  let resolution: ColorSpaceResolution;
   try {
-    resolution = parse({ document, resources, active: new Set() }, value, 0);
+    return parse({ document, resources, active: new Set() }, object, 0);
   } catch (error) {
     if (!(error instanceof PdfError)) throw error;
-    resolution = { kind: 'unsupported', problem: error.message };
+    return { kind: 'unsupported', problem: error.message };
   }
-  if (array !== undefined) cache.set(array, { resources, resolution });
-  return resolution;
 }
 
 function parse(state: ParseState, object: PdfObject, depth: number): Parsed {
@@ -72,10 +66,22 @@ function parse(state: ParseState, object: PdfObject, depth: number): Parsed {
     return parseName(state, value.value, depth);
   }
   if (!isArray(value)) throw new PdfError('El espacio de color no es válido');
+  const cached = cache.get(value);
+  if (cached !== undefined && cached.resources === state.resources) {
+    if (cached.outcome instanceof PdfError) throw cached.outcome;
+    return cached.outcome;
+  }
   if (state.active.has(value)) throw new PdfError('Ciclo en la definición de un espacio de color');
   state.active.add(value);
   try {
-    return parseArray(state, value, depth);
+    const parsed = parseArray(state, value, depth);
+    cache.set(value, { resources: state.resources, outcome: parsed });
+    return parsed;
+  } catch (error) {
+    if (error instanceof PdfError && depth <= NAMED_DEPTH) {
+      cache.set(value, { resources: state.resources, outcome: error });
+    }
+    throw error;
   } finally {
     state.active.delete(value);
   }

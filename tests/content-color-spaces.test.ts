@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
+import { CosDocument } from '../src/cos/document.ts';
 import { interpretContent } from './content-fixtures.ts';
 import type { PdfFixture } from './pdf-builder.ts';
 
@@ -310,4 +311,32 @@ test('los trazos usan el mismo espacio y los patrones sin color también', () =>
   expect(report.problems).toEqual([]);
   expect(recording.strokes[0]?.color).toEqual({ red: 255, green: 0, blue: 0 });
   expect(recording.fills[0]?.color).toEqual({ red: 0, green: 255, blue: 0 });
+});
+
+test('cs repetido sobre el mismo nombre no vuelve a compilar su función', () => {
+  const reads = spyOn(CosDocument.prototype, 'readStream');
+  try {
+    const result = fills('/S [/Separation /K /DeviceGray 10 0 R]', paint('S', '1').repeat(20), [
+      [10, calculator(1, 1, '{ 1 exch sub }')],
+    ]);
+
+    expect(result.colors).toHaveLength(20);
+    expect(reads.mock.calls.length).toBeLessThanOrEqual(2);
+  } finally {
+    reads.mockRestore();
+  }
+});
+
+test('cs repetido sobre un espacio roto no vuelve a analizar su función', () => {
+  const reads = spyOn(CosDocument.prototype, 'readStream');
+  try {
+    const result = fills('/S [/Separation /K /DeviceGray 10 0 R]', paint('S', '1').repeat(20), [
+      [10, calculator(1, 1, '{ for }')],
+    ]);
+
+    expect(result.problems.length).toBeGreaterThan(0);
+    expect(reads.mock.calls.length).toBeLessThanOrEqual(2);
+  } finally {
+    reads.mockRestore();
+  }
 });

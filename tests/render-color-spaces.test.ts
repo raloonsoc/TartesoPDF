@@ -42,7 +42,7 @@ test.each([
   const result = renderPixel('/S sh', axial(space, color));
 
   expect(result.problems).toEqual([]);
-  expect(result.color).toEqual(expected);
+  expect(result.color).toEqual([...expected]);
 });
 
 test('un sombreado no admite Indexed con función', () => {
