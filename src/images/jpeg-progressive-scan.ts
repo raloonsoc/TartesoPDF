@@ -8,17 +8,8 @@ import {
   receiveExtended,
 } from './jpeg-entropy.ts';
 import { type HuffmanTable, decodeHuffman } from './jpeg-huffman.ts';
-import {
-  type CoefficientPlane,
-  hasCoefficient,
-  setCoefficient,
-} from './jpeg-coefficients.ts';
-import {
-  blockCountForScan,
-  blockNumber,
-  checkBudget,
-  requireTable,
-} from './jpeg-scan-common.ts';
+import { type CoefficientPlane, hasCoefficient, setCoefficient } from './jpeg-coefficients.ts';
+import { blockCountForScan, blockNumber, checkBudget, requireTable } from './jpeg-scan-common.ts';
 import type { DecodeBudget, JpegFrame, JpegScan, JpegTables } from './jpeg-types.ts';
 import { MAX_JPEG_BLOCKS } from './image-limits.ts';
 

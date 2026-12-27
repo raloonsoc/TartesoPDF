@@ -2,6 +2,7 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfString, PdfStream } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { ImageError } from '../images/image-error.ts';
+import type { ScaleRequest } from '../images/image-scale.ts';
 import type { DrawImage, ImagePlane } from './draw-target.ts';
 import {
   createImageXObjectSource,
@@ -42,16 +43,27 @@ export function loadPageImage(
   resources: PdfDictionary | undefined,
   name: string,
   state: PageImageState,
+  target?: ScaleRequest,
 ): DrawImage {
   const stream = findImageXObjectStream(document, resources, name);
   const resourceKey = resources;
   let byStream = state.entries.get(resourceKey);
   const cached = byStream?.get(stream);
-  if (cached !== undefined) return cached;
+  if (cached !== undefined) {
+    if (isSharpEnough(cached, target)) return cached;
+    byStream?.delete(stream);
+    state.cachedBytes -= byteSize(cached);
+  }
   const { lastLarge } = state;
-  if (lastLarge?.stream === stream && lastLarge.resources === resources) return lastLarge.image;
+  if (
+    lastLarge?.stream === stream &&
+    lastLarge.resources === resources &&
+    isSharpEnough(lastLarge.image, target)
+  ) {
+    return lastLarge.image;
+  }
   state.lastLarge = undefined;
-  const source = buildImage(document, resources, stream, name, state.cachedBytes, state);
+  const source = buildImage(document, resources, stream, name, state.cachedBytes, target, state);
   if (source.kind === 'large') {
     if (state.cachedBytes + source.bytes > MAX_CACHED_IMAGE_BYTES) {
       state.lastLarge = { resources, stream, image: source.image };
@@ -72,8 +84,9 @@ export function loadInlineImage(
   resources: PdfDictionary | undefined,
   stream: PdfStream,
   state: PageImageState,
+  target?: ScaleRequest,
 ): DrawImage {
-  return buildImage(document, resources, stream, 'en línea', state.cachedBytes).image;
+  return buildImage(document, resources, stream, 'en línea', state.cachedBytes, target).image;
 }
 
 export function loadReplayedInlineImage(
@@ -82,16 +95,34 @@ export function loadReplayedInlineImage(
   data: PdfString,
   dictionary: PdfDictionary,
   state: PageImageState,
+  target?: ScaleRequest,
 ): DrawImage {
   const cached = state.inline.get(data);
-  if (cached !== undefined) return cached;
+  if (cached !== undefined) {
+    if (isSharpEnough(cached, target)) return cached;
+    state.inline.delete(data);
+    state.cachedBytes -= byteSize(cached);
+  }
   const stream = document.createInlineStream(dictionary, data.bytes);
-  const built = buildImage(document, resources, stream, 'en línea', state.cachedBytes);
+  const built = buildImage(document, resources, stream, 'en línea', state.cachedBytes, target);
   if (built.kind === 'cacheable') {
     state.cachedBytes += built.bytes;
     state.inline.set(data, built.image);
   }
   return built.image;
+}
+
+function isSharpEnough(image: DrawImage, target: ScaleRequest | undefined): boolean {
+  const { reducedTo } = image;
+  if (reducedTo === undefined) return true;
+  if (target === undefined) return false;
+  return target.width <= reducedTo.width && target.height <= reducedTo.height;
+}
+
+function byteSize(image: DrawImage): number {
+  const { coverage } = image;
+  const coverageBytes = coverage === undefined ? 0 : coverage.width * coverage.height;
+  return image.width * image.height * channelCount(image) + coverageBytes;
 }
 
 type BuiltImage =
@@ -104,18 +135,18 @@ function buildImage(
   stream: PdfStream,
   name: string,
   cachedBytes: number,
+  target: ScaleRequest | undefined,
   state?: PageImageState,
 ): BuiltImage {
   try {
     const header = readImageHeader(document, stream, name);
     document.chargeWork(header.width * header.height * DECODE_PIXEL_WORK);
-    const source = createImageXObjectSource(document, stream, resources, name);
-    const channels = channelCount(source);
+    const source = createImageXObjectSource(document, stream, resources, name, undefined, target);
     const { coverage } = source;
     const coveragePixels = coverage === undefined ? 0 : coverage.width * coverage.height;
     document.chargeWork(coveragePixels * DECODE_PIXEL_WORK);
     const pixels = source.width * source.height + coveragePixels;
-    const bytes = source.width * source.height * channels + coveragePixels;
+    const bytes = byteSize(source);
     const reusable = state?.decoded.has(stream) === true;
     state?.decoded.add(stream);
     if (
@@ -143,6 +174,7 @@ function materializeImage(source: DrawImage): DrawImage {
     height: source.height,
     format: source.format,
     shownRows: source.shownRows,
+    reducedTo: source.reducedTo,
     problem: source.problem,
     rows: materializeRows(source, source.width * channelCount(source)),
     coverage:

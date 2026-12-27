@@ -2,6 +2,7 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { ImageError } from '../images/image-error.ts';
+import type { ScaleRequest } from '../images/image-scale.ts';
 import { decodeJpx, type JpxImage, type JpxOptions } from '../images/jpx.ts';
 import type { JpxColorSpace } from '../images/jpx-boxes.ts';
 import type { JpxBudget } from '../images/jpx-budget.ts';
@@ -94,6 +95,8 @@ export function jpxByteRows(
 export type JpxSource = {
   readonly width: number;
   readonly height: number;
+  readonly sourceWidth: number;
+  readonly sourceHeight: number;
   readonly space: ColorSpace;
   readonly bitsPerComponent: number;
   readonly samples: SampleRows;
@@ -106,11 +109,13 @@ export function readJpxSource(
   stream: PdfStream,
   declared: ColorSpace | undefined,
   budget: JpxBudget,
+  target?: ScaleRequest,
 ): JpxSource {
   const image = readJpx(document, stream, {
     applyPalette: declared?.kind !== 'indexed',
     convertYcc: declared === undefined,
     budget,
+    target,
   });
   const space = declared ?? jpxColorSpace(image);
   const channels = jpxColorChannels(image, space.components);
@@ -119,15 +124,21 @@ export function readJpxSource(
   return {
     width,
     height,
+    sourceWidth: image.sourceWidth,
+    sourceHeight: image.sourceHeight,
     space,
     bitsPerComponent: depth,
     samples: {
+      width,
+      height,
       maxSample: 2 ** depth - 1,
       validRows: height,
       problem,
       rows: () => image.rows(channels),
     },
     components: (decode) => ({
+      width,
+      height,
       validRows: height,
       problem,
       rows: () => jpxByteRows(image, channels, decode),

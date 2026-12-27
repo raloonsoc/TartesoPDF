@@ -127,6 +127,7 @@ export type DrawImage = ImagePlane & {
   readonly format: ImageFormat;
   readonly coverage?: ImagePlane | undefined;
   readonly shownRows?: number | undefined;
+  readonly reducedTo?: { readonly width: number; readonly height: number } | undefined;
 };
 
 export type DrawTarget = {

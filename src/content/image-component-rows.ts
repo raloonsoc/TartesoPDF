@@ -2,6 +2,7 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfStream } from '../cos/objects.ts';
 import { MAX_DECODED_STREAM_BYTES } from '../cos/stream-data.ts';
 import { ImageError } from '../images/image-error.ts';
+import type { ScaleRequest } from '../images/image-scale.ts';
 import { decodeJpeg } from '../images/jpeg.ts';
 import { completeTruncatedRows, unpackSamples, unpackWideSamples } from '../images/samples.ts';
 import { readImageData } from './image-samples.ts';
@@ -9,12 +10,16 @@ import { readImageData } from './image-samples.ts';
 const MAX_COMPONENT_VALUE = 255;
 
 export type ComponentRows = {
+  readonly width: number;
+  readonly height: number;
   readonly validRows: number;
   rows(): Iterator<Uint8Array>;
   readonly problem?: string | undefined;
 };
 
 export type SampleRows = {
+  readonly width: number;
+  readonly height: number;
   readonly maxSample: number;
   readonly validRows: number;
   readonly problem?: string | undefined;
@@ -36,13 +41,14 @@ export function createComponentRows(
   document: CosDocument,
   stream: PdfStream,
   options: ComponentRowsOptions,
+  target?: ScaleRequest,
 ): ComponentRows {
   const streamData = readImageData(document, stream, options.width, options.height);
   if (streamData.kind === 'dct') {
-    const jpeg = decodeJpeg(streamData.data, streamData.colorTransform);
-    if (jpeg.width !== options.width || jpeg.height !== options.height) {
+    const jpeg = decodeJpeg(streamData.data, streamData.colorTransform, target);
+    if (jpeg.sourceWidth !== options.width || jpeg.sourceHeight !== options.height) {
       throw new ImageError(
-        `El JPEG mide ${jpeg.width} × ${jpeg.height} y la imagen declara ${options.width} × ${options.height}`,
+        `El JPEG mide ${jpeg.sourceWidth} × ${jpeg.sourceHeight} y la imagen declara ${options.width} × ${options.height}`,
       );
     }
     if (jpeg.components !== options.components) {
@@ -50,9 +56,12 @@ export function createComponentRows(
         `El JPEG tiene ${jpeg.components} componentes y el espacio de color espera ${options.components}`,
       );
     }
+    const { width, height } = jpeg;
     return {
-      validRows: options.height,
-      rows: () => applyDecodeToRows(jpeg.rows(), options),
+      width,
+      height,
+      validRows: height,
+      rows: () => applyDecodeToRows(jpeg.rows(), { ...options, width }),
     };
   }
   const { data, rows } = completeRows(document, streamData, options);
@@ -63,7 +72,14 @@ export function createComponentRows(
     components: options.components,
     decode: options.decode,
   });
-  return { validRows: rows, rows: () => samples.rows(), problem: streamData.problem };
+  const { width, height } = options;
+  return {
+    width,
+    height,
+    validRows: rows,
+    rows: () => samples.rows(),
+    problem: streamData.problem,
+  };
 }
 
 function completeRows(
@@ -88,6 +104,7 @@ export function createSampleRows(
   document: CosDocument,
   stream: PdfStream,
   options: Omit<ComponentRowsOptions, 'decode'>,
+  target?: ScaleRequest,
 ): SampleRows {
   const { width, height, components, bitsPerComponent } = options;
   if (bitsPerComponent === WIDE_BITS) {
@@ -96,13 +113,19 @@ export function createSampleRows(
       const { data, rows } = completeRows(document, streamData, options);
       const samples = unpackWideSamples(data, width, height, components);
       const { problem } = streamData;
-      return { maxSample: MAX_WIDE_SAMPLE, validRows: rows, problem, rows: () => samples.rows() };
+      return {
+        width,
+        height,
+        maxSample: MAX_WIDE_SAMPLE,
+        validRows: rows,
+        problem,
+        rows: () => samples.rows(),
+      };
     }
   }
   const decode = Array.from({ length: components * 2 }, (_, index) => index % 2);
-  const bytes = createComponentRows(document, stream, { ...options, decode });
-  const { validRows, problem } = bytes;
-  return { maxSample: MAX_COMPONENT_VALUE, validRows, problem, rows: () => bytes.rows() };
+  const bytes = createComponentRows(document, stream, { ...options, decode }, target);
+  return { ...bytes, maxSample: MAX_COMPONENT_VALUE };
 }
 
 function applyDecodeToRows(

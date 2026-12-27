@@ -2,7 +2,7 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import { asDictionary } from '../cos/page-attributes.ts';
 import { PdfError } from '../cos/pdf-error.ts';
-import { ImageError } from '../images/image-error.ts';
+import type { ScaleRequest } from '../images/image-scale.ts';
 import { createJpxBudget } from '../images/jpx-budget.ts';
 import { type ColorSpace, defaultDecode, withoutIccIdentity } from './color-space.ts';
 import { resolveColorSpace } from './color-space-parse.ts';
@@ -10,21 +10,17 @@ import type { DrawImage } from './draw-target.ts';
 import { findColorKey, readColorKey } from './image-color-key.ts';
 import { isJpxStream, readJpxSource } from './image-jpx.ts';
 import { createConvertedRows } from './image-color-rows.ts';
+import { createComponentRows, createSampleRows } from './image-component-rows.ts';
+import { createMaskedRows, createRgbRows, type DeviceKind } from './image-device-rows.ts';
 import {
-  type ComponentRows,
-  createComponentRows,
-  createSampleRows,
-} from './image-component-rows.ts';
-import { readBitsPerComponent, readDecodeArray, readImageDimensions } from './image-fields.ts';
-import { type ImageMaskSet, readImageMasks } from './image-mask.ts';
+  type ImageDimensions,
+  readBitsPerComponent,
+  readDecodeArray,
+  readImageDimensions,
+} from './image-fields.ts';
+import { hasMatte, readImageMasks } from './image-mask.ts';
 import { isStencilImage, readStencil } from './image-stencil.ts';
 import { hideMissingRows } from './missing-rows.ts';
-
-const MAX_COMPONENT_VALUE = 255;
-const CHANNELS = 3;
-const RGBA_CHANNELS = 4;
-
-type DeviceKind = 'gray' | 'rgb' | 'cmyk';
 
 export type ImageHeader = {
   readonly width: number;
@@ -75,6 +71,7 @@ export function createImageXObjectSource(
   resources: PdfDictionary | undefined,
   name: string,
   budget = createJpxBudget((units) => document.chargeWork(units)),
+  target?: ScaleRequest,
 ): DrawImage {
   const dictionary = stream.dictionary;
   const base = readImageHeader(document, stream, name);
@@ -84,28 +81,52 @@ export function createImageXObjectSource(
     return { width, height, format: 'stencil', problem, rows: () => stencil.rows() };
   }
   const isJpx = isJpxStream(document, dictionary);
-  const declared = isJpx ? declaredSpace(document, dictionary, resources) : undefined;
-  const jpx = isJpx ? readJpxSource(document, stream, declared, budget) : undefined;
-  const size = jpx === undefined ? base : { width: jpx.width, height: jpx.height };
+  const declared = isJpx
+    ? declaredSpace(document, dictionary, resources)
+    : requireSpace(document, dictionary, resources);
+  const colorKeyArray = findColorKey(document, dictionary);
+  const needsAllSamples =
+    colorKeyArray !== undefined || declared?.kind === 'indexed' || hasMatte(document, dictionary);
+  const maskTarget = hasMatte(document, dictionary) ? undefined : target;
+  const ownTarget = needsAllSamples ? undefined : target;
+  const jpx = isJpx ? readJpxSource(document, stream, declared, budget, ownTarget) : undefined;
   const space = jpx?.space ?? requireSpace(document, dictionary, resources);
   const components = space.components;
   const bitsPerComponent = jpx?.bitsPerComponent ?? readBitsPerComponent(document, dictionary);
   const standard = defaultDecode(space, bitsPerComponent);
   const decode =
     isJpx && declared === undefined ? standard : readDecodeArray(document, dictionary, standard);
+  const layout = { ...base, components, bitsPerComponent };
+  const device = colorKeyArray === undefined ? deviceKind(space) : undefined;
+  const direct =
+    device === undefined
+      ? undefined
+      : (jpx?.components(decode) ??
+        createComponentRows(document, stream, { ...layout, decode }, ownTarget));
+  const samples =
+    direct === undefined
+      ? (jpx?.samples ?? createSampleRows(document, stream, layout, ownTarget))
+      : undefined;
+  const decoded = direct ?? samples ?? jpx;
+  const size = { width: decoded?.width ?? base.width, height: decoded?.height ?? base.height };
+  const sourceSize =
+    jpx === undefined ? base : { width: jpx.sourceWidth, height: jpx.sourceHeight };
+  const reduced = size.width !== sourceSize.width || size.height !== sourceSize.height;
   const matteComponents = space.kind === 'indexed' ? space.base.components : components;
   const softMask = document.resolve(dictionary.entries.get('SMask') ?? null);
   const inBand = softMask === null ? jpx?.opacity(matteComponents) : undefined;
   const mask =
-    inBand ?? readImageMasks(document, stream, dictionary, matteComponents, resources, budget);
+    inBand ??
+    readImageMasks(document, stream, dictionary, matteComponents, resources, budget, {
+      target: maskTarget,
+      fullGrid: reduced ? undefined : sourceSize,
+    });
   const sameGrid = mask?.width === size.width && mask.height === size.height;
   const masks = sameGrid ? mask : undefined;
   const coverage = sameGrid ? undefined : mask;
-  const colorKey = inBand === undefined ? findColorKey(document, dictionary) : undefined;
-  const device = colorKey === undefined ? deviceKind(space) : undefined;
-  const layout = { ...size, components, bitsPerComponent };
-  if (device === undefined) {
-    const samples = jpx?.samples ?? createSampleRows(document, stream, layout);
+  const reducedTo = smallestOf(reduced ? size : undefined, mask?.reducedTo);
+  const colorKey = inBand === undefined ? colorKeyArray : undefined;
+  if (samples !== undefined) {
     const bounds =
       colorKey === undefined
         ? undefined
@@ -114,6 +135,7 @@ export function createImageXObjectSource(
     return hideMissingRows(samples.validRows, {
       ...size,
       coverage,
+      reducedTo,
       format: opaque ? 'rgb' : 'rgba-premultiplied',
       problem: samples.problem ?? mask?.problem,
       rows: () =>
@@ -128,23 +150,37 @@ export function createImageXObjectSource(
         ),
     });
   }
-  const baseRows =
-    jpx?.components(decode) ?? createComponentRows(document, stream, { ...layout, decode });
+  if (direct === undefined || device === undefined) {
+    throw new PdfError(`La imagen /${name} no tiene muestras`);
+  }
   if (masks === undefined) {
-    return hideMissingRows(baseRows.validRows, {
+    return hideMissingRows(direct.validRows, {
       ...size,
       coverage,
+      reducedTo,
       format: 'rgb',
-      problem: baseRows.problem ?? mask?.problem,
-      rows: () => createRgbRows(size.width, components, device, baseRows.rows()),
+      problem: direct.problem ?? mask?.problem,
+      rows: () => createRgbRows(size.width, components, device, direct.rows()),
     });
   }
-  return hideMissingRows(baseRows.validRows, {
+  return hideMissingRows(direct.validRows, {
     ...size,
+    reducedTo,
     format: 'rgba-premultiplied',
-    problem: baseRows.problem ?? mask?.problem,
-    rows: () => createMaskedRows(size.width, components, device, baseRows, masks),
+    problem: direct.problem ?? mask?.problem,
+    rows: () => createMaskedRows(size.width, components, device, direct, masks),
   });
+}
+
+function smallestOf(
+  first: ImageDimensions | undefined,
+  second: ImageDimensions | undefined,
+): ImageDimensions | undefined {
+  if (first === undefined || second === undefined) return first ?? second;
+  return {
+    width: Math.min(first.width, second.width),
+    height: Math.min(first.height, second.height),
+  };
 }
 
 function declaredSpace(
@@ -176,134 +212,4 @@ function deviceKind(declared: ColorSpace): DeviceKind | undefined {
   const space = withoutIccIdentity(declared);
   if (space.kind === 'gray' || space.kind === 'rgb' || space.kind === 'cmyk') return space.kind;
   return undefined;
-}
-
-function createRgbRows(
-  width: number,
-  components: number,
-  space: DeviceKind,
-  rows: Iterator<Uint8Array>,
-): Iterator<Uint8Array> {
-  return {
-    next(): IteratorResult<Uint8Array> {
-      const next = rows.next();
-      if (next.done) return { done: true, value: undefined };
-      const row = next.value;
-      if (row.length < width * components) {
-        throw new ImageError('Una fila de imagen tiene menos componentes de los declarados');
-      }
-      const output = new Uint8Array(width * CHANNELS);
-      for (let x = 0; x < width; x++) {
-        const source = x * components;
-        const destination = x * CHANNELS;
-        if (space === 'gray') {
-          const value = row[source] ?? 0;
-          output[destination] = value;
-          output[destination + 1] = value;
-          output[destination + 2] = value;
-          continue;
-        }
-        const red = (row[source] ?? 0) / MAX_COMPONENT_VALUE;
-        const green = (row[source + 1] ?? 0) / MAX_COMPONENT_VALUE;
-        const blue = (row[source + 2] ?? 0) / MAX_COMPONENT_VALUE;
-        if (space === 'rgb') {
-          output[destination] = toByte(red);
-          output[destination + 1] = toByte(green);
-          output[destination + 2] = toByte(blue);
-          continue;
-        }
-        const black = (row[source + 3] ?? 0) / MAX_COMPONENT_VALUE;
-        output[destination] = toByte(1 - Math.min(1, red + black));
-        output[destination + 1] = toByte(1 - Math.min(1, green + black));
-        output[destination + 2] = toByte(1 - Math.min(1, blue + black));
-      }
-      return { done: false, value: output };
-    },
-  };
-}
-
-function createMaskedRows(
-  width: number,
-  components: number,
-  space: DeviceKind,
-  baseRows: ComponentRows,
-  masks: ImageMaskSet,
-): Iterator<Uint8Array> {
-  const base = baseRows.rows();
-  const alpha = masks.rows();
-  const matte = masks.matte;
-  return {
-    next(): IteratorResult<Uint8Array> {
-      const baseNext = base.next();
-      if (baseNext.done) return { done: true, value: undefined };
-      const alphaNext = alpha.next();
-      if (alphaNext.done === true) {
-        throw new ImageError('La máscara de imagen termina antes que la imagen');
-      }
-      const row = baseNext.value;
-      const alphaRow = alphaNext.value;
-      if (row.length < width * components) {
-        throw new ImageError('Una fila de imagen tiene menos componentes de los declarados');
-      }
-      if (alphaRow.length < width) {
-        throw new ImageError('Una fila de máscara tiene menos píxeles de los declarados');
-      }
-      const output = new Uint8Array(width * RGBA_CHANNELS);
-      for (let x = 0; x < width; x++) {
-        const alphaByte = alphaRow[x] ?? 0;
-        const alpha = alphaByte / MAX_COMPONENT_VALUE;
-        const source = x * components;
-        const destination = x * RGBA_CHANNELS;
-        let red: number;
-        let green: number;
-        let blue: number;
-        if (space === 'gray') {
-          const level = normalizedComponent(row, source, 0, matte, alpha);
-          red = level;
-          green = level;
-          blue = level;
-        } else if (space === 'rgb') {
-          red = normalizedComponent(row, source, 0, matte, alpha);
-          green = normalizedComponent(row, source, 1, matte, alpha);
-          blue = normalizedComponent(row, source, 2, matte, alpha);
-        } else {
-          const cyan = normalizedComponent(row, source, 0, matte, alpha);
-          const magenta = normalizedComponent(row, source, 1, matte, alpha);
-          const yellow = normalizedComponent(row, source, 2, matte, alpha);
-          const black = normalizedComponent(row, source, 3, matte, alpha);
-          red = 1 - Math.min(1, cyan + black);
-          green = 1 - Math.min(1, magenta + black);
-          blue = 1 - Math.min(1, yellow + black);
-        }
-        output[destination] = toByte(red * alpha);
-        output[destination + 1] = toByte(green * alpha);
-        output[destination + 2] = toByte(blue * alpha);
-        output[destination + 3] = alphaByte;
-      }
-      return { done: false, value: output };
-    },
-  };
-}
-
-function normalizedComponent(
-  row: Uint8Array,
-  source: number,
-  component: number,
-  matte: readonly number[] | undefined,
-  alpha: number,
-): number {
-  const stored = (row[source + component] ?? 0) / MAX_COMPONENT_VALUE;
-  if (matte === undefined) return stored;
-  if (alpha <= 0) return 0;
-  return clamp01((stored - (1 - alpha) * (matte[component] ?? 0)) / alpha);
-}
-
-function toByte(value: number): number {
-  return Math.round(clamp01(value) * MAX_COMPONENT_VALUE);
-}
-
-function clamp01(value: number): number {
-  if (!(value > 0)) return 0;
-  if (value > 1) return 1;
-  return value;
 }
