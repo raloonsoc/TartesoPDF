@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { interpretContent } from './content-fixtures.ts';
+import { buildFlatJpeg } from './jpeg-flat.ts';
 import type { PdfFixture } from './pdf-builder.ts';
 
 const encoder = new TextEncoder();
@@ -164,5 +165,29 @@ describe('imágenes en espacios con función o CIE', () => {
 
     expect(result.rows).toEqual([]);
     expect(result.problems).toHaveLength(1);
+  });
+});
+
+describe('imágenes JPEG de cuatro componentes', () => {
+  const image = '/Width 8 /Height 8 /BitsPerComponent 8 /ColorSpace /DeviceCMYK /Filter /DCTDecode';
+  const inverted = '/Decode [1 0 1 0 1 0 1 0]';
+
+  test.each([
+    { name: 'YCCK de Adobe', transform: 2, samples: [0, 128, 128, 48] },
+    { name: 'CMYK de Adobe', transform: 0, samples: [255, 255, 255, 48] },
+  ])('$name con /Decode invertido da un gris oscuro', ({ transform, samples }) => {
+    const result = imageRows(`${image} ${inverted}`, buildFlatJpeg(samples, transform));
+
+    expect(result.problems).toEqual([]);
+    expect(result.rows[0]?.slice(0, 3)).toEqual([48, 48, 48]);
+  });
+
+  test('/ColorTransform 1 sin marcador Adobe también complementa C, M e Y', () => {
+    const result = imageRows(
+      `${image} /DecodeParms << /ColorTransform 1 >>`,
+      buildFlatJpeg([255, 128, 128, 0]),
+    );
+
+    expect(result.rows[0]?.slice(0, 3)).toEqual([255, 255, 255]);
   });
 });

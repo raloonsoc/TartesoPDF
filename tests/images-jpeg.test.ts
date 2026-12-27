@@ -140,14 +140,14 @@ test('un JPEG baseline truncado a mitad del scan lanza ImageError', () => {
   }).toThrow(ImageError);
 });
 
-test('decodifica YCCK con APP14 Adobe transform 2 a CMYK invertido', () => {
+test('decodifica YCCK con APP14 Adobe transform 2 a CMYK con C, M e Y complementados', () => {
   const image = decodeJpeg(ycckWhiteBaseline());
   expect(image.width).toBe(8);
   expect(image.height).toBe(8);
   expect(image.components).toBe(4);
   const row = image.rows().next();
   expect(row.done).toBe(false);
-  expect([...(row.value?.subarray(0, 4) ?? [])]).toEqual([255, 255, 255, 255]);
+  expect([...(row.value?.subarray(0, 4) ?? [])]).toEqual([0, 0, 0, 255]);
 });
 
 test('un JPEG truncado lanza ImageError y no infinito', () => {
