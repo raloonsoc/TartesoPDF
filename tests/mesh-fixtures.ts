@@ -1,3 +1,4 @@
+import { expect } from 'bun:test';
 import { openDocument } from '../src/render/open-document.ts';
 import type { Surface } from '../src/raster/surface.ts';
 import { buildClassicPdf, type PdfFixture } from './pdf-builder.ts';
@@ -97,4 +98,36 @@ export function renderMesh(page: MeshPage): {
   ]);
   for (const [number, object] of page.objects ?? []) objects.set(number, object);
   return openDocument(buildClassicPdf(objects, '/Root 1 0 R')).renderPage(0, 100);
+}
+
+export type Rgb = readonly [number, number, number];
+
+export const WHITE: Rgb = [255, 255, 255];
+export const BLACK: Rgb = [0, 0, 0];
+export const RED: Rgb = [255, 0, 0];
+export const GREEN: Rgb = [0, 255, 0];
+export const BLUE: Rgb = [0, 0, 255];
+export const YELLOW: Rgb = [255, 255, 0];
+
+export const A: Point = [10, 10];
+export const B: Point = [90, 10];
+export const C: Point = [10, 90];
+export const D: Point = [90, 90];
+
+export function bits(color: Rgb): number[] {
+  return [color[0], color[1], color[2]];
+}
+
+export function expectRgb(
+  surface: Surface,
+  x: number,
+  y: number,
+  expected: Rgb,
+  tolerance = 3,
+): void {
+  const offset = ((surface.height - 1 - Math.floor(y)) * surface.width + Math.floor(x)) * 4;
+  const actual = [0, 1, 2].map((channel) => surface.pixels[offset + channel] ?? -1);
+  for (const [channel, value] of actual.entries()) {
+    expect(Math.abs(value - (expected[channel] ?? 0))).toBeLessThanOrEqual(tolerance);
+  }
 }
