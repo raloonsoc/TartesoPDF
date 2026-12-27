@@ -4,11 +4,10 @@ import type { DrawImage, PaintState } from './draw-target.ts';
 import { drawFormXObject, readXObjectSubtype } from './form-xobject.ts';
 import { fillPaintFromState } from './graphics-state.ts';
 import { loadInlineImage, loadPageImage, loadReplayedInlineImage } from './image-cache.ts';
-import type { PdfObject, PdfStream } from '../cos/objects.ts';
-import { asDictionary } from '../cos/page-attributes.ts';
+import type { PdfObject } from '../cos/objects.ts';
 import { findImageXObjectStream } from './image-xobject.ts';
 import { isHidden } from './marked-content.ts';
-import { isContentVisible } from './optional-content.ts';
+import { isStreamVisible } from './optional-content.ts';
 import type { InterpreterContext, OperatorHandler } from './interpreter-context.ts';
 import { type Matrix, multiply } from './matrix.ts';
 import { lastNameOperand } from './operator-reader.ts';
@@ -58,23 +57,15 @@ function opDrawInlineImage(context: InterpreterContext, operands: readonly Opera
   }
   if (data === null || typeof data !== 'object' || data.kind !== 'string') return;
   const { document, resources, imageState } = context;
-  const image =
-    context.glyphs.active.size > 0
-      ? loadReplayedInlineImage(document, resources, data, dictionary, imageState)
-      : loadInlineImage(
-          document,
-          resources,
-          document.createInlineStream(dictionary, data.bytes),
-          imageState,
-        );
+  const image = context.retainsInlineImages
+    ? loadReplayedInlineImage(document, resources, data, dictionary, imageState)
+    : loadInlineImage(
+        document,
+        resources,
+        document.createInlineStream(dictionary, data.bytes),
+        imageState,
+      );
   paintImage(context, image, false);
-}
-
-function isStreamVisible(context: InterpreterContext, stream: PdfStream): boolean {
-  const entry = stream.dictionary.entries.get('OC');
-  if (entry === undefined) return true;
-  const content = asDictionary(context.document.resolve(entry));
-  return content === undefined || isContentVisible(context, content);
 }
 
 function paintImage(context: InterpreterContext, image: DrawImage, ownSoftMask: boolean): void {

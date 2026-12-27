@@ -1,19 +1,26 @@
 import type { PdfDictionary, PdfObject, PdfStream } from '../cos/objects.ts';
-import { asDictionary } from '../cos/page-attributes.ts';
+import { asDictionary, type Rotation } from '../cos/page-attributes.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { type FormGeometry, formDeviceBounds, readFormGeometry } from './form-geometry.ts';
 import { drawFormXObject } from './form-xobject.ts';
 import { createGraphicsState } from './graphics-state.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
 import { type Matrix, multiply } from './matrix.ts';
-import { isContentVisible } from './optional-content.ts';
+import { isContentVisible, isStreamVisible } from './optional-content.ts';
 import { addProblem } from './problem-report.ts';
 
 const MAX_ANNOTATIONS_PER_PAGE = 10_000;
 const ANNOTATION_WORK = 1024;
 const HIDDEN_FLAG = 2;
+const NO_ROTATE_FLAG = 16;
 const NO_VIEW_FLAG = 32;
 const RECTANGLE_ITEMS = 4;
+const QUARTER_TURNS: Readonly<Record<Rotation, readonly [number, number]>> = {
+  0: [1, 0],
+  90: [0, 1],
+  180: [-1, 0],
+  270: [0, -1],
+};
 
 export function readAnnotations(context: InterpreterContext): readonly PdfObject[] {
   const entry = context.page.dictionary.entries.get('Annots');
@@ -52,26 +59,50 @@ export function drawAnnotations(
 
 function drawAnnotation(context: InterpreterContext, item: PdfObject, pageMatrix: Matrix): void {
   const { document } = context;
-  const annotation = asDictionary(document.resolve(item));
+  const resolved = document.resolve(item);
+  if (resolved === null) return;
+  const annotation = asDictionary(resolved);
   if (annotation === undefined) throw new PdfError('La anotación no es un diccionario');
   if (!isShown(context, annotation)) return;
   const appearance = readAppearance(context, annotation);
-  if (appearance === undefined) return;
+  if (appearance === undefined || !isStreamVisible(context, appearance)) return;
   const rectangle = readRectangle(context, annotation);
   const geometry = readFormGeometry(document, appearance, 'apariencia');
-  const placement = fitToRectangle(geometry, rectangle);
+  const fitted = fitToRectangle(geometry, rectangle);
+  if (fitted === undefined) return;
+  const placement = hasFlag(context, annotation, NO_ROTATE_FLAG)
+    ? multiply(fitted, counterRotation(context.page.rotation, rectangle))
+    : fitted;
   context.graphics = createGraphicsState(multiply(placement, pageMatrix));
   drawFormXObject(context, appearance, 'apariencia');
 }
 
 function isShown(context: InterpreterContext, annotation: PdfDictionary): boolean {
   if (nameOf(context, annotation.entries.get('Subtype')) === 'Popup') return false;
-  const flags = context.document.resolve(annotation.entries.get('F') ?? null);
-  if (typeof flags === 'number' && (flags & (HIDDEN_FLAG | NO_VIEW_FLAG)) !== 0) return false;
+  if (hasFlag(context, annotation, HIDDEN_FLAG | NO_VIEW_FLAG)) return false;
   const membership = annotation.entries.get('OC');
   if (membership === undefined) return true;
   const content = asDictionary(context.document.resolve(membership));
   return content === undefined || isContentVisible(context, content);
+}
+
+function hasFlag(context: InterpreterContext, annotation: PdfDictionary, mask: number): boolean {
+  const flags = context.document.resolve(annotation.entries.get('F') ?? null);
+  return typeof flags === 'number' && (flags & mask) !== 0;
+}
+
+function counterRotation(rotation: Rotation, rectangle: Placement): Matrix {
+  const [cos, sin] = QUARTER_TURNS[rotation];
+  const x = rectangle.left;
+  const y = rectangle.bottom + rectangle.height;
+  return {
+    a: cos,
+    b: sin,
+    c: -sin,
+    d: cos,
+    e: x - x * cos + y * sin,
+    f: y - x * sin - y * cos,
+  };
 }
 
 function readAppearance(
@@ -123,13 +154,11 @@ function readRectangle(context: InterpreterContext, annotation: PdfDictionary): 
   };
 }
 
-function fitToRectangle(geometry: FormGeometry, rectangle: Placement): Matrix {
+function fitToRectangle(geometry: FormGeometry, rectangle: Placement): Matrix | undefined {
   const bounds = formDeviceBounds(geometry.bbox, geometry.matrix);
   const width = bounds === undefined ? 0 : bounds.right - bounds.left;
   const height = bounds === undefined ? 0 : bounds.bottom - bounds.top;
-  if (bounds === undefined || !(width > 0) || !(height > 0)) {
-    throw new PdfError('El /BBox de la apariencia no tiene área');
-  }
+  if (bounds === undefined || !(width > 0) || !(height > 0)) return undefined;
   const a = rectangle.width / width;
   const d = rectangle.height / height;
   return {

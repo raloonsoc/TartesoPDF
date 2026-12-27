@@ -29,6 +29,7 @@ export function runNestedContent(
     bxDepth: context.bxDepth,
     colorLocked: context.colorLocked,
     lockedColorProblemReported: context.lockedColorProblemReported,
+    retainsInlineImages: context.retainsInlineImages,
   };
   const target = scope.target ?? parent.target;
   const text = createTextObjectState();
@@ -47,6 +48,7 @@ export function runNestedContent(
     context.marked = createMarkedContent();
     context.bxDepth = 0;
     context.colorLocked = scope.colorLocked ?? parent.colorLocked;
+    context.retainsInlineImages = false;
     run();
   } finally {
     parent.textObject.glyphCount = text.glyphCount;

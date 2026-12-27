@@ -50,6 +50,7 @@ export type InterpreterContext = {
   resources: PdfDictionary | undefined;
   bxDepth: number;
   colorLocked: boolean;
+  retainsInlineImages: boolean;
   lockedColorProblemReported: boolean;
   interpretContent: (bytes: Uint8Array) => void;
   runOperator: (operator: string, operands: readonly Operand[]) => void;

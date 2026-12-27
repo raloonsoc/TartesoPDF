@@ -1,5 +1,5 @@
 import type { CosDocument } from '../cos/document.ts';
-import type { PdfDictionary, PdfObject } from '../cos/objects.ts';
+import type { PdfDictionary, PdfObject, PdfStream } from '../cos/objects.ts';
 import { asDictionary } from '../cos/page-attributes.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
@@ -31,6 +31,13 @@ export function readPropertyList(
     throw new PdfError(`No existen las propiedades /${operand.value} en los recursos`);
   }
   return asDictionary(document.resolve(entry));
+}
+
+export function isStreamVisible(context: InterpreterContext, stream: PdfStream): boolean {
+  const entry = stream.dictionary.entries.get('OC');
+  if (entry === undefined) return true;
+  const content = asDictionary(context.document.resolve(entry));
+  return content === undefined || isContentVisible(context, content);
 }
 
 export function isContentVisible(context: InterpreterContext, content: PdfDictionary): boolean {
@@ -137,31 +144,53 @@ function addConfiguredGroups(document: CosDocument, off: Set<PdfDictionary>): vo
     for (const group of readGroups(document, configuration.entries.get('ON'))) off.delete(group);
   }
   for (const group of readGroups(document, configuration.entries.get('OFF'))) off.add(group);
-  const usages = configuration.entries.get('AS');
+  applyViewUsages(document, configuration.entries.get('AS'), off);
+}
+
+function applyViewUsages(
+  document: CosDocument,
+  usages: PdfObject | undefined,
+  off: Set<PdfDictionary>,
+): void {
   if (usages === undefined) return;
+  const visited = new Set<PdfObject>();
+  const viewCategories = new Map<PdfObject, boolean>();
   for (const item of itemsOf(document, document.resolve(usages))) {
-    applyViewUsage(document, asDictionary(document.resolve(item)), off);
+    document.chargeWork(MEMBERSHIP_WORK);
+    const application = asDictionary(document.resolve(item));
+    if (application === undefined || visited.has(application)) continue;
+    visited.add(application);
+    if (nameOf(document, application.entries.get('Event')) !== 'View') continue;
+    const categories = document.resolve(application.entries.get('Category') ?? null);
+    let usesView = viewCategories.get(categories);
+    if (usesView === undefined) {
+      usesView = includesView(document, categories);
+      viewCategories.set(categories, usesView);
+    }
+    if (!usesView) continue;
+    const groups = document.resolve(application.entries.get('OCGs') ?? null);
+    if (visited.has(groups)) continue;
+    visited.add(groups);
+    for (const group of readGroups(document, groups)) applyViewState(document, group, off);
   }
 }
 
-function applyViewUsage(
+function includesView(document: CosDocument, categories: PdfObject): boolean {
+  return itemsOf(document, categories).some((category) => {
+    document.chargeWork(MEMBERSHIP_WORK);
+    return nameOf(document, category) === 'View';
+  });
+}
+
+function applyViewState(
   document: CosDocument,
-  application: PdfDictionary | undefined,
+  group: PdfDictionary,
   off: Set<PdfDictionary>,
 ): void {
-  if (nameOf(document, application?.entries.get('Event')) !== 'View') return;
-  const categories = application?.entries.get('Category');
-  if (categories === undefined) return;
-  const usesView = itemsOf(document, document.resolve(categories)).some(
-    (category) => nameOf(document, category) === 'View',
-  );
-  if (!usesView) return;
-  for (const group of readGroups(document, application?.entries.get('OCGs'))) {
-    const view = lookup(document, lookup(document, group, 'Usage'), 'View');
-    const state = nameOf(document, view?.entries.get('ViewState'));
-    if (state === 'OFF') off.add(group);
-    if (state === 'ON') off.delete(group);
-  }
+  const view = lookup(document, lookup(document, group, 'Usage'), 'View');
+  const state = nameOf(document, view?.entries.get('ViewState'));
+  if (state === 'OFF') off.add(group);
+  if (state === 'ON') off.delete(group);
 }
 
 function itemsOf(document: CosDocument, value: PdfObject): readonly PdfObject[] {

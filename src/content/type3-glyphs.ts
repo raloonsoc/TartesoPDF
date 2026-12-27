@@ -1,18 +1,19 @@
-import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
+import type { PdfDictionary, PdfObject, PdfStream } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
+import { mergeResources } from './glyph-resources.ts';
 import type { GraphicsState } from './graphics-state.ts';
 import { inlineColorComponents } from './image-operators.ts';
 import type { InterpreterContext, OperatorHandler } from './interpreter-context.ts';
 import { type Matrix, multiply } from './matrix.ts';
 import { runNestedContent } from './nested-content.ts';
 import type { Operand } from './operand-parser.ts';
-import { createOperatorBudget, readContentOperators } from './operator-reader.ts';
+import { readContentOperators } from './operator-reader.ts';
 import { addProblem } from './problem-report.ts';
 import type { Type3Program } from './type3-font.ts';
 
 const MAX_GLYPH_DEPTH = 4;
-const MAX_GLYPH_PROCEDURE_OPERATORS = 1 << 16;
-const MAX_CACHED_GLYPH_OPERATORS = 1 << 20;
+const MAX_CACHED_GLYPH_UNITS = 1 << 20;
+const STRING_BYTES_PER_UNIT = 16;
 const MAX_GLYPH_PROCEDURE_BYTES = 16 * 1024 * 1024;
 const GLYPH_WORK = 256;
 const REPLAYED_OPERATOR_WORK = 64;
@@ -25,20 +26,26 @@ type GlyphOperator = {
 export type GlyphState = {
   readonly active: Set<PdfStream>;
   readonly bytes: Map<PdfStream, Uint8Array>;
-  readonly parsed: Map<PdfDictionary | undefined, Map<PdfStream, readonly GlyphOperator[]>>;
+  readonly shared: Map<PdfStream, readonly GlyphOperator[]>;
+  readonly specific: Map<PdfDictionary | undefined, Map<PdfStream, readonly GlyphOperator[]>>;
+  readonly oversized: Set<PdfStream>;
+  readonly merged: Map<PdfDictionary, PdfDictionary>;
   readonly failed: Set<PdfStream>;
   byteCount: number;
-  operatorCount: number;
+  retainedUnits: number;
 };
 
 export function createGlyphState(): GlyphState {
   return {
     active: new Set(),
     bytes: new Map(),
-    parsed: new Map(),
+    shared: new Map(),
+    specific: new Map(),
+    oversized: new Set(),
+    merged: new Map(),
     failed: new Set(),
     byteCount: 0,
-    operatorCount: 0,
+    retainedUnits: 0,
   };
 }
 
@@ -60,6 +67,7 @@ function opUncoloredGlyph(context: InterpreterContext): void {
   graphics.strokeSpace = graphics.fillSpace;
   graphics.strokeColor = graphics.fillColor;
   graphics.strokePattern = graphics.fillPattern;
+  graphics.strokeAlpha = graphics.fillAlpha;
   context.colorLocked = true;
   context.lockedColorProblemReported = true;
 }
@@ -70,7 +78,7 @@ export function paintType3Glyphs(
   codes: Uint32Array,
   placeGlyph: (index: number) => Matrix,
 ): void {
-  const resources = program.resources ?? context.page.resources;
+  const resources = program.resources ?? inheritedResources(context);
   const parent = context.graphics;
   for (let index = 0; index < codes.length; index++) {
     context.document.chargeWork(GLYPH_WORK);
@@ -83,6 +91,23 @@ export function paintType3Glyphs(
       if (!(error instanceof PdfError)) throw error;
       addProblem(context.recorder, error.message);
     }
+  }
+}
+
+function inheritedResources(context: InterpreterContext): PdfDictionary | undefined {
+  const page = context.page.resources;
+  const enclosing = context.resources;
+  if (enclosing === undefined || enclosing === page) return page;
+  const known = context.glyphs.merged.get(enclosing);
+  if (known !== undefined) return known;
+  try {
+    const merged = mergeResources(context.document, page, enclosing);
+    context.glyphs.merged.set(enclosing, merged);
+    return merged;
+  } catch (error) {
+    if (!(error instanceof PdfError)) throw error;
+    addProblem(context.recorder, error.message);
+    return page;
   }
 }
 
@@ -99,11 +124,19 @@ function paintGlyph(
   runNestedContent(context, { graphics, resources }, () => {
     active.add(stream);
     try {
-      replay(context, parseProcedure(context, stream));
+      runProcedure(context, stream);
     } finally {
       active.delete(stream);
     }
   });
+}
+
+function runProcedure(context: InterpreterContext, stream: PdfStream): void {
+  const state = context.glyphs;
+  const known = state.shared.get(stream) ?? state.specific.get(context.resources)?.get(stream);
+  context.retainsInlineImages = !state.oversized.has(stream);
+  if (known === undefined) interpretProcedure(context, stream);
+  else replay(context, known);
 }
 
 function replay(context: InterpreterContext, operators: readonly GlyphOperator[]): void {
@@ -126,30 +159,59 @@ function reportOperatorLimit(context: InterpreterContext): void {
   addProblem(context.recorder, `Se superó el tope de ${budget.limit} operadores en los charprocs`);
 }
 
-function parseProcedure(context: InterpreterContext, stream: PdfStream): readonly GlyphOperator[] {
+function interpretProcedure(context: InterpreterContext, stream: PdfStream): void {
   const state = context.glyphs;
-  let byStream = state.parsed.get(context.resources);
-  const known = byStream?.get(stream);
-  if (known !== undefined) return known;
-  const operators: GlyphOperator[] = [];
+  const { resources } = context;
+  let recorded: GlyphOperator[] | undefined = state.oversized.has(stream) ? undefined : [];
+  let units = 0;
+  let dependsOnResources = false;
   readContentOperators(
     readProcedureBytes(context, stream),
     context.recorder,
     (operator, operands) => {
-      operators.push({ operator, operands: [...operands] });
+      if (recorded !== undefined) {
+        units += operands.reduce<number>((total, operand) => total + weigh(operand), 1);
+        if (state.retainedUnits + units <= MAX_CACHED_GLYPH_UNITS) {
+          recorded.push({ operator, operands: [...operands] });
+        } else {
+          recorded = undefined;
+          state.oversized.add(stream);
+          context.retainsInlineImages = false;
+        }
+      }
+      context.runOperator(operator, operands);
     },
-    createOperatorBudget(MAX_GLYPH_PROCEDURE_OPERATORS, context.operatorBudget.charge),
-    (colorSpace) => inlineColorComponents(context, colorSpace),
+    context.operatorBudget,
+    (colorSpace) => {
+      dependsOnResources = true;
+      return inlineColorComponents(context, colorSpace);
+    },
   );
-  if (state.operatorCount + operators.length <= MAX_CACHED_GLYPH_OPERATORS) {
-    state.operatorCount += operators.length;
-    if (byStream === undefined) {
-      byStream = new Map();
-      state.parsed.set(context.resources, byStream);
-    }
-    byStream.set(stream, operators);
+  if (recorded === undefined || context.operatorBudget.remaining <= 0) return;
+  state.retainedUnits += units;
+  if (!dependsOnResources) {
+    state.shared.set(stream, recorded);
+    return;
   }
-  return operators;
+  const byStream = state.specific.get(resources) ?? new Map();
+  state.specific.set(resources, byStream.set(stream, recorded));
+}
+
+function weigh(operand: PdfObject): number {
+  if (operand === null || typeof operand !== 'object') return 1;
+  switch (operand.kind) {
+    case 'string':
+      return 1 + Math.ceil(operand.bytes.length / STRING_BYTES_PER_UNIT);
+    case 'array':
+      return operand.items.reduce<number>((total, item) => total + weigh(item), 1);
+    case 'dictionary': {
+      let total = 1;
+      for (const value of operand.entries.values()) total += weigh(value);
+      return total;
+    }
+    default:
+      return 1;
+  }
 }
 
 function readProcedureBytes(context: InterpreterContext, stream: PdfStream): Uint8Array {
