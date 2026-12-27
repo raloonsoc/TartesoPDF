@@ -1,6 +1,7 @@
 import { normalizeVertices, type Subpath } from './flatten.ts';
 
 const MAX_DASHES = 200_000;
+const MAX_DASHES_PER_STROKE = 1 << 19;
 const MINIMUM_PERIOD_PX = 0.25;
 
 type PreparedPattern = {
@@ -29,7 +30,7 @@ export function dashSubpaths(
   capReach: number,
 ): readonly Subpath[] {
   const prepared = preparePattern(lengths, phase, scale, capReach);
-  if (prepared === undefined) return subpaths;
+  if (prepared === undefined || exceedsStrokeDashes(subpaths, prepared)) return subpaths;
   const output: Subpath[] = [];
   for (const subpath of subpaths) {
     const result = dashOneSubpath(subpath, prepared);
@@ -37,6 +38,28 @@ export function dashSubpaths(
     for (const item of result) output.push(item);
   }
   return output;
+}
+
+function exceedsStrokeDashes(subpaths: readonly Subpath[], prepared: PreparedPattern): boolean {
+  let dashes = 0;
+  for (const subpath of subpaths) {
+    dashes += Math.ceil(polylineLength(subpath) / prepared.total) * prepared.onCount;
+    if (dashes > MAX_DASHES_PER_STROKE) return true;
+  }
+  return false;
+}
+
+function polylineLength({ points, closed }: Subpath): number {
+  const count = closed ? points.length : points.length - 2;
+  let length = 0;
+  for (let index = 0; index < count; index += 2) {
+    const next = (index + 2) % points.length;
+    length += Math.hypot(
+      (points[next] ?? 0) - (points[index] ?? 0),
+      (points[next + 1] ?? 0) - (points[index + 1] ?? 0),
+    );
+  }
+  return length;
 }
 
 function preparePattern(

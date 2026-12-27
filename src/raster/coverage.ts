@@ -139,6 +139,7 @@ export function rasterizeEdges(
     xTop,
     xBottom,
     splitYs,
+    charge,
   };
 
   let activeCount = 0;

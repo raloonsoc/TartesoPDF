@@ -618,3 +618,30 @@ test('las imágenes más grandes que el tope descomprimido cuentan como trabajo'
   expect(redAt(result, 75, 75)).toEqual([0, 0, 0]);
   expect(limited.completion).toEqual({ kind: 'partial', exhausted: 'work' });
 });
+
+test('miles de líneas con guiones ínfimos en un solo trazo no los materializan todos', () => {
+  const content = `0 0 1 RG 1000 w [.016 .016] 0 d ${'0 250 m 500 250 l '.repeat(6600)}S`;
+  const bytes = buildClassicPdf(
+    new Map<number, PdfFixture>([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 500] /Contents 4 0 R >>'],
+      [4, stream(content)],
+    ]),
+    '/Root 1 0 R',
+  );
+
+  const run = runEngine('guiones', bytes);
+
+  expect(run.residentBytes).toBeLessThan(MAX_ACCUMULATED_BYTES);
+  expect(run.exitCode).toBe(0);
+  expect(run.stderr).not.toContain('presupuesto');
+}, 30_000);
+
+test('una fila muestreada carga cada línea de muestreo', () => {
+  const content = `0 g ${'10 0 1 100 re '.repeat(3000)}f`;
+
+  const result = renderFirst(buildPages([content]), { maxWork: 14_000_000 });
+
+  expect(result.completion).toEqual({ kind: 'partial', exhausted: 'work' });
+});
