@@ -7,6 +7,7 @@ import type { CharacterMap } from '../fonts/character-map.ts';
 import { FontError } from '../fonts/font-error.ts';
 import type { Outline } from '../fonts/outline.ts';
 import type { OutlineFont } from '../fonts/outline-font.ts';
+import { resolveStandardFallback, type StandardFallbackFont } from '../fonts/standard-fonts.ts';
 import { type ToUnicodeMap, parseToUnicodeMap } from '../fonts/to-unicode-map.ts';
 import { type TrueTypeFont, parseTrueType } from '../fonts/truetype.ts';
 import { parseCidMetrics, type CidMetrics } from './cid-metrics.ts';
@@ -85,6 +86,19 @@ function readArray(document: CosDocument, object: PdfObject | undefined): PdfArr
   return value;
 }
 
+function readNumber(
+  document: CosDocument,
+  dictionary: PdfDictionary | undefined,
+  key: string,
+): number | undefined {
+  if (dictionary === undefined) return undefined;
+  const entry = dictionary.entries.get(key);
+  if (entry === undefined) return undefined;
+  const value = document.resolve(entry);
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  return value;
+}
+
 function findProgram(
   descendant: PdfDictionary,
   descriptor: PdfDictionary | undefined,
@@ -134,6 +148,7 @@ class CompositeFont implements PdfFont {
   private readonly programSpec: ProgramSpec | undefined;
   private readonly cidToGidMap: CidToGidMap;
   private readonly toUnicodeObject: PdfObject | undefined;
+  private readonly fallback: StandardFallbackFont | undefined;
   private programChecked = false;
   private program: LoadedProgram | undefined;
   private programIssue: string | undefined;
@@ -149,6 +164,7 @@ class CompositeFont implements PdfFont {
     readonly programSpec: ProgramSpec | undefined;
     readonly cidToGidMap: CidToGidMap;
     readonly toUnicodeObject: PdfObject | undefined;
+    readonly fallback: StandardFallbackFont | undefined;
   }) {
     this.document = options.document;
     this.name = options.name;
@@ -158,6 +174,7 @@ class CompositeFont implements PdfFont {
     this.programSpec = options.programSpec;
     this.cidToGidMap = options.cidToGidMap;
     this.toUnicodeObject = options.toUnicodeObject;
+    this.fallback = options.fallback;
     this.vertical = options.encoding.wMode;
   }
 
@@ -215,7 +232,7 @@ class CompositeFont implements PdfFont {
 
   private computeOutline(code: number, length: number): Path | undefined {
     const program = this.ensureProgram();
-    if (program === undefined) return undefined;
+    if (program === undefined) return this.computeFallbackOutline(code, length);
     const cid = this.cidFor(code, length);
     let glyph: number;
     if (program.kind === 'truetype') {
@@ -231,6 +248,33 @@ class CompositeFont implements PdfFont {
       const outline: Outline = program.font.outline(glyph);
       if (outline.verbs.length === 0) return undefined;
       const scale = 1 / program.font.unitsPerEm;
+      const points = new Float64Array(outline.points.length);
+      for (let index = 0; index < outline.points.length; index++) {
+        points[index] = (outline.points[index] ?? 0) * scale;
+      }
+      return { verbs: outline.verbs, points };
+    } catch (error) {
+      if (error instanceof FontError) {
+        this.reporter.report(
+          `No se pudo leer el glifo ${code} de la fuente /${this.name}: ${error.message}`,
+        );
+        return undefined;
+      }
+      throw error;
+    }
+  }
+
+  private computeFallbackOutline(code: number, length: number): Path | undefined {
+    const fallback = this.fallback;
+    if (fallback === undefined) return undefined;
+    try {
+      const text = this.unicode(code, length);
+      if (text === undefined) return undefined;
+      const found = fallback.glyphForUnicode(text);
+      if (found === undefined) return undefined;
+      const outline: Outline = found.font.outline(found.glyph);
+      if (outline.verbs.length === 0) return undefined;
+      const scale = 1 / found.font.unitsPerEm;
       const points = new Float64Array(outline.points.length);
       for (let index = 0; index < outline.points.length; index++) {
         points[index] = (outline.points[index] ?? 0) * scale;
@@ -355,7 +399,22 @@ export function createCompositeFont(
     }
     const descriptor = readDictionary(document, descendant.entries.get('FontDescriptor'));
     const programSpec = findProgram(descendant, descriptor, subtype);
-    if (programSpec === undefined) {
+    const toUnicodeObject =
+      dictionary.entries.get('ToUnicode') ?? descendant.entries.get('ToUnicode');
+    const fallback =
+      programSpec === undefined
+        ? resolveStandardFallback({
+            names: [name, readEntryName(document, descendant, 'BaseFont')],
+            descriptorName:
+              descriptor === undefined
+                ? undefined
+                : readEntryName(document, descriptor, 'FontName'),
+            flags: readNumber(document, descriptor, 'Flags'),
+            fontWeight: readNumber(document, descriptor, 'FontWeight'),
+            italicAngle: readNumber(document, descriptor, 'ItalicAngle'),
+          })
+        : undefined;
+    if (programSpec === undefined && (fallback === undefined || toUnicodeObject === undefined)) {
       issues.push(
         `La fuente /${name} no tiene un programa de fuente incrustado (/FontFile2 o /FontFile3)`,
       );
@@ -366,8 +425,6 @@ export function createCompositeFont(
       name,
       reporter,
     );
-    const toUnicodeObject =
-      dictionary.entries.get('ToUnicode') ?? descendant.entries.get('ToUnicode');
     const font = new CompositeFont({
       document,
       name,
@@ -377,6 +434,7 @@ export function createCompositeFont(
       programSpec,
       cidToGidMap,
       toUnicodeObject,
+      fallback,
     });
     return { font, issues };
   } catch (error) {
