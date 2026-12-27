@@ -14,6 +14,7 @@ import {
   readRequiredRange,
   requireNumber,
 } from './function-values.ts';
+import { pageScope, reportPageProblem } from './page-scope.ts';
 import type { CompiledFunction } from './pdf-function.ts';
 import {
   CUBIC_TAPS,
@@ -30,6 +31,8 @@ const MAX_SAMPLES_PER_EVALUATION = 1 << MAX_SAMPLED_INPUTS;
 const LINEAR_ORDER = 1;
 const CUBIC_ORDER = 3;
 const VALID_SAMPLE_BITS = new Set([1, 2, 4, 8, 12, 16, 24, 32]);
+
+const reportedPages = new WeakSet<object>();
 
 export function compileSampledFunction(
   document: CosDocument,
@@ -89,7 +92,7 @@ export function compileSampledFunction(
     strides[index] = stride;
     stride *= sizes[index] ?? 1;
   }
-  const tapCounts = readTapCounts(order, sizes);
+  const tapCounts = readTapCounts(document, order, sizes);
   const tapShifts = new Int32Array(inputCount);
   let combinationBits = 0;
   for (let dimension = 0; dimension < inputCount; dimension++) {
@@ -141,12 +144,28 @@ export function compileSampledFunction(
   };
 }
 
-function readTapCounts(order: number, sizes: readonly number[]): readonly number[] {
+function readTapCounts(
+  document: CosDocument,
+  order: number,
+  sizes: readonly number[],
+): readonly number[] {
   const linear = sizes.map(() => LINEAR_TAPS);
   if (order !== CUBIC_ORDER) return linear;
   const cubic = sizes.map((size) => (size < CUBIC_TAPS ? LINEAR_TAPS : CUBIC_TAPS));
   const samples = cubic.reduce((total, taps) => total * taps, 1);
-  return samples > MAX_SAMPLES_PER_EVALUATION ? linear : cubic;
+  if (samples <= MAX_SAMPLES_PER_EVALUATION) return cubic;
+  reportLinearFallback(document);
+  return linear;
+}
+
+function reportLinearFallback(document: CosDocument): void {
+  const page = pageScope(document);
+  if (reportedPages.has(page)) return;
+  reportedPages.add(page);
+  reportPageProblem(
+    document,
+    `La función muestreada de orden 3 supera el tope de ${MAX_SAMPLES_PER_EVALUATION} muestras por evaluación: se interpola linealmente`,
+  );
 }
 
 function readSize(document: CosDocument, dictionary: PdfDictionary): number[] {

@@ -1,6 +1,7 @@
 import type { CosDocument } from '../cos/document.ts';
 import type { PdfArray, PdfDictionary } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
+import { softMaskEntry } from './image-mask.ts';
 
 export type ColorKey = Float64Array;
 
@@ -8,7 +9,7 @@ export function findColorKey(
   document: CosDocument,
   dictionary: PdfDictionary,
 ): PdfArray | undefined {
-  if (dictionary.entries.has('SMask')) return undefined;
+  if (softMaskEntry(document, dictionary) !== undefined) return undefined;
   const value = document.resolve(dictionary.entries.get('Mask') ?? null);
   if (value === null || typeof value !== 'object' || value.kind !== 'array') return undefined;
   return value;

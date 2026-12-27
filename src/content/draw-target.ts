@@ -20,11 +20,15 @@ export type ShadingPaintSource = {
   readonly transfer?: TransferTable | undefined;
 };
 
+export type CellOpacity = { opaque: boolean };
+
 export type TilingPaintSource = {
   readonly kind: 'tiling';
   readonly pattern: TilingPattern;
   readonly matrix: Matrix;
   readonly baseColor: Color | undefined;
+  readonly transfer?: TransferTable | undefined;
+  readonly enclosing?: CellOpacity | undefined;
 };
 
 export type PaintSource = ShadingPaintSource | TilingPaintSource;

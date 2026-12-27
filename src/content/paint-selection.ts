@@ -1,4 +1,4 @@
-import type { PaintSource, TransferTable } from './draw-target.ts';
+import type { CellOpacity, PaintSource, TransferTable } from './draw-target.ts';
 import type { GraphicsState } from './graphics-state.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
 import { type Matrix, multiply } from './matrix.ts';
@@ -25,13 +25,14 @@ function patternSource(context: InterpreterContext, stroke: boolean): PaintSourc
     return undefined;
   }
   const transfer = stroke ? strokeTransfer(graphics) : fillTransfer(graphics);
-  return buildPatternSource(selection, graphics.defaultMatrix, transfer);
+  return buildPatternSource(selection, graphics.defaultMatrix, transfer, graphics.cell);
 }
 
 function buildPatternSource(
   selection: SelectedPattern,
   baseMatrix: Matrix,
   transfer: TransferTable | undefined,
+  enclosing: CellOpacity | undefined,
 ): PaintSource {
   const pattern = selection.pattern;
   if (pattern.kind === 'shading-pattern') {
@@ -48,5 +49,7 @@ function buildPatternSource(
     pattern,
     matrix: multiply(pattern.matrix, baseMatrix),
     baseColor: selection.baseColor,
+    transfer,
+    enclosing,
   };
 }

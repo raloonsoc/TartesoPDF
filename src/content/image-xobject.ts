@@ -16,7 +16,7 @@ import {
   createSampleRows,
 } from './image-component-rows.ts';
 import { readBitsPerComponent, readDecodeArray, readImageDimensions } from './image-fields.ts';
-import { type ImageMaskSet, readImageMasks } from './image-mask.ts';
+import { type ImageMaskSet, readImageMasks, readStencilSoftMask } from './image-mask.ts';
 import { isStencilImage, readStencil } from './image-stencil.ts';
 import { hideMissingRows } from './missing-rows.ts';
 
@@ -81,10 +81,13 @@ export function createImageXObjectSource(
   if (isStencilImage(document, dictionary)) {
     const stencil = readStencil(document, stream, base, `La máscara de imagen /${name}`, budget);
     const { width, height } = stencil;
-    const coverage = dictionary.entries.has('SMask')
-      ? readImageMasks(document, stream, dictionary, 1, resources, budget)
-      : undefined;
-    const problem = stencil.problem ?? coverage?.problem;
+    const { mask: coverage, problem: maskProblem } = readStencilSoftMask(
+      document,
+      stream,
+      resources,
+      budget,
+    );
+    const problem = stencil.problem ?? maskProblem;
     return { width, height, coverage, format: 'stencil', problem, rows: () => stencil.rows() };
   }
   const isJpx = isJpxStream(document, dictionary);

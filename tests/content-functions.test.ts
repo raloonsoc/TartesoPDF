@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test } from 'bun:test';
 import { compileFunction } from '../src/content/pdf-function.ts';
 import { CosDocument } from '../src/cos/document.ts';
 import { buildContentPage } from './content-fixtures.ts';
+import { renderSpec } from './page-fixtures.ts';
 import type { PdfFixture } from './pdf-builder.ts';
 
 const encoder = new TextEncoder();
@@ -327,4 +328,22 @@ describe('función muestreada de orden 3', () => {
     const samples = Array.from({ length: 4 ** 5 }, (_, index) => (index % 4 === 1 ? 1 : 0));
     expect(cubic(sizes, samples, [1 / 2, 0, 0, 0, 0])).toBeCloseTo(0.5, 12);
   });
+});
+
+test('avisa una sola vez cuando una función de orden 3 pasa a lineal por el tope de muestras', () => {
+  const inputs = [0, 1, 2, 3, 4];
+  const fn = {
+    dictionary: `/FunctionType 0 /Order 3 /Domain [${inputs.map(() => '0 1').join(' ')}] /Range [0 1] /Size [${inputs.map(() => 4).join(' ')}] /BitsPerSample 8`,
+    data: new Uint8Array(4 ** inputs.length),
+  };
+  const space = '[/DeviceN [/a /b /c /d /e] /DeviceGray 10 0 R]';
+  const paint = '/A cs 0 0 0 0 0 scn 0 0 10 10 re f /B cs 0 0 0 0 0 scn 0 0 10 10 re f';
+  const { problems } = renderSpec({
+    content: paint,
+    resources: `<< /ColorSpace << /A ${space} /B ${space} >> >>`,
+    objects: [[10, fn]],
+  });
+  expect(problems).toEqual([
+    'La función muestreada de orden 3 supera el tope de 256 muestras por evaluación: se interpola linealmente',
+  ]);
 });

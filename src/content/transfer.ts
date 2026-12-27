@@ -2,6 +2,7 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary } from '../cos/objects.ts';
 import type { Color, DrawImage, TransferTable } from './draw-target.ts';
 import type { GraphicsState } from './graphics-state.ts';
+import { isJpxStream } from './image-jpx.ts';
 
 export const TRANSFER_LEVELS = 256;
 export const TRANSFER_CHANNELS = 3;
@@ -34,10 +35,14 @@ export function transferSample(table: TransferTable, sample: Float64Array): void
   }
 }
 
-export function hasSoftMask(document: CosDocument, dictionary: PdfDictionary): boolean {
-  if (dictionary.entries.has('SMask')) return true;
+export function carriesSoftMaskInData(document: CosDocument, dictionary: PdfDictionary): boolean {
+  if (!isJpxStream(document, dictionary)) return false;
   const inData = document.resolve(dictionary.entries.get('SMaskInData') ?? null);
   return typeof inData === 'number' && inData > 0;
+}
+
+export function markTranslucentCell(state: GraphicsState): void {
+  if (state.cell !== undefined) state.cell.opaque = false;
 }
 
 export function transferImage(table: TransferTable, image: DrawImage): DrawImage {
@@ -75,8 +80,10 @@ function transferRow(table: TransferTable, stride: number, row: Uint8Array): Uin
 }
 
 function opaqueTransfer(state: GraphicsState, alpha: number): TransferTable | undefined {
-  const { transfer } = state;
-  if (transfer === undefined || state.transferBlocked || alpha !== 1) return undefined;
-  if (state.blendMode !== 'normal' || state.softMask !== undefined) return undefined;
-  return transfer;
+  if (alpha !== 1 || state.blendMode !== 'normal' || state.softMask !== undefined) {
+    markTranslucentCell(state);
+    return undefined;
+  }
+  if (state.transferBlocked || state.cell !== undefined) return undefined;
+  return state.transfer;
 }

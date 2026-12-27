@@ -8,6 +8,7 @@ import type {
   SoftMaskHandle,
   StrokeStyle,
   TransferTable,
+  CellOpacity,
 } from './draw-target.ts';
 import { createTextStateFields, type TextStateFields } from './text-state.ts';
 
@@ -40,6 +41,7 @@ export type GraphicsState = {
   softMask: SoftMaskHandle | undefined;
   transfer: TransferTable | undefined;
   transferBlocked: boolean;
+  cell: CellOpacity | undefined;
 } & TextStateFields;
 
 export type GraphicsStateStack = {
@@ -74,6 +76,7 @@ export function createGraphicsState(initialMatrix: Matrix): GraphicsState {
     softMask: undefined,
     transfer: undefined,
     transferBlocked: false,
+    cell: undefined,
     ...createTextStateFields(),
   };
 }

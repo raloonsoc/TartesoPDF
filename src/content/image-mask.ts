@@ -1,7 +1,8 @@
 import type { CosDocument } from '../cos/document.ts';
 import { type ColorSpace, DEVICE_GRAY, withoutIccIdentity } from './color-space.ts';
 import type { PdfDictionary, PdfObject, PdfStream } from '../cos/objects.ts';
-import { PdfError } from '../cos/pdf-error.ts';
+import { PdfError, PdfUnrecoverableError } from '../cos/pdf-error.ts';
+import { ImageError } from '../images/image-error.ts';
 import type { JpxBudget } from '../images/jpx-budget.ts';
 import type { ImagePlane } from './draw-target.ts';
 import { resolveColorSpace } from './color-space-parse.ts';
@@ -23,13 +24,56 @@ export function readImageMasks(
   resources: PdfDictionary | undefined,
   budget: JpxBudget,
 ): ImageMaskSet | undefined {
-  const softEntry = dictionary.entries.get('SMask');
+  const softEntry = softMaskEntry(document, dictionary);
   if (softEntry !== undefined) {
     return readSoftMask(document, baseStream, softEntry, baseComponents, resources, budget);
   }
   const maskEntry = dictionary.entries.get('Mask');
   if (maskEntry === undefined || isColorKey(document, maskEntry)) return undefined;
   return { ...readStencilMask(document, baseStream, maskEntry, budget), matte: undefined };
+}
+
+export function softMaskEntry(
+  document: CosDocument,
+  dictionary: PdfDictionary,
+): PdfObject | undefined {
+  const entry = dictionary.entries.get('SMask');
+  if (entry === undefined || document.resolve(entry) === null) return undefined;
+  return entry;
+}
+
+export type StencilSoftMask = {
+  readonly mask: ImageMaskSet | undefined;
+  readonly problem: string | undefined;
+};
+
+export function readStencilSoftMask(
+  document: CosDocument,
+  stream: PdfStream,
+  resources: PdfDictionary | undefined,
+  budget: JpxBudget,
+): StencilSoftMask {
+  try {
+    const entry = softMaskEntry(document, stream.dictionary);
+    if (entry === undefined) return { mask: undefined, problem: undefined };
+    const mask = readSoftMask(document, stream, entry, 1, resources, budget);
+    requireEveryRow(document, mask);
+    return { mask, problem: undefined };
+  } catch (error) {
+    if (!(error instanceof PdfError) && !(error instanceof ImageError)) throw error;
+    if (error instanceof PdfUnrecoverableError) throw error;
+    const problem = `Se pinta la máscara de imagen sin su /SMask: ${error.message}`;
+    return { mask: undefined, problem };
+  }
+}
+
+function requireEveryRow(document: CosDocument, mask: ImageMaskSet): void {
+  if (mask.problem !== undefined) throw new ImageError(mask.problem);
+  document.chargeWork(mask.width * mask.height);
+  const rows = mask.rows();
+  for (let row = 0; row < mask.height; row++) {
+    if (rows.next().done === true) throw new ImageError('La máscara suave termina antes de tiempo');
+  }
 }
 
 function isColorKey(document: CosDocument, entry: PdfObject): boolean {
@@ -103,7 +147,7 @@ function readStencilMask(
   }
   const size = readImageDimensions(document, dictionary, '/Mask');
   const stencil = readStencil(document, stream, size, '/Mask de imagen', budget);
-  if (!dictionary.entries.has('SMask')) return stencil;
+  if (softMaskEntry(document, dictionary) === undefined) return stencil;
   const { width, height } = stencil;
   const problem = stencil.problem ?? '/Mask de imagen: se ignora su /SMask';
   return { width, height, problem, rows: () => stencil.rows() };
@@ -141,6 +185,7 @@ function rejectNestedMasks(document: CosDocument, stream: PdfStream, baseStream:
       }
       throw error;
     }
+    if (resolved === null) continue;
     if (resolved === baseStream || resolved === stream) {
       throw new PdfError('/SMask: ciclo en las máscaras de imagen');
     }

@@ -6,6 +6,7 @@ import { fillPaintFromState } from './graphics-state.ts';
 import { loadInlineImage, loadPageImage, loadReplayedInlineImage } from './image-cache.ts';
 import type { PdfDictionary, PdfObject } from '../cos/objects.ts';
 import { findImageXObjectStream } from './image-xobject.ts';
+import { softMaskEntry } from './image-mask.ts';
 import { isHidden } from './marked-content.ts';
 import { isStreamVisible } from './optional-content.ts';
 import type { InterpreterContext, OperatorHandler } from './interpreter-context.ts';
@@ -14,7 +15,13 @@ import { lastNameOperand } from './operator-reader.ts';
 import type { Operand } from './operand-parser.ts';
 import { fillPatternSource } from './paint-selection.ts';
 import { addProblem } from './problem-report.ts';
-import { fillTransfer, hasSoftMask, transferColor, transferImage } from './transfer.ts';
+import {
+  carriesSoftMaskInData,
+  fillTransfer,
+  markTranslucentCell,
+  transferColor,
+  transferImage,
+} from './transfer.ts';
 
 export const IMAGE_HANDLERS: readonly (readonly [string, OperatorHandler])[] = [
   ['Do', opDrawXObject],
@@ -47,8 +54,7 @@ function opDrawXObject(
   }
   if (!context.drawImages) return;
   const image = loadPageImage(context.document, context.resources, name, context.imageState);
-  const ownSoftMask = stream.dictionary.entries.has('SMask');
-  paintImage(context, image, ownSoftMask, stream.dictionary);
+  paintImage(context, image, stream.dictionary);
 }
 
 function opDrawInlineImage(context: InterpreterContext, operands: readonly Operand[]): void {
@@ -67,13 +73,12 @@ function opDrawInlineImage(context: InterpreterContext, operands: readonly Opera
         document.createInlineStream(dictionary, data.bytes),
         imageState,
       );
-  paintImage(context, image, false, dictionary);
+  paintImage(context, image, dictionary);
 }
 
 function paintImage(
   context: InterpreterContext,
   image: DrawImage,
-  ownSoftMask: boolean,
   dictionary: PdfDictionary,
 ): void {
   const unitMatrix: Matrix = {
@@ -86,24 +91,26 @@ function paintImage(
   };
   if (image.problem !== undefined) addProblem(context.recorder, image.problem);
   const matrix = multiply(unitMatrix, context.graphics.ctm);
+  const ownSoftMask =
+    image.format === 'stencil'
+      ? image.coverage !== undefined
+      : softMaskEntry(context.document, dictionary) !== undefined;
+  const softened = ownSoftMask || carriesSoftMaskInData(context.document, dictionary);
+  if (softened) markTranslucentCell(context.graphics);
   const state = fillPaintFromState(context.graphics);
   const paint =
     ownSoftMask && state?.softMask !== undefined ? { ...state, softMask: undefined } : state;
   if (image.format === 'stencil') {
-    paintStencil(context, image, matrix, paint, dictionary);
+    paintStencil(context, image, matrix, paint, softened);
     return;
   }
   if (context.colorLocked) return;
-  context.target.drawImage(withTransfer(context, image, dictionary), matrix, paint);
+  context.target.drawImage(withTransfer(context, image, softened), matrix, paint);
 }
 
-function withTransfer(
-  context: InterpreterContext,
-  image: DrawImage,
-  dictionary: PdfDictionary,
-): DrawImage {
+function withTransfer(context: InterpreterContext, image: DrawImage, softened: boolean): DrawImage {
   const table = fillTransfer(context.graphics);
-  if (table === undefined || hasSoftMask(context.document, dictionary)) return image;
+  if (table === undefined || softened) return image;
   return transferImage(table, image);
 }
 
@@ -112,12 +119,11 @@ function paintStencil(
   image: DrawImage,
   matrix: Matrix,
   paint: PaintState | undefined,
-  dictionary: PdfDictionary,
+  softened: boolean,
 ): void {
   const { fillSpace } = context.graphics;
   if (paintsNothing(fillSpace)) return;
   const table = fillTransfer(context.graphics);
-  const softened = table !== undefined && hasSoftMask(context.document, dictionary);
   const fillColor = transferColor(softened ? undefined : table, context.graphics.fillColor);
   if (fillSpace.kind !== 'pattern') {
     context.target.drawImage(image, matrix, paint, { color: fillColor });
@@ -127,6 +133,6 @@ function paintStencil(
   if (source === undefined) return;
   context.target.drawImage(image, matrix, paint, {
     color: fillColor,
-    source: softened && source.kind === 'shading' ? { ...source, transfer: undefined } : source,
+    source: softened ? { ...source, transfer: undefined } : source,
   });
 }

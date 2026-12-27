@@ -241,3 +241,158 @@ test('una plantilla con /SMask conserva su color (§11.7.5.2)', () => {
   );
   expect(pixel(spec)).toEqual([...RED]);
 });
+
+const CELL = '/PatternType 1 /TilingType 1 /BBox [0 0 5 5] /XStep 5 /YStep 5';
+
+function tiled(
+  content: string,
+  cell: string,
+  cellResources = '',
+  {
+    paintType = 1,
+    pattern = CELL,
+    objects = [] as NonNullable<PageSpec['objects']>,
+    state = undefined as string | undefined,
+  } = {},
+): PageSpec {
+  return transferred(
+    content,
+    state,
+    '/Pattern << /P 10 0 R >> /ColorSpace << /CS [/Pattern /DeviceRGB] >>',
+    [
+      [10, stream(cell, `${pattern} /PaintType ${paintType} /Resources << ${cellResources} >>`)],
+      ...objects,
+    ],
+  );
+}
+
+const FILL = `/Pattern cs /P scn ${SQUARE}`;
+const CELL_RED = '1 0 0 rg 0 0 5 5 re f';
+const CELL_STATES = `/ExtGState << /T << /TR ${INVERT} >> /H << /ca 0.5 >> /M << /BM /Multiply >> >>`;
+
+describe('el objeto pintado con un mosaico aplica su transferencia (§11.6.7)', () => {
+  test('en un relleno con color', () => {
+    expect(pixel(tiled(`/T gs ${FILL}`, CELL_RED))).toEqual(CYAN);
+  });
+
+  test('en un relleno sin color', () => {
+    const spec = tiled(`/T gs /CS cs 1 0 0 /P scn ${SQUARE}`, '0 0 5 5 re f', '', {
+      paintType: 2,
+    });
+    expect(pixel(spec)).toEqual(CYAN);
+  });
+
+  test('en un trazo', () => {
+    const spec = tiled('/T gs /Pattern CS /P SCN 20 w 0 40 m 100 40 l S', CELL_RED);
+    expect(pixel(spec)).toEqual(CYAN);
+  });
+
+  test('en un mosaico demasiado grande para una tesela', () => {
+    const spec = tiled(`/T gs ${FILL}`, '1 0 0 rg 0 0 100 100 re f', '', {
+      pattern: '/PatternType 1 /TilingType 1 /BBox [0 0 100 100] /XStep 3000 /YStep 3000',
+    });
+    expect(pixel(spec)).toEqual(CYAN);
+  });
+
+  test('con /TR /Identity al pintar no cambia', () => {
+    const spec = tiled(`/T gs ${FILL}`, `/T gs ${CELL_RED}`, CELL_STATES, {
+      state: '/TR /Identity',
+    });
+    expect(pixel(spec)).toEqual([...RED]);
+  });
+
+  test('la transferencia propia de la celda no cuenta ni se suma', () => {
+    const cell = `/T gs ${CELL_RED}`;
+    expect(pixel(tiled(FILL, cell, CELL_STATES))).toEqual([...RED]);
+    expect(pixel(tiled(`/T gs ${FILL}`, cell, CELL_STATES))).toEqual(CYAN);
+  });
+
+  test('ni siquiera al pintar translúcido', () => {
+    expect(pixel(tiled(`/Half gs ${FILL}`, `/T gs ${CELL_RED}`, CELL_STATES))).toEqual(PINK);
+  });
+
+  test.each([
+    ['primero con y luego sin', 'q /T gs A Q B', CYAN, [...RED]],
+    ['primero sin y luego con', 'q A Q /T gs B', [...RED], CYAN],
+  ])('la tesela compartida no depende del orden: %s', (_, order, first, second) => {
+    const content = order
+      .replace('A', '/Pattern cs /P scn 0 0 40 40 re f')
+      .replace('B', '/Pattern cs /P scn 50 50 40 40 re f');
+    const spec = tiled(content, CELL_RED);
+    expect(pixel(spec, 20, 20)).toEqual(first);
+    expect(pixel(spec, 70, 70)).toEqual(second);
+  });
+});
+
+describe('un mosaico con objetos no opacos usa la transferencia inicial (§11.7.5.2)', () => {
+  const GROUP = '/BBox [0 0 5 5] /Group << /S /Transparency >>';
+  const IMAGE = '/Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /Filter /AHx /ColorSpace';
+
+  test.each([
+    ['un relleno translúcido', `/H gs ${CELL_RED}`],
+    ['un trazo translúcido', '/S gs 1 0 0 RG 10 w 0 2 m 5 2 l S'],
+    ['un modo de fusión', `/M gs ${CELL_RED}`],
+    ['un objeto opaco después de otro que no lo es', `q /H gs ${CELL_RED} Q ${CELL_RED}`],
+  ])('con %s', (_, cell) => {
+    const states = `${CELL_STATES.slice(0, -2)} /S << /CA 0.5 >> >>`;
+    const spec = tiled(`/T gs ${FILL}`, cell, states);
+    expect(pixel(spec)).toEqual(pixel(tiled(FILL, cell, states)));
+  });
+
+  test('con un grupo compuesto con Multiply', () => {
+    const spec = tiled(
+      `/T gs ${FILL}`,
+      '/M gs 1 0 0 rg /F Do',
+      `${CELL_STATES} /XObject << /F 11 0 R >>`,
+      {
+        objects: [[11, form('0 0 5 5 re f', GROUP)]],
+      },
+    );
+    expect(pixel(spec)).toEqual([...RED]);
+  });
+
+  test('con una imagen con /SMask', () => {
+    const spec = tiled(`/T gs ${FILL}`, 'q 5 0 0 5 0 0 cm /I Do Q', '/XObject << /I 11 0 R >>', {
+      objects: [
+        [11, stream('ff0000>', `${IMAGE} /DeviceRGB /SMask 12 0 R`)],
+        [12, stream('ff>', `${IMAGE} /DeviceGray`)],
+      ],
+    });
+    expect(pixel(spec)).toEqual([...RED]);
+  });
+
+  test('con un mosaico anidado no opaco, también la segunda vez', () => {
+    const content = '/T gs /Pattern cs /P scn 0 0 40 40 re f 50 50 40 40 re f';
+    const spec = tiled(content, '/Pattern cs /Q scn 0 0 5 5 re f', '/Pattern << /Q 11 0 R >>', {
+      objects: [
+        [
+          11,
+          stream(
+            `/H gs ${CELL_RED}`,
+            `${CELL} /PaintType 1 /Resources << /ExtGState << /H << /ca 0.5 >> >> >>`,
+          ),
+        ],
+      ],
+    });
+    expect(pixel(spec, 20, 20)).toEqual(PINK);
+    expect(pixel(spec, 70, 70)).toEqual(PINK);
+  });
+});
+
+test.each([
+  ['una imagen', '/ColorSpace /DeviceRGB /BitsPerComponent 8', 'ff0000>', CYAN],
+  ['una plantilla', '/ImageMask true', '00>', CYAN],
+])('/SMaskInData no significa nada en %s que no es JPX', (_, entries, data, expected) => {
+  const spec = transferred(
+    '/T gs 1 0 0 rg q 60 0 0 60 10 10 cm /I Do Q',
+    undefined,
+    '/XObject << /I 10 0 R >>',
+    [
+      [
+        10,
+        stream(data, `/Subtype /Image /Width 1 /Height 1 /Filter /AHx /SMaskInData 1 ${entries}`),
+      ],
+    ],
+  );
+  expect(pixel(spec)).toEqual(expected);
+});
