@@ -10,7 +10,7 @@ const TWO_TRIANGLES = {
 const WINDOW = { left: 0, top: 0, right: 10, bottom: 10 };
 
 test('rasterizar triángulos vecinos no deja píxeles sin dueño', () => {
-  const owners = rasterizeTriangles(TWO_TRIANGLES, WINDOW, { remaining: 1000 });
+  const { owners } = rasterizeTriangles(TWO_TRIANGLES, WINDOW, { remaining: 1000 });
   expect(owners.includes(-1)).toBe(false);
 });
 

@@ -35,6 +35,7 @@ test('una malla con parámetros no válidos cuesta solo esa malla', () => {
     content: '/Sh1 sh 1 0 0 rg 0 0 20 20 re f',
   });
   expect(result.problemCount).toBe(1);
+  expect(result.problems[0]).toContain('/BitsPerCoordinate');
   expect(rgbAt(result.surface, 10, 10)).toEqual([255, 0, 0]);
   expect(rgbAt(result.surface, 50, 50)).toEqual([255, 255, 255]);
 });

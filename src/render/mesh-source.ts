@@ -1,12 +1,13 @@
 import { invert, type Matrix } from '../content/matrix.ts';
 import { writeMeshColor } from '../content/mesh-shading.ts';
-import { type MeshTriangles, meshTriangles } from '../content/mesh-triangles.ts';
+import { type MeshTriangles, meshTriangles, writePatchValues } from '../content/mesh-triangles.ts';
 import type { MeshShading } from '../content/shading.ts';
 import { backgroundSample, clearSample, outsideShadingBBox } from '../content/shading-sample.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import {
   chargeWork,
   interpolateTriangle,
+  type MeshCoverage,
   type PixelWindow,
   rasterizeTriangles,
   type WorkBudget,
@@ -15,17 +16,18 @@ import type { PixelSource } from '../raster/paint-source.ts';
 
 const MAX_MESH_PIXEL_WORK = 1 << 27;
 const MAX_MESH_CACHE_BYTES = 64 * 1024 * 1024;
+export const MAX_CACHED_RASTERS = 1024;
 
-type MeshRaster = {
+type MeshRaster = MeshCoverage & {
   readonly triangles: MeshTriangles;
   readonly window: PixelWindow;
-  readonly owners: Int32Array;
 };
 
 export type MeshCache = {
   readonly rasters: WeakMap<object, Map<string, MeshRaster>>;
   readonly budget: WorkBudget;
   cachedBytes: number;
+  cachedRasters: number;
 };
 
 export type MeshPixelSource = PixelSource & {
@@ -37,6 +39,7 @@ export function createMeshCache(): MeshCache {
     rasters: new WeakMap(),
     budget: { remaining: MAX_MESH_PIXEL_WORK },
     cachedBytes: 0,
+    cachedRasters: 0,
   };
 }
 
@@ -49,9 +52,10 @@ export function createMeshPixelSource(
 ): MeshPixelSource {
   const inverse = invert(matrix);
   if (inverse === undefined) throw new PdfError('La matriz de un sombreado es singular');
-  const { triangles, window, owners } = meshRaster(shading, matrix, bounds, cache);
+  const { triangles, window, owners, parameters } = meshRaster(shading, matrix, bounds, cache);
   const width = window.right - window.left;
-  const values = new Float64Array(triangles.components);
+  const { geometry } = shading;
+  const values = new Float64Array(geometry.components);
   return {
     window: allowBackground ? bounds : window,
     sample(x, y, out) {
@@ -65,12 +69,20 @@ export function createMeshPixelSource(
       const row = Math.floor(y);
       const inside =
         column >= window.left && column < window.right && row >= window.top && row < window.bottom;
-      const owner = inside ? (owners[(row - window.top) * width + column - window.left] ?? -1) : -1;
+      const pixel = (row - window.top) * width + column - window.left;
+      const owner = inside ? (owners[pixel] ?? -1) : -1;
       if (owner < 0) {
         backgroundSample(shading, allowBackground, out);
         return;
       }
-      interpolateTriangle(triangles, triangles.values, owner, x, y, values);
+      if (geometry.kind === 'triangles') {
+        interpolateTriangle(triangles, geometry.values, owner, x, y, values);
+      } else {
+        const patch = Math.floor(owner / (triangles.groups?.trianglesPerGroup ?? 1));
+        const s = parameters[2 * pixel] ?? 0;
+        const t = parameters[2 * pixel + 1] ?? 0;
+        writePatchValues(geometry, patch, s, t, values);
+      }
       writeMeshColor(shading, values, out);
     },
   };
@@ -91,20 +103,25 @@ function meshRaster(
   const triangles = meshTriangles(shading.geometry, matrix);
   chargeWork(cache.budget, triangles.indices.length / 3);
   const window = meshWindow(triangles, bounds);
-  const owners = rasterizeTriangles(triangles, window, cache.budget);
-  const raster = { triangles, window, owners };
+  const coverage = rasterizeTriangles(triangles, window, cache.budget);
+  const raster = { ...coverage, triangles, window };
   const bytes =
-    owners.byteLength +
-    triangles.positions.byteLength +
-    triangles.values.byteLength +
-    triangles.indices.byteLength;
-  if (cache.cachedBytes + bytes <= MAX_MESH_CACHE_BYTES) {
+    coverage.owners.buffer.byteLength +
+    coverage.parameters.buffer.byteLength +
+    triangles.positions.buffer.byteLength +
+    triangles.indices.buffer.byteLength +
+    (triangles.groups?.parameters.buffer.byteLength ?? 0);
+  if (
+    cache.cachedRasters < MAX_CACHED_RASTERS &&
+    cache.cachedBytes + bytes <= MAX_MESH_CACHE_BYTES
+  ) {
     if (byKey === undefined) {
       byKey = new Map();
       cache.rasters.set(shading.geometry, byKey);
     }
     byKey.set(key, raster);
     cache.cachedBytes += bytes;
+    cache.cachedRasters += 1;
   }
   return raster;
 }

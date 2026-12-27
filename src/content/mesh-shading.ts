@@ -2,6 +2,7 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { CHANNEL_MAX, toChannel, writeRgb } from './color-space.ts';
+import { MeshCache } from './mesh-cache.ts';
 import type { MeshFormat, ParsedMesh } from './mesh-data.ts';
 import { parsePatchMesh } from './mesh-patch-data.ts';
 import { parseFreeFormMesh, parseLatticeMesh } from './mesh-triangle-data.ts';
@@ -17,13 +18,6 @@ const TINT_TABLE_SIZE = 4096;
 const COORDINATE_BITS: ReadonlySet<number> = new Set([1, 2, 4, 8, 12, 16, 24, 32]);
 const COMPONENT_BITS: ReadonlySet<number> = new Set([1, 2, 4, 8, 12, 16]);
 const FLAG_BITS: ReadonlySet<number> = new Set([2, 4, 8]);
-
-const MAX_CACHED_MESH_BYTES = 64 * 1024 * 1024;
-
-type MeshCache = {
-  readonly entries: Map<PdfStream, Map<number, ParsedMesh>>;
-  bytes: number;
-};
 
 const meshCaches = new WeakMap<CosDocument, MeshCache>();
 
@@ -44,8 +38,10 @@ export function resolveMeshShading(
       throw new PdfError('La función del sombreado de malla no tiene la aridad esperada');
     }
   }
-  const components = fn === undefined ? header.colorSpace.components : 1;
-  const { geometry, problem } = parseMesh(document, stream, type, components);
+  const indexed = header.colorSpace.kind === 'indexed' ? header.colorSpace : undefined;
+  const colorSpace = indexed?.base ?? header.colorSpace;
+  const components = fn === undefined ? colorSpace.components : 1;
+  const { geometry, problem } = parseMesh(document, stream, type, components, indexed?.table);
   let tint: TintFunction | undefined;
   if (fn !== undefined) {
     let low = Number.POSITIVE_INFINITY;
@@ -56,7 +52,7 @@ export function resolveMeshShading(
     }
     tint = { function: fn, low, high, table: undefined };
   }
-  return { ...header, kind: 'mesh', geometry, problem, tint };
+  return { ...header, colorSpace, kind: 'mesh', geometry, problem, tint };
 }
 
 export function writeMeshColor(
@@ -107,41 +103,37 @@ function parseMesh(
   stream: PdfStream,
   type: MeshType,
   components: number,
+  palette: Float64Array | undefined,
 ): ParsedMesh {
-  const cache = meshCaches.get(document) ?? { entries: new Map(), bytes: 0 };
+  const cache = meshCaches.get(document) ?? new MeshCache();
   meshCaches.set(document, cache);
-  const cached = cache.entries.get(stream)?.get(components);
+  const cached = cache.find(stream, components, palette);
   if (cached !== undefined) return cached;
   const dictionary = stream.dictionary;
-  const format = readFormat(document, dictionary, type, components);
+  const decoded = palette === undefined ? components : 1;
+  const format = readFormat(document, dictionary, type, decoded);
   const perRow = type === 5 ? readVerticesPerRow(document, dictionary) : 0;
   const data = document.readStream(stream, MAX_MESH_STREAM_BYTES);
   let parsed: ParsedMesh;
   if (type === 4) parsed = parseFreeFormMesh(data, format);
   else if (type === 5) parsed = parseLatticeMesh(data, format, perRow);
   else parsed = parsePatchMesh(data, format, type === 7);
-  rememberMesh(cache, stream, components, parsed);
+  if (palette !== undefined) parsed = expandIndices(parsed, palette, components);
+  cache.remember(stream, palette, parsed);
   return parsed;
 }
 
-function rememberMesh(
-  cache: MeshCache,
-  stream: PdfStream,
-  components: number,
-  parsed: ParsedMesh,
-): void {
-  const { geometry } = parsed;
-  const indexBytes = geometry.kind === 'triangles' ? geometry.indices.byteLength : 0;
-  const bytes = geometry.points.byteLength + geometry.values.byteLength + indexBytes;
-  if (bytes > MAX_CACHED_MESH_BYTES) return;
-  if (cache.bytes + bytes > MAX_CACHED_MESH_BYTES) {
-    cache.entries.clear();
-    cache.bytes = 0;
+function expandIndices(parsed: ParsedMesh, table: Float64Array, components: number): ParsedMesh {
+  const indices = parsed.geometry.values;
+  const highest = table.length / components - 1;
+  const values = new Float32Array(indices.length * components);
+  for (let vertex = 0; vertex < indices.length; vertex++) {
+    const entry = Math.min(highest, Math.max(0, Math.round(indices[vertex] ?? 0)));
+    for (let index = 0; index < components; index++) {
+      values[vertex * components + index] = table[entry * components + index] ?? 0;
+    }
   }
-  const byComponents = cache.entries.get(stream) ?? new Map<number, ParsedMesh>();
-  byComponents.set(components, parsed);
-  cache.entries.set(stream, byComponents);
-  cache.bytes += bytes;
+  return { ...parsed, geometry: { ...parsed.geometry, components, values } };
 }
 
 function readFormat(

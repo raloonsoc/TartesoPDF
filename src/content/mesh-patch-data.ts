@@ -70,8 +70,8 @@ export function parsePatchMesh(data: Uint8Array, format: MeshFormat, tensor: boo
   const geometry = {
     kind: 'patches' as const,
     components,
-    points: points.subarray(0, count * PATCH_POINT_VALUES),
-    values: values.subarray(0, count * stride),
+    points: points.slice(0, count * PATCH_POINT_VALUES),
+    values: values.slice(0, count * stride),
     count,
   };
   return { geometry, problem };

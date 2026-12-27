@@ -3,10 +3,11 @@ import type { MeshGeometry } from './mesh-data.ts';
 import { PATCH_POINT_VALUES } from './mesh-patch-data.ts';
 
 export type MeshTriangles = {
-  readonly components: number;
   readonly positions: Float64Array;
-  readonly values: Float32Array;
   readonly indices: Int32Array;
+  readonly groups:
+    | { readonly trianglesPerGroup: number; readonly parameters: Float32Array }
+    | undefined;
 };
 
 type Patches = Extract<MeshGeometry, { readonly kind: 'patches' }>;
@@ -14,13 +15,29 @@ type Patches = Extract<MeshGeometry, { readonly kind: 'patches' }>;
 const TARGET_CELL_PIXELS = 4;
 const MAX_SUBDIVISION = 64;
 const MAX_PATCH_TRIANGLES = 1 << 19;
-const MAX_PATCH_VALUES = 1 << 22;
 
 export function meshTriangles(geometry: MeshGeometry, matrix: Matrix): MeshTriangles {
   const points = transformPoints(geometry.points, matrix);
   if (geometry.kind === 'patches') return tessellatePatches(geometry, points);
-  const { components, values, indices } = geometry;
-  return { components, positions: points, values, indices };
+  return { positions: points, indices: geometry.indices, groups: undefined };
+}
+
+export function writePatchValues(
+  patches: Patches,
+  patch: number,
+  u: number,
+  v: number,
+  out: Float64Array,
+): void {
+  const { components, values } = patches;
+  const base = patch * 4 * components;
+  for (let index = 0; index < components; index++) {
+    out[index] =
+      (1 - u) * (1 - v) * (values[base + index] ?? 0) +
+      (1 - u) * v * (values[base + components + index] ?? 0) +
+      u * v * (values[base + 2 * components + index] ?? 0) +
+      u * (1 - v) * (values[base + 3 * components + index] ?? 0);
+  }
 }
 
 function transformPoints(points: Float64Array, matrix: Matrix): Float64Array {
@@ -35,11 +52,11 @@ function transformPoints(points: Float64Array, matrix: Matrix): Float64Array {
 }
 
 function tessellatePatches(patches: Patches, control: Float64Array): MeshTriangles {
-  const { components, count } = patches;
-  const level = subdivisionLevel(control, count, components);
+  const { count } = patches;
+  const level = subdivisionLevel(control, count);
   const side = level + 1;
   const positions = new Float64Array(count * side * side * 2);
-  const values = new Float32Array(count * side * side * components);
+  const parameters = new Float32Array(count * side * side * 2);
   const indices = new Int32Array(count * level * level * 6);
   const basis = bernsteinTable(level);
   let used = 0;
@@ -49,7 +66,8 @@ function tessellatePatches(patches: Patches, control: Float64Array): MeshTriangl
       for (let column = 0; column < side; column++) {
         const vertex = first + row * side + column;
         writeSurfacePoint(control, patch, basis, column, row, positions, vertex);
-        writeCornerBlend(patches, patch, column / level, row / level, values, vertex);
+        parameters[2 * vertex] = column / level;
+        parameters[2 * vertex + 1] = row / level;
       }
     }
     for (let row = 0; row < level; row++) {
@@ -64,10 +82,10 @@ function tessellatePatches(patches: Patches, control: Float64Array): MeshTriangl
       }
     }
   }
-  return { components, positions, values, indices };
+  return { positions, indices, groups: { trianglesPerGroup: level * level * 2, parameters } };
 }
 
-function subdivisionLevel(control: Float64Array, count: number, components: number): number {
+function subdivisionLevel(control: Float64Array, count: number): number {
   let longest = 0;
   for (let patch = 0; patch < count; patch++) {
     const base = patch * PATCH_POINT_VALUES;
@@ -79,13 +97,7 @@ function subdivisionLevel(control: Float64Array, count: number, components: numb
     }
   }
   let level = Math.min(MAX_SUBDIVISION, Math.max(1, Math.ceil(longest / TARGET_CELL_PIXELS)));
-  while (
-    level > 1 &&
-    (count * 2 * level * level > MAX_PATCH_TRIANGLES ||
-      count * (level + 1) * (level + 1) * components > MAX_PATCH_VALUES)
-  ) {
-    level--;
-  }
+  while (level > 1 && count * 2 * level * level > MAX_PATCH_TRIANGLES) level--;
   return level;
 }
 
@@ -136,23 +148,4 @@ function writeSurfacePoint(
   }
   positions[2 * vertex] = x;
   positions[2 * vertex + 1] = y;
-}
-
-function writeCornerBlend(
-  patches: Patches,
-  patch: number,
-  u: number,
-  v: number,
-  values: Float32Array,
-  vertex: number,
-): void {
-  const { components } = patches;
-  const base = patch * 4 * components;
-  for (let index = 0; index < components; index++) {
-    values[vertex * components + index] =
-      (1 - u) * (1 - v) * (patches.values[base + index] ?? 0) +
-      (1 - u) * v * (patches.values[base + components + index] ?? 0) +
-      u * v * (patches.values[base + 2 * components + index] ?? 0) +
-      u * (1 - v) * (patches.values[base + 3 * components + index] ?? 0);
-  }
 }

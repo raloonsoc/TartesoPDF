@@ -66,9 +66,9 @@ export function parseFreeFormMesh(data: Uint8Array, format: MeshFormat): ParsedM
   const geometry = {
     kind: 'triangles' as const,
     components,
-    points: points.subarray(0, count * 2),
-    values: values.subarray(0, count * components),
-    indices: indices.subarray(0, used),
+    points: points.slice(0, count * 2),
+    values: values.slice(0, count * components),
+    indices: indices.slice(0, used),
   };
   return { geometry, problem };
 }
@@ -80,13 +80,15 @@ export function parseLatticeMesh(
 ): ParsedMesh {
   const { components } = format;
   const vertexBits = 2 * format.bitsPerCoordinate + components * format.bitsPerComponent;
-  const capacity = Math.min(MAX_MESH_VERTICES, Math.floor((data.length * 8) / vertexBits));
+  const vertexBytes = Math.ceil(vertexBits / 8);
+  const capacity = Math.min(MAX_MESH_VERTICES, Math.floor(data.length / vertexBytes));
   const points = new Float64Array(capacity * 2);
   const values = new Float32Array(capacity * components);
   const reader = new MeshBitReader(data, format);
   for (let vertex = 0; vertex < capacity; vertex++) {
     reader.readPoint(points, vertex * 2);
     reader.readColor(values, vertex * components);
+    reader.align();
   }
   const rows = Math.floor(capacity / verticesPerRow);
   const cells = Math.max(0, rows - 1) * (verticesPerRow - 1);
@@ -104,8 +106,16 @@ export function parseLatticeMesh(
       indices[used++] = below + 1;
     }
   }
-  const limited = capacity === MAX_MESH_VERTICES && reader.remainingBits() >= vertexBits;
+  const limited = capacity === MAX_MESH_VERTICES && reader.remainingBits() >= vertexBytes * 8;
   const incomplete = rows < 2 || capacity % verticesPerRow !== 0 || reader.remainingBits() >= 8;
   const problem = limited ? VERTEX_LIMIT : incomplete ? TRUNCATED_MESH : undefined;
-  return { geometry: { kind: 'triangles', components, points, values, indices }, problem };
+  const drawn = rows < 2 ? 0 : rows * verticesPerRow;
+  const geometry = {
+    kind: 'triangles' as const,
+    components,
+    points: points.slice(0, drawn * 2),
+    values: values.slice(0, drawn * components),
+    indices,
+  };
+  return { geometry, problem };
 }
