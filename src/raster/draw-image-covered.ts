@@ -54,6 +54,7 @@ type Target = {
   readonly surface: Surface;
   readonly clip: Clip | undefined;
   readonly paint: PaintOptions | undefined;
+  readonly bounds: ReturnType<typeof deviceBounds>;
 };
 
 export function drawCovered(
@@ -66,6 +67,9 @@ export function drawCovered(
   clip?: Clip,
   paint?: PaintOptions,
 ): void {
+  const bounds = deviceBounds(surface, image.width, image.height, matrix, clip);
+  if (bounds.minimumX >= bounds.maximumX || bounds.minimumY >= bounds.maximumY) return;
+  chargeImageWork(image.width + plane.width + image.height + plane.height, budget);
   const sampler: Sampler = {
     columns: mergeAxes(image.width, plane.width),
     rows: mergeAxes(image.height, plane.height),
@@ -81,7 +85,7 @@ export function drawCovered(
     colors: new Uint8Array(0),
     values: new Uint8Array(0),
   };
-  const target = { surface, clip, paint };
+  const target = { surface, clip, paint, bounds };
   if (orientation === 'oblique') {
     drawOblique(target, sampler, matrix);
     return;
@@ -110,9 +114,7 @@ function drawStraight(
   swapped: boolean,
 ): void {
   const { image, columns, rows } = sampler;
-  const bounds = deviceBounds(target.surface, image.width, image.height, matrix, target.clip);
-  const { minimumX, maximumX, minimumY, maximumY } = bounds;
-  if (minimumX >= maximumX || minimumY >= maximumY) return;
+  const { minimumX, maximumX, minimumY, maximumY } = target.bounds;
   const across = swapped
     ? createSpans(columns, matrix.f, matrix.b * image.width, minimumY, maximumY)
     : createSpans(columns, matrix.e, matrix.a * image.width, minimumX, maximumX);
@@ -187,9 +189,7 @@ function sampleRectangle(
 
 function drawOblique(target: Target, sampler: Sampler, matrix: RasterMatrix): void {
   const { image, plane, columns, rows } = sampler;
-  const bounds = deviceBounds(target.surface, image.width, image.height, matrix, target.clip);
-  const { minimumX, maximumX, minimumY, maximumY } = bounds;
-  if (minimumX >= maximumX || minimumY >= maximumY) return;
+  const { minimumX, maximumX, minimumY, maximumY } = target.bounds;
   const determinant = matrix.a * matrix.d - matrix.b * matrix.c;
   const uByX = matrix.d / determinant / image.width;
   const uByY = -matrix.c / determinant / image.width;

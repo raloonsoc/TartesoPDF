@@ -97,11 +97,13 @@ function clipPolygon(
 
 function polygonArea(count: number): number {
   let twiceArea = 0;
-  let previousX = SCRATCH_A_X[count - 1] ?? 0;
-  let previousY = SCRATCH_A_Y[count - 1] ?? 0;
+  const originX = SCRATCH_A_X[0] ?? 0;
+  const originY = SCRATCH_A_Y[0] ?? 0;
+  let previousX = (SCRATCH_A_X[count - 1] ?? 0) - originX;
+  let previousY = (SCRATCH_A_Y[count - 1] ?? 0) - originY;
   for (let index = 0; index < count; index++) {
-    const currentX = SCRATCH_A_X[index] ?? 0;
-    const currentY = SCRATCH_A_Y[index] ?? 0;
+    const currentX = (SCRATCH_A_X[index] ?? 0) - originX;
+    const currentY = (SCRATCH_A_Y[index] ?? 0) - originY;
     twiceArea += previousX * currentY - currentX * previousY;
     previousX = currentX;
     previousY = currentY;
