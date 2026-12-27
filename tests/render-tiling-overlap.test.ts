@@ -53,7 +53,10 @@ test('las celdas solapadas se repiten con pasos negativos', () => {
 
 test('las celdas solapadas se repiten con la matriz girada', () => {
   const matrix = '/Matrix [0 1 -1 0 100 0]';
-  expectSquares(renderTiling({ bbox: '0 0 30 30', matrix, content: '22 22 5 5 re f' }), 1);
+  const page = renderTiling({ bbox: '0 0 30 30', matrix, content: '22 22 5 5 re f' });
+  expectSquares(page, 1);
+  expect(page.colorAt(2, 4)).toEqual([...WHITE]);
+  expect(page.colorAt(7, 4)).toEqual([...RED]);
 });
 
 test('un mosaico que solapa demasiadas celdas se descarta con aviso y la página sigue', () => {

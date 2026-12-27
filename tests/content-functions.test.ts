@@ -375,4 +375,15 @@ describe('función exponencial', () => {
     const overflowing = '/FunctionType 2 /Domain [0 1000000000] /C0 [0.25] /C1 [0.25] /N 100';
     expect(evaluate(overflowing, 1_000_000_000)).toBe(0.25);
   });
+
+  test('admite /N nulo, y negativo si /Domain no contiene el cero', () => {
+    const inverse = '/FunctionType 2 /C0 [0.1] /C1 [0.5] /N -1';
+    expect(evaluate(`${inverse} /Domain [1 2]`, 2)).toBeCloseTo(0.3, 12);
+    expect(evaluate(`${inverse} /Domain [-2 -1]`, -2)).toBeCloseTo(-0.1, 12);
+    expect(evaluate('/FunctionType 2 /Domain [0 1] /C0 [0.1] /C1 [0.3] /N 0', 0)).toBeCloseTo(
+      0.3,
+      12,
+    );
+    expect(() => evaluate(`${inverse} /Domain [0 1]`, 1)).toThrow('/N');
+  });
 });

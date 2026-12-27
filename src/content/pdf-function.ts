@@ -181,7 +181,8 @@ function compileExponentialFunction(
     c1[index] = c1Raw?.[index] ?? 1;
   }
   const exponent = requireNumber(document, dictionary, 'N', 'función exponencial');
-  if (!Number.isFinite(exponent) || exponent <= 0) {
+  const reachesZero = (domain[0] ?? 0) <= 0 && (domain[1] ?? 1) >= 0;
+  if (!Number.isFinite(exponent) || (exponent < 0 && reachesZero)) {
     throw new PdfError('El exponente /N de la función exponencial no es válido');
   }
   const range = readRange(document, dictionary, componentCount, 'función exponencial');
