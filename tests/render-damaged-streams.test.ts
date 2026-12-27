@@ -158,3 +158,83 @@ test('la apariencia truncada de una anotación dibuja lo que se pudo leer', () =
   expect(pixel(result, 25, 25)).toEqual(RED);
   expect(result.problems.join('\n')).toContain('Flate está truncado o dañado');
 });
+
+const IMAGE_SIDE = 40;
+
+function grayImage(width: number, height: number, extra = ''): string {
+  return `/Type /XObject /Subtype /Image /Width ${width} /Height ${height} /BitsPerComponent 8 /ColorSpace /DeviceGray ${extra}`;
+}
+
+function halfImage(extra: string): PdfFixture {
+  const pixels = new Uint8Array(IMAGE_SIDE * IMAGE_SIDE);
+  return {
+    dictionary: `${grayImage(IMAGE_SIDE, IMAGE_SIDE, extra)} /Filter /FlateDecode`,
+    data: truncated(pixels, 7 + IMAGE_SIDE * (IMAGE_SIDE / 2)),
+  };
+}
+
+function renderImage(image: PdfFixture, mask: PdfFixture): RenderPageResult {
+  const objects = new Map<number, PdfFixture>([
+    [1, CATALOG],
+    [2, PAGES],
+    [
+      3,
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /XObject << /I 5 0 R >> >> >>',
+    ],
+    [4, text('q 100 0 0 100 0 0 cm /I Do Q')],
+    [5, image],
+    [6, mask],
+  ]);
+  return openDocument(buildClassicPdf(objects, '/Root 1 0 R')).renderPage(0, SIDE);
+}
+
+test.each([4, 80])(
+  'una imagen truncada no pinta las filas que faltan con una máscara suave de %d filas',
+  (rows) => {
+    const result = renderImage(halfImage('/SMask 6 0 R'), {
+      dictionary: grayImage(2, rows),
+      data: new Uint8Array(2 * rows).fill(255),
+    });
+
+    expect(pixel(result, 50, 20)).toEqual(BLACK);
+    expect(pixel(result, 50, 80)).toEqual(WHITE);
+  },
+);
+
+test.each(['[0 1]', '[1 0]'])(
+  'las filas que faltan de una máscara suave son transparentes con /Decode %s',
+  (decode) => {
+    const opaque = decode === '[0 1]' ? 255 : 0;
+    const samples = new Uint8Array(IMAGE_SIDE * IMAGE_SIDE).fill(opaque);
+    const result = renderImage(
+      {
+        dictionary: grayImage(IMAGE_SIDE, IMAGE_SIDE, '/SMask 6 0 R'),
+        data: new Uint8Array(IMAGE_SIDE * IMAGE_SIDE),
+      },
+      {
+        dictionary: `${grayImage(IMAGE_SIDE, IMAGE_SIDE, `/Decode ${decode}`)} /Filter /FlateDecode`,
+        data: truncated(samples, 7 + IMAGE_SIDE * (IMAGE_SIDE / 2)),
+      },
+    );
+
+    expect(pixel(result, 50, 20)).toEqual(BLACK);
+    expect(pixel(result, 50, 80)).toEqual(WHITE);
+  },
+);
+
+test('una imagen con predictor y un byte sobrante conserva todas sus filas', () => {
+  const columns = 40;
+  const rows = 20;
+  const data = new Uint8Array(rows * (columns + 1) + 1);
+  const result = renderImage(
+    {
+      dictionary: `${grayImage(columns, rows)} /Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns ${columns} >>`,
+      data: deflateSync(data),
+    },
+    text(''),
+  );
+
+  expect(pixel(result, 50, 20)).toEqual(BLACK);
+  expect(pixel(result, 50, 80)).toEqual(BLACK);
+  expect(result.problemCount).toBe(0);
+});

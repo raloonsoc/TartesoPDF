@@ -51,10 +51,11 @@ export function undoPredictor(
     throw new FilterError('El tamaño de la fila del predictor supera el límite seguro');
   }
   const stride = isPng ? rowBytes + PNG_TAG_BYTES : rowBytes;
-  const data = damaged ? wholeRows(input, stride, isPng) : input;
-  if (data.length % stride !== 0) {
+  if (input.length > 0 && input.length < stride) {
     throw new FilterError('Los datos del predictor contienen una fila incompleta');
   }
+  const whole = input.subarray(0, input.length - (input.length % stride));
+  const data = damaged && isPng ? rowsBeforeInvalidTag(whole, stride) : whole;
   if (data.length === 0) return data;
 
   if (isPng) {
@@ -64,12 +65,11 @@ export function undoPredictor(
   return undoTiff(data, rowBytes, columns, colors, bitsPerComponent);
 }
 
-function wholeRows(data: Uint8Array, stride: number, isPng: boolean): Uint8Array {
-  let end = data.length - (data.length % stride);
-  for (let row = 0; isPng && row < end; row += stride) {
-    if ((data[row] ?? 0) > LAST_PNG_TAG) end = row;
+function rowsBeforeInvalidTag(data: Uint8Array, stride: number): Uint8Array {
+  for (let row = 0; row < data.length; row += stride) {
+    if ((data[row] ?? 0) > LAST_PNG_TAG) return data.subarray(0, row);
   }
-  return data.subarray(0, end);
+  return data;
 }
 
 function undoTiff(

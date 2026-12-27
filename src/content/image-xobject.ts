@@ -16,6 +16,7 @@ import {
 import { readBitsPerComponent, readDecodeArray, readImageDimensions } from './image-fields.ts';
 import { type ImageMaskSet, readImageMasks } from './image-mask.ts';
 import { isStencilImage, readStencil } from './image-stencil.ts';
+import { hideMissingRows } from './missing-rows.ts';
 
 const MAX_COMPONENT_VALUE = 255;
 const CHANNELS = 3;
@@ -138,21 +139,6 @@ export function createImageXObjectSource(
     problem: baseRows.problem ?? mask?.problem,
     rows: () => createMaskedRows(base.width, components, device, baseRows, masks),
   });
-}
-
-function hideMissingRows(validRows: number, image: DrawImage): DrawImage {
-  const { height } = image;
-  if (validRows >= height || image.coverage !== undefined) return image;
-  return {
-    ...image,
-    coverage: { width: 1, height, rows: () => createRowCoverage(height, validRows) },
-  };
-}
-
-function* createRowCoverage(height: number, validRows: number): Iterator<Uint8Array> {
-  for (let row = 0; row < height; row += 1) {
-    yield Uint8Array.of(row < validRows ? MAX_COMPONENT_VALUE : 0);
-  }
 }
 
 function deviceKind(declared: ColorSpace): DeviceKind | undefined {

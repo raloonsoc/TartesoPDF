@@ -49,6 +49,41 @@ describe('Flate dañado', () => {
     expectPrefix(salvaged(() => decodeFlate(corrupt, TEXT.length * 2)));
   });
 
+  test('superar el tope no es recuperable aunque además falle el checksum', () => {
+    const corrupt = Uint8Array.from(deflateSync(new Uint8Array(1000)));
+    corrupt[corrupt.length - 1] = (corrupt.at(-1) ?? 0) ^ 1;
+
+    expect(() => decodeFlate(corrupt, 500)).toThrow(FilterLimitError);
+    expect(salvaged(() => decodeFlate(corrupt, 1000))).toHaveLength(1000);
+  });
+
+  test('un bloque sin comprimir truncado que acaba como un vaciado no está completo', () => {
+    const data = Uint8Array.of(1, 2, 0, 0, 255, 255, 3, 4, 5, 6);
+    const compressed = deflateSync(data, { level: 0 });
+    const cut = compressed.subarray(0, 2 + 5 + 6);
+
+    expect([...cut.subarray(-4)]).toEqual([0, 0, 255, 255]);
+    expect([...salvaged(() => decodeFlate(cut, 100))]).toEqual([1, 2, 0, 0, 255, 255]);
+    expect(() => decodeFlate(cut, 100, false)).toThrow(FilterError);
+  });
+
+  test.each([
+    ['rápida', 1],
+    ['máxima', 9],
+  ])('la recuperación lee bloques Huffman con compresión %s', (_name, level) => {
+    const bytes = Uint8Array.from({ length: 70_000 }, (_, index) => (index * index) % 251);
+    const compressed = deflateSync(bytes, { level });
+
+    expect(salvaged(() => decodeFlate(compressed.subarray(0, -4), bytes.length))).toEqual(bytes);
+  });
+
+  test('en modo estricto no se conserva nada de lo decodificado', () => {
+    const cut = deflateSync(TEXT).subarray(0, -4);
+
+    expect(() => decodeFlate(cut, TEXT.length, false)).not.toThrow(FilterDamageError);
+    expect(() => decodeFlate(cut, TEXT.length, false)).toThrow(FilterError);
+  });
+
   test('el tope de tamaño sigue siendo un error aunque el stream esté truncado', () => {
     const compressed = deflateSync(TEXT);
 
@@ -79,10 +114,22 @@ test('sin nada que conservar el daño es un error corriente', () => {
   expect(() => decodeFlate(Uint8Array.of(1, 2, 3), 100)).not.toThrow(FilterDamageError);
 });
 
-test('el predictor de un stream dañado conserva sus filas enteras y válidas', () => {
+test('el predictor de un stream dañado se detiene en la primera fila inválida', () => {
   const parameters = { predictor: 12, colors: 1, bitsPerComponent: 8, columns: 2 };
   const data = Uint8Array.of(0, 1, 2, 2, 1, 1, 9, 9, 9, 0, 5);
 
   expect([...undoPredictor(data, parameters, true)]).toEqual([1, 2, 2, 3]);
   expect(() => undoPredictor(data, parameters)).toThrow(FilterError);
 });
+
+test.each([
+  ['PNG', 12, [0, 1, 2, 0, 3, 4, 0]],
+  ['TIFF', 2, [1, 1, 3, 1, 9]],
+])(
+  'el predictor %s conserva las filas enteras y descarta el sobrante',
+  (_name, predictor, data) => {
+    const parameters = { predictor, colors: 1, bitsPerComponent: 8, columns: 2 };
+
+    expect([...undoPredictor(Uint8Array.from(data), parameters)]).toEqual([1, 2, 3, 4]);
+  },
+);

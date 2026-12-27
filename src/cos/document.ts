@@ -132,9 +132,7 @@ export class CosDocument {
         ? this.readIndirectObject(number, entry)
         : readCompressedObject(this.loadObjectStream(entry.streamNumber), number);
     } catch (error) {
-      if (error instanceof PdfError && !(error instanceof PdfRecursionError)) {
-        this.failedObjects.set(number, error);
-      }
+      if (isLasting(error)) this.failedObjects.set(number, error);
       throw error;
     }
   }
@@ -314,7 +312,7 @@ export class CosDocument {
         this.objectStreams.set(number, { kind: 'decoded', stream });
         return stream;
       } catch (error) {
-        if (error instanceof PdfError) this.objectStreams.set(number, { kind: 'error', error });
+        if (isLasting(error)) this.objectStreams.set(number, { kind: 'error', error });
         throw error;
       }
     });
@@ -400,6 +398,10 @@ export class CosDocument {
       this.loading.delete(number);
     }
   }
+}
+
+function isLasting(error: unknown): error is PdfError {
+  return error instanceof PdfError && !(error instanceof PdfRecursionError);
 }
 
 function isStreamObject(value: PdfObject): value is PdfStream {

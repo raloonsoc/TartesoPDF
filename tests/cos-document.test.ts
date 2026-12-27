@@ -404,22 +404,12 @@ test('no oculta el cifrado cuando el tráiler existe pero falta la xref', () => 
   expect(() => CosDocument.open(damaged)).toThrow(/documentos cifrados/);
 });
 
-test('recuerda el error de una longitud que depende del mismo stream de objetos', () => {
+test('una longitud que depende del mismo stream de objetos es siempre un ciclo', () => {
   const bytes = buildCompressedPdf(new Map([[1, '3']]), '', '/Length 1 0 R');
   const document = CosDocument.open(bytes);
-  let error: unknown;
-  try {
-    document.resolve(reference(1));
-  } catch (cause) {
-    error = cause;
-  }
-  expect(error).toBeInstanceOf(PdfError);
+
   expect(() => document.resolve(reference(1))).toThrow(/Ciclo/);
-  try {
-    document.resolve(reference(1));
-  } catch (cause) {
-    expect(cause).toBe(error);
-  }
+  expect(() => document.resolve(reference(1))).toThrow(/Ciclo/);
   expect(document.resolve(reference(99))).toBeNull();
 });
 

@@ -177,7 +177,7 @@ function decodeStreamInternal(
     }
     if (byteFilter === undefined) continue;
     checkSize(1, stageLimit);
-    output = runFilter(byteFilter, input, onDamage);
+    output = runFilter(byteFilter, input, { charge, onDamage });
     if (charge !== undefined) stageLimit = Math.min(maxBytes, charge(output.length));
     charged = true;
   }
@@ -219,15 +219,17 @@ export function fullFilterName(name: string): string {
 function runFilter(
   filter: ByteFilter,
   input: FilterInput,
-  onDamage: DecodeHooks['onDamage'],
+  { charge, onDamage }: DecodeHooks,
 ): Uint8Array {
   let damaged = false;
   const output = asPdfError(() => {
     try {
       return filter.decode(input);
     } catch (cause) {
-      if (!(cause instanceof FilterDamageError) || onDamage === undefined) throw cause;
+      if (!(cause instanceof FilterDamageError)) throw cause;
+      if (onDamage === undefined) throw new FilterError(cause.message, { cause: cause.cause });
       damaged = true;
+      charge?.(cause.salvaged.length);
       onDamage(cause.message);
       return cause.salvaged;
     }

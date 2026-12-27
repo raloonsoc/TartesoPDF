@@ -32,6 +32,8 @@ type PendingNode = {
   readonly parent: InheritableAttributes;
 };
 
+type PendingStep = PendingNode | { readonly object: undefined; readonly leaving: PdfDictionary };
+
 type ReadLeaf = {
   readonly parent: InheritableAttributes;
   readonly page: Page | BrokenPage;
@@ -49,15 +51,20 @@ type NodeRead =
 export function readPages(document: CosDocument): readonly (Page | BrokenPage)[] {
   const root = readRoot(document);
   const pages: (Page | BrokenPage)[] = [];
-  const visited = new Set<PdfDictionary>();
+  const ancestors = new Set<PdfDictionary>();
   const leaves = new Map<PdfDictionary, ReadLeaf>();
-  const pending: PendingNode[] = [{ object: root, parent: NO_ATTRIBUTES }];
+  const pending: PendingStep[] = [{ object: root, parent: NO_ATTRIBUTES }];
   let nodeCount = 1;
+  let cycle: PdfError | undefined;
 
   while (pending.length > 0) {
     document.checkOpenDeadline();
     const node = pending.pop();
     if (node === undefined) break;
+    if (node.object === undefined) {
+      ancestors.delete(node.leaving);
+      continue;
+    }
     const read = readNode(document, node.object);
     if (read.kind === 'broken') {
       pages.push(read);
@@ -68,8 +75,12 @@ export function readPages(document: CosDocument): readonly (Page | BrokenPage)[]
       continue;
     }
     const attributes = inheritAttributes(read.dictionary, node.parent);
-    if (visited.has(read.dictionary)) throw repeatedNodeError(node.object);
-    visited.add(read.dictionary);
+    if (ancestors.has(read.dictionary)) {
+      cycle ??= cycleError(node.object);
+      continue;
+    }
+    ancestors.add(read.dictionary);
+    pending.push({ object: undefined, leaving: read.dictionary });
     nodeCount += read.kids.length;
     if (nodeCount > MAX_PAGE_TREE_NODES) {
       throw new PdfError('El árbol de páginas supera el máximo de nodos');
@@ -80,6 +91,7 @@ export function readPages(document: CosDocument): readonly (Page | BrokenPage)[]
     }
   }
 
+  if (pages.length === 0 && cycle !== undefined) throw cycle;
   return pages;
 }
 
@@ -174,7 +186,7 @@ function readPage(
   }
 }
 
-function repeatedNodeError(object: PdfObject): PdfError {
+function cycleError(object: PdfObject): PdfError {
   if (object !== null && typeof object === 'object' && object.kind === 'reference') {
     return new PdfError(`El árbol de páginas repite el objeto ${object.objectNumber}`);
   }
