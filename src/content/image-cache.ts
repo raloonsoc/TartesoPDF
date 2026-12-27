@@ -157,9 +157,10 @@ function materializeImage(source: DrawImage): DrawImage {
 }
 
 function materializeRows(source: ImagePlane, rowBytes: number): () => Iterator<Uint8Array> {
-  const data = new Uint8Array(rowBytes * source.height);
+  const { height } = source;
+  const data = new Uint8Array(rowBytes * height);
   const iterator = source.rows();
-  for (let y = 0; y < source.height; y++) {
+  for (let y = 0; y < height; y++) {
     const next = iterator.next();
     if (next.done) throw new ImageError('La imagen termina antes de entregar todas sus filas');
     if (next.value.length < rowBytes) {
@@ -171,7 +172,7 @@ function materializeRows(source: ImagePlane, rowBytes: number): () => Iterator<U
     let row = 0;
     return {
       next(): IteratorResult<Uint8Array> {
-        if (row >= source.height) return { done: true, value: undefined };
+        if (row >= height) return { done: true, value: undefined };
         const value = data.subarray(row * rowBytes, (row + 1) * rowBytes);
         row += 1;
         return { done: false, value };

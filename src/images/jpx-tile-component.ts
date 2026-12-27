@@ -1,5 +1,11 @@
 import { BlockDecoder } from './jpx-block.ts';
-import { type JpxBudget, JpxDataError, spendWork } from './jpx-budget.ts';
+import {
+  type JpxBudget,
+  JpxDataError,
+  releaseMemory,
+  spendMemory,
+  spendWork,
+} from './jpx-budget.ts';
 import { NEGATIVE } from './jpx-contexts.ts';
 import { type Grid, synthesizeIrreversible, synthesizeReversible } from './jpx-dwt.ts';
 import {
@@ -116,16 +122,22 @@ function decodeBlock(
   }
   const area = (block.x1 - block.x0) * (block.y1 - block.y0);
   let bytes = 0;
-  for (const segment of block.segments ?? []) {
-    for (const chunk of segment.chunks) bytes += chunk.length;
+  let joined = 0;
+  for (const { chunks } of block.segments ?? []) {
+    let length = 0;
+    for (const chunk of chunks) length += chunk.length;
+    bytes += length;
+    if (chunks.length > 1) joined += length;
   }
   spendWork(budget, BLOCK_WORK + area * block.passes * PASS_SAMPLE_WORK + bytes * BYTE_WORK);
+  spendMemory(budget, joined);
   try {
     decoder.decode(block, band.orientation, style.blockStyle, planes);
   } catch (error) {
     if (!(error instanceof JpxDataError)) throw error;
     scratch.problem = error.message;
   }
+  releaseMemory(budget, joined);
   placeBlock(decoder, component, band, block, depth, samples, grid);
 }
 

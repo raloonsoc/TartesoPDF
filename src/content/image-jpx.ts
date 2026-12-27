@@ -39,8 +39,9 @@ function readJpx(document: CosDocument, stream: PdfStream, options: JpxOptions):
 function jpxColorSpace(image: JpxImage): ColorSpace {
   const count = image.colors.length;
   const named = image.colorSpace === undefined ? undefined : SPACES[image.colorSpace];
-  if (named !== undefined && (count === named.components || count === named.components + 1)) {
-    return named;
+  if (named !== undefined) {
+    const spare = image.declaredColors ? 0 : 1;
+    if (count === named.components || count === named.components + spare) return named;
   }
   if (count >= 4) return DEVICE_CMYK;
   return count === 3 ? DEVICE_RGB : DEVICE_GRAY;

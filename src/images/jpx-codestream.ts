@@ -124,7 +124,8 @@ function readMainHeader(cursor: ByteCursor, budget: JpxBudget): MainHeader {
       if (parameters.packet === undefined || parameters.quantization === undefined) {
         throw new ImageError('JPX: faltan los marcadores COD o QCD');
       }
-      return { size, parameters, packed: packed.length > 0 ? joinPacked(packed) : undefined };
+      const joined = packed.length > 0 ? joinPacked(packed, budget) : undefined;
+      return { size, parameters, packed: joined };
     }
     const segment = readSegment(cursor);
     if (marker === PACKED_MAIN) packed[segment[0] ?? 0] = segment.subarray(1);
@@ -133,8 +134,15 @@ function readMainHeader(cursor: ByteCursor, budget: JpxBudget): MainHeader {
   throw new ImageError('JPX: demasiados marcadores en la cabecera');
 }
 
-function joinPacked(parts: readonly Uint8Array[]): Uint8Array {
-  return joinBytes(parts.filter((part) => part !== undefined));
+function joinPacked(parts: readonly Uint8Array[], budget: JpxBudget): Uint8Array {
+  const present = parts.filter((part) => part !== undefined);
+  if (present.length > 1) {
+    spendMemory(
+      budget,
+      present.reduce((sum, part) => sum + part.length, 0),
+    );
+  }
+  return joinBytes(present);
 }
 
 function readParameterMarker(
@@ -241,7 +249,7 @@ function readTileHeader(parsing: Parsing, tile: TileStream, first: boolean): voi
   }
   if (headers.length > 0) {
     tile.packedHeaders = true;
-    tile.headers.push(joinPacked(headers));
+    tile.headers.push(joinPacked(headers, budget));
   }
   if (packed !== undefined && bytesLeft(packed) >= 4) {
     const size = readUint(packed, 4);

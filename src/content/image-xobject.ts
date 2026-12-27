@@ -82,14 +82,16 @@ export function createImageXObjectSource(
     const { width, height, problem } = stencil;
     return { width, height, format: 'stencil', problem, rows: () => stencil.rows() };
   }
-  const jpx = isJpxStream(document, dictionary)
-    ? readJpxSource(document, stream, declaredSpace(document, dictionary, resources), budget)
-    : undefined;
+  const isJpx = isJpxStream(document, dictionary);
+  const declared = isJpx ? declaredSpace(document, dictionary, resources) : undefined;
+  const jpx = isJpx ? readJpxSource(document, stream, declared, budget) : undefined;
   const size = jpx === undefined ? base : { width: jpx.width, height: jpx.height };
   const space = jpx?.space ?? requireSpace(document, dictionary, resources);
   const components = space.components;
   const bitsPerComponent = jpx?.bitsPerComponent ?? readBitsPerComponent(document, dictionary);
-  const decode = readDecodeArray(document, dictionary, defaultDecode(space, bitsPerComponent));
+  const standard = defaultDecode(space, bitsPerComponent);
+  const decode =
+    isJpx && declared === undefined ? standard : readDecodeArray(document, dictionary, standard);
   const matteComponents = space.kind === 'indexed' ? space.base.components : components;
   const softMask = document.resolve(dictionary.entries.get('SMask') ?? null);
   const inBand = softMask === null ? jpx?.opacity(matteComponents) : undefined;

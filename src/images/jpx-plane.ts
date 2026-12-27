@@ -16,12 +16,14 @@ export type Plane = Area & {
   readonly tiles: Map<number, PlaneTile>;
 };
 
+const PLANE_TILE_BYTES = 192;
+
 export function planeTile(plane: Plane, index: number, area: Area, budget: JpxBudget): PlaneTile {
   const existing = plane.tiles.get(index);
   if (existing !== undefined) return existing;
   const { x0, y0, x1, y1 } = area;
   const samples = (x1 - x0) * (y1 - y0);
-  spendMemory(budget, samples * (plane.depth > 8 ? 2 : 1));
+  spendMemory(budget, PLANE_TILE_BYTES + samples * (plane.depth > 8 ? 2 : 1));
   const data = plane.depth > 8 ? new Uint16Array(samples) : new Uint8Array(samples);
   const tile = { x0, y0, x1, y1, data };
   plane.tiles.set(index, tile);

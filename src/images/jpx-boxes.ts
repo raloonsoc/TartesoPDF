@@ -1,4 +1,5 @@
 import { ImageError } from './image-error.ts';
+import { type JpxBudget, spendMemory } from './jpx-budget.ts';
 import { MAX_JPX_BOXES, MAX_JPX_COMPONENTS, MAX_JPX_PALETTE_ENTRIES } from './image-limits.ts';
 import { type ByteCursor, bytesLeft, cursorOf, readUint, takeBytes } from './jpx-bytes.ts';
 
@@ -52,7 +53,7 @@ const ICC_SPACES: ReadonlyMap<string, JpxColorSpace> = new Map([
   ['CMYK', 'cmyk'],
 ]);
 
-export function readContainer(data: Uint8Array): JpxContainer {
+export function readContainer(data: Uint8Array, budget: JpxBudget): JpxContainer {
   const container: JpxContainer = {
     codestream: data,
     color: undefined,
@@ -61,31 +62,35 @@ export function readContainer(data: Uint8Array): JpxContainer {
     definitions: [],
   };
   if (!SIGNATURE.every((byte, index) => data[index] === byte)) return container;
-  const codestream = readBoxes(data, container);
+  const codestream = readBoxes(data, container, budget);
   if (codestream === undefined) throw new ImageError('JPX: el fichero JP2 no tiene codestream');
   container.codestream = codestream;
   return container;
 }
 
-function readBoxes(data: Uint8Array, container: JpxContainer): Uint8Array | undefined {
+function readBoxes(
+  data: Uint8Array,
+  container: JpxContainer,
+  budget: JpxBudget,
+): Uint8Array | undefined {
   const cursor = cursorOf(data);
   for (let count = 0; count < MAX_JPX_BOXES; count++) {
     const box = readBox(cursor);
     if (box === undefined) return undefined;
     if (box.type === 'jp2c') return box.content;
-    if (box.type === 'jp2h') readHeaderBoxes(box.content, container);
+    if (box.type === 'jp2h') readHeaderBoxes(box.content, container, budget);
   }
   throw new ImageError('JPX: demasiadas cajas en el fichero JP2');
 }
 
-function readHeaderBoxes(data: Uint8Array, container: JpxContainer): void {
+function readHeaderBoxes(data: Uint8Array, container: JpxContainer, budget: JpxBudget): void {
   const cursor = cursorOf(data);
   let hasColor = false;
   for (let count = 0; count < MAX_JPX_BOXES; count++) {
     const box = readBox(cursor);
     if (box === undefined) return;
     if (box.type === 'colr' && !hasColor) hasColor = readColor(box.content, container);
-    if (box.type === 'pclr') container.palette = readPalette(box.content);
+    if (box.type === 'pclr') container.palette = readPalette(box.content, budget);
     if (box.type === 'cmap') container.mapping = readMapping(box.content);
     if (box.type === 'cdef') container.definitions = readDefinitions(box.content);
   }
@@ -125,7 +130,7 @@ function readColor(data: Uint8Array, container: JpxContainer): boolean {
   return true;
 }
 
-function readPalette(data: Uint8Array): PaletteColumn[] {
+function readPalette(data: Uint8Array, budget: JpxBudget): PaletteColumn[] {
   const cursor = cursorOf(data);
   const entries = readUint(cursor, 2);
   const columns = readUint(cursor, 1);
@@ -135,6 +140,7 @@ function readPalette(data: Uint8Array): PaletteColumn[] {
   if (columns < 1 || columns > MAX_JPX_COMPONENTS) {
     throw new ImageError(`JPX: paleta con ${columns} columnas`);
   }
+  spendMemory(budget, columns * entries * Uint16Array.BYTES_PER_ELEMENT);
   const palette = Array.from({ length: columns }, () => {
     const depth = (readUint(cursor, 1) & 0x7f) + 1;
     if (depth > 16) throw new ImageError(`JPX: paleta de ${depth} bits no admitida`);

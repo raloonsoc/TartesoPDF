@@ -161,3 +161,14 @@ describe('canales de cdef', () => {
     expect(image.opacity).toBeUndefined();
   });
 });
+
+describe('canales con un cdef parcial', () => {
+  test('solo son color los canales que se definen como color', () => {
+    const image = decodeJpx(
+      jp2(fromBase64(UNTRANSFORMED), channelDefinitions([0, 0, 1], [1, 1, 0])),
+    );
+
+    expect(image.colors).toEqual([0]);
+    expect(image.opacity?.channel).toBe(1);
+  });
+});

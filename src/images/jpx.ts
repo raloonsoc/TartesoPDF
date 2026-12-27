@@ -1,6 +1,6 @@
 import type { ChargeWork } from './charge-work.ts';
 import { type JpxColorSpace, readContainer } from './jpx-boxes.ts';
-import { createJpxBudget, type JpxBudget, JpxDataError } from './jpx-budget.ts';
+import { createJpxBudget, type JpxBudget, JpxDataError, spendMemory } from './jpx-budget.ts';
 import { assembleChannels, type Channel, createRows } from './jpx-channels.ts';
 import { type Codestream, readCodestream } from './jpx-codestream.ts';
 import { scaleArea } from './jpx-geometry.ts';
@@ -12,6 +12,7 @@ export type JpxImage = {
   readonly height: number;
   readonly colorSpace: JpxColorSpace | undefined;
   readonly colors: readonly number[];
+  readonly declaredColors: boolean;
   readonly opacity: { readonly channel: number; readonly premultiplied: boolean } | undefined;
   readonly problem: string | undefined;
   depth(channels: readonly number[]): number;
@@ -24,6 +25,8 @@ export type JpxOptions = {
   readonly budget?: JpxBudget;
 };
 
+const ROW_BYTES_PER_COLUMN = 16;
+
 export function decodeJpx(
   data: Uint8Array,
   chargeWork?: ChargeWork,
@@ -32,19 +35,21 @@ export function decodeJpx(
   const budget = options?.budget ?? createJpxBudget(chargeWork);
   const applyPalette = options?.applyPalette ?? true;
   const convertYcc = options?.convertYcc ?? true;
-  const container = readContainer(data);
+  const container = readContainer(data, budget);
   const codestream = readCodestream(container.codestream, budget);
   const planes = createPlanes(codestream);
   const problem = decodeTiles(codestream, planes, budget);
   const { size } = codestream;
   const channels: readonly Channel[] = assembleChannels(container, planes, applyPalette);
   const frame = { x0: size.x0, y0: size.y0, width: size.x1 - size.x0, height: size.y1 - size.y0 };
-  const { colors, opacity, colorSpace } = describeChannels(container, channels);
+  spendMemory(budget, channels.length * frame.width * ROW_BYTES_PER_COLUMN);
+  const { colors, declaredColors, opacity, colorSpace } = describeChannels(container, channels);
   return {
     width: frame.width,
     height: frame.height,
     colorSpace,
     colors,
+    declaredColors,
     opacity,
     problem: codestream.problem ?? problem,
     depth: (selected) => Math.max(1, ...selected.map((index) => channels[index]?.depth ?? 1)),
@@ -62,7 +67,7 @@ export function decodeJpx(
 function describeChannels(
   container: ReturnType<typeof readContainer>,
   channels: readonly Channel[],
-): Pick<JpxImage, 'colors' | 'opacity' | 'colorSpace'> {
+): Pick<JpxImage, 'colors' | 'declaredColors' | 'opacity' | 'colorSpace'> {
   const marked = container.definitions.find(
     (definition) =>
       (definition.type === 1 || definition.type === 2) && definition.channel < channels.length,
@@ -72,16 +77,18 @@ function describeChannels(
       ? undefined
       : { channel: marked.channel, premultiplied: marked.type === 2 };
   const order = new Map<number, number>();
-  const others = new Set<number>();
+  const defined = new Set<number>();
   for (const { channel, type, association } of container.definitions) {
-    if (type !== 0) others.add(channel);
-    else if (association > 0) order.set(channel, association);
+    if (type !== 0) continue;
+    defined.add(channel);
+    if (association > 0) order.set(channel, association);
   }
+  const declaredColors = container.definitions.length > 0;
   const colors = channels
     .map((_, index) => index)
-    .filter((index) => !others.has(index))
+    .filter((index) => !declaredColors || defined.has(index))
     .sort((left, right) => (order.get(left) ?? left + 1) - (order.get(right) ?? right + 1));
-  return { colors, opacity, colorSpace: container.color };
+  return { colors, declaredColors, opacity, colorSpace: container.color };
 }
 
 function createPlanes({ size }: Codestream): Plane[] {

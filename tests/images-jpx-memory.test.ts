@@ -1,9 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import { ImageError } from '../src/images/image-error.ts';
 import type { JpxBudget } from '../src/images/jpx-budget.ts';
+import type { TileComponent } from '../src/images/jpx-geometry.ts';
+import { planeTile } from '../src/images/jpx-plane.ts';
+import { visitPackets } from '../src/images/jpx-progression.ts';
+import { createTagTree } from '../src/images/jpx-tag-tree.ts';
+import { createScratch, decodeComponent } from '../src/images/jpx-tile-component.ts';
 import { decodeJpx } from '../src/images/jpx.ts';
 import { fromBase64 } from './ccitt-fixtures.ts';
-import { concatBytes, segment, uint } from './jpx-builder.ts';
+import { box, concatBytes, enumeratedColor, jp2, segment, uint } from './jpx-builder.ts';
 import { BYPASS, RESET, TERMINATE_ALL } from './jpx-fixtures.ts';
 
 const MEBIBYTE = 1024 * 1024;
@@ -136,5 +141,137 @@ describe('memoria de JPEG 2000', () => {
     const rows = image.rows(image.colors);
 
     expect(rows.next().value).toBe(rows.next().value);
+  });
+});
+
+function packed(marker: number): Uint8Array {
+  const data = new Uint8Array(60_000);
+  return concatBytes(segment(marker, [0], data), segment(marker, [1], data));
+}
+
+function chunkedComponent(): TileComponent {
+  const area = { x0: 0, y0: 0, x1: 64, y1: 64 };
+  const chunks = [0, 1, 2].map(() => new Uint8Array(40_000));
+  const block = {
+    ...area,
+    passes: 1,
+    zeroPlanes: 0,
+    lengthBits: 3,
+    segments: [{ passes: 1, capacity: 100, chunks }],
+  };
+  const band = { ...area, orientation: 0, exponent: 8, mantissa: 0 };
+  const trees = { inclusion: createTagTree(1, 1), zeros: createTagTree(1, 1) };
+  const precinct = {
+    component: 0,
+    resolution: 0,
+    index: 0,
+    x: 0,
+    y: 0,
+    nextLayer: 0,
+    bands: [{ band, blocksWide: 1, blocks: [block], ...trees }],
+  };
+  return {
+    ...area,
+    shift: 0,
+    style: {
+      levels: 0,
+      blockWidth: 6,
+      blockHeight: 6,
+      blockStyle: 0,
+      reversible: true,
+      precincts: undefined,
+    },
+    quantization: {
+      derived: false,
+      guardBits: 2,
+      exponents: Uint8Array.of(8),
+      mantissas: Uint16Array.of(0),
+    },
+    resolutions: [{ ...area, bands: [band], precincts: [precinct] }],
+  };
+}
+
+describe('reservas de JPEG 2000 que dependen del fichero', () => {
+  test.each([
+    ['PPT', codestream(8, 8, [tilePart(0, packed(0x61))])],
+    ['PPM', codestream(8, 8, [packed(0x60), tilePart(0)])],
+  ])('cobra las cabeceras %s antes de juntarlas', (_name, data) => {
+    const { budget } = budgetOf(8192);
+
+    expect(() => decodeJpx(data, undefined, { budget })).toThrow(ImageError);
+  });
+
+  test('cobra los trozos de un segmento antes de juntarlos', () => {
+    const { budget } = budgetOf(64 * 1024);
+    const scratch = createScratch(budget);
+    const decode = () =>
+      decodeComponent(scratch, chunkedComponent(), 8, new Int32Array(4096), new Int32Array(0));
+
+    expect(decode).toThrow(ImageError);
+  });
+
+  test('cobra la paleta antes de reservarla', () => {
+    const columns = 32;
+    const palette = box(
+      'pclr',
+      uint(1024, 2),
+      [columns],
+      new Array<number>(columns).fill(15),
+      new Uint8Array(1024 * columns * 2),
+    );
+    const data = jp2(fromBase64(BYPASS), enumeratedColor(17), palette);
+    const { budget } = budgetOf(32 * 1024);
+
+    expect(() => decodeJpx(data, undefined, { budget })).toThrow(ImageError);
+  });
+
+  test('cobra el objeto de cada baldosa de un plano además de sus muestras', () => {
+    const { budget, used } = budgetOf(MEBIBYTE);
+    const area = { x0: 0, y0: 0, x1: 1, y1: 1 };
+    const grid = {
+      ...area,
+      tileX: 0,
+      tileY: 0,
+      tileWidth: 1,
+      tileHeight: 1,
+      tilesWide: 1,
+      tilesHigh: 1,
+      components: [],
+    };
+
+    planeTile({ ...area, depth: 8, xStep: 1, yStep: 1, grid, tiles: new Map() }, 0, area, budget);
+
+    expect(used()).toBeGreaterThan(128);
+  });
+
+  test('cobra la lista de precintos de cada progresión', () => {
+    const precincts = Array.from({ length: 1000 }, (_, index) => ({
+      component: 0,
+      resolution: 0,
+      index,
+      x: 0,
+      y: 0,
+      nextLayer: 0,
+      bands: [],
+    }));
+    const tile = { x0: 0, y0: 0, x1: 1, y1: 1, components: [], precincts };
+    const progression = {
+      resolutionStart: 0,
+      componentStart: 0,
+      layerEnd: 1,
+      resolutionEnd: 33,
+      componentEnd: 1,
+      order: 0,
+    };
+    const { budget } = budgetOf(4000);
+
+    expect(() => visitPackets(tile, [progression], 1, budget, () => false)).toThrow(ImageError);
+  });
+
+  test('cobra los búferes de fila según el ancho', () => {
+    const narrow = usage(codestream(2048, 2048, [tilePart(0, new Uint8Array(), [0])]));
+    const wide = usage(codestream(24_500, 2048, [tilePart(0, new Uint8Array(), [0])]));
+
+    expect(wide - narrow).toBeGreaterThanOrEqual((24_500 - 2048) * 8);
   });
 });

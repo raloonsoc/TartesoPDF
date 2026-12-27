@@ -1,4 +1,4 @@
-import { type JpxBudget, spendWork } from './jpx-budget.ts';
+import { type JpxBudget, releaseMemory, spendMemory, spendWork } from './jpx-budget.ts';
 import type { Precinct, Tile } from './jpx-geometry.ts';
 import type { Progression } from './jpx-markers.ts';
 
@@ -7,6 +7,7 @@ export type PacketVisitor = (precinct: Precinct, layer: number) => boolean;
 const LAYER_RESOLUTION = 0;
 const RESOLUTION_LAYER = 1;
 const SELECT_WORK = 64;
+const REFERENCE_BYTES = 16;
 
 type Order = (left: Precinct, right: Precinct) => number;
 
@@ -47,6 +48,8 @@ export function visitPackets(
 ): boolean {
   for (const progression of progressions) {
     spendWork(budget, tile.precincts.length * SELECT_WORK);
+    const bytes = tile.precincts.length * REFERENCE_BYTES;
+    spendMemory(budget, bytes);
     const selected = tile.precincts.filter(
       (precinct) =>
         precinct.resolution >= progression.resolutionStart &&
@@ -56,7 +59,9 @@ export function visitPackets(
     );
     selected.sort(ORDERS[progression.order] ?? byResolution);
     const end = Math.min(layers, progression.layerEnd);
-    if (!visitOrdered(selected, progression.order, end, budget, visit)) return false;
+    const complete = visitOrdered(selected, progression.order, end, budget, visit);
+    releaseMemory(budget, bytes);
+    if (!complete) return false;
   }
   return true;
 }

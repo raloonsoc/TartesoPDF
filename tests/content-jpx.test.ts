@@ -114,10 +114,43 @@ describe('imágenes JPXDecode dentro del PDF', () => {
     expect(rows[5]?.[9]).toBe(value(3, 5));
   });
 
-  test('/Decode invierte las muestras', () => {
-    const { rows } = drawJpx(GRAY, '/Decode [1 0]');
+  test.each([
+    ['sin /ColorSpace se ignora', '/Decode [1 0]', value(1, 2)],
+    ['sin /ColorSpace se ignora aunque no sea válido', '/Decode [1]', value(1, 2)],
+    ['con /ColorSpace invierte', '/ColorSpace /DeviceGray /Decode [1 0]', 255 - value(1, 2)],
+  ])('/Decode %s', (_name, entries, expected) => {
+    const { rows, problems } = drawJpx(GRAY, entries);
 
-    expect(rows[2]?.[3]).toBe(255 - value(1, 2));
+    expect(problems).toEqual([]);
+    expect(rows[2]?.[3]).toBe(expected);
+  });
+
+  test('una máscara de imagen aplica /Decode', () => {
+    const paint = (entries: string) =>
+      drawJpx(GRAY, `/ImageMask true ${entries}`, 40, 32).rows[0] ?? [];
+
+    expect(paint('/Decode [1 0]')).toEqual(paint('').map((pixel) => 255 - pixel));
+  });
+
+  test('un /SMask sin /ColorSpace ignora /Decode', () => {
+    const mask: Extra = [
+      5,
+      {
+        dictionary: '/Subtype /Image /Width 40 /Height 32 /Filter /JPXDecode /Decode [1 0]',
+        data: GRAY,
+      },
+    ];
+
+    const { rows } = drawJpx(
+      new Uint8Array(40 * 32).fill(255),
+      '/ColorSpace /DeviceGray /BitsPerComponent 8 /SMask 5 0 R',
+      40,
+      32,
+      [mask],
+      '',
+    );
+
+    expect(rows[0]?.[7]).toBe(value(1, 0));
   });
 
   test('un /ColorSpace Indexed usa las muestras como índices', () => {
@@ -401,5 +434,29 @@ describe('presupuesto compartido entre la imagen y su máscara', () => {
 
     expect(fits('', high)).toBe(true);
     expect(fits('/SMask 5 0 R', high)).toBe(false);
+  });
+});
+
+const FOUR_PALETTE = box(
+  'pclr',
+  uint(256, 2),
+  [4, 7, 7, 7, 7],
+  Array.from({ length: 256 }, (_, index) => [index, 255 - index, 7, 30]).flat(),
+);
+const FOUR_MAPPING = box('cmap', [0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 2, 0, 0, 1, 3]);
+const FOUR_COLORS = channelDefinitions([0, 0, 1], [1, 0, 2], [2, 0, 3], [3, 0, 4]);
+
+function fourChannels(space: number, ...boxes: Uint8Array[]): number[][] {
+  const data = jp2(GRAY, enumeratedColor(space), FOUR_PALETTE, FOUR_MAPPING, ...boxes);
+  return drawJpx(data, '', 40, 32).rows;
+}
+
+describe('colr que no cuadra con los canales de color', () => {
+  test('cuatro canales declarados como color son CMYK aunque diga sRGB', () => {
+    expect(fourChannels(16, FOUR_COLORS)).toEqual(fourChannels(12, FOUR_COLORS));
+  });
+
+  test('sin cdef el canal que sobra no cambia el espacio', () => {
+    expect(fourChannels(16)[0]?.slice(3, 6)).toEqual([value(1, 0), 255 - value(1, 0), 7]);
   });
 });

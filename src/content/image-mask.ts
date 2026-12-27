@@ -54,7 +54,9 @@ function readSoftMask(
   const size = readImageDimensions(document, dictionary, '/SMask');
   if (isJpxStream(document, dictionary)) {
     const source = readJpxSource(document, stream, DEVICE_GRAY, budget);
-    const decode = readDecodeArray(document, dictionary, [0, 1]);
+    const decode = dictionary.entries.has('ColorSpace')
+      ? readDecodeArray(document, dictionary, [0, 1])
+      : [0, 1];
     const rows = source.components(decode);
     const matte = readMatte(document, dictionary, baseComponents);
     const { width, height } = source;
