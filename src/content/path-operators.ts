@@ -1,3 +1,4 @@
+import { paintsNothing } from './color-space.ts';
 import {
   fillPaintFromState,
   strokePaintFromState,
@@ -201,8 +202,8 @@ function applyPendingClip(
 }
 
 function emitFill(context: InterpreterContext, path: Path, rule: FillRule): void {
-  if (context.graphics.fillSpace === 'unsupported') return;
-  if (context.graphics.fillSpace === 'pattern') {
+  if (paintsNothing(context.graphics.fillSpace)) return;
+  if (context.graphics.fillSpace.kind === 'pattern') {
     const source = fillPatternSource(context);
     if (source === undefined) return;
     context.target.fillPath(
@@ -225,8 +226,8 @@ function emitFill(context: InterpreterContext, path: Path, rule: FillRule): void
 }
 
 function emitStroke(context: InterpreterContext, path: Path): void {
-  if (context.graphics.strokeSpace === 'unsupported') return;
-  if (context.graphics.strokeSpace === 'pattern') {
+  if (paintsNothing(context.graphics.strokeSpace)) return;
+  if (context.graphics.strokeSpace.kind === 'pattern') {
     const source = strokePatternSource(context);
     if (source === undefined) return;
     context.target.strokePath(

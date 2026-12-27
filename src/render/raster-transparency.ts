@@ -338,13 +338,7 @@ function resolveSoftMask(
   if (handle === undefined) return undefined;
   const mask = state.masks.get(handle) ?? ZERO_MASK;
   if (frame.originX === 0 && frame.originY === 0) return mask;
-  return {
-    left: mask.left - frame.originX,
-    top: mask.top - frame.originY,
-    width: mask.width,
-    height: mask.height,
-    values: mask.values,
-  };
+  return { ...mask, left: mask.left - frame.originX, top: mask.top - frame.originY };
 }
 
 function translateClip(
