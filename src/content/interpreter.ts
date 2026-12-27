@@ -35,6 +35,7 @@ import { addProblem, createProblemRecorder } from './problem-report.ts';
 import { SHADING_HANDLERS } from './shading-operators.ts';
 import { STATE_HANDLERS } from './state-operators.ts';
 import { TEXT_HANDLERS } from './text-operators.ts';
+import { endTextKnockout } from './text-knockout.ts';
 import { createTextObjectState } from './text-state.ts';
 import { createGlyphState, GLYPH_HANDLERS } from './type3-glyphs.ts';
 
@@ -121,7 +122,11 @@ function interpretPageContent(context: InterpreterContext, pageMatrix: Matrix): 
   applyInitialColorSpace(context.document, context.resources, context.graphics);
   const annotations = readAnnotations(context);
   if (annotations.length === 0) {
-    context.interpretContent(bytes);
+    try {
+      context.interpretContent(bytes);
+    } finally {
+      endTextKnockout(context.textObject, context.target);
+    }
     return;
   }
   runNestedContent(context, { graphics: context.graphics, resources: context.resources }, () => {
@@ -279,6 +284,7 @@ export function interpretTilingPattern(
     if (error instanceof PdfError) addProblem(recorder, error.message);
     else throw error;
   } finally {
+    endTextKnockout(context.textObject, target);
     state.active.delete(pattern.object);
     if (guardsClips) {
       for (let index = 0; index <= context.stack.saved.length; index += 1) target.restoreClip?.();

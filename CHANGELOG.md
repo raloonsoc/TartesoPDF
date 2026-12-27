@@ -32,6 +32,7 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 
 ### Corregido
 
+- El relleno y el trazo de un mismo objeto, y los glifos de un mismo texto (salvo los Type 3), se componen como un solo objeto: con transparencia ya no sale un reborde de otro color ni se oscurecen los glifos solapados, y `/BM /Compatible` equivale a `Normal`.
 - Un documento cifrado sin contraseña de apertura y con la tabla xref dañada ya se abre: se reconstruye y se descifra con el `/Encrypt` y el `/ID` que de verdad autentican.
 - Un ciclo en el árbol de páginas ya no tumba el documento: se salta el `/Kids` que apunta a un antecesor, y una rama repetida sin ciclo cuenta sus páginas cada vez.
 - En una imagen truncada no se pinta ninguna fila que falte, tenga la máscara que tenga; las filas que faltan en una máscara suave son transparentes, y un predictor conserva las filas enteras aunque sobren bytes.

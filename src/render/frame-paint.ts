@@ -6,7 +6,7 @@ import { paintBounds } from './paint-region.ts';
 import { createPixelSource, type PaintArea } from './paint-source.ts';
 import { type Frame, rasterFailure, type SharedRenderState } from './raster-transparency.ts';
 
-export type TileTargetFactory = (surface: Surface) => DrawTarget;
+export type TilePainter = (surface: Surface, paint: (target: DrawTarget) => void) => void;
 
 export function paintArea(
   state: SharedRenderState,
@@ -20,7 +20,7 @@ export function pixelSourceFor(
   state: SharedRenderState,
   source: PaintSource,
   frame: Frame,
-  createTileTarget: TileTargetFactory,
+  paintTile: TilePainter,
   painted = () => paintBounds(frame.surface, frame.clip),
 ): PixelSource {
   try {
@@ -29,7 +29,7 @@ export function pixelSourceFor(
       frame.originX,
       frame.originY,
       state.paintSources,
-      createTileTarget,
+      paintTile,
       paintArea(state, frame, painted),
     );
   } catch (error) {

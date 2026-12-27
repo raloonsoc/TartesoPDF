@@ -105,6 +105,7 @@ export type GlyphRun = {
   readonly strokeAlpha: number;
   readonly blendMode: BlendMode;
   readonly softMask: SoftMaskHandle | undefined;
+  readonly separateGlyphObjects?: boolean;
   readonly fillSource?: PaintSource | undefined;
   readonly strokeSource?: PaintSource | undefined;
 };
@@ -152,6 +153,9 @@ export type DrawTarget = {
   clipPath?(path: Path, rule: FillRule, matrix: Matrix): void;
   saveClip?(): void;
   restoreClip?(): void;
+  beginObject?(): void;
+  endObject?(): void;
+  suspendObject?(): () => void;
   beginTransparencyGroup?(request: TransparencyGroupRequest): void;
   endTransparencyGroup?(): void;
   setSoftMask?(
