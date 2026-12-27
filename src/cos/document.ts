@@ -1,4 +1,9 @@
-import { MAX_DOCUMENT_RETAINED_BYTES, type PageBudget } from './budget.ts';
+import {
+  createOpenDeadline,
+  MAX_DOCUMENT_RETAINED_BYTES,
+  type OpenLimits,
+  type PageBudget,
+} from './budget.ts';
 import {
   type DocumentEncryption,
   type OpenedEncryption,
@@ -25,7 +30,7 @@ const MAX_RESOLUTION_DEPTH = 32;
 type CachedObjectStream =
   { kind: 'decoded'; stream: ObjectStream } | { kind: 'error'; error: PdfError };
 
-export type DocumentLimits = {
+export type DocumentLimits = OpenLimits & {
   readonly maxRetainedBytes?: number;
 };
 
@@ -55,6 +60,7 @@ export class CosDocument {
     readonly trailer: PdfDictionary,
     encryption: OpenedEncryption | undefined,
     limits: DocumentLimits,
+    readonly checkOpenDeadline: () => void,
   ) {
     this.remainingRetainedBytes = limits.maxRetainedBytes ?? MAX_DOCUMENT_RETAINED_BYTES;
     this.remainingDecryptedBytes = this.remainingRetainedBytes + bytes.length;
@@ -63,6 +69,7 @@ export class CosDocument {
   }
 
   static open(bytes: Uint8Array, limits: DocumentLimits = {}): CosDocument {
+    const checkDeadline = createOpenDeadline(limits);
     let entries: ReadonlyMap<number, XrefEntry>;
     let trailer: PdfDictionary;
     try {
@@ -71,18 +78,23 @@ export class CosDocument {
       trailer = xref.trailer;
     } catch (error) {
       if (!(error instanceof PdfError) || error instanceof PdfUnrecoverableError) throw error;
-      const rebuilt = CosDocument.openRebuilt(bytes, limits);
+      const rebuilt = CosDocument.openRebuilt(bytes, limits, checkDeadline);
       if (rebuilt === undefined) throw error;
       return rebuilt;
     }
     const encryption = openDocumentEncryption(bytes, entries, trailer);
-    return new CosDocument(bytes, entries, trailer, encryption, limits);
+    return new CosDocument(bytes, entries, trailer, encryption, limits, checkDeadline);
   }
 
-  static openRebuilt(bytes: Uint8Array, limits: DocumentLimits = {}): CosDocument | undefined {
-    const rebuilt = rebuildXref(bytes);
+  static openRebuilt(
+    bytes: Uint8Array,
+    limits: DocumentLimits = {},
+    checkDeadline = createOpenDeadline(limits),
+  ): CosDocument | undefined {
+    const rebuilt = rebuildXref(bytes, checkDeadline);
     if (rebuilt === undefined) return undefined;
-    return new CosDocument(bytes, rebuilt.entries, rebuilt.trailer, undefined, limits);
+    const { entries, trailer } = rebuilt;
+    return new CosDocument(bytes, entries, trailer, undefined, limits, checkDeadline);
   }
 
   resolve(object: PdfObject): PdfObject {

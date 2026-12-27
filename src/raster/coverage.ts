@@ -23,6 +23,14 @@ type Bounds = {
   readonly maxColumn: number;
 };
 
+type RowScratch = {
+  readonly rowArea: Float64Array;
+  readonly rowCover: Float64Array;
+  readonly splitYs: Float64Array;
+};
+
+let spareRowScratch: RowScratch | undefined;
+
 export type WorkCharge = (units: number) => void;
 
 export type CoverageSink = {
@@ -117,9 +125,8 @@ export function rasterizeEdges(
   let eventY = new Float64Array(capacity * 2);
   let eventEdge = new Int32Array(capacity * 2);
   let eventKind = new Int8Array(capacity * 2);
-  const splitYs = new Float64Array(MAX_CROSSING_PAIRS);
-  const rowArea = new Float64Array(width);
-  const rowCover = new Float64Array(width + 1);
+  const scratch = takeRowScratch(width);
+  const { rowArea, rowCover, splitYs } = scratch;
   const rowPos = new Int32Array(edges.count);
   const scanner: Scanner = {
     edges,
@@ -268,6 +275,18 @@ export function rasterizeEdges(
     }
     activeCount = write;
   }
+  spareRowScratch = scratch;
+}
+
+function takeRowScratch(width: number): RowScratch {
+  const spare = spareRowScratch;
+  spareRowScratch = undefined;
+  if (spare !== undefined && spare.rowArea.length >= width) return spare;
+  return {
+    rowArea: new Float64Array(width),
+    rowCover: new Float64Array(width + 1),
+    splitYs: new Float64Array(MAX_CROSSING_PAIRS),
+  };
 }
 
 function computeBounds(edges: Edges, width: number, height: number): Bounds | undefined {

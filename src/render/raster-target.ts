@@ -247,7 +247,8 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
       if (frame.surface === undefined || isEmptyClip(frame.clip)) return;
       const localMatrix = translateMatrix(matrix, frame.originX, frame.originY);
       const covered = imageRegion(visibleRegion(frame.surface, frame.clip), image, localMatrix);
-      state.charge(regionArea(covered) * IMAGE_PIXEL_WORK + image.width * image.height);
+      const painted = regionArea(covered);
+      if (painted > 0) state.charge(painted * IMAGE_PIXEL_WORK + image.width * image.height);
       const options = resolvePaintOptions(
         state,
         frame,
@@ -256,7 +257,7 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
         paint?.softMask,
       );
       try {
-        drawRasterImage(frame.surface, image, localMatrix, state.imageBudget, frame.clip, options);
+        drawRasterImage(frame.surface, image, localMatrix, undefined, frame.clip, options);
       } catch (error) {
         if (error instanceof ImageError || error instanceof RasterError) {
           throw new PdfError(`No se pudo dibujar la imagen: ${error.message}`, undefined, {

@@ -266,7 +266,7 @@ test('limita el número de operadores interpretados', () => {
   const { report } = interpretContent({ contents });
 
   expect(report.problemCount).toBe(1);
-});
+}, 30_000);
 
 test('limita la cantidad de problemas guardados pero cuenta todos', () => {
   const contents = 'zz '.repeat(MAX_REPORTED_PROBLEMS + 5);

@@ -44,6 +44,7 @@ export function readPages(document: CosDocument): readonly (Page | BrokenPage)[]
   let nodeCount = 1;
 
   while (pending.length > 0) {
+    document.checkOpenDeadline();
     const node = pending.pop();
     if (node === undefined) break;
     const read = readNode(document, node.object);

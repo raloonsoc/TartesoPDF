@@ -1,9 +1,10 @@
-import { afterAll, expect, test } from 'bun:test';
+import { afterAll, expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import type { PageLimits } from '../src/cos/budget.ts';
+import { CosDocument } from '../src/cos/document.ts';
 import { openDocument } from '../src/render/open-document.ts';
 import type { RenderPageResult } from '../src/render/render-page.ts';
 import { buildClassicPdf, type PdfFixture } from './pdf-builder.ts';
@@ -13,6 +14,7 @@ const MAIN = join(import.meta.dir, '../src/cli/main.ts');
 const MAX_SECONDS = 10;
 const MAX_RESIDENT_BYTES = 256 * 1024 * 1024;
 const RSS_UNIT_BYTES = process.platform === 'linux' ? 1024 : 1;
+const MAX_ACCUMULATED_BYTES = 384 * 1024 * 1024;
 const BOMB_BYTES = 512 * 1024 * 1024;
 const LONG_SIDE = 100;
 const FIRST_SQUARE = '1 0 0 rg 0 90 10 10 re f ';
@@ -359,4 +361,112 @@ test('una fuente cuya lectura se corta por el plazo se vuelve a leer en otra pá
   expect(second.completion).toEqual({ kind: 'complete' });
   expect(second.problemCount).toBe(0);
   expect(second.surface.pixels).not.toEqual(first.surface.pixels);
+});
+
+function grayImage(side: number): PdfFixture {
+  return {
+    dictionary: `/Type /XObject /Subtype /Image /Width ${side} /Height ${side} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode`,
+    data: deflateSync(new Uint8Array(side * side)),
+  };
+}
+
+test('una imagen grande repetida miles de veces se descodifica como mucho dos veces', () => {
+  const content = `${'q 10 0 0 10 500 500 cm /Im Do Q '.repeat(3000)}q 50 0 0 50 0 0 cm /Im Do Q`;
+  const bytes = buildPages([content], '<< /XObject << /Im 4 0 R >> >>', [[4, grayImage(1100)]]);
+  const read = spyOn(CosDocument.prototype, 'readImageStream');
+
+  const result = openDocument(bytes).renderPage(0, LONG_SIDE);
+
+  expect(result.completion).toEqual({ kind: 'complete' });
+  expect(result.problemCount).toBe(0);
+  expect(redAt(result, 25, 75)).toEqual([0, 0, 0]);
+  expect(read.mock.calls.length).toBeLessThanOrEqual(2);
+  read.mockRestore();
+});
+
+test('miles de usos visibles de una imagen se dibujan todos', () => {
+  const content = `${'q 100 0 0 100 0 0 cm /Im Do Q '.repeat(10_000)}1 0 0 rg 0 90 10 10 re f`;
+  const bytes = buildPages([content], '<< /XObject << /Im 4 0 R >> >>', [[4, grayImage(1)]]);
+
+  const result = openDocument(bytes).renderPage(0, LONG_SIDE);
+
+  expect(result.completion).toEqual({ kind: 'complete' });
+  expect(result.problemCount).toBe(0);
+  expectFirstSquare(result);
+}, 60_000);
+
+test('un form con miles de rectángulos usado más de mil veces no topa con un recuento', () => {
+  const rects = `${'n '.repeat(8200)}${'0 200 1 1 re f '.repeat(100)}`;
+  const content = `${'/A Do '.repeat(1001)}1 0 0 rg 0 90 10 10 re f`;
+  const bytes = buildPages([content], '<< /XObject << /A 4 0 R >> >>', [[4, form(rects)]]);
+
+  const result = openDocument(bytes).renderPage(0, LONG_SIDE);
+
+  expect(result.completion).toEqual({ kind: 'complete' });
+  expect(result.problemCount).toBe(0);
+  expectFirstSquare(result);
+}, 30_000);
+
+test('miles de líneas más gruesas que la página con guiones ínfimos acaban en el plazo', () => {
+  const content = `${FIRST_SQUARE}0 0 100 50 re W n 2000 w [0.02 0.02] 0 d ${'0 20 m 100 20 l S '.repeat(3000)}`;
+
+  const result = renderFirst(buildPages([content]), { maxMilliseconds: 200 });
+
+  expect(result.completion).toEqual({ kind: 'partial', exhausted: 'time' });
+  expectFirstSquare(result);
+});
+
+test('cientos de miles de trazos nulos con remate redondo se dibujan', () => {
+  const content = `1 J ${'0 g 10 10 m 10 10 l S 1 0 0 RG 2 w 20 20 m 20 20 l S '.repeat(100_000)}`;
+
+  const result = openDocument(buildPages([content])).renderPage(0, LONG_SIDE);
+
+  expect(result.completion).toEqual({ kind: 'complete' });
+  expect(redAt(result, 20, 80)).toEqual([255, 0, 0]);
+}, 30_000);
+
+test('muchos content streams comprimidos que se inflan mucho no se acumulan en memoria', () => {
+  const inflated: PdfFixture = {
+    dictionary: '/Filter /FlateDecode',
+    data: deflateSync(new Uint8Array(30 * 1024 * 1024).fill(0x20)),
+  };
+  const references = '4 0 R '.repeat(40);
+  const bytes = buildClassicPdf(
+    new Map<number, PdfFixture>([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents [${references}] >>`],
+      [4, inflated],
+    ]),
+    '/Root 1 0 R',
+  );
+
+  const run = runEngine('acumulado', bytes);
+
+  expect(run.stderr).toContain('tope');
+  expect(run.exitCode).toBe(0);
+  expect(run.residentBytes).toBeLessThan(MAX_ACCUMULATED_BYTES);
+}, 30_000);
+
+test('un fichero sin xref con cientos de miles de trailer sin cerrar falla pronto', () => {
+  const bytes = encoder.encode(`%PDF-1.7\n${'trailer('.repeat(300_000)}`);
+
+  const run = runEngine('trailers', bytes);
+
+  expect(run.exitCode).toBe(1);
+}, 30_000);
+
+test('el plazo de apertura corta la reconstrucción y el árbol de páginas', () => {
+  let time = 0;
+  const bytes = encoder.encode(`%PDF-1.7\n${'1 0 obj << >> endobj '.repeat(100)}`);
+
+  expect(() =>
+    openDocument(bytes, {
+      maxOpenMilliseconds: 5,
+      now: () => {
+        time += 1;
+        return time;
+      },
+    }),
+  ).toThrow(/plazo/);
 });

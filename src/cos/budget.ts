@@ -1,7 +1,10 @@
+import { PdfUnrecoverableError } from './pdf-error.ts';
+
 export const MAX_PAGE_DECODED_BYTES = 1024 * 1024 * 1024;
 export const MAX_PAGE_WORK = 2 ** 35;
 export const MAX_PAGE_MILLISECONDS = 25_000;
 export const MAX_DOCUMENT_RETAINED_BYTES = 1024 * 1024 * 1024;
+export const MAX_OPEN_MILLISECONDS = 20_000;
 
 const WORK_PER_CLOCK_CHECK = 1 << 18;
 
@@ -13,6 +16,19 @@ export type PageLimits = {
   readonly maxMilliseconds?: number;
   readonly now?: () => number;
 };
+
+export type OpenLimits = {
+  readonly maxOpenMilliseconds?: number;
+  readonly now?: () => number;
+};
+
+export function createOpenDeadline(limits: OpenLimits): () => void {
+  const now = limits.now ?? (() => performance.now());
+  const deadline = now() + (limits.maxOpenMilliseconds ?? MAX_OPEN_MILLISECONDS);
+  return () => {
+    if (now() > deadline) throw new PdfUnrecoverableError('Se agotó el plazo de apertura');
+  };
+}
 
 const EXHAUSTED_MESSAGES: Readonly<Record<BudgetResource, string>> = {
   'decoded-bytes': 'Se agotó el presupuesto de bytes descomprimidos de la página',

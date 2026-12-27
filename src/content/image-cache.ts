@@ -9,18 +9,18 @@ import {
   readImageHeader,
 } from './image-xobject.ts';
 
-export const MAX_CACHED_IMAGE_PIXELS = 1_000_000;
-export const MAX_CACHED_IMAGE_BYTES = 16 * 1024 * 1024;
-export const MAX_PAGE_IMAGE_WORK = 1 << 26;
+const MAX_FIRST_USE_CACHE_PIXELS = 1_000_000;
+const MAX_CACHED_IMAGE_BYTES = 128 * 1024 * 1024;
+const DECODE_PIXEL_WORK = 4;
 
 export type PageImageState = {
   readonly entries: Map<PdfDictionary | undefined, Map<PdfStream, DrawImage>>;
   cachedBytes: number;
-  work: number;
+  readonly decoded: Set<PdfStream>;
 };
 
 export function createPageImageState(): PageImageState {
-  return { entries: new Map(), cachedBytes: 0, work: 0 };
+  return { entries: new Map(), cachedBytes: 0, decoded: new Set() };
 }
 
 export function loadPageImage(
@@ -36,20 +36,14 @@ export function loadPageImage(
   if (cached !== undefined) return cached;
   try {
     const header = readImageHeader(document, stream, name);
-    const work = header.width * header.height;
-    if (state.work + work > MAX_PAGE_IMAGE_WORK) {
-      throw new PdfError('Se agotó el presupuesto de trabajo de imágenes de la página');
-    }
-    state.work += work;
+    document.chargeWork(header.width * header.height * DECODE_PIXEL_WORK);
     const source = createImageXObjectSource(document, stream, resources, name);
     const channels = source.format === 'rgba-premultiplied' ? 4 : 3;
     const pixels = source.width * source.height;
     const bytes = pixels * channels;
-    if (
-      pixels <= MAX_CACHED_IMAGE_PIXELS &&
-      bytes <= MAX_CACHED_IMAGE_BYTES &&
-      state.cachedBytes + bytes <= MAX_CACHED_IMAGE_BYTES
-    ) {
+    const worthCaching = pixels <= MAX_FIRST_USE_CACHE_PIXELS || state.decoded.has(stream);
+    state.decoded.add(stream);
+    if (worthCaching && state.cachedBytes + bytes <= MAX_CACHED_IMAGE_BYTES) {
       const materialized = materializeImage(source);
       state.cachedBytes += bytes;
       if (byStream === undefined) {
