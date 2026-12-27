@@ -7,7 +7,12 @@ import type { FontProgram } from '../fonts/font-program.ts';
 import { unicodeForGlyphName } from '../fonts/glyph-names.ts';
 import type { PictographFont } from '../fonts/pictographs.ts';
 import { cmapSource, glyphForOutlineCode } from '../fonts/simple-outline.ts';
-import { glyphForCode, type SimpleEncoding, unicodeThroughCmap } from '../fonts/simple-truetype.ts';
+import {
+  glyphForCode,
+  glyphForIndexName,
+  type SimpleEncoding,
+  unicodeThroughCmap,
+} from '../fonts/simple-truetype.ts';
 import type { FallbackGlyph, StandardFallbackFont } from '../fonts/standard-fonts.ts';
 import { type ToUnicodeMap, parseToUnicodeMap } from '../fonts/to-unicode-map.ts';
 import { EmbeddedProgram } from './embedded-program.ts';
@@ -18,7 +23,12 @@ import type { Path } from './path.ts';
 import { GlyphProblems } from './glyph-problems.ts';
 import { PictographOutlines } from './pictograph-outline.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
+import { readProvenStream } from './proven-stream.ts';
 import type { Type3Program } from './type3-font.ts';
+
+function endsCharacterMap(bytes: Uint8Array): boolean {
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).includes('endcmap');
+}
 
 export type DecodedCode = {
   code: number;
@@ -289,7 +299,10 @@ class SimpleFont implements PdfFont {
     if (cached !== undefined) return cached;
     let glyph: number;
     if (program.kind === 'truetype') {
-      glyph = glyphForCode(program.font, this.options.encoding, code);
+      const { encoding } = this.options;
+      glyph =
+        glyphForIndexName(program.font, encoding, code, () => this.mappedText(code)) ??
+        glyphForCode(program.font, encoding, code);
     } else {
       glyph = glyphForOutlineCode(
         program.font,
@@ -348,7 +361,7 @@ class SimpleFont implements PdfFont {
       if (value === null || typeof value !== 'object' || value.kind !== 'stream') {
         throw new FontError('El /ToUnicode no es un stream');
       }
-      const bytes = this.options.document.readRetainedStream(value);
+      const { bytes } = readProvenStream(this.options.document, value, endsCharacterMap);
       const result = parseToUnicodeMap(bytes);
       this.toUnicodeMap = result.map;
       if (result.error !== undefined) {

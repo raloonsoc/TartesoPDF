@@ -21,7 +21,7 @@ import type { XrefEntry, XrefLookup } from './xref-section.ts';
 
 const MAX_RESOLUTION_DEPTH = 32;
 
-export type StreamDamage = 'reject' | 'salvage';
+export type StreamDamage = 'reject' | 'salvage' | 'recover';
 
 type CachedObjectStream =
   { kind: 'decoded'; stream: ObjectStream } | { kind: 'error'; error: PdfError };
@@ -169,7 +169,7 @@ export class CosDocument {
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 0)
       throw new PdfError('Límite de stream inválido');
     const data = this.readEncodedStream(stream);
-    const onDamage = damage === 'salvage' ? this.damageHandler() : undefined;
+    const onDamage = this.onStreamDamage(damage);
     return decodeForPage(this.pageBudget, Math.min(maxBytes, MAX_DECODED_STREAM_BYTES), (limit) => {
       const decoded = decodeStream(
         data,
@@ -187,11 +187,11 @@ export class CosDocument {
     });
   }
 
-  readRetainedStream(stream: PdfStream): Uint8Array {
+  readRetainedStream(stream: PdfStream, damage: StreamDamage = 'reject'): Uint8Array {
     const limit = Math.min(MAX_DECODED_STREAM_BYTES, this.remainingRetainedBytes);
     let decoded: Uint8Array;
     try {
-      decoded = this.readStream(stream, limit);
+      decoded = this.readStream(stream, limit, damage);
     } catch (error) {
       if (!(error instanceof PdfStreamLimitError) || limit === MAX_DECODED_STREAM_BYTES) {
         throw error;
@@ -249,6 +249,11 @@ export class CosDocument {
       pace: (units) => paceForPage(this.pageBudget, units),
       reportDamage: this.damageHandler(),
     };
+  }
+
+  private onStreamDamage(damage: StreamDamage): ((message: string) => void) | undefined {
+    if (damage === 'recover') return () => {};
+    return damage === 'salvage' ? this.damageHandler() : undefined;
   }
 
   private damageHandler(): ((message: string) => void) | undefined {
