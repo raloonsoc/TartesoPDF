@@ -10,6 +10,10 @@ export class PdfOffsetError extends PdfError {
   override readonly name = 'PdfOffsetError';
 }
 
+export class PdfPasswordError extends PdfError {
+  override readonly name = 'PdfPasswordError';
+}
+
 export class PdfRecursionError extends PdfError {
   override readonly name = 'PdfRecursionError';
 }

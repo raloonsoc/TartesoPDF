@@ -2,6 +2,7 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfObject } from '../cos/objects.ts';
 import { asDictionary } from '../cos/page-attributes.ts';
 import { PdfError } from '../cos/pdf-error.ts';
+import { resolvePictographs } from '../fonts/pictographs.ts';
 import { resolveStandardFallback, type StandardFallbackFont } from '../fonts/standard-fonts.ts';
 import { createCompositeFont } from './composite-font.ts';
 import { parseFontEncoding } from './font-encoding.ts';
@@ -154,8 +155,17 @@ export class FontCache {
         const { names } = parseFontEncoding(this.document, dictionary, builtIn);
         return { font, encodingNames: names };
       };
+      const pictographs =
+        program === undefined
+          ? resolvePictographs([
+              baseName,
+              descriptor === undefined
+                ? undefined
+                : readName(this.document, descriptor.entries.get('FontName')),
+            ])
+          : undefined;
       let fallback: StandardFallbackFont | undefined;
-      if (program === undefined) {
+      if (program === undefined && pictographs === undefined) {
         fallback = resolveFallback();
         if (fallback === undefined) {
           staticIssues.push(
@@ -179,6 +189,7 @@ export class FontCache {
         toUnicode,
         fallback,
         reporter,
+        pictographs,
       });
       return { loaded: { font, composite: false }, reporter, staticIssues };
     } catch (error) {

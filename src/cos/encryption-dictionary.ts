@@ -19,7 +19,7 @@ import {
   resolveEntry,
 } from './encryption-values.ts';
 import type { PdfDictionary, PdfObject } from './objects.ts';
-import { PdfError } from './pdf-error.ts';
+import { PdfError, PdfOffsetError, PdfPasswordError } from './pdf-error.ts';
 import type { XrefEntry } from './xref-section.ts';
 
 const EMPTY_PASSWORD = new Uint8Array();
@@ -124,8 +124,8 @@ export function openStandardSecurity(
   return { config, fileKey, encryptObjectNumber: objectNumber };
 }
 
-function passwordRequiredError(): PdfError {
-  return new PdfError('El documento cifrado requiere una contraseña de usuario');
+function passwordRequiredError(): PdfPasswordError {
+  return new PdfPasswordError('El documento cifrado requiere una contraseña de usuario');
 }
 
 function readEncryptionDictionary(
@@ -148,6 +148,9 @@ function readEncryptionDictionary(
   try {
     dictionary = readRawIndirectObject(bytes, entries, value);
   } catch (error) {
+    if (error instanceof PdfOffsetError) {
+      throw new PdfOffsetError('Diccionario de cifrado inválido', undefined, { cause: error });
+    }
     if (error instanceof PdfError) {
       throw new PdfError('Diccionario de cifrado inválido', undefined, { cause: error });
     }

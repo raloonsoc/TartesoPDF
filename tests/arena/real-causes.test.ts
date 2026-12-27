@@ -57,7 +57,7 @@ describe('classifyMessage', () => {
     ['Operandos incorrectos para el operador TJ', 'content-stream'],
     ['Se esperaba un objeto dentro de un array del content stream', 'content-stream'],
     ['Subsección xref fuera del intervalo de números de objeto', 'document-structure'],
-    ['La reconstrucción no admite documentos cifrados', 'document-structure'],
+    ['Diccionario de cifrado inválido o perdido al reconstruir la xref', 'document-structure'],
     ['El árbol de páginas repite el objeto 3', 'document-structure'],
     [
       'El objeto indirecto no coincide con la entrada xref de 3 (byte 806807)',

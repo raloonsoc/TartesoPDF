@@ -1,7 +1,7 @@
 import { Lexer } from './lexer.ts';
 import { ObjectParser } from './object-parser.ts';
 import type { PdfObject, PdfReference } from './objects.ts';
-import { PdfError } from './pdf-error.ts';
+import { PdfError, PdfOffsetError } from './pdf-error.ts';
 import type { XrefEntry } from './xref-section.ts';
 
 const MAX_ENCRYPTION_REFERENCES = 64;
@@ -25,10 +25,12 @@ export function readRawIndirectObject(
   }
   const entry = entries.get(objectNumber);
   if (entry === undefined || entry.kind !== 'offset' || entry.generation !== generation) {
-    throw new PdfError('Entrada xref inválida para una referencia del diccionario de cifrado');
+    throw new PdfOffsetError(
+      'Entrada xref inválida para una referencia del diccionario de cifrado',
+    );
   }
   if (entry.offset < 0 || entry.offset >= bytes.length) {
-    throw new PdfError('Referencia del diccionario de cifrado fuera del fichero');
+    throw new PdfOffsetError('Referencia del diccionario de cifrado fuera del fichero');
   }
   let parsed: { objectNumber: number; generation: number; value: PdfObject };
   try {
@@ -36,14 +38,16 @@ export function readRawIndirectObject(
     parsed = new ObjectParser(lexer).parseIndirectObject('at-offset');
   } catch (error) {
     if (error instanceof PdfError) {
-      throw new PdfError('Referencia del diccionario de cifrado inválida', undefined, {
+      throw new PdfOffsetError('Referencia del diccionario de cifrado inválida', undefined, {
         cause: error,
       });
     }
     throw error;
   }
   if (parsed.objectNumber !== objectNumber || parsed.generation !== generation) {
-    throw new PdfError('La referencia del diccionario de cifrado no coincide con su entrada xref');
+    throw new PdfOffsetError(
+      'La referencia del diccionario de cifrado no coincide con su entrada xref',
+    );
   }
   return parsed.value;
 }

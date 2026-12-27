@@ -5,6 +5,7 @@ import { baseEncoding } from '../fonts/encodings.ts';
 import { FontError } from '../fonts/font-error.ts';
 import type { FontProgram } from '../fonts/font-program.ts';
 import { unicodeForGlyphName } from '../fonts/glyph-names.ts';
+import type { PictographFont } from '../fonts/pictographs.ts';
 import { cmapSource, glyphForOutlineCode } from '../fonts/simple-outline.ts';
 import { glyphForCode, type SimpleEncoding, unicodeThroughCmap } from '../fonts/simple-truetype.ts';
 import type { FallbackGlyph, StandardFallbackFont } from '../fonts/standard-fonts.ts';
@@ -13,6 +14,8 @@ import { EmbeddedProgram } from './embedded-program.ts';
 import { substituteOutline } from './substitute-outline.ts';
 import type { ParsedWidths } from './font-widths.ts';
 import type { Path } from './path.ts';
+import { GlyphProblems } from './glyph-problems.ts';
+import { PictographOutlines } from './pictograph-outline.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
 import type { Type3Program } from './type3-font.ts';
 
@@ -75,6 +78,7 @@ export type SimpleFontOptions = {
   readonly fallback: StandardFallbackFont | undefined;
   readonly reporter: FontProblemReporter;
   readonly type3?: Type3Program | undefined;
+  readonly pictographs?: PictographFont | undefined;
 };
 
 const SIMPLE_CODE_COUNT = 256;
@@ -92,12 +96,18 @@ class SimpleFont implements PdfFont {
   private readonly unicodeCache = new Map<number, string | undefined>();
   private readonly glyphs = new Map<number, number>();
   private readonly embedded: EmbeddedProgram<Substitute> | undefined;
+  private readonly pictographs: PictographOutlines | undefined;
+  private readonly problems: GlyphProblems;
   readonly type3: Type3Program | undefined;
   private toUnicodeChecked = false;
   private toUnicodeMap: ToUnicodeMap | undefined;
 
   constructor(private readonly options: SimpleFontOptions) {
     this.type3 = options.type3;
+    this.problems = new GlyphProblems(options.reporter);
+    if (options.pictographs !== undefined) {
+      this.pictographs = new PictographOutlines(options.pictographs, options.name, this.problems);
+    }
     if (options.program === undefined) return;
     this.embedded = new EmbeddedProgram({
       document: options.document,
@@ -129,6 +139,9 @@ class SimpleFont implements PdfFont {
       if (code < SIMPLE_CODE_COUNT) return widths.widths[code] ?? widths.missingWidth;
       return widths.missingWidth;
     }
+    if (this.pictographs !== undefined) {
+      return this.pictographs.advance(code, this.mappedText(code)) ?? widths.missingWidth;
+    }
     if (this.embedded === undefined) {
       const fallback = this.options.fallback;
       if (fallback === undefined) return 0;
@@ -152,7 +165,10 @@ class SimpleFont implements PdfFont {
     if (!Number.isInteger(code) || code < 0 || code >= SIMPLE_CODE_COUNT) return undefined;
     if (this.outlines.has(code)) {
       const cached = this.outlines.get(code);
-      if (cached === undefined) this.embedded?.reportProblems();
+      if (cached === undefined) {
+        this.embedded?.reportProblems();
+        this.problems.reportAgain(code);
+      }
       return cached;
     }
     const value = this.computeOutline(code);
@@ -207,7 +223,20 @@ class SimpleFont implements PdfFont {
     return this.options.symbolic && !this.options.hasEncoding;
   }
 
+  private mappedText(code: number): string | undefined {
+    this.ensureToUnicode();
+    return this.toUnicodeMap?.lookup(code, 1);
+  }
+
   private computeOutline(code: number): Path | undefined {
+    if (this.pictographs !== undefined) {
+      return this.pictographs.outline({
+        key: code,
+        code,
+        text: this.mappedText(code),
+        advance: this.options.widths.present ? this.advance(code, 1) : undefined,
+      });
+    }
     if (this.embedded === undefined) {
       const fallback = this.options.fallback;
       if (fallback === undefined) return undefined;

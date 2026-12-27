@@ -308,14 +308,14 @@ test('rechaza descifrar un stream por encima del tope antes de copiarlo', () => 
   ).toThrow(new RegExp(`El stream supera el tope de ${MAX_DECODED_STREAM_BYTES} bytes`));
 });
 
-test('la reconstrucción informa de cifrado con xref dañada sin mojibake', () => {
-  const security = createSecurityFixture({ family: 'r4-aes' });
+test('la reconstrucción pide la contraseña sin mojibake', () => {
+  const security = createSecurityFixture({ family: 'r4-aes', userPassword: 'clave' });
   const bytes = buildClassicEncryptedPdf(security, sampleObjects(security));
   const text = decoder.decode(bytes);
   const cut = text.lastIndexOf('startxref');
   expect(cut).toBeGreaterThan(0);
   expect(() => CosDocument.open(encoder.encode(text.slice(0, cut)))).toThrow(
-    'La reconstrucción no admite documentos cifrados',
+    'El documento cifrado requiere una contraseña de usuario',
   );
 });
 
