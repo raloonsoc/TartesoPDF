@@ -36,6 +36,8 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 
 ### Corregido
 
+- Los degradados cuya función declara un `/Domain` mayor que 1 llegan a su color final.
+- Los mosaicos cuyas celdas se solapan, porque su `/BBox` es mayor que el paso, ya no salen vacíos ni pierden parte del dibujo. Un patrón en el que se solapan más de 4096 celdas se omite con un aviso.
 - Dibuja las imágenes JPEG 2000 en CIELab, también con sus rangos, desplazamientos e iluminante propios.
 - Un `/SMask` nulo ya no hace desaparecer la imagen, y uno roto en una máscara de imagen cuesta solo la máscara.
 - Una máscara de imagen con `/SMask` ya no sale opaca, y una imagen cuya `/Mask` lleva su propio `/SMask` ya no desaparece.

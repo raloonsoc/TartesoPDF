@@ -347,3 +347,32 @@ test('avisa una sola vez cuando una función de orden 3 pasa a lineal por el top
     'La función muestreada de orden 3 supera el tope de 256 muestras por evaluación: se interpola linealmente',
   ]);
 });
+
+describe('función exponencial', () => {
+  function evaluate(dictionary: string, input: number): number {
+    const compiled = compileDictionary(dictionary, '');
+    const outputs = new Float64Array(1);
+    compiled.evaluate(Float64Array.of(input), outputs, 0);
+    return outputs[0] ?? Number.NaN;
+  }
+
+  test('eleva la entrada a /N sin normalizarla por un /Domain mayor que 1', () => {
+    const linear = '/FunctionType 2 /Domain [0 3] /C0 [0.1] /C1 [0.3] /N 1';
+    expect(evaluate(linear, 1)).toBeCloseTo(0.3, 12);
+    expect(evaluate(linear, 0.5)).toBeCloseTo(0.2, 12);
+    expect(evaluate(linear, 2)).toBeCloseTo(0.5, 12);
+    expect(evaluate('/FunctionType 2 /Domain [0 3] /C1 [0.1] /N 2', 3)).toBeCloseTo(0.9, 12);
+  });
+
+  test('recorta la entrada a /Domain antes de elevarla', () => {
+    const shifted = '/FunctionType 2 /Domain [0.5 2] /C0 [0.1] /C1 [0.3] /N 1';
+    expect(evaluate(shifted, 0)).toBeCloseTo(0.2, 12);
+    expect(evaluate(shifted, 9)).toBeCloseTo(0.5, 12);
+  });
+
+  test('no devuelve NaN con un /Domain que /N no admite ni con una potencia desbordada', () => {
+    expect(evaluate('/FunctionType 2 /Domain [-1 1] /C0 [0.25] /N 0.5', -1)).toBe(0.25);
+    const overflowing = '/FunctionType 2 /Domain [0 1000000000] /C0 [0.25] /C1 [0.25] /N 100';
+    expect(evaluate(overflowing, 1_000_000_000)).toBe(0.25);
+  });
+});
