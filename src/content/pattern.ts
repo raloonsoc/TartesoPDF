@@ -10,7 +10,7 @@ import type { FormState } from './interpreter-context.ts';
 import type { PageImageState } from './image-cache.ts';
 import { IDENTITY, type Matrix } from './matrix.ts';
 import type { OperatorBudget } from './operator-reader.ts';
-import type { ProblemRecorder } from './problem-report.ts';
+import { addProblem, type ProblemRecorder } from './problem-report.ts';
 import { type Shading, resolveShading } from './shading.ts';
 
 export const MAX_PATTERN_DEPTH = 16;
@@ -127,6 +127,9 @@ export function resolveNamedPattern(
     }
     const shading = resolveShading(context.document, context.resources, shadingEntry);
     const matrix = readMatrix(context.document, dictionary, `patrón /${name}`);
+    if (shading.kind === 'mesh' && shading.problem !== undefined) {
+      addProblem(context.recorder, shading.problem);
+    }
     return { kind: 'shading-pattern', object: value, matrix, shading };
   }
   throw new PdfError(`Tipo de patrón no admitido en /${name}: ${patternType}`);

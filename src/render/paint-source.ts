@@ -3,15 +3,19 @@ import type {
   Color,
   DrawTarget,
   PaintSource,
+  ShadingPaintSource,
   StencilPaint,
   TilingPaintSource,
 } from '../content/draw-target.ts';
 import { interpretTilingPattern } from '../content/interpreter.ts';
 import { invert, type Matrix } from '../content/matrix.ts';
-import { sampleShading } from '../content/shading.ts';
+import { sampleShading } from '../content/parametric-shading.ts';
+import type { ParametricShading } from '../content/shading.ts';
+import { chargeWork, type PixelWindow } from '../raster/mesh.ts';
 import type { StencilInk } from '../raster/image-draw-pixels.ts';
 import type { PixelSource } from '../raster/paint-source.ts';
 import { createTransparentSurface, type Surface } from '../raster/surface.ts';
+import { createMeshCache, createMeshPixelSource, type MeshCache } from './mesh-source.ts';
 
 const MAX_PATTERN_TILE_DIMENSION = 2048;
 const MAX_PATTERN_TILE_PIXELS = 1 << 20;
@@ -22,10 +26,17 @@ export type PaintSourceCache = {
   readonly resourceIds: WeakMap<object, number>;
   nextResourceId: number;
   cachedPixels: number;
+  readonly meshes: MeshCache;
 };
 
 export function createPaintSourceCache(): PaintSourceCache {
-  return { tiles: new WeakMap(), resourceIds: new WeakMap(), nextResourceId: 1, cachedPixels: 0 };
+  return {
+    tiles: new WeakMap(),
+    resourceIds: new WeakMap(),
+    nextResourceId: 1,
+    cachedPixels: 0,
+    meshes: createMeshCache(),
+  };
 }
 
 export function createPixelSource(
@@ -34,10 +45,15 @@ export function createPixelSource(
   originY: number,
   cache: PaintSourceCache,
   createTileTarget: (surface: Surface) => DrawTarget,
+  bounds: PixelWindow,
 ): PixelSource {
   const localMatrix = translateSourceMatrix(source.matrix, originX, originY);
   if (source.kind === 'shading') {
-    return createShadingPixelSource(source.shading, source.allowBackground, localMatrix);
+    const { shading, allowBackground } = source;
+    if (shading.kind === 'mesh') {
+      return createMeshPixelSource(shading, allowBackground, localMatrix, bounds, cache.meshes);
+    }
+    return createShadingPixelSource(shading, allowBackground, localMatrix);
   }
   return createTilingPixelSource(source, localMatrix, cache, createTileTarget);
 }
@@ -48,14 +64,22 @@ export function createStencilInk(
   originY: number,
   cache: PaintSourceCache,
   createTileTarget: (surface: Surface) => DrawTarget,
+  bounds: PixelWindow,
 ): StencilInk {
   if (stencil.source === undefined) return { kind: 'color', color: stencil.color };
-  const source = createPixelSource(stencil.source, originX, originY, cache, createTileTarget);
+  const source = createPixelSource(
+    stencil.source,
+    originX,
+    originY,
+    cache,
+    createTileTarget,
+    bounds,
+  );
   return { kind: 'source', source };
 }
 
 function createShadingPixelSource(
-  shading: Extract<PaintSource, { readonly kind: 'shading' }>['shading'],
+  shading: ParametricShading,
   allowBackground: boolean,
   localMatrix: Matrix,
 ): PixelSource {
@@ -70,6 +94,25 @@ function createShadingPixelSource(
       sampleShading(shading, u, v, out, allowBackground);
     },
   };
+}
+
+export function createShadingFill(
+  source: ShadingPaintSource,
+  originX: number,
+  originY: number,
+  cache: PaintSourceCache,
+  bounds: PixelWindow,
+): { readonly pixels: PixelSource; readonly area: PixelWindow } {
+  const localMatrix = translateSourceMatrix(source.matrix, originX, originY);
+  const { shading, allowBackground } = source;
+  if (shading.kind !== 'mesh') {
+    const pixels = createShadingPixelSource(shading, allowBackground, localMatrix);
+    return { pixels, area: bounds };
+  }
+  const pixels = createMeshPixelSource(shading, allowBackground, localMatrix, bounds, cache.meshes);
+  const { left, top, right, bottom } = pixels.window;
+  chargeWork(cache.meshes.budget, (right - left) * (bottom - top));
+  return { pixels, area: pixels.window };
 }
 
 function createTilingPixelSource(

@@ -28,6 +28,9 @@ function opShading(
     addProblem(context.recorder, error.message);
     return;
   }
+  if (shading.kind === 'mesh' && shading.problem !== undefined) {
+    addProblem(context.recorder, shading.problem);
+  }
   const paintShading = context.target.paintShading;
   if (paintShading === undefined) return;
   paintShading.call(
