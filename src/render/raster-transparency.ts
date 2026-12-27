@@ -11,6 +11,11 @@ import { type ClipBudget, createClipBudget } from '../raster/clip.ts';
 import { type Clip, emptyClip } from '../raster/clip-region.ts';
 import type { KnockoutBackdrop, PaintOptions, RasterSoftMask } from '../raster/composite.ts';
 import type { WorkCharge } from '../raster/coverage.ts';
+import {
+  type BackdropBudget,
+  createBackdropBudget,
+  type ObjectBackdrop,
+} from '../raster/object-backdrop.ts';
 import { RasterError } from '../raster/raster-error.ts';
 import type { Surface } from '../raster/surface.ts';
 import {
@@ -23,6 +28,7 @@ import {
   type TransparencyBudget,
   validateTransparencyLayer,
 } from '../raster/transparency.ts';
+import { createObjectScope, objectBackdrop, type ObjectScope } from './object-scope.ts';
 import { createPaintSourceCache, type PaintSourceCache } from './paint-source.ts';
 
 export type ClipFrame = {
@@ -48,11 +54,13 @@ export type Frame = {
   readonly shape: Uint8ClampedArray | undefined;
   readonly coverage: Uint8ClampedArray | undefined;
   readonly group: FrameGroup | undefined;
+  readonly object: ObjectScope;
 };
 
 export type SharedRenderState = {
   readonly clipBudget: ClipBudget;
   readonly transparencyBudget: TransparencyBudget;
+  readonly backdropBudget: BackdropBudget;
   readonly masks: WeakMap<SoftMaskHandle, RasterSoftMask>;
   readonly paintSources: PaintSourceCache;
   readonly charge: WorkCharge;
@@ -69,6 +77,7 @@ export function createSharedRenderState(charge: WorkCharge): SharedRenderState {
   return {
     clipBudget: createClipBudget(charge),
     transparencyBudget: createTransparencyBudget(),
+    backdropBudget: createBackdropBudget(),
     masks: new WeakMap(),
     paintSources: createPaintSourceCache(),
     charge,
@@ -86,6 +95,7 @@ export function createRootFrame(surface: Surface, originX: number, originY: numb
     shape: undefined,
     coverage: undefined,
     group: undefined,
+    object: createObjectScope(),
   };
 }
 
@@ -107,7 +117,9 @@ export function resolvePaintOptions(
   const knockout = frame.knockout;
   const shape = frame.shape;
   const coverageMask = frame.coverage;
+  const object = frameBackdrop(state, frame);
   if (
+    object === undefined &&
     opacity >= 1 &&
     blendMode === 'normal' &&
     mask === undefined &&
@@ -122,6 +134,7 @@ export function resolvePaintOptions(
     blendMode,
     softMask: mask,
     knockout,
+    ...(object === undefined ? {} : { object }),
   };
   if (shape !== undefined && coverageMask !== undefined) {
     return { ...base, shape, coverageMask };
@@ -228,6 +241,7 @@ export function beginTransparencyGroup(
     knockout: knockoutEnabled ? { surface: knockoutBackdrop } : undefined,
     shape,
     coverage,
+    object: createObjectScope(),
     group: {
       isolated: request.isolated,
       opacity,
@@ -317,6 +331,7 @@ function createEmptyGroupFrame(
     knockout: undefined,
     shape: undefined,
     coverage: undefined,
+    object: createObjectScope(),
     group: {
       isolated: request.isolated,
       opacity,
@@ -325,6 +340,11 @@ function createEmptyGroupFrame(
       sourceShape: undefined,
     },
   };
+}
+
+function frameBackdrop(state: SharedRenderState, frame: Frame): ObjectBackdrop | undefined {
+  if (frame.knockout !== undefined || frame.surface === undefined) return undefined;
+  return objectBackdrop(frame.object, frame.surface.width, state.backdropBudget);
 }
 
 const ZERO_MASK: RasterSoftMask = {

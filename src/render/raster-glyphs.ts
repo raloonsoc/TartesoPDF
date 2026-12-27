@@ -5,6 +5,7 @@ import { fillPath as fillRasterPath } from '../raster/fill.ts';
 import { fillPathWithSource } from '../raster/fill-source.ts';
 import { transformPath } from '../raster/path.ts';
 import { strokePath as strokeRasterPath } from '../raster/stroke.ts';
+import { beginObject, endObject } from './object-scope.ts';
 import { pixelSourceFor, type TileTargetFactory } from './frame-paint.ts';
 import {
   type Frame,
@@ -35,20 +36,10 @@ export function showGlyphRun(
   const { font, codes, codeLengths, offsets, yOffsets, fontSize, horizontalScale, rise } = run;
   const { textMatrix } = run;
   const matrix = translateMatrix(run.matrix, frame.originX, frame.originY);
-  const fillPaint = resolvePaintOptions(
-    state,
-    frame,
-    run.fillAlpha ?? 1,
-    run.blendMode ?? 'normal',
-    run.softMask,
-  );
-  const strokePaint = resolvePaintOptions(
-    state,
-    frame,
-    run.strokeAlpha ?? 1,
-    run.blendMode ?? 'normal',
-    run.softMask,
-  );
+  const resolvePaint = (alpha: number) =>
+    resolvePaintOptions(state, frame, alpha, run.blendMode ?? 'normal', run.softMask);
+  let fillPaint = resolvePaint(run.fillAlpha ?? 1);
+  let strokePaint = resolvePaint(run.strokeAlpha ?? 1);
   const fillSource =
     run.fillSource === undefined
       ? undefined
@@ -76,6 +67,11 @@ export function showGlyphRun(
       f: rise + yOffset,
     };
     const glyphMatrix = multiply(local, textMatrix);
+    if (run.separateGlyphObjects) {
+      beginObject(frame.object);
+      fillPaint = resolvePaint(run.fillAlpha ?? 1);
+      strokePaint = resolvePaint(run.strokeAlpha ?? 1);
+    }
     if (run.fill !== undefined || run.fillSource !== undefined) {
       const pixelMatrix = multiply(glyphMatrix, matrix);
       try {
@@ -123,5 +119,6 @@ export function showGlyphRun(
         throw rasterFailure(error, 'No se pudo trazar un glifo');
       }
     }
+    if (run.separateGlyphObjects) endObject(frame.object);
   }
 }

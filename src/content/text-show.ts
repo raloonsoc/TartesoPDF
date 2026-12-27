@@ -1,7 +1,11 @@
 import { paintsNothing } from './color-space.ts';
 import type { PdfObject, PdfString } from '../cos/objects.ts';
 import type { Color, GlyphRun, PaintSource } from './draw-target.ts';
-import { strokeStyleFromState } from './graphics-state.ts';
+import {
+  fillPaintFromState,
+  strokePaintFromState,
+  strokeStyleFromState,
+} from './graphics-state.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
 import { isHidden } from './marked-content.ts';
 import { type Matrix, multiply } from './matrix.ts';
@@ -110,6 +114,10 @@ function emitRun(
       stroke = { color: graphics.strokeColor, style: strokeStyleFromState(graphics) };
     }
   }
+  const translucent =
+    (renderModePaintsFill(graphics.renderMode) && fillPaintFromState(graphics) !== undefined) ||
+    (renderModePaintsStroke(graphics.renderMode) && strokePaintFromState(graphics) !== undefined);
+  if (translucent && !hidden) startTextKnockout(context);
   const run: GlyphRun = {
     font,
     codes,
@@ -128,12 +136,21 @@ function emitRun(
     strokeAlpha: graphics.strokeAlpha,
     blendMode: graphics.blendMode,
     softMask: graphics.softMask,
+    separateGlyphObjects:
+      translucent && fill !== undefined && stroke !== undefined && !context.textObject.knockout,
     fillSource,
     strokeSource,
   };
   if (hidden) return;
   context.target.showGlyphs(run);
   if (type3 !== undefined && paintsType3(context)) paintType3Run(context, type3, run);
+}
+
+function startTextKnockout(context: InterpreterContext): void {
+  const textObject = context.textObject;
+  if (!textObject.knockout || textObject.knockoutStarted) return;
+  textObject.knockoutStarted = true;
+  context.target.beginObject?.();
 }
 
 function paintsType3(context: InterpreterContext): boolean {

@@ -67,6 +67,7 @@ export function applyExtGState(
     dashLengths = dash.lengths;
     dashPhase = dash.phase;
   }
+  const textKnockout = readTextKnockout(document, extGState, name, recorder);
   fillAlpha = readAlpha(document, extGState, 'ca', name, recorder, fillAlpha);
   strokeAlpha = readAlpha(document, extGState, 'CA', name, recorder, strokeAlpha);
   const mode = readBlendMode(document, extGState, name, recorder);
@@ -85,7 +86,22 @@ export function applyExtGState(
   state.strokeAlpha = strokeAlpha;
   state.blendMode = blendMode;
   state.softMask = softMask;
+  if (textKnockout !== undefined) state.textKnockout = textKnockout;
   applyExtGStateFont(document, extGState, name, state, recorder, fonts);
+}
+
+function readTextKnockout(
+  document: CosDocument,
+  dictionary: PdfDictionary,
+  name: string,
+  recorder: ProblemRecorder,
+): boolean | undefined {
+  const entry = dictionary.entries.get('TK');
+  if (entry === undefined) return undefined;
+  const value = document.resolve(entry);
+  if (typeof value === 'boolean') return value;
+  addProblem(recorder, `Valor inválido para /TK en el estado gráfico /${name}`);
+  return undefined;
 }
 
 function readAlpha(
@@ -149,6 +165,7 @@ function readBlendMode(
 function blendModeFromName(name: string): BlendMode | undefined {
   switch (name) {
     case 'Normal':
+    case 'Compatible':
       return 'normal';
     case 'Multiply':
       return 'multiply';

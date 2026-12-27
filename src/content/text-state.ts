@@ -1,3 +1,4 @@
+import type { DrawTarget } from './draw-target.ts';
 import type { LoadedFont } from './font-cache.ts';
 import { IDENTITY, type Matrix } from './matrix.ts';
 import { type TextClipAccumulator, createTextClipAccumulator } from './text-clip.ts';
@@ -14,6 +15,7 @@ export type TextStateFields = {
   fontSize: number;
   rise: number;
   renderMode: number;
+  textKnockout: boolean;
 };
 
 export function createTextStateFields(): TextStateFields {
@@ -26,6 +28,7 @@ export function createTextStateFields(): TextStateFields {
     fontSize: 0,
     rise: 0,
     renderMode: 0,
+    textKnockout: true,
   };
 }
 
@@ -35,6 +38,8 @@ export type TextObjectState = {
   glyphCount: number;
   glyphLimitReported: boolean;
   clip: TextClipAccumulator;
+  knockout: boolean;
+  knockoutStarted: boolean;
 };
 
 export function createTextObjectState(): TextObjectState {
@@ -44,7 +49,15 @@ export function createTextObjectState(): TextObjectState {
     glyphCount: 0,
     glyphLimitReported: false,
     clip: createTextClipAccumulator(),
+    knockout: false,
+    knockoutStarted: false,
   };
+}
+
+export function endTextKnockout(textObject: TextObjectState, target: DrawTarget): void {
+  if (!textObject.knockoutStarted) return;
+  textObject.knockoutStarted = false;
+  target.endObject?.();
 }
 
 export function translationMatrix(x: number, y: number): Matrix {

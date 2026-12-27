@@ -4,7 +4,7 @@ import { createGraphicsStateStack, type GraphicsState } from './graphics-state.t
 import type { InterpreterContext } from './interpreter-context.ts';
 import { createMarkedContent } from './marked-content.ts';
 import { createPathState } from './path-builder.ts';
-import { createTextObjectState } from './text-state.ts';
+import { createTextObjectState, endTextKnockout } from './text-state.ts';
 
 export type NestedScope = {
   readonly graphics: GraphicsState;
@@ -51,6 +51,7 @@ export function runNestedContent(
     context.retainsInlineImages = false;
     run();
   } finally {
+    endTextKnockout(text, target);
     parent.textObject.glyphCount = text.glyphCount;
     parent.textObject.glyphLimitReported = text.glyphLimitReported;
     Object.assign(context, parent);

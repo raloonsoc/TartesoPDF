@@ -11,6 +11,7 @@ import { RasterError } from '../raster/raster-error.ts';
 import { strokePath as strokeRasterPath } from '../raster/stroke.ts';
 import type { Surface } from '../raster/surface.ts';
 import { pixelSourceFor } from './frame-paint.ts';
+import { beginObject, endObject } from './object-scope.ts';
 import { paintBounds, pathRegion } from './paint-region.ts';
 import { PATH_VERB_WORK, showGlyphRun } from './raster-glyphs.ts';
 import { drawFrameImage } from './raster-images.ts';
@@ -163,6 +164,12 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
       if (saved === undefined) return;
       frame.clip = saved.clip;
       state.clipBudget.remainingMaskBytes = saved.remainingMaskBytes;
+    },
+    beginObject() {
+      beginObject(currentFrame(frames).object);
+    },
+    endObject() {
+      endObject(currentFrame(frames).object);
     },
     beginTransparencyGroup(request) {
       beginTransparencyGroup(frames, state, request);

@@ -1,0 +1,204 @@
+import { describe, expect, test } from 'bun:test';
+import { openDocument } from '../src/render/open-document.ts';
+import {
+  buildTextPdf,
+  EMPTY_GLYPH,
+  type EmbeddedFontSpec,
+  interpretTextPdf,
+  SQUARE_GLYPH,
+} from './text-fixtures.ts';
+import type { PdfFixture } from './pdf-builder.ts';
+
+const PAGE_SIDE = 100;
+const CHANNELS = 4;
+const TOLERANCE = 1;
+const HALF = '/ca 0.5 /CA 0.5';
+const WHITE = [255, 255, 255] as const;
+const GRAY = [127, 127, 127] as const;
+const DARK = [64, 64, 64] as const;
+
+const FONT: EmbeddedFontSpec = {
+  glyphs: [EMPTY_GLYPH, SQUARE_GLYPH],
+  cmaps: [{ platform: 3, encoding: 1, format: 4, mappings: [[0x41, 1]] }],
+  encoding: '/WinAnsiEncoding',
+};
+
+type Sample = readonly [number, readonly [number, number, number]];
+
+type TextSpec = {
+  readonly content: string;
+  readonly state?: string;
+  readonly resources?: string;
+  readonly objects?: readonly (readonly [number, PdfFixture])[];
+};
+
+function expectRow(spec: TextSpec, samples: readonly Sample[]): void {
+  const bytes = buildTextPdf({
+    fonts: [FONT],
+    content: spec.content,
+    mediaBox: `[0 0 ${PAGE_SIDE} ${PAGE_SIDE}]`,
+    resourcesExtra: `/ExtGState << /GS << ${spec.state ?? HALF} >> /Off << /TK false >> >> ${spec.resources ?? ''}`,
+    ...(spec.objects === undefined ? {} : { extraObjects: spec.objects }),
+  });
+  const { surface, problems } = openDocument(bytes).renderPage(0, PAGE_SIDE);
+  expect(problems).toEqual([]);
+  for (const [x, expected] of samples) {
+    const index = ((PAGE_SIDE - 1 - 30) * PAGE_SIDE + x) * CHANNELS;
+    for (let channel = 0; channel < 3; channel++) {
+      const actual = surface.pixels[index + channel] ?? -1;
+      expect(Math.abs(actual - (expected[channel] ?? 0))).toBeLessThanOrEqual(TOLERANCE);
+    }
+  }
+}
+
+const OVERLAPPING = '/F1 40 Tf 20 20 Td [(A) 250 (A)] TJ';
+
+describe('text knockout', () => {
+  test('dos glifos solapados de un mismo texto no se oscurecen', () => {
+    expectRow({ content: `/GS gs BT ${OVERLAPPING} ET` }, [
+      [25, GRAY],
+      [35, GRAY],
+      [45, GRAY],
+      [55, WHITE],
+    ]);
+  });
+
+  test('el ámbito es el objeto de texto entero, con varios Tj', () => {
+    expectRow({ content: '/GS gs BT /F1 40 Tf 20 20 Td (A) Tj 10 0 Td (A) Tj ET' }, [[35, GRAY]]);
+  });
+
+  test('dos objetos de texto sí se componen entre sí', () => {
+    const content = '/GS gs BT /F1 40 Tf 20 20 Td (A) Tj ET BT /F1 40 Tf 30 20 Td (A) Tj ET';
+    expectRow({ content }, [
+      [25, GRAY],
+      [35, DARK],
+    ]);
+  });
+
+  test('el glifo posterior sustituye al anterior donde se solapan', () => {
+    const content = '/GS gs BT /F1 40 Tf 20 20 Td 1 0 0 rg (A) Tj 0 0 1 rg 10 0 Td (A) Tj ET';
+    expectRow({ content }, [
+      [25, [255, 127, 127]],
+      [35, [127, 127, 255]],
+    ]);
+  });
+
+  test('con /TK false los glifos se componen uno a uno', () => {
+    expectRow({ content: `/Off gs /GS gs BT ${OVERLAPPING} ET` }, [
+      [25, GRAY],
+      [35, DARK],
+    ]);
+  });
+
+  test('alcanza a un relleno con patrón', () => {
+    const content = `/GS gs /Pattern cs /P scn BT ${OVERLAPPING} ET`;
+    const resources = '/Pattern << /P 10 0 R >>';
+    const pattern =
+      '<< /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 100 0] /Extend [true true] /Function << /FunctionType 2 /Domain [0 1] /C0 [0 0 0] /C1 [0 0 0] /N 1 >> >> >>';
+    expectRow({ content, resources, objects: [[10, pattern]] }, [[35, GRAY]]);
+  });
+
+  test('un BT sin ET no arrastra el objeto a lo que se pinta fuera del Form', () => {
+    const resources = '/XObject << /Fm 10 0 R >>';
+    const form: PdfFixture = {
+      dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 100 100]',
+      data: new TextEncoder().encode('BT /F1 40 Tf 20 20 Td (A) Tj'),
+    };
+    const content = '/GS gs /Fm Do BT /F1 40 Tf 30 20 Td (A) Tj ET';
+    expectRow({ content, resources, objects: [[10, form]] }, [[35, DARK]]);
+  });
+
+  test('alcanza a los glifos Type 3', () => {
+    const resources = '/Font << /T 10 0 R >>';
+    const objects: readonly (readonly [number, PdfFixture])[] = [
+      [
+        10,
+        '<< /Type /Font /Subtype /Type3 /FontBBox [0 0 500 500] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /sq 11 0 R >> /Encoding << /Differences [65 /sq] >> /FirstChar 65 /LastChar 65 /Widths [500] >>',
+      ],
+      [
+        11,
+        { dictionary: '', data: new TextEncoder().encode('500 0 0 0 500 500 d1 0 0 500 500 re f') },
+      ],
+    ];
+    const content = '/GS gs BT /T 40 Tf 20 20 Td [(A) 250 (A)] TJ ET';
+    expectRow({ content, resources, objects }, [
+      [25, GRAY],
+      [35, GRAY],
+    ]);
+  });
+});
+
+function countTextObjects(content: string): number {
+  const bytes = buildTextPdf({
+    fonts: [FONT],
+    content,
+    resourcesExtra: `/ExtGState << /GS << ${HALF} >> >>`,
+  });
+  let begun = 0;
+  let open = 0;
+  interpretTextPdf(bytes, {
+    fillPath() {},
+    strokePath() {},
+    showGlyphs() {},
+    drawImage() {},
+    beginObject() {
+      begun += 1;
+      open += 1;
+    },
+    endObject() {
+      open -= 1;
+    },
+  });
+  expect(open).toBe(0);
+  return begun;
+}
+
+describe('coste del text knockout', () => {
+  test('un texto opaco no crea ningún objeto compuesto', () => {
+    expect(countTextObjects(`BT ${OVERLAPPING} 2 Tr (A) Tj ET`)).toBe(0);
+  });
+
+  test('un texto translúcido abre uno solo por objeto de texto', () => {
+    expect(countTextObjects(`/GS gs BT ${OVERLAPPING} (A) Tj ET`)).toBe(1);
+  });
+});
+
+describe('modos de texto que rellenan y trazan', () => {
+  const colors = '0 0 1 rg 1 0 0 RG 8 w';
+  const stroked: readonly Sample[] = [
+    [18, [255, 127, 127]],
+    [22, [255, 127, 127]],
+    [30, [127, 127, 255]],
+  ];
+
+  for (const mode of [2, 6]) {
+    test(`en el modo ${mode} el trazo no deja ver el relleno`, () => {
+      expectRow(
+        { content: `/GS gs ${colors} BT ${mode} Tr /F1 40 Tf 20 20 Td (A) Tj ET` },
+        stroked,
+      );
+    });
+
+    test(`en el modo ${mode} sigue siendo un objeto con /TK false`, () => {
+      expectRow(
+        { content: `/Off gs /GS gs ${colors} BT ${mode} Tr /F1 40 Tf 20 20 Td (A) Tj ET` },
+        stroked,
+      );
+    });
+  }
+
+  test('con /TK false dos glifos trazados se componen entre sí', () => {
+    const content = `/Off gs /GS gs 0 g 0 G 2 w BT 2 Tr ${OVERLAPPING} ET`;
+    expectRow({ content }, [[35, DARK]]);
+  });
+
+  test('avisa de un /TK que no es un booleano', () => {
+    const bytes = buildTextPdf({
+      fonts: [FONT],
+      content: '/GS gs',
+      resourcesExtra: '/ExtGState << /GS << /TK 3 >> >>',
+    });
+    const { problems } = openDocument(bytes).renderPage(0, PAGE_SIDE);
+    expect(problems).toEqual(['Valor inválido para /TK en el estado gráfico /GS']);
+  });
+});

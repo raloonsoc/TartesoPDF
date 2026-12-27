@@ -1,4 +1,10 @@
 import { type BlendMode, blendRgb } from './blend.ts';
+import {
+  backdropIndex,
+  type BackdropTile,
+  type ObjectBackdrop,
+  recallBackdrop,
+} from './object-backdrop.ts';
 import type { Color, Surface } from './surface.ts';
 
 export type RasterSoftMask = {
@@ -19,6 +25,7 @@ export type PaintOptions = {
   readonly blendMode: BlendMode;
   readonly softMask: RasterSoftMask | undefined;
   readonly knockout: KnockoutBackdrop | undefined;
+  readonly object?: ObjectBackdrop;
   readonly shape?: Uint8ClampedArray;
   readonly coverageMask?: Uint8ClampedArray;
 };
@@ -42,14 +49,17 @@ export function compositePixel(
   geometryCoverage = coverage,
 ): void {
   if (!(coverage > 0) || !(sourceAlpha > 0)) return;
+  const object = paint?.object;
+  const tile =
+    object === undefined ? undefined : recallBackdrop(object, surface, x, y, paint?.shape);
   const opacity = paint?.opacity ?? FULL_ALPHA;
-  if (!(opacity > 0)) return;
   const mask = paint?.softMask;
   const maskValue = mask === undefined ? FULL_ALPHA : softMaskValue(mask, x, y);
-  if (!(maskValue > 0)) return;
   const effectiveAlpha = clampUnit(coverage * sourceAlpha * opacity * maskValue);
-  if (!(effectiveAlpha > 0)) return;
-  const shapeCoverage = clampUnit(geometryCoverage * maskValue);
+  if (tile === undefined && !(effectiveAlpha > 0)) return;
+  const shapeCoverage = clampUnit(
+    tile === undefined ? geometryCoverage * maskValue : geometryCoverage,
+  );
   const coverageMask = paint?.coverageMask;
   if (coverageMask !== undefined) {
     const coverageIndex = y * surface.width + x;
@@ -59,26 +69,30 @@ export function compositePixel(
     );
   }
   const knockout = paint?.knockout;
-  const retained = knockout === undefined ? 1 - effectiveAlpha : 1 - shapeCoverage;
+  const knocksOut = knockout !== undefined || tile !== undefined;
+  const retained = knocksOut ? 1 - shapeCoverage : 1 - effectiveAlpha;
   const shape = paint?.shape;
   if (shape !== undefined) {
     const shapeIndex = y * surface.width + x;
     const previousShape = (shape[shapeIndex] ?? 0) / MAX_CHANNEL;
-    shape[shapeIndex] = Math.round((effectiveAlpha + previousShape * retained) * MAX_CHANNEL);
+    const initialShape =
+      tile === undefined ? 0 : (tile.shape[backdropIndex(x, y)] ?? 0) / MAX_CHANNEL;
+    const added = effectiveAlpha + initialShape * (shapeCoverage - effectiveAlpha);
+    shape[shapeIndex] = Math.round((added + previousShape * retained) * MAX_CHANNEL);
   }
   const blendMode = paint?.blendMode ?? 'normal';
-  if (knockout !== undefined) {
+  if (knocksOut) {
     compositeKnockoutPixel(
       surface,
-      x,
-      y,
+      (y * surface.width + x) * CHANNELS,
       sourceRed,
       sourceGreen,
       sourceBlue,
       effectiveAlpha,
       retained,
       blendMode,
-      knockout,
+      backdropPixels(tile, knockout),
+      (tile === undefined ? y * surface.width + x : backdropIndex(x, y)) * CHANNELS,
     );
     return;
   }
@@ -235,30 +249,35 @@ function compositeNormalFast(
   return false;
 }
 
+function backdropPixels(
+  tile: BackdropTile | undefined,
+  knockout: KnockoutBackdrop | undefined,
+): Uint8ClampedArray | undefined {
+  return tile === undefined ? knockout?.surface?.pixels : tile.pixels;
+}
+
 function compositeKnockoutPixel(
   surface: Surface,
-  x: number,
-  y: number,
+  offset: number,
   sourceRed: number,
   sourceGreen: number,
   sourceBlue: number,
   sourceAlpha: number,
   retained: number,
   blendMode: BlendMode,
-  knockout: KnockoutBackdrop,
+  initial: Uint8ClampedArray | undefined,
+  initialOffset: number,
 ): void {
-  const offset = (y * surface.width + x) * CHANNELS;
   const pixels = surface.pixels;
-  const backdropSurface = knockout.surface;
   let backdropAlpha = 0;
   let backdropRed = 0;
   let backdropGreen = 0;
   let backdropBlue = 0;
-  if (backdropSurface !== undefined) {
-    backdropAlpha = (backdropSurface.pixels[offset + 3] ?? 0) / MAX_CHANNEL;
-    backdropRed = (backdropSurface.pixels[offset] ?? 0) / MAX_CHANNEL;
-    backdropGreen = (backdropSurface.pixels[offset + 1] ?? 0) / MAX_CHANNEL;
-    backdropBlue = (backdropSurface.pixels[offset + 2] ?? 0) / MAX_CHANNEL;
+  if (initial !== undefined) {
+    backdropAlpha = (initial[initialOffset + 3] ?? 0) / MAX_CHANNEL;
+    backdropRed = (initial[initialOffset] ?? 0) / MAX_CHANNEL;
+    backdropGreen = (initial[initialOffset + 1] ?? 0) / MAX_CHANNEL;
+    backdropBlue = (initial[initialOffset + 2] ?? 0) / MAX_CHANNEL;
   }
   compositePremultipliedInto(
     backdropRed,
