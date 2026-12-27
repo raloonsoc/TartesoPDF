@@ -93,6 +93,11 @@ export function drawFormXObject(
   const { geometry, bytes } = prepared;
   const group = readFormTransparencyGroup(context.document, stream, context.recorder, name);
   const parentGraphics = context.graphics;
+  const translucentGroup =
+    group !== undefined &&
+    (parentGraphics.fillAlpha !== 1 ||
+      parentGraphics.blendMode !== 'normal' ||
+      parentGraphics.softMask !== undefined);
   const localGraphics: GraphicsState = {
     ...parentGraphics,
     ctm: multiply(geometry.matrix, parentGraphics.ctm),
@@ -100,6 +105,7 @@ export function drawFormXObject(
     ...(group === undefined
       ? {}
       : { fillAlpha: 1, strokeAlpha: 1, blendMode: 'normal', softMask: undefined }),
+    transferBlocked: parentGraphics.transferBlocked || translucentGroup,
   };
   const beginGroup = context.target.beginTransparencyGroup;
   const endGroup = context.target.endTransparencyGroup;
@@ -163,6 +169,8 @@ export function renderSoftMaskForm(
     strokeAlpha: 1,
     blendMode: 'normal',
     softMask: undefined,
+    transfer: undefined,
+    transferBlocked: true,
   };
   runNestedContent(
     context,

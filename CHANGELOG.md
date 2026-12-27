@@ -32,6 +32,7 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 
 ### Corregido
 
+- Aplica las funciones de transferencia `/TR` y `/TR2` del estado gráfico a rellenos, trazos, texto, imágenes, plantillas y sombreados opacos.
 - Los degradados y colores con funciones muestreadas `/Order 3` se dibujan, con interpolación cúbica.
 - Las capas respetan `/Intent`: una capa `Design` apagada ya no oculta nada en la vista normal, ni directamente ni a través de sus `/OCMD`.
 - Los glifos Type 3 se dibujan también en el modo de texto 7: solo el modo 3 los oculta.

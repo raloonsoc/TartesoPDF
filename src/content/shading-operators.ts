@@ -6,6 +6,7 @@ import { lastNameOperand } from './operator-reader.ts';
 import type { Operand } from './operand-parser.ts';
 import { addProblem } from './problem-report.ts';
 import { type Shading, resolveNamedShading } from './shading.ts';
+import { fillTransfer } from './transfer.ts';
 
 export const SHADING_HANDLERS: readonly (readonly [string, OperatorHandler])[] = [
   ['sh', opShading],
@@ -42,6 +43,7 @@ function opShading(
       shading,
       matrix: context.graphics.ctm,
       allowBackground: false,
+      transfer: fillTransfer(context.graphics),
     },
     fillPaintFromState(context.graphics),
   );

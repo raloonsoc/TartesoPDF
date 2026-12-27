@@ -1,7 +1,14 @@
 import { type ActiveColorSpace, BLACK_COLOR, DEVICE_GRAY } from './color-space.ts';
 import type { Matrix } from './matrix.ts';
 import type { SelectedPattern } from './pattern.ts';
-import type { BlendMode, Color, PaintState, SoftMaskHandle, StrokeStyle } from './draw-target.ts';
+import type {
+  BlendMode,
+  Color,
+  PaintState,
+  SoftMaskHandle,
+  StrokeStyle,
+  TransferTable,
+} from './draw-target.ts';
 import { createTextStateFields, type TextStateFields } from './text-state.ts';
 
 export const MAX_GRAPHICS_STATE_DEPTH = 256;
@@ -31,6 +38,8 @@ export type GraphicsState = {
   strokeAlpha: number;
   blendMode: BlendMode;
   softMask: SoftMaskHandle | undefined;
+  transfer: TransferTable | undefined;
+  transferBlocked: boolean;
 } & TextStateFields;
 
 export type GraphicsStateStack = {
@@ -63,6 +72,8 @@ export function createGraphicsState(initialMatrix: Matrix): GraphicsState {
     strokeAlpha: 1,
     blendMode: 'normal',
     softMask: undefined,
+    transfer: undefined,
+    transferBlocked: false,
     ...createTextStateFields(),
   };
 }

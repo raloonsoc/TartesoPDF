@@ -20,6 +20,7 @@ import {
   renderModePaintsStroke,
   translationMatrix,
 } from './text-state.ts';
+import { fillTransfer, strokeTransfer, transferColor } from './transfer.ts';
 import type { Type3Program } from './type3-font.ts';
 import { paintType3Glyphs } from './type3-glyphs.ts';
 
@@ -95,7 +96,7 @@ function emitRun(
       fillSource = fillPatternSource(context);
       if (fillSource !== undefined) fill = graphics.fillColor;
     } else {
-      fill = graphics.fillColor;
+      fill = transferColor(fillTransfer(graphics), graphics.fillColor);
     }
   }
   let stroke: GlyphRun['stroke'];
@@ -111,7 +112,8 @@ function emitRun(
         stroke = { color: graphics.strokeColor, style: strokeStyleFromState(graphics) };
       }
     } else {
-      stroke = { color: graphics.strokeColor, style: strokeStyleFromState(graphics) };
+      const color = transferColor(strokeTransfer(graphics), graphics.strokeColor);
+      stroke = { color, style: strokeStyleFromState(graphics) };
     }
   }
   const translucent =

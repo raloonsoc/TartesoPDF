@@ -10,11 +10,14 @@ export type Color = {
   readonly blue: number;
 };
 
+export type TransferTable = Uint8Array;
+
 export type ShadingPaintSource = {
   readonly kind: 'shading';
   readonly shading: Shading;
   readonly matrix: Matrix;
   readonly allowBackground: boolean;
+  readonly transfer?: TransferTable | undefined;
 };
 
 export type TilingPaintSource = {
