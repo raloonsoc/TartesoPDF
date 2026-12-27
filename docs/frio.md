@@ -40,7 +40,7 @@ El motor no conoce estos documentos ni depende de ellos.
 ## Qué se mide y qué se estima
 
 - **Medido**: pared, `abrir` y `pagina` salen de `dist/tartesopdf` sin instrumentar, un proceso cada vez y alternando documentos. Se dan la mediana, la peor y el recorrido intercuartílico (RIC). El arranque es la pared del binario sin argumentos, que carga todos los módulos y sale.
-- **Estimado**: el protocolo de la arena no separa la interpretación de los píxeles. La orden compila en `dist/`, en una carpeta que borra al acabar, el mismo código con mapa de fuentes y sin acortar los nombres, lo ejecuta con `BUN_OPTIONS=--cpu-prof` (el binario compilado de Bun 1.4.5 lo admite) y agrupa las muestras tomadas dentro de `render-page.ts` por el fichero de `src/` más cercano de la pila. Esa proporción reparte el tiempo de `pagina`. Los tiempos del binario perfilado no se usan.
+- **Estimado**: el protocolo de la arena no separa la interpretación de los píxeles. La orden compila en `dist/`, en una carpeta que borra al acabar, el mismo código, también con bytecode, con mapa de fuentes y sin acortar los nombres, lo ejecuta con `BUN_OPTIONS=--cpu-prof` (el binario compilado de Bun 1.4.5 lo admite) y agrupa las muestras tomadas dentro de `render-page.ts` por el fichero de `src/` más cercano de la pila. Esa proporción reparte el tiempo de `pagina`. Los tiempos del binario perfilado no se usan.
 - **Derivado**: escritura y resto es lo que queda de la pared tras quitar apertura, página y arranque.
 
 La tabla del reparto descompone una sola ejecución por documento, la de pared mediana (la inferior de las dos centrales si son pares), para no sumar medianas de ejecuciones distintas. El arranque es la excepción: se mide en otro proceso.
@@ -51,9 +51,33 @@ El reparto va por ficheros, no por naturaleza del trabajo: el color por píxel d
 
 El techo de cada tarea es la parte de la pared que desaparecería si su trabajo costara cero. No incluye compilar WebAssembly ni arrancar workers. El de #31 cuenta solo la cobertura y el barrido (`coverage.ts`, `band.ts`) y la composición y el relleno (`composite.ts`, `blend.ts`, `fill.ts`, `fill-source.ts`, `surface.ts`). El de #32 cuenta todo `raster` y `render`, así que contiene al de #31 por construcción y compararlos no ordena esas dos tareas.
 
+## Bytecode (2026-12-27, provisional)
+
+`dist/tartesopdf` se compila con `--bytecode --format=esm`, para no analizar el JavaScript en cada arranque. Sin `--format=esm`, Bun 1.4.5 usa CommonJS en cuanto hay bytecode. El binario de perfil lleva las mismas dos opciones y, con ellas, sus muestras se siguen atribuyendo a `src/`.
+
+Medianas en ms de 25 procesos en frío por caso, alternando los dos binarios, en un Apple M4 con una carga media de 6 a 8:
+
+| Caso | Sin bytecode | Con bytecode |
+|---|---:|---:|
+| arranque (sin PDF) | 20,4 | 8,8 |
+| página corriente `p00` de la arena, 488 px | 72,1 | 44,5 |
+| página corriente `p106` de la arena, 488 px | 158,2 | 131,4 |
+| página 500 del pergamino, 488 px | 125,1 | 98,1 |
+| `texto` | 174,0 | 149,5 |
+| `vectorial` | 172,4 | 148,5 |
+| `escaneo` | 368,5 | 364,4 |
+| `transparencia` | 177,9 | 166,9 |
+| `degradado` | 97,0 | 81,9 |
+| `pesada` | 2441,5 | 2515,6 |
+| `postscript` | 509,8 | 486,4 |
+
+En `pesada` no se puede concluir nada: la mediana subió un 3 %, y en otra tanda de 21 procesos el mínimo bajó de 2064 a 1898 ms. Hay que repetirla con el equipo en calma. El ejecutable pasa de 134,3 a 137,7 MB.
+
+`just comprobar-binario`, que forma parte de `just release-preflight`, falla si el binario compilado no dibuja byte a byte lo mismo que el código fuente o si no dibuja una imagen que solo cabe descomprimida por filas, que es la que arranca el hilo de [ADR 0002](adr/0002-inflado-por-filas-en-un-hilo.md).
+
 ## Primera medición (2026-12-27, provisional)
 
-Tomada con otros procesos trabajando en el equipo: los valores son orientativos y hay que repetirla con el equipo en calma. Al repetirla, se sustituyen esta salida y las conclusiones de debajo.
+Tomada antes de compilar con bytecode y con otros procesos trabajando en el equipo: los valores son orientativos y hay que repetirla con el equipo en calma. Al repetirla, se sustituyen esta salida y las conclusiones de debajo.
 
 ```
 Tiempo en frío — TartesoPDF
