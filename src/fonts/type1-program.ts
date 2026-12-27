@@ -114,7 +114,7 @@ function handleToken(state: ParseState, token: Token): void {
     } else if (token.value === 'lenIV') {
       state.lenIV = Number.NaN;
     } else if (token.value === 'Subrs') {
-      state.mode = 'subrs';
+      state.mode = state.rawSubrs.length === 0 ? 'subrs' : 'other';
       state.inEncoding = false;
     } else if (token.value === 'CharStrings') {
       state.mode = 'charstrings';
