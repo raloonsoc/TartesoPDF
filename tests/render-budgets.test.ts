@@ -141,7 +141,7 @@ test('una imagen desmesurada sin datos se lee por filas sin reservarla', () => {
     [[4, stream('x', HUGE_IMAGE)]],
   );
 
-  const run = runEngine('imagen-por-filas', bytes);
+  const run = runFirstPage('imagen-por-filas', bytes);
 
   expect(run.exitCode).toBe(0);
   expect(run.stderr).toContain('truncado');
