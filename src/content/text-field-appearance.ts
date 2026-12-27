@@ -104,7 +104,7 @@ function writeComb(content: FieldContent, text: string, cells: number): void {
   }
 }
 
-function writeParagraphs(content: FieldContent, text: string): void {
+export function writeParagraphs(content: FieldContent, text: string): void {
   const { builder, font, frame, quadding } = content;
   const paragraphs = text.split(LINE_BREAK, MAX_TEXT_LINES).map((line) => font.shape(line));
   const padding = frame.border.width + TEXT_PADDING;

@@ -4,7 +4,7 @@ import type { WidgetFrame } from './widget-frame.ts';
 
 export type FieldContent = {
   readonly builder: AppearanceBuilder;
-  readonly frame: WidgetFrame;
+  readonly frame: Pick<WidgetFrame, 'width' | 'height' | 'border' | 'characteristics'>;
   readonly font: FieldFont;
   readonly size: number;
   readonly color: string;

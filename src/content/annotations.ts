@@ -16,9 +16,17 @@ import { addProblem } from './problem-report.ts';
 
 const MAX_ANNOTATIONS_PER_PAGE = 10_000;
 const ANNOTATION_WORK = 1024;
+const INVISIBLE_FLAG = 1;
 const HIDDEN_FLAG = 2;
 const NO_ROTATE_FLAG = 16;
 const NO_VIEW_FLAG = 32;
+const STANDARD_SUBTYPES: ReadonlySet<string> = new Set(
+  (
+    'Text Link FreeText Line Square Circle Polygon PolyLine Highlight Underline Squiggly StrikeOut ' +
+    'Stamp Caret Ink Popup FileAttachment Sound Movie Widget Screen PrinterMark TrapNet Watermark ' +
+    '3D Redact'
+  ).split(' '),
+);
 
 export function readAnnotations(context: InterpreterContext): readonly PdfObject[] {
   const entry = context.page.dictionary.entries.get('Annots');
@@ -77,21 +85,26 @@ function drawAnnotation(
     () => readRectangle(document, annotation),
     pass,
   );
-  if (appearance === undefined || !isStreamVisible(context, appearance)) return;
-  const rectangle = readRectangle(document, annotation);
-  const geometry = readFormGeometry(document, appearance, 'apariencia');
+  if (appearance === undefined || !isStreamVisible(context, appearance.stream)) return;
+  const rectangle = appearance.rectangle ?? readRectangle(document, annotation);
+  const geometry = readFormGeometry(document, appearance.stream, 'apariencia');
   const fitted = fitToRectangle(geometry, rectangle);
   if (fitted === undefined) return;
-  const placement = hasFlag(context, annotation, NO_ROTATE_FLAG)
+  const upright =
+    nameEntry(document, annotation, 'Subtype') === 'Text' ||
+    hasFlag(context, annotation, NO_ROTATE_FLAG);
+  const placement = upright
     ? multiply(fitted, counterRotation(context.page.rotation, rectangle))
     : fitted;
   context.graphics = createGraphicsState(multiply(placement, pageMatrix));
-  drawFormXObject(context, appearance, 'apariencia');
+  drawFormXObject(context, appearance.stream, 'apariencia');
 }
 
 function isShown(context: InterpreterContext, annotation: PdfDictionary): boolean {
   const { document } = context;
-  if (nameEntry(document, annotation, 'Subtype') === 'Popup') return false;
+  const subtype = nameEntry(document, annotation, 'Subtype') ?? '';
+  if (subtype === 'Popup') return false;
+  if (!STANDARD_SUBTYPES.has(subtype) && hasFlag(context, annotation, INVISIBLE_FLAG)) return false;
   if (hasFlag(context, annotation, HIDDEN_FLAG | NO_VIEW_FLAG)) return false;
   const membership = annotation.entries.get('OC');
   if (membership === undefined) return true;

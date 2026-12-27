@@ -6,6 +6,7 @@ import { buttonState, OFF_STATE } from './button-state.ts';
 import { type Field, fieldEntry, type FormSettings, readField } from './field-attributes.ts';
 import type { GenerationBudget } from './generated-appearance.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
+import { generateMarkupAppearance, type PlacedAppearance } from './markup-appearance.ts';
 import { addProblem } from './problem-report.ts';
 import { generateWidgetAppearance } from './widget-appearance.ts';
 
@@ -21,14 +22,17 @@ export function selectAppearance(
   annotation: PdfDictionary,
   rectangle: () => Placement,
   pass: AppearancePass,
-): PdfStream | undefined {
+): PlacedAppearance | undefined {
   const { document } = context;
   if (nameEntry(document, annotation, 'Subtype') !== 'Widget') {
-    return readAppearance(context, annotation, undefined).stream;
+    const { stream } = readAppearance(context, annotation, undefined);
+    if (stream !== undefined) return placed(stream);
+    const form = pass.settings.dictionary;
+    return generateMarkupAppearance(context, { annotation, form, budget: pass.budget });
   }
   const field = readField(document, annotation, pass.settings);
   const existing = readAppearance(context, annotation, field);
-  if (!needsGeneration(context, field, existing)) return existing.stream;
+  if (!needsGeneration(context, field, existing)) return placed(existing.stream);
   try {
     const generated = generateWidgetAppearance(context, {
       field,
@@ -37,12 +41,16 @@ export function selectAppearance(
       existing: existing.stream,
       budget: pass.budget,
     });
-    return generated ?? existing.stream;
+    return placed(generated ?? existing.stream);
   } catch (error) {
     if (!(error instanceof PdfError) || existing.stream === undefined) throw error;
     addProblem(context.recorder, `No se pudo rehacer la apariencia de un campo: ${error.message}`);
-    return existing.stream;
+    return placed(existing.stream);
   }
+}
+
+function placed(stream: PdfStream | undefined): PlacedAppearance | undefined {
+  return stream === undefined ? undefined : { stream, rectangle: undefined };
 }
 
 function needsGeneration(context: InterpreterContext, field: Field, existing: Existing): boolean {

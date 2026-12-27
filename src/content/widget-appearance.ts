@@ -1,4 +1,4 @@
-import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
+import type { PdfStream } from '../cos/objects.ts';
 import { dictionaryEntry, resolveEntry } from './annotation-values.ts';
 import type { Placement } from './annotation-placement.ts';
 import { writeCaption, writeMark } from './button-appearance.ts';
@@ -7,10 +7,9 @@ import { parseDefaultAppearance } from './default-appearance.ts';
 import { type Field, fieldEntry, fieldNumber } from './field-attributes.ts';
 import type { FieldContent } from './field-content.ts';
 import { FieldFont } from './field-font.ts';
-import { namedStandardFont } from './field-fallback-fonts.ts';
+import { findDefaultFont, type ResourceOwner } from './font-lookup.ts';
 import { AppearanceBuilder, type GenerationBudget } from './generated-appearance.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
-import { addProblem } from './problem-report.ts';
 import { writeTextField } from './text-field-appearance.ts';
 import { readWidgetFrame, type WidgetFrame, writeFrame } from './widget-frame.ts';
 
@@ -74,32 +73,22 @@ function readContent(
   return {
     builder,
     frame,
-    font: new FieldFont(context, findFont(context, request, appearance.fontName)),
+    font: new FieldFont(
+      context,
+      findDefaultFont(context, fontOwners(context, request), appearance.fontName),
+    ),
     size: appearance.fontSize,
     color: appearance.color,
     quadding: typeof quadding === 'number' ? quadding : 0,
   };
 }
 
-function findFont(
-  context: InterpreterContext,
-  request: WidgetRequest,
-  name: string | undefined,
-): PdfDictionary {
-  if (name === undefined) return namedStandardFont(undefined);
-  const { document } = context;
+function fontOwners(context: InterpreterContext, request: WidgetRequest): readonly ResourceOwner[] {
   const { widget, settings } = request.field;
-  const owners = [widget, settings.dictionary, request.existing?.dictionary];
-  for (const [index, owner] of owners.entries()) {
-    const key = index === owners.length - 1 ? 'Resources' : 'DR';
-    const resources = dictionaryEntry(document, owner, key);
-    const fonts = dictionaryEntry(document, resources, 'Font');
-    const font = dictionaryEntry(document, fonts, name);
-    if (font !== undefined) return font;
-  }
-  addProblem(
-    context.recorder,
-    `No existe la fuente /${name} del /DA de un campo; se usa una sustituta`,
-  );
-  return namedStandardFont(name);
+  const own = dictionaryEntry(context.document, widget, 'DR') === undefined ? undefined : widget;
+  return [
+    [own, 'DR'],
+    [settings.dictionary, 'DR'],
+    [request.existing?.dictionary, 'Resources'],
+  ];
 }
