@@ -70,11 +70,11 @@ La tabla de Marlett, en `src/fonts/pictograph-marlett.ts`, es propia. El uso de 
 
 ## CJK
 
-Una fuente Type0 sin programa cuyo `/CIDSystemInfo` es `Adobe-Japan1`, `Adobe-GB1`, `Adobe-CNS1` o `Adobe-Korea1` se dibuja con Noto Sans CJK JP, SC, TC o KR Regular, aunque el PDF no traiga `/ToUnicode`. La misma sustituta se usa si el programa incrustado no se puede leer.
+Una fuente Type0 sin programa cuyo `/CIDSystemInfo` es `Adobe-Japan1`, `Adobe-GB1`, `Adobe-CNS1` o `Adobe-Korea1` se dibuja con Noto Sans CJK o Noto Serif CJK JP, SC, TC o KR Regular (véase [Serif o palo seco](#serif-o-palo-seco)), aunque el PDF no traiga `/ToUnicode`. La misma sustituta se usa si el programa incrustado no se puede leer.
 
-Una Type0 sin programa con ordenación `Identity`, o con otra fuera de esas cuatro, se dibuja con la Liberation que le corresponda por su nombre y su descriptor. Si a la Liberation le falta un carácter CJK de `/ToUnicode`, se usa una Noto Sans CJK, que solo se carga entonces. La región se elige así:
+Una Type0 sin programa con ordenación `Identity`, o con otra fuera de esas cuatro, se dibuja con la Liberation que le corresponda por su nombre y su descriptor. Si a la Liberation le falta un carácter CJK de `/ToUnicode`, se usa una Noto CJK, que solo se carga entonces. La región se elige así:
 
-1. Por el nombre: SimSun, NSimSun, SimHei, FangSong, KaiTi, DengXian, Microsoft YaHei o las ST chinas piden SC; MingLiU, PMingLiU, DFKai-SB, Microsoft JhengHei, MSung o MHei piden TC; MS Mincho, MS Gothic, Meiryo, Yu Mincho, Yu Gothic, Heisei, Kozuka, Hiragino, Ryumin o GothicBBB piden JP; Batang, Gulim, Dotum, Gungsuh, Malgun Gothic, HY o Nanum piden KR. También se reconocen los nombres de Noto Sans CJK y Source Han Sans.
+1. Por el nombre: SimSun, NSimSun, SimHei, FangSong, KaiTi, DengXian, Microsoft YaHei o las ST chinas piden SC; MingLiU, PMingLiU, DFKai-SB, Microsoft JhengHei, MSung o MHei piden TC; MS Mincho, MS Gothic, Meiryo, Yu Mincho, Yu Gothic, Heisei, Kozuka, Hiragino, Ryumin o GothicBBB piden JP; Batang, Gulim, Dotum, Gungsuh, Malgun Gothic, HY o Nanum piden KR. También se reconocen los nombres de Noto Sans CJK y Source Han Sans. Valen también las familias Serif de Noto y Source Han de las cuatro regiones, y los nombres en bytes nativos que la determinan: `明朝` y `ゴシック`, JP; `바탕`, `명조`, `고딕`, `돋움`, `굴림`, `궁서` y `맑은`, KR; `宋体`, `黑体`, `楷体`, `雅黑` y `等线`, SC; `明體`, `宋體`, `黑體` y `標楷`, TC (`仿宋` se escribe igual en los dos y no decide). Con una región reconocida por el nombre, solo se usa su serif; las demás regiones solo aportan su sans.
 2. Si el nombre no la identifica, o su fuente no tiene el carácter, por los caracteres que `/ToUnicode` asigna en toda la fuente: con kana, JP; con hangul, KR; con bopomofo y sin lo anterior, TC.
 3. Los ideogramas de una fuente sin nada de eso van a SC, la de repertorio más amplio. Así los ideogramas de una misma fuente salen de la misma región, salvo los que esa región no tiene.
 
@@ -99,11 +99,38 @@ Cada fichero es un DEFLATE sin cabecera zlib que contiene, en big-endian: `uint3
 
 Con un CMap vertical, la sustituta CJK aplica a cada glifo la característica `vert` de su tabla GSUB (sustituciones simples): así se giran `ー`, `〜`, paréntesis y corchetes, y la coma y el punto pasan a su esquina. El texto devuelto es el original.
 
+### Serif o palo seco
+
+Se decide por los nombres de la fuente (los dos `/BaseFont` y `/FontName`) y, si no dicen nada, por la bandera `/Serif` del descriptor. Un nombre de palo seco manda sobre la bandera.
+
+| Estilo | El nombre contiene | El nombre tiene como palabra |
+|---|---|---|
+| Palo seco | `Sans`, `Gothic`, `KozGo`, `HiraMaru`, `Heiti`, `SimHei`, `YaHei`, `JhengHei`, `ZenHei`, `Gulim`, `Dotum`, `Malgun`, `Meiryo`, `DengXian` | `Kaku`, `MHei` |
+| Serif | `Serif`, `Mincho`, `HeiseiMin`, `KozMin`, `HiraMin`, `Ryumin`, `SimSun`, `MingLiU`, `FangSong`, `Gungsuh`, `Myungjo`, `Myeongjo`, `KaiTi`, `KaiShu`, `DFKai`, `SimKai`, `SimFang` | `Ming`, `MingTi`, `Song`, `SongTi`, `STSong`, `MSung`, `Batang`, `BatangChe` |
+
+Las palabras de un nombre se separan por las mayúsculas, los guiones, las cifras y demás signos, sin el prefijo de subconjunto: `AdobeSongStd` y `AR-PL-UMing` tienen `Song` y `Ming`, pero `ComingSoon`, `Fleming` y `Samsung-Bold` no tienen `Song`, `Ming` ni `MSung`.
+
+Muchos PDF chinos, japoneses y coreanos escriben el nombre en su propia escritura con los bytes de GBK, Shift-JIS, Big5, EUC-KR o UTF-8 (`黑体`, `ＭＳ 明朝`). Esos nombres se decodifican y se miran primero: `黑`, `ゴシック`, `等线`, `고딕`, `돋움`, `굴림` o `맑은` son de palo seco; `宋`, `明朝`, `明體`, `楷`, `바탕`, `명조` o `궁서`, serif.
+
+Las palabras de palo seco se miran primero. Si no hay ninguna de las dos, valen las tablas de [familias de oficina](#familias-de-oficina) y de las estándar: `Arial` es de palo seco y `Times New Roman` tiene serifa.
+
+FangSong (仿宋, «imitación Song») y KaiTi (楷体, la letra regular de pincel) van a la serif: FangSong es de la familia Song, y los trazos de KaiTi, con contraste entre gruesos y finos y remates, se parecen mucho más a un Ming que a un palo seco.
+
+Cada carácter se busca en este orden:
+
+1. La serif de la región.
+2. La sans de la misma región.
+3. Las sans de las demás regiones. En una Type0 de fuera de las colecciones sin región en el nombre, la región es la que sale de sus caracteres, y su serif sí se usa.
+
+La sans solo se carga si la serif no tiene algún carácter. Los caracteres que dibuja la Liberation y los avances no cambian.
+
 ### Negrita y fina
 
-Las Noto Sans CJK incluidas son de peso Regular. Los demás pesos se sintetizan desplazando el contorno: no cambian los avances ni el texto, y al ser un solo relleno no se oscurecen los bordes con transparencia. El peso pedido sale de `/FontWeight`; si falta, del nombre (`Thin`, `Light`, `Medium`, `SemiBold`, `Bold`, `Black`…) y después de `/StemV` (hasta 100 es regular, 130 negrita y 170 la más gruesa; un valor bajo no adelgaza, porque muchas fuentes regulares declaran 50 o 56). Un nombre más grueso que el regular y la bandera `/ForceBold` pueden subirlo.
+Las Noto CJK incluidas son de peso Regular. Los demás pesos se sintetizan desplazando el contorno: no cambian los avances ni el texto, y al ser un solo relleno no se oscurecen los bordes con transparencia. El peso pedido sale de `/FontWeight`; si falta, del nombre (`Thin`, `Light`, `Medium`, `SemiBold`, `Bold`, `Black`…) y después de `/StemV` (hasta 100 es regular, 130 negrita y 170 la más gruesa; un valor bajo no adelgaza, porque muchas fuentes regulares declaran 50 o 56). Un nombre más grueso que el regular y la bandera `/ForceBold` pueden subirlo.
 
 A 900 los trazos engordan 0,045 em, con un aumento proporcional desde 400. Como en una negrita dibujada a mano, los ideogramas densos engordan menos: si el contorno de un glifo mide más de 10 em, el aumento se reduce en esa proporción (`龘`, de 21 em, engorda algo menos de la mitad). Además, ningún contorno cambia de sentido ni se anula: el desplazamiento de un hueco, o de un trazo al adelgazar, se limita a la mitad de su área dividida por su perímetro, y los contornos sin área no se tocan. Las finas adelgazan 0,0001 em por punto de peso, con un tope de 0,025 em: a 300 la diferencia es de 0,01 em y solo se aprecia en tamaños grandes; más allá del tope los trazos horizontales se romperían.
+
+Los trazos horizontales de la serif miden unos 0,03 em, así que sus finas adelgazan como mucho 0,012 em.
 
 ## Procedencia y licencias
 
@@ -116,6 +143,33 @@ Las cuatro Noto Sans CJK proceden de [`notofonts/noto-cjk`](https://github.com/n
 | `NotoSansSC-Regular.otf` | 8331336 | `faa6c9df652116dde789d351359f3d7e5d2285a2b2a1f04a2d7244df706d5ea9` |
 | `NotoSansTC-Regular.otf` | 5683368 | `5bab0cb3c1cf89dde07c4a95a4054b195afbcfe784d69d75c340780712237537` |
 
+
+Las cuatro Noto Serif CJK proceden del mismo commit, carpeta `Serif/SubsetOTF/{JP,KR,SC,TC}`, bajo SIL Open Font License 1.1, copiada en [`LICENSE-NotoSerifCJK.txt`](../src/fonts/cjk/LICENSE-NotoSerifCJK.txt). Ni la licencia ni las fuentes declaran nombres reservados (*Reserved Font Name*), así que la versión recortada conserva su nombre; sigue bajo la misma licencia y con sus avisos de copyright en la tabla `name`.
+
+| Original | Bytes | SHA-256 |
+|---|---:|---|
+| `JP/NotoSerifJP-Regular.otf` | 6210492 | `2c9a12dbd4f2408c4610c7ee84a108b62d7236c3775baed618c64d9cb44b2f04` |
+| `KR/NotoSerifKR-Regular.otf` | 7669020 | `5ea012e15cb7eacc1f680aee1703f3b164791b1443ea3e52b65080cca5d179cf` |
+| `SC/NotoSerifSC-Regular.otf` | 11625800 | `e8f396decc1f0963a016a989c3d8852e863d1350996f573860a80767c83a1cd3` |
+| `TC/NotoSerifTC-Regular.otf` | 7936104 | `63515eb0622d589a2f4062e8757c598b3da3bffd053f69abd181c210158ef10c` |
+
+Se incluyen recortadas a los caracteres habituales de cada región:
+
+| Fichero | Juego | Bytes | SHA-256 |
+|---|---|---:|---|
+| `NotoSerifJP-Regular.otf` | EUC-JP (JIS X 0208) | 2162456 | `b4ddda3c2b8e5b150168275e157cf79a090cd273e0915b0d2ae4fcf004b77b08` |
+| `NotoSerifKR-Regular.otf` | EUC-KR (KS X 1001) | 2340716 | `b4d5a421619622c8efca92692fb4214dfae382b54c39cd36bd62a2a974ec3916` |
+| `NotoSerifSC-Regular.otf` | GB 2312 | 2217448 | `8f38c590c1c1832d69d78a5e008141cfda6c3f5f8345906d68eb3d99a7d9daf0` |
+| `NotoSerifTC-Regular.otf` | Big5 | 4608416 | `765088b8a3df8092d6dc502a6677e1c5c755c0d438e7da6a7b00a6bd9c25c58e` |
+
+A cada juego se suman ASCII, Latin-1, la puntuación general, ①–⑳, los símbolos CJK, kana, bopomofo, las formas verticales y las de ancho completo y medio. Se conservan la característica `vert` de GSUB con sus glifos y los contornos y anchos originales; se quitan el *hinting*, las demás características y las tablas `BASE`, `DSIG`, `GDEF`, `GPOS`, `VORG`, `vhea` y `vmtx`, que el motor no lee. El guion comprueba los SHA-256 de los originales y regenera los ficheros byte a byte:
+
+```sh
+git clone --filter=blob:none https://github.com/notofonts/noto-cjk.git
+git -C noto-cjk checkout f8d157532fbfaeda587e826d4cd5b21a49186f7c
+mkdir originales && cp noto-cjk/Serif/SubsetOTF/{JP,KR,SC,TC}/NotoSerif??-Regular.otf originales/
+uv run --no-project --python 3.13 --with fonttools==4.69.1 python -I scripts/subset-serif-cjk.py originales src/fonts/cjk
+```
 
 Los doce Liberation proceden de [`go-fonts/liberation`](https://github.com/go-fonts/liberation), commit `b6a58c42ef962e0201fb4b7f932d6d96bf523e54`, bajo SIL Open Font License 1.1. La licencia está copiada en [`src/fonts/fallback/LICENSE-SIL`](../src/fonts/fallback/LICENSE-SIL).
 
@@ -157,13 +211,14 @@ Para una fuente simple no incrustada se aplica este orden:
 2. Si falta `/Widths`, se usa la métrica estándar de Symbol o ZapfDingbats cuando está disponible. En los demás casos se usa el avance del glifo de repuesto redondeado a milésimas de em.
 3. `/Encoding`, `/Differences` y `/ToUnicode`; si no hay codificación PDF se usa `StandardEncoding` para las fuentes de texto y la codificación integrada para Symbol y ZapfDingbats. Los nombres de glifo de Symbol y ZapfDingbats también funcionan en `/Differences`.
 
-Para una fuente Type0 sin programa incrustado que no sea de una colección CJK se usa un sustituto Liberation, con las Noto Sans CJK para lo que le falte, solo si existe `/ToUnicode`. El contorno se elige por el Unicode de `/ToUnicode`; los avances siempre salen de `/W` y `/DW` del PDF. Fuera de las colecciones CJK, un CMap `Identity-H` o un CID numérico no se interpretan como Unicode.
+Para una fuente Type0 sin programa incrustado que no sea de una colección CJK se usa un sustituto Liberation, con las Noto CJK para lo que le falte (véase [CJK](#cjk)), solo si existe `/ToUnicode`. El contorno se elige por el Unicode de `/ToUnicode`; los avances siempre salen de `/W` y `/DW` del PDF. Fuera de las colecciones CJK, un CMap `Identity-H` o un CID numérico no se interpretan como Unicode.
 
 Si faltan los anchos explícitos en Symbol y ZapfDingbats, se usan las medidas estándar de cada glifo en milésimas de em. Para obtener las dos tablas se consultaron los 256 avances de cada fuente mediante `reportlab.pdfbase.pdfmetrics.getFont(nombre).widths` en ReportLab 5.1.0. El ejecutable solo usa los valores numéricos. Si `/Differences` cambia un glifo, su avance se busca por nombre.
 
 ## Límites conocidos
 
-- CJK solo trae fuentes sin serifa de peso Regular: Mincho, Song, Ming y Batang salen en palo seco y no se sintetiza la cursiva.
+- CJK solo trae el peso Regular y no se sintetiza la cursiva.
+- La serif está recortada: lo que queda fuera de su juego (por ejemplo `髙` en japonés, el hangul fuera de KS X 1001 o los ideogramas fuera de GB 2312) se dibuja en palo seco, y puede mezclar los dos estilos en una línea.
 - Un CID sin Unicode conocido o un carácter que Noto no tiene queda vacío.
 - Los glifos de Symbol del área de uso privado se conservan con su Unicode estándar para el texto; al dibujarlos se usan equivalentes tipográficos modernos (por ejemplo, piezas de paréntesis, corchetes, llaves e integrales) cuando la fuente Noto no contiene el punto de código privado.
 - Un glifo Unicode que no exista en la fuente de repuesto se omite; no se sintetiza desde otro glifo ni se dibuja `.notdef` como texto.

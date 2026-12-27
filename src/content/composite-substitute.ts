@@ -2,11 +2,13 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfObject } from '../cos/objects.ts';
 import type { CidCollection } from '../fonts/cid-unicode.ts';
 import { extendWithCjk, resolveCjkFallback } from '../fonts/cjk-fallback.ts';
+import { cjkStyleFromNames } from '../fonts/cjk-style.ts';
 import { emboldeningFor } from '../fonts/cjk-weight.ts';
 import { type PictographFont, resolvePictographs } from '../fonts/pictographs.ts';
 import { resolveStandardFallback, type UnicodeFallbackFont } from '../fonts/standard-fonts.ts';
 import type { CidTextSource } from './cid-text.ts';
 
+const FLAG_SERIF = 1 << 1;
 const FLAG_FORCE_BOLD = 1 << 18;
 
 export type CompositeSubstituteOptions = {
@@ -58,8 +60,10 @@ export function resolveCompositeSubstitute(
       stemV: number('StemV'),
       forceBold: flags !== undefined && (flags & FLAG_FORCE_BOLD) !== 0,
     });
-  const cjk =
-    collection === undefined ? undefined : resolveCjkFallback(collection, vertical, emboldening());
+  const flaggedStyle = flags !== undefined && (flags & FLAG_SERIF) !== 0 ? 'serif' : 'sans';
+  const style = cjkStyleFromNames(names) ?? flaggedStyle;
+  const cjkLook = () => ({ style, vertical, emboldening: emboldening() });
+  const cjk = collection === undefined ? undefined : resolveCjkFallback(collection, cjkLook());
   const latin = () =>
     resolveStandardFallback({
       readable,
@@ -75,8 +79,7 @@ export function resolveCompositeSubstitute(
           latin: latin(),
           names,
           texts: () => options.texts.mappedTargets(),
-          vertical,
-          emboldening: emboldening(),
+          ...cjkLook(),
         })
       : latin();
   const substitute = () => cjk ?? (readable ? extended() : undefined);

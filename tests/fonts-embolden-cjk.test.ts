@@ -9,6 +9,7 @@ const DENSE = '龘龍龜鬱靐齉龖爨鑿鸞灩纛麤齾驫鱻朤鼺齼龗讟�
 const SAMPLE_STEP = 61;
 const CURVE_STEPS = 16;
 const STROKES = [0.045, 0.0225, -0.025];
+const STYLES = ['sans', 'serif'] as const;
 const BUDGETS = [DENSE_PERIMETER_EM, Number.POSITIVE_INFINITY];
 const REGIONS: readonly CidCollection[] = ['Japan1', 'GB1', 'CNS1', 'Korea1'];
 
@@ -70,9 +71,11 @@ function contourAreas({ verbs, points }: Outline): number[] {
 }
 
 describe('Engrosado de ideogramas densos', () => {
-  for (const region of REGIONS) {
-    test(`ningún contorno de ${region} cambia de signo ni se anula`, () => {
-      const font = resolveCjkFallback(region, false, 0);
+  for (const [style, region] of STYLES.flatMap((style) =>
+    REGIONS.map((region) => [style, region] as const),
+  )) {
+    test(`ningún contorno de ${style} ${region} cambia de signo ni se anula`, () => {
+      const font = resolveCjkFallback(region, { style, vertical: false, emboldening: 0 });
       const broken: string[] = [];
       let checked = 0;
       for (const character of sample()) {

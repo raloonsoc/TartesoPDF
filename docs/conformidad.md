@@ -36,7 +36,6 @@ Los apartados son los de ISO 32000-1.
 
 | Función | Qué ve quien lee | Issue |
 |---|---|---|
-| Serif al sustituir fuentes CJK | Mincho, Song, Ming y Batang salen en palo seco | [#77](https://github.com/raloonsoc/TartesoPDF/issues/77) |
 | Imagen de más de 256 MB descomprimidos (un A0 en gris a 600 ppp) | La imagen no sale | [#34](https://github.com/raloonsoc/TartesoPDF/issues/34) |
 | Imagen que supera el trabajo de dibujo (un A0 de un bit a 600 ppp dibujado a 8000 px) | «Trabajo de dibujo de imagen excesivo» y la imagen no sale | [#34](https://github.com/raloonsoc/TartesoPDF/issues/34) |
 
