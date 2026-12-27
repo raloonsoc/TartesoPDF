@@ -8,7 +8,11 @@ import {
 } from './arena/conformance-report.ts';
 import { ArenaReportError } from './arena/report.ts';
 
-const HEADER = JSON.stringify({ tipo: 'corpus', semilla: 7, lado: 992, limite: 30 });
+function headerLine(cases: readonly string[]): string {
+  return JSON.stringify({ tipo: 'corpus', semilla: 7, lado: 992, limite: 30, casos: cases });
+}
+
+const HEADER = headerLine(['base']);
 
 function caseLine(fields: Readonly<Record<string, unknown>>): string {
   return JSON.stringify({
@@ -66,6 +70,18 @@ describe('lectura de la salida del arnés', () => {
 
   test('rechaza una salida sin casos', () => {
     expect(() => parseSuiteOutput(`${HEADER}\n`)).toThrow(ArenaReportError);
+  });
+
+  test('rechaza una salida truncada entre dos casos', () => {
+    const output = `${headerLine(['base', 'otro'])}\n${caseLine({})}\n`;
+    expect(() => parseSuiteOutput(output)).toThrow('faltan 1 de 2 casos: otro');
+  });
+
+  test('rechaza casos repetidos o que la cabecera no anuncia', () => {
+    const repeated = `${headerLine(['base', 'otro'])}\n${caseLine({})}\n${caseLine({})}\n`;
+    expect(() => parseSuiteOutput(repeated)).toThrow('caso repetido: base');
+    const unknown = `${HEADER}\n${caseLine({})}\n${caseLine({ nombre: 'intruso' })}\n`;
+    expect(() => parseSuiteOutput(unknown)).toThrow('caso no anunciado: intruso');
   });
 
   test('rechaza una clase desconocida y una línea truncada', () => {

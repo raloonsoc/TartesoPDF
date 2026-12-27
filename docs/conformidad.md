@@ -16,7 +16,7 @@ bun tests/arena/conformance.ts RUTA
 bun tests/arena/conformance.ts RUTA --estabilidad
 ```
 
-Sin `--estabilidad` solo se mide la conformidad. La salida indica el commit de la arena, la máquina, la versión de Bun, la semilla, la nota total, la nota de cada grupo y cada caso que falla con su causa. Se lanzan tres casos a la vez; en un equipo muy cargado, un caso de estabilidad puede agotar su tiempo sin que el motor haya cambiado.
+Antes de medir se comprueba que los corpus están enteros (cada prueba, sus objetivos, cada caso hostil y los 150 ficheros de fuzzing); si falta algo, la orden termina con error y no da nota. Sin `--estabilidad` solo se mide la conformidad. La salida indica el commit de la arena, la máquina, la versión de Bun, la semilla, la nota total, la nota de cada grupo y cada caso que falla con su causa. Se lanzan tres casos a la vez; en un equipo muy cargado, un caso de estabilidad puede agotar su tiempo sin que el motor haya cambiado.
 
 La estabilidad solo vigila el tope de memoria en macOS, porque así lo hace la arena.
 
@@ -37,10 +37,10 @@ Los apartados son los de ISO 32000-1. **Los números de issue marcados como `#PE
 
 | Función | Qué ve quien lee | Issue |
 |---|---|---|
-| Rellenar y trazar con transparencia como un solo objeto (§11.7.4.4): operadores `B` y `b`, y modos de texto 2 y 6 | La mitad interior del borde deja ver el relleno: sale un reborde de otro color | **#PENDIENTE-A** |
+| Rellenar y trazar con transparencia como un solo objeto (§11.7.4.4): operadores `B`, `B*`, `b` y `b*`, y modos de texto 2 y 6 | La mitad interior del borde deja ver el relleno: sale un reborde de otro color | **#PENDIENTE-A** |
 | *Text knockout*, activo por defecto (§9.3.8) | Los glifos solapados de un texto translúcido se oscurecen entre sí | **#PENDIENTE-A** |
 | `/BM /Compatible`, que equivale a `Normal` (§11.3.5) | En una lista se salta y se aplica el modo siguiente; suelto, avisa de modo desconocido | **#PENDIENTE-A** |
-| Anotaciones y campos sin `/AP`, y `/NeedAppearances` (§12.5.5 y §12.7.3.3) | Los valores de un formulario, los resaltados, las formas y el texto libre no salen, y no hay aviso | **#PENDIENTE-B** |
+| Anotaciones y campos sin `/AP`, y `/NeedAppearances` (§12.5.5, §12.7.2, tabla 218, y §12.7.3.3) | Los valores de un formulario, los resaltados, las formas y el texto libre no salen, y no hay aviso | **#PENDIENTE-B** |
 | Bandera `Invisible` en anotaciones de tipo no estándar (§12.5.3) | Se dibuja una anotación que debía ocultarse | **#PENDIENTE-B** |
 | `NoRotate` implícito de las anotaciones de texto (§12.5.6.4) | En una página girada, el icono de la nota sale girado | **#PENDIENTE-B** |
 | Fuentes CJK sin incrustar con ordenación `Identity` y `ToUnicode` | El texto desaparece entero, sin aviso | **#PENDIENTE-C** |
@@ -56,7 +56,8 @@ Los apartados son los de ISO 32000-1. **Los números de issue marcados como `#PE
 | Type 3 en el modo de texto 7: solo el modo 3 debe afectarle (§9.3.6) | El texto no sale | **#PENDIENTE-F** |
 | `/SMask` en una ImageMask (tabla 89) | La plantilla se pinta opaca; si cuelga de `/Mask`, la imagen entera no sale | **#PENDIENTE-F** |
 | JPX en CIELab (§7.4.9) | La imagen no sale, aunque declare `/ColorSpace` | **#PENDIENTE-F** |
-| Perfiles ICC, `/DefaultGray`, `/DefaultRGB`, `/DefaultCMYK` e intención de salida (§8.6.5) | Los colores de Adobe RGB u otros perfiles amplios salen apagados o desviados | **#PENDIENTE-G** |
+| Funciones de transferencia `/TR` y `/TR2` del estado gráfico (§10.4) | Los colores que alteran salen sin cambiar | **#PENDIENTE-F** |
+| Perfiles ICC, `/DefaultGray`, `/DefaultRGB` y `/DefaultCMYK` (§8.6.5) | Los colores de Adobe RGB u otros perfiles amplios salen apagados o desviados | **#PENDIENTE-G** |
 
 ## Lo que no se va a hacer
 
@@ -70,7 +71,8 @@ Los apartados son los de ISO 32000-1. **Los números de issue marcados como `#PE
 | Bandera `NoZoom` | La anotación crece con el lado pedido | Al dibujar a un tamaño en píxeles no existe un aumento del 100 %; corresponde al visor ([#38](https://github.com/raloonsoc/TartesoPDF/issues/38)) |
 | Trazos con más de 524 288 guiones | Se dibujan continuos | Tope defensivo; ningún documento normal llega a él |
 | Sobreimpresión (`/OP`, `/op`, `/OPM`) | Las tintas tapadas no se mezclan como en imprenta | Depende del dispositivo (§8.6.7) y la salida es una pantalla RGB |
-| Transferencia, tramado y generación de negro del estado gráfico | Nada en pantalla | Solo sirven para imprimir |
+| Tramado y generación de negro del estado gráfico | Nada en pantalla | Solo sirven para imprimir |
+| Intención de salida (§14.11.5) | Un PDF/X o PDF/A se ve sin el perfil de la imprenta prevista | La norma la ofrece como perfil posible para producción, no obliga a usarla al mostrar en pantalla |
 | XFA, JavaScript, multimedia y 3D | Se ve la página estática del PDF | Piden un motor aparte y quedan fuera de dibujar páginas |
 
 ## Investigado y conforme

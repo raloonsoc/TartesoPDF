@@ -74,6 +74,29 @@ function parseCase(value: Record<string, unknown>, context: string): CaseResult 
   };
 }
 
+function parseExpectedNames(value: unknown): readonly string[] {
+  const context = 'línea del corpus: "casos"';
+  if (!isUnknownArray(value) || value.length === 0) {
+    throw new ArenaReportError(`${context} debe ser una lista no vacía`);
+  }
+  return value.map((item) => requireNonEmptyString(item, context));
+}
+
+function requireAnnouncedCases(expected: readonly string[], cases: readonly CaseResult[]): void {
+  const pending = new Set(expected);
+  const seen = new Set<string>();
+  for (const { name } of cases) {
+    if (seen.has(name)) throw new ArenaReportError(`caso repetido: ${name}`);
+    if (!pending.delete(name)) throw new ArenaReportError(`caso no anunciado: ${name}`);
+    seen.add(name);
+  }
+  if (pending.size > 0) {
+    throw new ArenaReportError(
+      `faltan ${pending.size} de ${expected.length} casos: ${[...pending].join(', ')}`,
+    );
+  }
+}
+
 export function parseSuiteOutput(raw: string): Suite {
   const records = raw
     .split('\n')
@@ -89,7 +112,9 @@ export function parseSuiteOutput(raw: string): Suite {
   if (header === undefined || header.tipo !== 'corpus') {
     throw new ArenaReportError('la salida del arnés no empieza por la línea del corpus');
   }
-  if (rest.length === 0) throw new ArenaReportError('el arnés no ha medido ningún caso');
+  const expected = parseExpectedNames(header.casos);
+  const cases = rest.map((record, position) => parseCase(record, `caso ${position + 1}`));
+  requireAnnouncedCases(expected, cases);
   return {
     seed:
       header.semilla === null
@@ -97,7 +122,7 @@ export function parseSuiteOutput(raw: string): Suite {
         : requireSafeInteger(header.semilla, 'línea del corpus: "semilla"'),
     side: requirePositiveInteger(header.lado, 'línea del corpus: "lado"'),
     limitSeconds: requirePositiveInteger(header.limite, 'línea del corpus: "limite"'),
-    cases: rest.map((record, position) => parseCase(record, `caso ${position + 1}`)),
+    cases,
   };
 }
 
