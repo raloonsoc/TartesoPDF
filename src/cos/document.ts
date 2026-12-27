@@ -9,6 +9,7 @@ import {
   type OpenedEncryption,
   openDocumentEncryption,
 } from './encryption.ts';
+import { type ImageStream, withGlobals } from './jbig2-globals.ts';
 import { Lexer } from './lexer.ts';
 import { ObjectParser } from './object-parser.ts';
 import { type ObjectStream, readCompressedObject, readObjectStream } from './object-stream.ts';
@@ -170,11 +171,12 @@ export class CosDocument {
     return stream;
   }
 
-  readImageStream(stream: PdfStream): DecodedImageStream {
+  readImageStream(stream: PdfStream): ImageStream {
     const data = this.readEncodedStream(stream);
     this.pageBudget?.checkDeadline();
+    let decoded: DecodedImageStream;
     try {
-      return decodeStreamForImage(
+      decoded = decodeStreamForImage(
         data,
         stream.dictionary,
         (object) => this.resolve(object),
@@ -189,6 +191,7 @@ export class CosDocument {
       if (error instanceof PdfStreamLimitError) this.chargeWork(MAX_DECODED_STREAM_BYTES);
       throw error;
     }
+    return withGlobals(this, decoded);
   }
 
   private chargeDecodedStage(bytes: number): number {

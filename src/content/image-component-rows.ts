@@ -3,15 +3,18 @@ import type { PdfStream } from '../cos/objects.ts';
 import { ImageError } from '../images/image-error.ts';
 import { decodeJpeg } from '../images/jpeg.ts';
 import { unpackSamples, unpackWideSamples } from '../images/samples.ts';
+import { readImageData } from './image-samples.ts';
 
 const MAX_COMPONENT_VALUE = 255;
 
 export type ComponentRows = {
   rows(): Iterator<Uint8Array>;
+  readonly problem?: string | undefined;
 };
 
 export type SampleRows = {
   readonly maxSample: number;
+  readonly problem?: string | undefined;
   rows(): Iterator<Uint8Array | Uint16Array>;
 };
 
@@ -31,7 +34,7 @@ export function createComponentRows(
   stream: PdfStream,
   options: ComponentRowsOptions,
 ): ComponentRows {
-  const streamData = document.readImageStream(stream);
+  const streamData = readImageData(document, stream, options.width, options.height);
   if (streamData.kind === 'dct') {
     const jpeg = decodeJpeg(streamData.data, streamData.colorTransform);
     if (jpeg.width !== options.width || jpeg.height !== options.height) {
@@ -55,7 +58,7 @@ export function createComponentRows(
     components: options.components,
     decode: options.decode,
   });
-  return { rows: () => samples.rows() };
+  return { rows: () => samples.rows(), problem: streamData.problem };
 }
 
 export function createSampleRows(
@@ -65,15 +68,16 @@ export function createSampleRows(
 ): SampleRows {
   const { width, height, components, bitsPerComponent } = options;
   if (bitsPerComponent === WIDE_BITS) {
-    const streamData = document.readImageStream(stream);
+    const streamData = readImageData(document, stream, width, height);
     if (streamData.kind !== 'dct') {
       const samples = unpackWideSamples(streamData.data, width, height, components);
-      return { maxSample: MAX_WIDE_SAMPLE, rows: () => samples.rows() };
+      const { problem } = streamData;
+      return { maxSample: MAX_WIDE_SAMPLE, problem, rows: () => samples.rows() };
     }
   }
   const decode = Array.from({ length: components * 2 }, (_, index) => index % 2);
   const bytes = createComponentRows(document, stream, { ...options, decode });
-  return { maxSample: MAX_COMPONENT_VALUE, rows: () => bytes.rows() };
+  return { maxSample: MAX_COMPONENT_VALUE, problem: bytes.problem, rows: () => bytes.rows() };
 }
 
 function applyDecodeToRows(

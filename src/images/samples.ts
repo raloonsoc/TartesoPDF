@@ -187,6 +187,10 @@ export function unpackRow(
     }
     return output;
   }
+  if (bitsPerComponent === 1 && components === 1) {
+    unpackBilevel(data, rowStart, output, decode);
+    return output;
+  }
   const maxSample = (1 << bitsPerComponent) - 1;
   let bitPosition = rowStart * 8;
   for (let index = 0; index < sampleCount; index++) {
@@ -201,6 +205,21 @@ export function unpackRow(
     output[index] = applyDecode(sample / maxSample, component, decode, 255);
   }
   return output;
+}
+
+function unpackBilevel(
+  data: Uint8Array,
+  rowStart: number,
+  output: Uint8Array,
+  decode: Float64Array,
+): void {
+  const clear = applyDecode(0, 0, decode, 255);
+  const set = applyDecode(1, 0, decode, 255);
+  let byte = 0;
+  for (let index = 0; index < output.length; index++) {
+    if ((index & 7) === 0) byte = data[rowStart + (index >> 3)] ?? 0;
+    output[index] = (byte & (0x80 >> (index & 7))) === 0 ? clear : set;
+  }
 }
 
 export function applyDecode(
