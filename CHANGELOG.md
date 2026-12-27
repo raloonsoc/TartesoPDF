@@ -32,6 +32,7 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 
 ### Corregido
 
+- Una máscara de imagen con `/SMask` ya no sale opaca, y una imagen cuya `/Mask` lleva su propio `/SMask` ya no desaparece.
 - Aplica las funciones de transferencia `/TR` y `/TR2` del estado gráfico a rellenos, trazos, texto, imágenes, plantillas y sombreados opacos.
 - Los degradados y colores con funciones muestreadas `/Order 3` se dibujan, con interpolación cúbica.
 - Las capas respetan `/Intent`: una capa `Design` apagada ya no oculta nada en la vista normal, ni directamente ni a través de sus `/OCMD`.

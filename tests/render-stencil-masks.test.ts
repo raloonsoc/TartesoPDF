@@ -490,3 +490,102 @@ describe('Máscaras de tamaño distinto al de la imagen', () => {
     expectColor(surface, 10, 20, BLUE);
   });
 });
+
+describe('/SMask en una máscara de imagen', () => {
+  const GRAY = '/ColorSpace /DeviceGray /BitsPerComponent 8';
+  const stencil = '/Width 2 /Height 1 /ImageMask true /SMask 5 0 R';
+
+  test('la plantilla deja ver el fondo donde la máscara es transparente', () => {
+    const { surface } = render({
+      image: stencil,
+      data: Uint8Array.of(0),
+      objects: [[5, maskObject(`/Width 2 /Height 1 ${GRAY}`, Uint8Array.of(0, 255))]],
+    });
+    expectColor(surface, 10, 20, BLUE);
+    expectColor(surface, 30, 20, RED);
+  });
+
+  test('la opacidad de la máscara se combina con la forma de la plantilla', () => {
+    const { surface } = render({
+      image: stencil,
+      objects: [[5, maskObject(`/Width 2 /Height 1 ${GRAY}`, Uint8Array.of(128, 128))]],
+    });
+    expectColor(surface, 10, 20, HALF_RED);
+    expectColor(surface, 30, 20, BLUE);
+  });
+
+  test('una máscara de otro tamaño conserva las dos rejillas', () => {
+    const { surface } = render({
+      image: stencil,
+      objects: [[5, maskObject(`/Width 1 /Height 2 ${GRAY}`, Uint8Array.of(255, 0))]],
+    });
+    expectColor(surface, 10, 10, RED);
+    expectColor(surface, 30, 10, BLUE);
+    expectColor(surface, 10, 30, BLUE);
+  });
+
+  test('girada también respeta la máscara', () => {
+    const { surface } = render({
+      image: stencil,
+      data: Uint8Array.of(0),
+      content: `${BACKGROUND} 1 0 0 rg q 0 40 -40 0 40 0 cm /Im Do Q`,
+      objects: [[5, maskObject(`/Width 2 /Height 1 ${GRAY}`, Uint8Array.of(0, 255))]],
+    });
+    expectColor(surface, 20, 30, BLUE);
+    expectColor(surface, 20, 10, RED);
+  });
+
+  test('con un patrón como color', () => {
+    const { surface } = render({
+      image: stencil,
+      data: Uint8Array.of(0),
+      content: `${BACKGROUND} /Pattern cs /P scn q 40 0 0 40 0 0 cm /Im Do Q`,
+      resources:
+        '/Pattern << /P << /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 40 0] /Extend [true true] /Function << /FunctionType 2 /Domain [0 1] /C0 [0 1 0] /C1 [0 1 0] /N 1 >> >> >> >>',
+      objects: [[5, maskObject(`/Width 2 /Height 1 ${GRAY}`, Uint8Array.of(0, 255))]],
+    });
+    expectColor(surface, 10, 20, BLUE);
+    expectColor(surface, 30, 20, GREEN);
+  });
+
+  test('sustituye a la máscara suave del estado gráfico', () => {
+    const { surface } = render({
+      image: stencil,
+      data: Uint8Array.of(0),
+      content: `${BACKGROUND} /G gs 1 0 0 rg q 40 0 0 40 0 0 cm /Im Do Q`,
+      resources: '/ExtGState << /G << /SMask << /S /Alpha /G 6 0 R >> >> >>',
+      objects: [
+        [5, maskObject(`/Width 2 /Height 1 ${GRAY}`, Uint8Array.of(255, 255))],
+        [
+          6,
+          {
+            dictionary:
+              '/Type /XObject /Subtype /Form /BBox [0 0 40 40] /Group << /S /Transparency >>',
+            data: new Uint8Array(0),
+          },
+        ],
+      ],
+    });
+    expectColor(surface, 10, 20, RED);
+  });
+});
+
+test('un /Mask con su propio /SMask no hace desaparecer la imagen', () => {
+  const { surface, problems } = render({
+    image: '/Width 2 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Mask 5 0 R',
+    data: Uint8Array.of(255, 0, 0, 255, 0, 0),
+    objects: [
+      [5, maskObject('/Width 2 /Height 1 /ImageMask true /SMask 6 0 R', Uint8Array.of(0b01000000))],
+      [
+        6,
+        maskObject(
+          '/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8',
+          Uint8Array.of(0),
+        ),
+      ],
+    ],
+  });
+  expectColor(surface, 10, 20, RED);
+  expectColor(surface, 30, 20, BLUE);
+  expect(problems).toEqual(['/Mask de imagen: se ignora su /SMask']);
+});

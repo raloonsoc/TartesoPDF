@@ -216,3 +216,28 @@ test.each([
   expect(problems.some((problem) => problem.includes('transferencia'))).toBe(true);
   expect(colorAt(90, 90)).toEqual([...WHITE]);
 });
+
+test('una plantilla con /SMask conserva su color (§11.7.5.2)', () => {
+  const spec = transferred(
+    '/T gs 1 0 0 rg q 60 0 0 60 10 10 cm /I Do Q',
+    undefined,
+    '/XObject << /I 10 0 R >>',
+    [
+      [
+        10,
+        stream(
+          '00>',
+          '/Subtype /Image /Width 1 /Height 1 /ImageMask true /Filter /AHx /SMask 11 0 R',
+        ),
+      ],
+      [
+        11,
+        stream(
+          'ff>',
+          '/Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceGray /Filter /AHx',
+        ),
+      ],
+    ],
+  );
+  expect(pixel(spec)).toEqual([...RED]);
+});

@@ -2,7 +2,7 @@ import type { WorkCharge } from './coverage.ts';
 import { type Clip, clipCoverageAt } from './clip-region.ts';
 import type { PaintOptions } from './composite.ts';
 import { footprintAreaWithin, setPixelFootprint } from './image-cell-area.ts';
-import { blendPixel } from './image-draw-pixels.ts';
+import { blendPixel, type StencilInk } from './image-draw-pixels.ts';
 import {
   bufferRows,
   checkImageWork,
@@ -55,6 +55,7 @@ type Target = {
   readonly surface: Surface;
   readonly clip: Clip | undefined;
   readonly paint: PaintOptions | undefined;
+  readonly ink: StencilInk | undefined;
   readonly bounds: ReturnType<typeof deviceBounds>;
 };
 
@@ -67,6 +68,7 @@ export function drawCovered(
   charge?: WorkCharge,
   clip?: Clip,
   paint?: PaintOptions,
+  ink?: StencilInk,
 ): void {
   const bounds = deviceBounds(surface, image.width, image.height, matrix, clip);
   if (bounds.minimumX >= bounds.maximumX || bounds.minimumY >= bounds.maximumY) return;
@@ -95,7 +97,7 @@ export function drawCovered(
     colors: new Uint8Array(0),
     values: new Uint8Array(0),
   };
-  const target = { surface, clip, paint, bounds };
+  const target = { surface, clip, paint, ink, bounds };
   if (orientation === 'oblique') {
     drawOblique(target, sampler, matrix);
     return;
@@ -271,16 +273,20 @@ function addCell(sampler: Sampler, column: number, row: number, area: number): v
     values[(rows.coverage[row] ?? 0) * plane.width + (columns.coverage[column] ?? 0)] ?? 0;
   const offset = ((rows.image[row] ?? 0) * image.width + (columns.image[column] ?? 0)) * channels;
   const weight = (value / MAX_CHANNEL) * area;
+  sampler.area += area;
+  if (channels === 1) {
+    sampler.alpha += ((colors[offset] ?? 0) / MAX_CHANNEL) * weight;
+    return;
+  }
   const opacity = channels === 4 ? (colors[offset + 3] ?? 0) / MAX_CHANNEL : 1;
   sampler.red += (colors[offset] ?? 0) * weight;
   sampler.green += (colors[offset + 1] ?? 0) * weight;
   sampler.blue += (colors[offset + 2] ?? 0) * weight;
   sampler.alpha += opacity * weight;
-  sampler.area += area;
 }
 
 function emitPixel(
-  { surface, clip, paint }: Target,
+  { surface, clip, paint, ink }: Target,
   sampler: Sampler,
   x: number,
   y: number,
@@ -295,5 +301,16 @@ function emitPixel(
   if (!(area > 0)) return;
   const clipped = clip === undefined ? coverage : coverage * clipCoverageAt(clip, x, y);
   if (clipped <= 0) return;
-  blendPixel(surface, x, y, red / area, green / area, blue / area, alpha / area, clipped, paint);
+  blendPixel(
+    surface,
+    x,
+    y,
+    red / area,
+    green / area,
+    blue / area,
+    alpha / area,
+    clipped,
+    paint,
+    ink,
+  );
 }

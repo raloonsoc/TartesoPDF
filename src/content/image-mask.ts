@@ -46,7 +46,7 @@ function readSoftMask(
   budget: JpxBudget,
 ): ImageMaskSet {
   const stream = resolveMaskStream(document, baseStream, entry, '/SMask');
-  rejectNestedMasks(document, stream, baseStream, '/SMask', ['SMask', 'Mask']);
+  rejectNestedMasks(document, stream, baseStream);
   const dictionary = stream.dictionary;
   validateMaskSubtype(document, dictionary, '/SMask');
   if (isStencilImage(document, dictionary)) {
@@ -96,7 +96,6 @@ function readStencilMask(
   budget: JpxBudget,
 ): ImagePlane {
   const stream = resolveMaskStream(document, baseStream, entry, '/Mask');
-  rejectNestedMasks(document, stream, baseStream, '/Mask', ['SMask']);
   const dictionary = stream.dictionary;
   validateMaskSubtype(document, dictionary, '/Mask');
   if (!isStencilImage(document, dictionary)) {
@@ -104,7 +103,10 @@ function readStencilMask(
   }
   const size = readImageDimensions(document, dictionary, '/Mask');
   const stencil = readStencil(document, stream, size, '/Mask de imagen', budget);
-  return stencil;
+  if (!dictionary.entries.has('SMask')) return stencil;
+  const { width, height } = stencil;
+  const problem = stencil.problem ?? '/Mask de imagen: se ignora su /SMask';
+  return { width, height, problem, rows: () => stencil.rows() };
 }
 
 function resolveMaskStream(
@@ -123,15 +125,9 @@ function resolveMaskStream(
   return resolved;
 }
 
-function rejectNestedMasks(
-  document: CosDocument,
-  stream: PdfStream,
-  baseStream: PdfStream,
-  label: string,
-  keys: readonly string[],
-): void {
+function rejectNestedMasks(document: CosDocument, stream: PdfStream, baseStream: PdfStream): void {
   const dictionary = stream.dictionary;
-  for (const key of keys) {
+  for (const key of ['SMask', 'Mask']) {
     const nested = dictionary.entries.get(key);
     if (nested === undefined) continue;
     let resolved: PdfObject;
@@ -139,16 +135,16 @@ function rejectNestedMasks(
       resolved = document.resolve(nested);
     } catch (error) {
       if (error instanceof PdfError) {
-        throw new PdfError(`${label}: ciclo en las máscaras: ${error.message}`, undefined, {
+        throw new PdfError(`/SMask: ciclo en las máscaras: ${error.message}`, undefined, {
           cause: error,
         });
       }
       throw error;
     }
     if (resolved === baseStream || resolved === stream) {
-      throw new PdfError(`${label}: ciclo en las máscaras de imagen`);
+      throw new PdfError('/SMask: ciclo en las máscaras de imagen');
     }
-    throw new PdfError(`${label}: las máscaras compuestas no están admitidas`);
+    throw new PdfError('/SMask: las máscaras compuestas no están admitidas');
   }
 }
 

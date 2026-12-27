@@ -86,17 +86,15 @@ function paintImage(
   };
   if (image.problem !== undefined) addProblem(context.recorder, image.problem);
   const matrix = multiply(unitMatrix, context.graphics.ctm);
-  const paint = fillPaintFromState(context.graphics);
+  const state = fillPaintFromState(context.graphics);
+  const paint =
+    ownSoftMask && state?.softMask !== undefined ? { ...state, softMask: undefined } : state;
   if (image.format === 'stencil') {
-    paintStencil(context, image, matrix, paint);
+    paintStencil(context, image, matrix, paint, dictionary);
     return;
   }
   if (context.colorLocked) return;
-  context.target.drawImage(
-    withTransfer(context, image, dictionary),
-    matrix,
-    ownSoftMask && paint?.softMask !== undefined ? { ...paint, softMask: undefined } : paint,
-  );
+  context.target.drawImage(withTransfer(context, image, dictionary), matrix, paint);
 }
 
 function withTransfer(
@@ -114,15 +112,21 @@ function paintStencil(
   image: DrawImage,
   matrix: Matrix,
   paint: PaintState | undefined,
+  dictionary: PdfDictionary,
 ): void {
   const { fillSpace } = context.graphics;
   if (paintsNothing(fillSpace)) return;
-  const fillColor = transferColor(fillTransfer(context.graphics), context.graphics.fillColor);
+  const table = fillTransfer(context.graphics);
+  const softened = table !== undefined && hasSoftMask(context.document, dictionary);
+  const fillColor = transferColor(softened ? undefined : table, context.graphics.fillColor);
   if (fillSpace.kind !== 'pattern') {
     context.target.drawImage(image, matrix, paint, { color: fillColor });
     return;
   }
   const source = fillPatternSource(context);
   if (source === undefined) return;
-  context.target.drawImage(image, matrix, paint, { color: fillColor, source });
+  context.target.drawImage(image, matrix, paint, {
+    color: fillColor,
+    source: softened && source.kind === 'shading' ? { ...source, transfer: undefined } : source,
+  });
 }

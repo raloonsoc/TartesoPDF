@@ -80,8 +80,12 @@ export function createImageXObjectSource(
   const base = readImageHeader(document, stream, name);
   if (isStencilImage(document, dictionary)) {
     const stencil = readStencil(document, stream, base, `La máscara de imagen /${name}`, budget);
-    const { width, height, problem } = stencil;
-    return { width, height, format: 'stencil', problem, rows: () => stencil.rows() };
+    const { width, height } = stencil;
+    const coverage = dictionary.entries.has('SMask')
+      ? readImageMasks(document, stream, dictionary, 1, resources, budget)
+      : undefined;
+    const problem = stencil.problem ?? coverage?.problem;
+    return { width, height, coverage, format: 'stencil', problem, rows: () => stencil.rows() };
   }
   const isJpx = isJpxStream(document, dictionary);
   const declared = isJpx ? declaredSpace(document, dictionary, resources) : undefined;
