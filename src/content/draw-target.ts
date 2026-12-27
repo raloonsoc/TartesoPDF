@@ -109,7 +109,12 @@ export type GlyphRun = {
   readonly strokeSource?: PaintSource | undefined;
 };
 
-export type ImageFormat = 'rgb' | 'rgba-premultiplied';
+export type ImageFormat = 'rgb' | 'rgba-premultiplied' | 'stencil';
+
+export type StencilPaint = {
+  readonly color: Color;
+  readonly source?: PaintSource | undefined;
+};
 
 export type DrawImage = {
   readonly width: number;
@@ -136,7 +141,7 @@ export type DrawTarget = {
     source?: PaintSource,
   ): void;
   showGlyphs(run: GlyphRun): void;
-  drawImage(image: DrawImage, matrix: Matrix, paint?: PaintState): void;
+  drawImage(image: DrawImage, matrix: Matrix, paint?: PaintState, stencil?: StencilPaint): void;
   paintShading?(source: ShadingPaintSource, paint?: PaintState): void;
   clipPath?(path: Path, rule: FillRule, matrix: Matrix): void;
   saveClip?(): void;

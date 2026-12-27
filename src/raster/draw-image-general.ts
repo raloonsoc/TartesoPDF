@@ -9,7 +9,7 @@ import {
   type RasterMatrix,
   imageChannels,
 } from './image-draw-types.ts';
-import { blendPixel } from './image-draw-pixels.ts';
+import { blendPixel, type StencilInk } from './image-draw-pixels.ts';
 import { RasterError } from './raster-error.ts';
 import type { Surface } from './surface.ts';
 
@@ -35,6 +35,7 @@ export function drawGeneral(
   budget?: ImageDrawBudget,
   clip?: Clip,
   paint?: PaintOptions,
+  ink?: StencilInk,
 ): void {
   const width = image.width;
   const height = image.height;
@@ -175,6 +176,10 @@ export function drawGeneral(
           if (area <= EDGE_EPSILON) continue;
           const offset = (sourceY * width + sourceX) * channels;
           totalArea += area;
+          if (channels === 1) {
+            sumAlpha += ((source[offset] ?? 0) / MAX_CHANNEL) * area;
+            continue;
+          }
           sumRed += (source[offset] ?? 0) * area;
           sumGreen += (source[offset + 1] ?? 0) * area;
           sumBlue += (source[offset + 2] ?? 0) * area;
@@ -199,6 +204,7 @@ export function drawGeneral(
         sumAlpha / totalArea,
         coverage,
         paint,
+        ink,
       );
     }
   }

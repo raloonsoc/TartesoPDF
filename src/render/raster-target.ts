@@ -12,7 +12,7 @@ import { transformPath } from '../raster/path.ts';
 import { RasterError } from '../raster/raster-error.ts';
 import { createSurface, createTransparentSurface, type Surface } from '../raster/surface.ts';
 import { strokePath as strokeRasterPath } from '../raster/stroke.ts';
-import { createPixelSource } from './paint-source.ts';
+import { createPixelSource, createStencilInk } from './paint-source.ts';
 import {
   chargeTransparencyBudget,
   type TransparencyBudget,
@@ -246,7 +246,7 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
         }
       }
     },
-    drawImage(image, matrix, paint) {
+    drawImage(image, matrix, paint, stencil) {
       const frame = currentFrame(frames);
       if (frame.surface === undefined || isEmptyClip(frame.clip)) return;
       const localMatrix = translateMatrix(matrix, frame.originX, frame.originY);
@@ -258,7 +258,25 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
         paint?.softMask,
       );
       try {
-        drawRasterImage(frame.surface, image, localMatrix, state.imageBudget, frame.clip, options);
+        const ink =
+          stencil === undefined
+            ? undefined
+            : createStencilInk(
+                stencil,
+                frame.originX,
+                frame.originY,
+                state.paintSources,
+                tileTargetFactory(state),
+              );
+        drawRasterImage(
+          frame.surface,
+          image,
+          localMatrix,
+          state.imageBudget,
+          frame.clip,
+          options,
+          ink,
+        );
       } catch (error) {
         if (error instanceof ImageError || error instanceof RasterError) {
           throw new PdfError(`No se pudo dibujar la imagen: ${error.message}`, undefined, {

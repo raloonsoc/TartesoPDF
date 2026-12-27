@@ -73,8 +73,13 @@ function buildImage(
     }
     state.work += work;
     const source = createImageXObjectSource(document, stream, resources, name);
-    const channels = source.format === 'rgba-premultiplied' ? 4 : 3;
+    const channels = channelCount(source);
     const pixels = source.width * source.height;
+    const enlargement = pixels - work;
+    if (state.work + enlargement > MAX_PAGE_IMAGE_WORK) {
+      throw new PdfError('Se agotó el presupuesto de trabajo de imágenes de la página');
+    }
+    state.work += enlargement;
     const bytes = pixels * channels;
     if (
       pixels <= MAX_CACHED_IMAGE_PIXELS &&
@@ -95,7 +100,7 @@ function buildImage(
 }
 
 function materializeImage(source: DrawImage): DrawImage {
-  const channels = source.format === 'rgba-premultiplied' ? 4 : 3;
+  const channels = channelCount(source);
   const rowBytes = source.width * channels;
   const data = new Uint8Array(rowBytes * source.height);
   const iterator = source.rows();
@@ -123,4 +128,9 @@ function materializeImage(source: DrawImage): DrawImage {
       };
     },
   };
+}
+
+function channelCount(image: DrawImage): number {
+  if (image.format === 'stencil') return 1;
+  return image.format === 'rgba-premultiplied' ? 4 : 3;
 }

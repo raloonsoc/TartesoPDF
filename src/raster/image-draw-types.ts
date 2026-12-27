@@ -1,6 +1,6 @@
 import { RasterError } from './raster-error.ts';
 
-export type ImageFormat = 'rgb' | 'rgba-premultiplied';
+export type ImageFormat = 'rgb' | 'rgba-premultiplied' | 'stencil';
 
 export type RasterImage = {
   readonly width: number;
@@ -33,6 +33,9 @@ export function chargeImageWork(work: number, budget: ImageDrawBudget | undefine
 }
 export const MAX_BUFFERED_SOURCE_BYTES = 256 * 1024 * 1024;
 
-export function imageChannels(image: RasterImage): 3 | 4 {
+export type ImageChannels = 1 | 3 | 4;
+
+export function imageChannels(image: RasterImage): ImageChannels {
+  if (image.format === 'stencil') return 1;
   return image.format === 'rgba-premultiplied' ? 4 : 3;
 }

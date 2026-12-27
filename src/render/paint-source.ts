@@ -1,8 +1,15 @@
 import { PdfError } from '../cos/pdf-error.ts';
-import type { Color, DrawTarget, PaintSource, TilingPaintSource } from '../content/draw-target.ts';
+import type {
+  Color,
+  DrawTarget,
+  PaintSource,
+  StencilPaint,
+  TilingPaintSource,
+} from '../content/draw-target.ts';
 import { interpretTilingPattern } from '../content/interpreter.ts';
 import { invert, type Matrix } from '../content/matrix.ts';
 import { sampleShading } from '../content/shading.ts';
+import type { StencilInk } from '../raster/image-draw-pixels.ts';
 import type { PixelSource } from '../raster/paint-source.ts';
 import { createTransparentSurface, type Surface } from '../raster/surface.ts';
 
@@ -33,6 +40,18 @@ export function createPixelSource(
     return createShadingPixelSource(source.shading, source.allowBackground, localMatrix);
   }
   return createTilingPixelSource(source, localMatrix, cache, createTileTarget);
+}
+
+export function createStencilInk(
+  stencil: StencilPaint,
+  originX: number,
+  originY: number,
+  cache: PaintSourceCache,
+  createTileTarget: (surface: Surface) => DrawTarget,
+): StencilInk {
+  if (stencil.source === undefined) return { kind: 'color', color: stencil.color };
+  const source = createPixelSource(stencil.source, originX, originY, cache, createTileTarget);
+  return { kind: 'source', source };
 }
 
 function createShadingPixelSource(

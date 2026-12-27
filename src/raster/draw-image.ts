@@ -2,6 +2,7 @@ import type { Clip } from './clip-region.ts';
 import type { PaintOptions } from './composite.ts';
 import { drawAligned } from './draw-image-aligned.ts';
 import { drawGeneral } from './draw-image-general.ts';
+import type { StencilInk } from './image-draw-pixels.ts';
 import type { ImageDrawBudget, RasterImage, RasterMatrix } from './image-draw-types.ts';
 import { RasterError } from './raster-error.ts';
 import type { Surface } from './surface.ts';
@@ -17,7 +18,11 @@ export function drawImage(
   budget?: ImageDrawBudget,
   clip?: Clip,
   paint?: PaintOptions,
+  ink?: StencilInk,
 ): void {
+  if ((image.format === 'stencil') !== (ink !== undefined)) {
+    throw new RasterError('Solo una máscara de imagen se dibuja con un color');
+  }
   if (
     !Number.isInteger(image.width) ||
     !Number.isInteger(image.height) ||
@@ -54,12 +59,12 @@ export function drawImage(
     Math.abs(matrix.b) > tolerance &&
     Math.abs(matrix.c) > tolerance;
   if (noSwap) {
-    drawAligned(surface, image, matrix, false, budget, clip, paint);
+    drawAligned(surface, image, matrix, false, budget, clip, paint, ink);
     return;
   }
   if (swapped) {
-    drawAligned(surface, image, matrix, true, budget, clip, paint);
+    drawAligned(surface, image, matrix, true, budget, clip, paint, ink);
     return;
   }
-  drawGeneral(surface, image, matrix, budget, clip, paint);
+  drawGeneral(surface, image, matrix, budget, clip, paint, ink);
 }
