@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test';
+import { MAX_JBIG2_RETAINED_BYTES } from '../src/images/image-limits.ts';
 import { decodeJbig2 } from '../src/images/jbig2.ts';
+import { createBudget } from '../src/images/jbig2-budget.ts';
+import { decodeMmr } from '../src/images/jbig2-mmr.ts';
 import { readSegment } from '../src/images/jbig2-segments.ts';
 import { DRAWING } from './jbig2-drawing.ts';
 import { crop, type Rows } from './jbig2-fixtures.ts';
@@ -162,3 +165,20 @@ test('admite una página del tamaño de un A0 a 600 ppp', () => {
 
   expect(result.problem).toBeUndefined();
 }, 30_000);
+
+describe('líneas de trabajo de las regiones MMR', () => {
+  test('se cobran como memoria una vez y se reutilizan', () => {
+    const columns = 1 << 20;
+    const budget = createBudget();
+    const row = Uint8Array.of(0x80);
+
+    decodeMmr(row, columns, 1, budget);
+    const spent = MAX_JBIG2_RETAINED_BYTES - budget.retained;
+    const lines = budget.mmrLines;
+    decodeMmr(row, columns, 1, budget);
+
+    expect(spent).toBeGreaterThanOrEqual(2 * 4 * columns);
+    expect(budget.retained).toBe(MAX_JBIG2_RETAINED_BYTES - spent);
+    expect(budget.mmrLines).toBe(lines);
+  });
+});

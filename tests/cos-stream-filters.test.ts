@@ -155,7 +155,6 @@ describe('filtros de imagen en blanco y negro', () => {
         rows: 0,
         endOfBlock: true,
         blackIs1: false,
-        damagedRowsBeforeError: 0,
       },
     });
   });
@@ -173,6 +172,7 @@ describe('filtros de imagen en blanco y negro', () => {
       parameters: { k: -1, columns: 8, blackIs1: true },
     });
     expect(() => read({ BlackIs1: 1 })).toThrow('/BlackIs1');
+    expect(() => read({ DamagedRowsBeforeError: name('x') })).not.toThrow();
   });
 
   test('entrega JBIG2Decode con la referencia a sus segmentos comunes', () => {

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { type CcittParameters, decodeCcitt } from '../src/images/ccitt.ts';
+import { createCodingLines } from '../src/images/ccitt-rows.ts';
 import { ImageError } from '../src/images/image-error.ts';
 import {
   bitsToBytes,
@@ -23,7 +24,6 @@ const DEFAULTS: CcittParameters = {
   rows: 0,
   endOfBlock: true,
   blackIs1: false,
-  damagedRowsBeforeError: 0,
 };
 
 const NOISE = packRows(noiseRows(137, 64), 137);
@@ -46,6 +46,16 @@ test.each([
   ['G3 2-D', NOISE_G3_2D, { k: 4, endOfLine: true }],
   ['G3 2-D con relleno', NOISE_G3_2D_FILL, { k: 4, encodedByteAlign: true, endOfLine: true }],
   ['G3 con EOL sin declarar', NOISE_G3_1D, { k: 0 }],
+  [
+    'G3 1-D con relleno sin declarar /EndOfLine',
+    NOISE_G3_1D_FILL,
+    { k: 0, encodedByteAlign: true },
+  ],
+  [
+    'G3 2-D con relleno sin declarar /EndOfLine',
+    NOISE_G3_2D_FILL,
+    { k: 4, encodedByteAlign: true },
+  ],
   ['G4', NOISE_G4, { k: -1 }],
 ])('la variante %s da el mismo dibujo', (_name, data, parameters) => {
   const result = decode(fromBase64(data), 64, { columns: 137, ...parameters });
@@ -108,8 +118,7 @@ const DAMAGED = bitsToBytes(`${GOOD_ROW} ${EOL} 1110 ${GOOD_ROW}`);
 const REPEATED = [0b00011000, 0b00011000, 0b00011000];
 
 test.each([
-  ['dentro del margen', { endOfLine: true, damagedRowsBeforeError: 1 }],
-  ['sin margen', { endOfLine: true }],
+  ['declarando /EndOfLine', { endOfLine: true }],
   ['sin declarar /EndOfLine', {}],
 ])('con marcas de fin de línea recupera las filas tras una dañada %s', (_name, parameters) => {
   const result = decode(DAMAGED, 3, { columns: 5, ...parameters });
@@ -162,4 +171,41 @@ test('rechaza columnas o alturas fuera de los límites', () => {
   expect(() => decode(new Uint8Array(4), 1, { columns: 0 })).toThrow(ImageError);
   expect(() => decode(new Uint8Array(4), 1, { columns: 100_000 })).toThrow(ImageError);
   expect(() => decode(new Uint8Array(4), 65_535, { columns: 65_535 })).toThrow(ImageError);
+});
+
+test('resincroniza en marcas con relleno sin declarar /EndOfLine', () => {
+  const filled = `0000${EOL}`;
+  const good = `${filled}10001100`;
+  const data = bitsToBytes(`${good}${filled}11100000${good}${good}`);
+  const result = decode(data, 4, { columns: 5, encodedByteAlign: true });
+
+  expect([...result.bitmap.data]).toEqual([0b00011000, 0b00011000, 0b00011000, 0b00011000]);
+  expect(result.rows).toBe(4);
+});
+
+test('sin marcas no toma por una el relleno seguido de un código largo de blancos', () => {
+  const row = '000000010010 01100100 00101001 000101 000000'.replaceAll(' ', '');
+  const result = decode(bitsToBytes(row.repeat(3)), 3, {
+    columns: 2480,
+    encodedByteAlign: true,
+    endOfBlock: false,
+  });
+  const line = new Uint8Array(310);
+  line[309] = 0xff;
+
+  expect(result.problem).toBeUndefined();
+  expect(Buffer.from(result.bitmap.data).equals(Buffer.concat([line, line, line]))).toBe(true);
+});
+
+test('las filas dañadas seguidas no reservan líneas nuevas', () => {
+  const damaged = `${EOL} 1110 `;
+  const data = bitsToBytes(`${GOOD_ROW} ${damaged.repeat(4)}${GOOD_ROW}`);
+  const lines = createCodingLines(5);
+  const owned = new Set([lines.current, lines.previous]);
+  const parameters = { ...DEFAULTS, columns: 5 };
+
+  const result = decodeCcitt(data, parameters, 6, undefined, undefined, lines);
+
+  expect(result.rows).toBe(6);
+  expect(owned.has(lines.current) && owned.has(lines.previous)).toBe(true);
 });

@@ -19,7 +19,6 @@ type CcittStreamParameters = {
   readonly rows: number;
   readonly endOfBlock: boolean;
   readonly blackIs1: boolean;
-  readonly damagedRowsBeforeError: number;
 };
 
 type CcittStream = {
@@ -86,7 +85,6 @@ export function readCcittParameters(
     rows: readParameter(options, 'Rows', 0, resolve),
     endOfBlock: readFlag(options, 'EndOfBlock', true, resolve),
     blackIs1: readFlag(options, 'BlackIs1', false, resolve),
-    damagedRowsBeforeError: readParameter(options, 'DamagedRowsBeforeError', 0, resolve),
   };
 }
 

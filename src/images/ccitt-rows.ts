@@ -13,6 +13,11 @@ export type CodingLine = {
   count: number;
 };
 
+export type CodingLines = {
+  current: CodingLine;
+  previous: CodingLine;
+};
+
 type Cursor = {
   position: number;
   color: number;
@@ -31,10 +36,19 @@ const PASS = 4;
 const HORIZONTAL = 5;
 const INVALID = 6;
 
-export function createCodingLine(columns: number): CodingLine {
+export function codingLineBytes(columns: number): number {
+  return (columns + SENTINELS) * Int32Array.BYTES_PER_ELEMENT;
+}
+
+function createCodingLine(columns: number): CodingLine {
   const line = { changes: new Int32Array(columns + SENTINELS), count: 0 };
   closeLine(line, columns);
   return line;
+}
+
+export function resetLine(line: CodingLine, columns: number): void {
+  line.count = 0;
+  closeLine(line, columns);
 }
 
 export function closeLine(line: CodingLine, columns: number): void {
@@ -188,4 +202,8 @@ function setColor(line: CodingLine, cursor: Cursor, color: number, columns: numb
   if (color === cursor.color) return;
   pushChange(line, cursor.position, columns);
   cursor.color = color;
+}
+
+export function createCodingLines(columns: number): CodingLines {
+  return { current: createCodingLine(columns), previous: createCodingLine(columns) };
 }

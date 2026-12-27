@@ -1,3 +1,4 @@
+import type { CodingLines } from './ccitt-rows.ts';
 import type { ChargeWork } from './charge-work.ts';
 import { ImageError } from './image-error.ts';
 import { MAX_JBIG2_RETAINED_BYTES, MAX_JBIG2_WORK } from './image-limits.ts';
@@ -5,6 +6,7 @@ import { MAX_JBIG2_RETAINED_BYTES, MAX_JBIG2_WORK } from './image-limits.ts';
 export type Budget = {
   work: number;
   retained: number;
+  mmrLines: CodingLines | undefined;
   readonly chargeWork: ChargeWork | undefined;
 };
 
@@ -16,7 +18,12 @@ export const HUFFMAN_LINE_WORK = 16;
 const BITMAP_OVERHEAD_BYTES = 192;
 
 export function createBudget(chargeWork?: ChargeWork): Budget {
-  return { work: MAX_JBIG2_WORK, retained: MAX_JBIG2_RETAINED_BYTES, chargeWork };
+  return {
+    work: MAX_JBIG2_WORK,
+    retained: MAX_JBIG2_RETAINED_BYTES,
+    mmrLines: undefined,
+    chargeWork,
+  };
 }
 
 export function reserveWork(budget: Budget, amount: number): void {

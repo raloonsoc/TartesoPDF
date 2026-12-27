@@ -3,9 +3,11 @@ import { type Bitmap, createBitmap, fillSpan } from './bitmap.ts';
 import { alignToByte, type BitReader, bitsLeft, createBitReader, readBit } from './bit-reader.ts';
 import {
   type CodingLine,
-  createCodingLine,
+  type CodingLines,
+  createCodingLines,
   decodeOneDimensional,
   decodeTwoDimensional,
+  resetLine,
 } from './ccitt-rows.ts';
 import { ImageError } from './image-error.ts';
 import { MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS } from './image-limits.ts';
@@ -18,7 +20,6 @@ export type CcittParameters = {
   readonly rows: number;
   readonly endOfBlock: boolean;
   readonly blackIs1: boolean;
-  readonly damagedRowsBeforeError: number;
 };
 
 export type CcittImage = {
@@ -41,23 +42,22 @@ const OUTPUT_LIMITS: CcittLimits = {
   maxPixels: MAX_IMAGE_PIXELS,
 };
 
-type Lines = {
-  current: CodingLine;
-  previous: CodingLine;
-};
-
 export function decodeCcitt(
   data: Uint8Array,
   parameters: CcittParameters,
   height: number,
   chargeWork?: ChargeWork,
   limits: CcittLimits = OUTPUT_LIMITS,
+  workingLines?: CodingLines,
 ): CcittImage {
   const { columns } = parameters;
   checkSize(columns, height, limits);
   const bitmap = createBitmap(columns, height, 0, limits.maxPixels);
   const reader = createBitReader(data);
-  const lines = { current: createCodingLine(columns), previous: createCodingLine(columns) };
+  const lines = workingLines ?? createCodingLines(columns);
+  resetLine(lines.current, columns);
+  resetLine(lines.previous, columns);
+  const hasEndOfLine = parameters.endOfLine || consumeEndOfLine(createBitReader(data));
   const limit =
     !parameters.endOfBlock && parameters.rows > 0 ? Math.min(parameters.rows, height) : height;
   let row = 0;
@@ -65,7 +65,7 @@ export function decodeCcitt(
   let problem: string | undefined;
   let ended = false;
   while (row < limit && !ended) {
-    if (parameters.encodedByteAlign) alignRow(reader, parameters.endOfLine);
+    if (parameters.encodedByteAlign) alignRow(reader, hasEndOfLine);
     const start = skipEndOfLines(reader, parameters);
     if (start.eols >= END_OF_BLOCK_EOLS) {
       ended = true;
@@ -91,13 +91,13 @@ export function decodeCcitt(
       continue;
     }
     problem = `CCITT: datos dañados en la fila ${row}`;
-    if (parameters.k < 0) break;
+    if (parameters.k < 0 || !hasEndOfLine) break;
     reader.position = rowData;
     const found = seekEndOfLine(reader);
     chargeWork?.(Math.ceil((reader.position - rowData) / 8));
     if (!found) break;
     if (!previousDamaged) paintLine(bitmap, row, lines.previous);
-    else lines.previous = createCodingLine(columns);
+    else resetLine(lines.previous, columns);
     previousDamaged = true;
     row += 1;
   }
@@ -122,8 +122,8 @@ export function decodeCcittSamples(
   return { data: samples, problem };
 }
 
-function alignRow(reader: BitReader, endOfLine: boolean): void {
-  if (endOfLine) {
+function alignRow(reader: BitReader, hasEndOfLine: boolean): void {
+  if (hasEndOfLine) {
     const start = reader.position;
     const aligned = consumeEndOfLine(reader) && reader.position % 8 === 0;
     reader.position = start;
@@ -203,7 +203,7 @@ function paintLine(bitmap: Bitmap, row: number, line: CodingLine): void {
   }
 }
 
-function swapLines(lines: Lines): void {
+function swapLines(lines: CodingLines): void {
   const previous = lines.previous;
   lines.previous = lines.current;
   lines.current = previous;

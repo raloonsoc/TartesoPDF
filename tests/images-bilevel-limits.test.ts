@@ -155,7 +155,6 @@ describe('trabajo de CCITT', () => {
     rows: 0,
     endOfBlock: true,
     blackIs1: false,
-    damagedRowsBeforeError: 0,
   };
 
   test('cobra cada fila a medida que avanza', () => {
