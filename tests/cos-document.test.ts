@@ -679,7 +679,7 @@ test('resuelve las referencias en los filtros y en sus parámetros en paralelo',
 });
 
 test('un filtro desconocido produce PdfError al pedir la decodificación', () => {
-  const bytes = buildCompressedPdf(new Map([[1, '42']]), '', '/Filter /LZWDecode');
+  const bytes = buildCompressedPdf(new Map([[1, '42']]), '', '/Filter /JPXDecode');
   const document = CosDocument.open(bytes);
   expect(() => document.resolve(reference(1))).toThrow(/filtro no admitido/);
 });
