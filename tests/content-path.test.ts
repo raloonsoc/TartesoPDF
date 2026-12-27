@@ -144,13 +144,16 @@ test('re b no añade un segundo cierre al rectángulo', () => {
   ]);
 });
 
-test('W y W* se reconocen sin recortar ni anotar problemas', () => {
+test('W y W* acumulan el recorte pendiente hasta pintar o terminar el path', () => {
   const { recording, report } = interpretContent({
     contents: '0 0 10 10 re W W* f',
   });
 
   expect(report.problemCount).toBe(0);
   expect(recording.fills).toHaveLength(1);
+  expect(recording.calls).toEqual(['fill']);
+  expect(recording.clips).toHaveLength(1);
+  expect(recording.clips[0]?.rule).toBe('even-odd');
 });
 
 test('cm en medio de un path conserva los puntos ya construidos donde estaban', () => {

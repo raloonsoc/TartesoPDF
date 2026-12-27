@@ -64,12 +64,13 @@ export function createGraphicsStateStack(): GraphicsStateStack {
   return { saved: [], overflow: 0 };
 }
 
-export function saveGraphicsState(stack: GraphicsStateStack, state: GraphicsState): void {
+export function saveGraphicsState(stack: GraphicsStateStack, state: GraphicsState): boolean {
   if (stack.saved.length >= MAX_GRAPHICS_STATE_DEPTH) {
     stack.overflow += 1;
-    return;
+    return false;
   }
   stack.saved.push({ ...state });
+  return true;
 }
 
 export function restoreGraphicsState(stack: GraphicsStateStack): RestoreResult {

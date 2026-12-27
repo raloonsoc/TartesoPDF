@@ -6,6 +6,7 @@ import {
   sampleRow,
   type Scanner,
 } from './band.ts';
+import { clipCoverageAt, type Clip } from './clip-region.ts';
 import { sortEvents } from './sort.ts';
 import type { Color, Surface } from './surface.ts';
 
@@ -21,12 +22,56 @@ type Bounds = {
   readonly maxColumn: number;
 };
 
-export function fillEdges(surface: Surface, edges: Edges, evenOdd: boolean, color: Color): void {
-  const { width, height, pixels } = surface;
+export type CoverageSink = {
+  writeRow(
+    row: number,
+    rowArea: Float64Array,
+    rowCover: Float64Array,
+    startColumn: number,
+    endColumn: number,
+  ): void;
+};
+
+export function fillEdges(
+  surface: Surface,
+  edges: Edges,
+  evenOdd: boolean,
+  color: Color,
+  clip?: Clip,
+): void {
+  if (edges.count === 0) return;
+  const sink: CoverageSink = {
+    writeRow(row, rowArea, rowCover, startColumn, endColumn) {
+      writeFillRow(surface, row, rowArea, rowCover, color, startColumn, endColumn, clip);
+    },
+  };
+  rasterizeEdges(
+    edges,
+    evenOdd,
+    surface.width,
+    surface.height,
+    sink,
+    clip?.top ?? 0,
+    clip?.bottom ?? surface.height,
+  );
+}
+
+export function rasterizeEdges(
+  edges: Edges,
+  evenOdd: boolean,
+  width: number,
+  height: number,
+  sink: CoverageSink,
+  rowStart = 0,
+  rowEnd = height,
+): void {
   if (edges.count === 0) return;
   const bounds = computeBounds(edges, width, height);
   if (bounds === undefined) return;
-  const { minRow, maxRow, minColumn, maxColumn } = bounds;
+  const minRow = Math.max(bounds.minRow, rowStart);
+  const maxRow = Math.min(bounds.maxRow, rowEnd);
+  if (maxRow <= minRow) return;
+  const { minColumn, maxColumn } = bounds;
   const rowSpan = maxRow - minRow;
 
   const rowHead = new Int32Array(rowSpan).fill(-1);
@@ -35,15 +80,17 @@ export function fillEdges(surface: Surface, edges: Edges, evenOdd: boolean, colo
   for (let edge = 0; edge < edges.count; edge++) {
     const y0 = edges.y0[edge] ?? 0;
     const y1 = edges.y1[edge] ?? 0;
-    const topY = Math.max(y0, 0);
-    const bottomY = Math.min(y1, height);
+    const topY = Math.max(y0, minRow);
+    const bottomY = Math.min(y1, maxRow);
     if (!(bottomY > topY)) continue;
     const topX = edgeXAt(edges, edge, topY);
     const bottomX = edgeXAt(edges, edge, bottomY);
     if (!Number.isFinite(topX) || !Number.isFinite(bottomX)) continue;
     if (Math.min(topX, bottomX) >= width) continue;
-    const start = y0 <= 0 ? 0 : Math.floor(y0);
-    const end = y1 >= height ? height : Math.ceil(y1);
+    let start = y0 <= 0 ? 0 : Math.floor(y0);
+    if (start < minRow) start = minRow;
+    let end = y1 >= height ? height : Math.ceil(y1);
+    if (end > maxRow) end = maxRow;
     if (start >= end) continue;
     const bucket = start - minRow;
     if (bucket < 0 || bucket >= rowSpan) continue;
@@ -200,7 +247,7 @@ export function fillEdges(surface: Surface, edges: Edges, evenOdd: boolean, colo
         }
       }
 
-      blendRow(pixels, row, width, rowArea, rowCover, color, minColumn, maxColumn);
+      sink.writeRow(row, rowArea, rowCover, minColumn, maxColumn);
     }
 
     let write = 0;
@@ -259,23 +306,31 @@ function clampColumn(value: number, width: number): number {
   return value;
 }
 
-function blendRow(
-  pixels: Uint8ClampedArray,
+function writeFillRow(
+  surface: Surface,
   row: number,
-  width: number,
   rowArea: Float64Array,
   rowCover: Float64Array,
   color: Color,
   startColumn: number,
   endColumn: number,
+  clip: Clip | undefined,
 ): void {
+  if (clip !== undefined && (row < clip.top || row >= clip.bottom)) return;
+  const { pixels, width } = surface;
   const rowOffset = row * width * CHANNELS;
   let running = 0;
   for (let column = startColumn; column < endColumn; column++) {
     running += rowCover[column] ?? 0;
     const coverage = running + (rowArea[column] ?? 0);
     if (coverage <= 0) continue;
-    if (coverage >= 1) {
+    if (clip !== undefined && (column < clip.left || column >= clip.right)) continue;
+    let effective = Math.min(coverage, 1);
+    if (clip !== undefined && clip.mask !== undefined) {
+      effective *= clipCoverageAt(clip, column, row);
+      if (effective <= 0) continue;
+    }
+    if (effective >= 1) {
       const pixel = rowOffset + column * CHANNELS;
       pixels[pixel] = color.red;
       pixels[pixel + 1] = color.green;
@@ -287,9 +342,9 @@ function blendRow(
     const red = pixels[pixel] ?? 0;
     const green = pixels[pixel + 1] ?? 0;
     const blue = pixels[pixel + 2] ?? 0;
-    pixels[pixel] = Math.round(red + (color.red - red) * coverage);
-    pixels[pixel + 1] = Math.round(green + (color.green - green) * coverage);
-    pixels[pixel + 2] = Math.round(blue + (color.blue - blue) * coverage);
+    pixels[pixel] = Math.round(red + (color.red - red) * effective);
+    pixels[pixel + 1] = Math.round(green + (color.green - green) * effective);
+    pixels[pixel + 2] = Math.round(blue + (color.blue - blue) * effective);
     pixels[pixel + 3] = MAX_CHANNEL;
   }
 }

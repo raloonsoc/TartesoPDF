@@ -8,6 +8,7 @@ import {
 import { IDENTITY, type Matrix, multiply } from './matrix.ts';
 import type { Operand } from './operand-parser.ts';
 import { HORIZONTAL_SCALE_PERCENT, isTextRenderMode, translationMatrix } from './text-state.ts';
+import { resetTextClipAccumulator, takeTextClipPath } from './text-clip.ts';
 import { isStringOperand, showItems } from './text-show.ts';
 
 const POSITION_OPERANDS = 2;
@@ -35,11 +36,16 @@ export const TEXT_HANDLERS: readonly (readonly [string, OperatorHandler])[] = [
 ];
 
 function opBeginText(context: InterpreterContext): void {
+  resetTextClipAccumulator(context.textObject.clip);
   context.textObject.matrix = IDENTITY;
   context.textObject.lineMatrix = IDENTITY;
 }
 
-function opEndText(): void {}
+function opEndText(context: InterpreterContext): void {
+  const clipPath = takeTextClipPath(context.textObject.clip);
+  if (clipPath === undefined) return;
+  context.target.clipPath?.(clipPath, 'nonzero', IDENTITY);
+}
 
 function opSelectFont(
   context: InterpreterContext,

@@ -1,3 +1,4 @@
+import { type Clip, clipCoverageAt } from './clip-region.ts';
 import {
   type ImageDrawBudget,
   chargeImageWork,
@@ -30,10 +31,11 @@ export function drawAligned(
   matrix: RasterMatrix,
   swapped: boolean,
   budget?: ImageDrawBudget,
+  clip?: Clip,
 ): void {
   const width = image.width;
   const height = image.height;
-  const layout = createLayout(surface, width, height, matrix, swapped);
+  const layout = createLayout(surface, width, height, matrix, swapped, clip);
   const innerCount = layout.innerHigh - layout.innerLow;
   const outerLineCount = layout.outerHigh - layout.outerLow;
   if (innerCount <= 0 || outerLineCount <= 0) return;
@@ -153,6 +155,7 @@ export function drawAligned(
       innerCoverage,
       outerCoverage,
       accumulator,
+      clip,
     );
   }
 }
@@ -163,6 +166,7 @@ function createLayout(
   height: number,
   matrix: RasterMatrix,
   swapped: boolean,
+  clip: Clip | undefined,
 ): AxisAlignedLayout {
   if (!swapped) {
     const innerMin = Math.min(matrix.e, matrix.e + matrix.a * width);
@@ -170,10 +174,10 @@ function createLayout(
     const outerMin = Math.min(matrix.f, matrix.f + matrix.d * height);
     const outerMax = Math.max(matrix.f, matrix.f + matrix.d * height);
     return {
-      innerLow: Math.max(0, Math.floor(innerMin)),
-      innerHigh: Math.min(surface.width, Math.ceil(innerMax)),
-      outerLow: Math.max(0, Math.floor(outerMin)),
-      outerHigh: Math.min(surface.height, Math.ceil(outerMax)),
+      innerLow: Math.max(0, clip?.left ?? 0, Math.floor(innerMin)),
+      innerHigh: Math.min(surface.width, clip?.right ?? surface.width, Math.ceil(innerMax)),
+      outerLow: Math.max(0, clip?.top ?? 0, Math.floor(outerMin)),
+      outerHigh: Math.min(surface.height, clip?.bottom ?? surface.height, Math.ceil(outerMax)),
       swapped: false,
       innerSlope: 1 / matrix.a,
       innerIntercept: -matrix.e / matrix.a,
@@ -186,10 +190,10 @@ function createLayout(
   const outerMin = Math.min(matrix.e, matrix.e + matrix.c * height);
   const outerMax = Math.max(matrix.e, matrix.e + matrix.c * height);
   return {
-    innerLow: Math.max(0, Math.floor(innerMin)),
-    innerHigh: Math.min(surface.height, Math.ceil(innerMax)),
-    outerLow: Math.max(0, Math.floor(outerMin)),
-    outerHigh: Math.min(surface.width, Math.ceil(outerMax)),
+    innerLow: Math.max(0, clip?.top ?? 0, Math.floor(innerMin)),
+    innerHigh: Math.min(surface.height, clip?.bottom ?? surface.height, Math.ceil(innerMax)),
+    outerLow: Math.max(0, clip?.left ?? 0, Math.floor(outerMin)),
+    outerHigh: Math.min(surface.width, clip?.right ?? surface.width, Math.ceil(outerMax)),
     swapped: true,
     innerSlope: 1 / matrix.b,
     innerIntercept: -matrix.f / matrix.b,
@@ -237,6 +241,7 @@ function writeAccumulatedLine(
   innerCoverage: Float64Array,
   outerCoverage: number,
   accumulator: Float32Array,
+  clip: Clip | undefined,
 ): void {
   const { pixels, width: surfaceWidth } = surface;
   for (let index = 0; index < innerCount; index++) {
@@ -246,6 +251,12 @@ function writeAccumulatedLine(
     const innerCoordinate = layout.innerLow + index;
     const x = layout.swapped ? outerCoordinate : innerCoordinate;
     const y = layout.swapped ? innerCoordinate : outerCoordinate;
+    let coverage = inner * outerCoverage;
+    if (clip !== undefined) {
+      const clipValue = clipCoverageAt(clip, x, y);
+      if (clipValue <= 0) continue;
+      coverage *= clipValue;
+    }
     blendPixel(
       pixels,
       (y * surfaceWidth + x) * CHANNELS,
@@ -253,7 +264,7 @@ function writeAccumulatedLine(
       accumulator[offset + 1] ?? 0,
       accumulator[offset + 2] ?? 0,
       accumulator[offset + 3] ?? 0,
-      inner * outerCoverage,
+      coverage,
     );
   }
 }

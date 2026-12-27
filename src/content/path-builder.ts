@@ -1,3 +1,4 @@
+import type { FillRule } from './draw-target.ts';
 import type { Matrix } from './matrix.ts';
 import {
   appendClose,
@@ -29,6 +30,7 @@ export type PathState = {
   startY: number;
   hasCurrentPoint: boolean;
   limitReported: boolean;
+  pendingClip: FillRule | undefined;
 };
 
 export function createPathState(recorder: ProblemRecorder): PathState {
@@ -41,7 +43,12 @@ export function createPathState(recorder: ProblemRecorder): PathState {
     startY: 0,
     hasCurrentPoint: false,
     limitReported: false,
+    pendingClip: undefined,
   };
+}
+
+export function setPendingClip(state: PathState, rule: FillRule): void {
+  state.pendingClip = rule;
 }
 
 export function moveTo(state: PathState, x: number, y: number): void {
@@ -175,6 +182,7 @@ function clearPath(state: PathState): void {
   state.startY = 0;
   state.hasCurrentPoint = false;
   state.limitReported = false;
+  state.pendingClip = undefined;
 }
 
 function setCurrent(state: PathState, x: number, y: number): void {

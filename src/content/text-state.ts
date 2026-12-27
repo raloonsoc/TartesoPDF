@@ -1,5 +1,6 @@
 import type { LoadedFont } from './font-cache.ts';
 import { IDENTITY, type Matrix } from './matrix.ts';
+import { type TextClipAccumulator, createTextClipAccumulator } from './text-clip.ts';
 
 export const HORIZONTAL_SCALE_PERCENT = 100;
 export const MAX_TEXT_RENDER_MODE = 7;
@@ -33,6 +34,7 @@ export type TextObjectState = {
   lineMatrix: Matrix;
   glyphCount: number;
   glyphLimitReported: boolean;
+  clip: TextClipAccumulator;
 };
 
 export function createTextObjectState(): TextObjectState {
@@ -41,6 +43,7 @@ export function createTextObjectState(): TextObjectState {
     lineMatrix: IDENTITY,
     glyphCount: 0,
     glyphLimitReported: false,
+    clip: createTextClipAccumulator(),
   };
 }
 
@@ -58,4 +61,8 @@ export function renderModePaintsFill(mode: number): boolean {
 
 export function renderModePaintsStroke(mode: number): boolean {
   return mode === 1 || mode === 2 || mode === 5 || mode === 6;
+}
+
+export function renderModeClips(mode: number): boolean {
+  return mode >= 4 && mode <= MAX_TEXT_RENDER_MODE;
 }

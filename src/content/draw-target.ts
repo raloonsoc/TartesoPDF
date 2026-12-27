@@ -48,4 +48,7 @@ export type DrawTarget = {
   strokePath(path: Path, style: StrokeStyle, matrix: Matrix, color: Color): void;
   showGlyphs(run: GlyphRun): void;
   drawImage(image: DrawImage, matrix: Matrix): void;
+  clipPath?(path: Path, rule: FillRule, matrix: Matrix): void;
+  saveClip?(): void;
+  restoreClip?(): void;
 };

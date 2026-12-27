@@ -52,12 +52,19 @@ export type ImageCall = {
   readonly matrix: Matrix;
 };
 
+export type ClipCall = {
+  readonly path: Path;
+  readonly rule: FillRule;
+  readonly matrix: Matrix;
+};
+
 export type Recording = {
   readonly target: DrawTarget;
   readonly fills: FillCall[];
   readonly strokes: StrokeCall[];
   readonly runs: GlyphRun[];
   readonly images: ImageCall[];
+  readonly clips: ClipCall[];
   readonly calls: string[];
 };
 
@@ -120,6 +127,7 @@ export function createRecordingTarget(): Recording {
   const strokes: StrokeCall[] = [];
   const runs: GlyphRun[] = [];
   const images: ImageCall[] = [];
+  const clips: ClipCall[] = [];
   const calls: string[] = [];
   const target: DrawTarget = {
     fillPath(path, rule, matrix, color) {
@@ -138,8 +146,11 @@ export function createRecordingTarget(): Recording {
       calls.push('drawImage');
       images.push({ image, matrix });
     },
+    clipPath(path, rule, matrix) {
+      clips.push({ path, rule, matrix });
+    },
   };
-  return { target, fills, strokes, runs, images, calls };
+  return { target, fills, strokes, runs, images, clips, calls };
 }
 
 export function interpretContent(
