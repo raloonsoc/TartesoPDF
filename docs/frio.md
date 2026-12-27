@@ -71,7 +71,7 @@ Medianas en ms de 25 procesos en frío por caso, alternando los dos binarios, en
 | `pesada` | 2441,5 | 2515,6 |
 | `postscript` | 509,8 | 486,4 |
 
-La diferencia en `pesada` es ruido: en otra tanda de 21 procesos, el mínimo fue de 2064 ms sin bytecode y de 1898 ms con él. El ejecutable pasa de 134,3 a 137,7 MB.
+En `pesada` no se puede concluir nada: la mediana subió un 3 %, y en otra tanda de 21 procesos el mínimo bajó de 2064 a 1898 ms. Hay que repetirla con el equipo en calma. El ejecutable pasa de 134,3 a 137,7 MB.
 
 `just comprobar-binario`, que forma parte de `just release-preflight`, falla si el binario compilado no dibuja byte a byte lo mismo que el código fuente o si no dibuja una imagen que solo cabe descomprimida por filas, que es la que arranca el hilo de [ADR 0002](adr/0002-inflado-por-filas-en-un-hilo.md).
 

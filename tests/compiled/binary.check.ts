@@ -16,6 +16,7 @@ const HUGE_WIDTH = 17_000;
 const HUGE_HEIGHT = 16_000;
 const HUGE_GRAYS = [40, 200];
 const RGB_CHANNELS = 3;
+const MAX_HEADER_BYTES = 32;
 const directory = mkdtempSync(join(tmpdir(), 'tartesopdf-binario-'));
 
 afterAll(() => {
@@ -37,15 +38,27 @@ function draw(command: readonly string[], name: string, bytes: Uint8Array, label
   return readFileSync(`${prefix}_p1.ppm`);
 }
 
+function expectWholePpm(ppm: Buffer) {
+  const [header = '', width, height] =
+    /^P6\n(\d+) (\d+)\n255\n/.exec(ppm.toString('latin1', 0, MAX_HEADER_BYTES)) ?? [];
+  expect(Math.max(Number(width), Number(height))).toBe(LONG_SIDE);
+  expect(ppm.length).toBe(header.length + Number(width) * Number(height) * RGB_CHANNELS);
+}
+
 function drawBoth(name: string, bytes: Uint8Array) {
   const source = draw(SOURCE, name, bytes, 'codigo');
   const binary = draw(BINARY, name, bytes, 'binario');
+  expectWholePpm(source);
   expect(binary.equals(source)).toBe(true);
   return binary;
 }
 
 describe('binario compilado', () => {
   const documents = buildCorpus().filter(({ name }) => COMPARED_DOCUMENTS.includes(name));
+
+  test('el conjunto conserva los documentos que se comparan', () => {
+    expect(documents.map(({ name }) => name)).toEqual(COMPARED_DOCUMENTS);
+  });
 
   test.each(documents.map(({ name, bytes }) => [name, bytes] as const))(
     'dibuja «%s» igual que el código fuente',
