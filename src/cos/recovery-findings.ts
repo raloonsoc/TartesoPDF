@@ -101,18 +101,24 @@ function remember<T>(values: Map<string, T>, key: string, value: T, maximum: num
 }
 
 function encryptKey(value: PdfObject): string {
-  if (typeof value !== 'object' || value === null) return 'inválido';
-  if (value.kind === 'reference') return `${value.objectNumber} ${value.generation}`;
-  if (value.kind !== 'dictionary') return 'inválido';
-  const parts: string[] = [];
-  for (const name of ['R', 'P', 'O', 'U']) {
-    const entry = value.entries.get(name);
-    if (typeof entry === 'number') parts.push(String(entry));
-    else if (typeof entry === 'object' && entry?.kind === 'string')
-      parts.push(entry.bytes.join(' '));
-    else parts.push('');
+  if (typeof value !== 'object' || value === null) return JSON.stringify(value);
+  switch (value.kind) {
+    case 'reference':
+      return `${value.objectNumber} ${value.generation} R`;
+    case 'name':
+      return `/${JSON.stringify(value.value)}`;
+    case 'string':
+      return `<${value.bytes.join(' ')}>`;
+    case 'array':
+      return `[${value.items.map(encryptKey).join(',')}]`;
+    case 'dictionary':
+      return `<<${[...value.entries]
+        .map(([name, entry]) => `${JSON.stringify(name)}:${encryptKey(entry)}`)
+        .sort()
+        .join(',')}>>`;
+    case 'stream':
+      return `stream ${value.dataStart}`;
   }
-  return parts.join('/');
 }
 
 function salvageEntries(bytes: Uint8Array, start: number): Map<string, PdfObject> {
@@ -129,7 +135,8 @@ function salvageEntries(bytes: Uint8Array, start: number): Map<string, PdfObject
         const name = key;
         key = undefined;
         entries.set(name, null);
-        entries.set(name, parser.parseObject());
+        if (name === 'ID') entries.set(name, salvageId(lexer, parser));
+        else entries.set(name, parser.parseObject());
         continue;
       }
       const token = lexer.nextToken();
@@ -143,6 +150,11 @@ function salvageEntries(bytes: Uint8Array, start: number): Map<string, PdfObject
     }
   }
   return entries;
+}
+
+function salvageId(lexer: Lexer, parser: ObjectParser): PdfObject {
+  if (lexer.nextToken().kind !== 'array-open') return null;
+  return { kind: 'array', items: [parser.parseObject()] };
 }
 
 function isTrailerKey(name: string): boolean {

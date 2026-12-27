@@ -298,22 +298,164 @@ test.each(FAMILIES)('reconstruye %s si la xref apunta mal a /Encrypt', (family) 
   expectReadable(misplace(buildClassicEncryptedPdf(security, sampleObjects(security)), 900));
 });
 
-test.each(FAMILIES)('reconstruye %s si el árbol de páginas lo exige al abrir', (family) => {
-  const expected = openDocument(textPdf(family)).renderPage(0, SIDE);
-  const document = openDocument(misplace(textPdf(family), 2));
-  expect(document.renderPage(0, SIDE)).toEqual(expected);
+const PLAIN_TRAILER = fakeTrailer('');
+
+test.each(['StmF', 'Crypt', 'metadatos'] as const)(
+  'descifra las cadenas aunque un stream que el cifrado deja intacto se lea en claro (%s)',
+  (intact) => {
+    const security = createSecurityFixture({
+      family: 'r4-aes',
+      streamFilter: intact === 'StmF' ? 'Identity' : 'StdCF',
+      encryptMetadata: intact !== 'metadatos',
+    });
+    const objects = new Map<number, EncryptedObjectFixture>([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+      [5, `<< /Title ${security.string('secreto', 5)} >>`],
+    ]);
+    const data = deflateSync(fromLatin1(CONTENT));
+    if (intact === 'StmF') objects.set(4, { dictionary: '/Filter /FlateDecode', data });
+    if (intact === 'Crypt') {
+      objects.set(4, {
+        dictionary: '/Filter [/Crypt /FlateDecode]',
+        data,
+        plaintext: true,
+      });
+    }
+    if (intact === 'metadatos') {
+      objects.set(4, {
+        dictionary: '/Type /Metadata /Subtype /XML /Filter /FlateDecode',
+        data,
+        plaintext: true,
+      });
+    }
+    const bytes = breakStartXref(buildClassicEncryptedPdf(security, objects));
+    expect(title(CosDocument.open(append(bytes, PLAIN_TRAILER)))).toBe('secreto');
+  },
+);
+
+test.each(FAMILIES)(
+  'un tráiler que repite %s con un diccionario directo roto no borra al bueno',
+  (family) => {
+    const security = createSecurityFixture({ family });
+    const bytes = buildClassicEncryptedPdf(security, sampleObjects(security), '', {
+      directEncryptDictionary: true,
+    });
+    const roto = security.encryptDictionary.replace('/Filter /Standard', '/Filter /Broken');
+    const tail = fakeTrailer(`/Encrypt ${roto} ${security.trailerEntries}`);
+    expectReadable(append(breakStartXref(bytes), tail));
+  },
+);
+
+test('abre un documento en claro cuyo trailer falso apunta a un objeto inexistente', () => {
+  const objects = plainObjects();
+  objects.set(4, { dictionary: '', data: fromLatin1('q Q') });
+  const bytes = breakStartXref(buildClassicPdf(objects, '/Root 1 0 R'));
+  const document = CosDocument.open(append(bytes, fakeTrailer('/Encrypt 77 0 R')));
+  expect(content(document)).toBe('q Q');
+  expect(title(document)).toBe('secreto');
 });
 
-test('no reinicia el plazo de apertura al autenticar candidatos', () => {
-  const security = createSecurityFixture({ family: 'r6', userPassword: 'clave' });
-  let bytes = breakStartXref(buildClassicEncryptedPdf(security, sampleObjects(security)));
-  for (let number = 901; number < 941; number += 1) {
-    bytes = append(bytes, fakeTrailer(`/Encrypt ${number} 0 R`));
-  }
+test('abre un documento en claro sin tráiler con un diccionario /Standard suelto', () => {
+  const objects = plainObjects();
+  objects.set(900, createSecurityFixture({ family: 'r4-aes' }).encryptDictionary);
+  const text = latin1(buildClassicPdf(objects, '/Root 1 0 R'));
+  expectReadable(fromLatin1(text.slice(0, text.lastIndexOf('xref\n0 1'))));
+});
+
+test.each(FAMILIES)('recupera el primer /ID de un tráiler cortado en %s', (family) => {
+  const security = createSecurityFixture({ family });
+  const text = latin1(buildClassicEncryptedPdf(security, sampleObjects(security)));
+  const cut = text.indexOf('>', text.indexOf('/ID [')) + 1;
+  expectReadable(fromLatin1(text.slice(0, cut)));
+});
+
+const HALF_SIDE_PIXELS = [
+  [25, 50],
+  [75, 50],
+] as const;
+
+function halfBlackPdf(family: SecurityFamily): Uint8Array {
+  const security = createSecurityFixture({ family });
+  return buildClassicEncryptedPdf(
+    security,
+    new Map<number, EncryptedObjectFixture>([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [3, '<< /Type /Page /MediaBox [0 0 100 100] /Contents 4 0 R >>'],
+      [
+        4,
+        {
+          dictionary: '/Filter /FlateDecode',
+          data: deflateSync(fromLatin1('0 0 0 rg 0 0 50 100 re f')),
+        },
+      ],
+    ]),
+  );
+}
+
+function sampledPixels(bytes: Uint8Array): number[][] {
+  const { surface } = openDocument(bytes).renderPage(0, SIDE);
+  return HALF_SIDE_PIXELS.map(([x, y]) => {
+    const offset = (y * surface.width + x) * 4;
+    return [...surface.pixels.subarray(offset, offset + 3)];
+  });
+}
+
+const HALF_BLACK = [
+  [0, 0, 0],
+  [255, 255, 255],
+];
+
+test.each(FAMILIES)('pinta la mitad izquierda de negro al reconstruir %s', (family) => {
+  expect(sampledPixels(breakStartXref(halfBlackPdf(family)))).toEqual(HALF_BLACK);
+  expect(sampledPixels(misplace(halfBlackPdf(family), 2))).toEqual(HALF_BLACK);
+});
+
+const FAKE_CANDIDATES = 10;
+const EXTRA_OBJECTS = 20;
+const AMPLE_MILLISECONDS = 1_000_000;
+
+function countingClock(): () => number {
   let time = 0;
-  const now = (): number => {
+  return () => {
     time += 1;
     return time;
   };
-  expect(() => CosDocument.open(bytes, { maxOpenMilliseconds: 30, now })).toThrow(/plazo/);
+}
+
+function deadlineChecks(bytes: Uint8Array): number {
+  const now = countingClock();
+  CosDocument.open(bytes, { maxOpenMilliseconds: AMPLE_MILLISECONDS, now });
+  return now() - 2;
+}
+
+function withCandidates(numberOf: (index: number) => number, extraObjects = 0): Uint8Array {
+  const security = createSecurityFixture({ family: 'r4-aes' });
+  const stranger = createSecurityFixture({ family: 'r4-aes', userPassword: 'otra' });
+  const objects = sampleObjects(security);
+  for (let index = 0; index < extraObjects; index += 1) objects.set(100 + index, '<< >>');
+  let tail = '';
+  for (let index = 0; index < FAKE_CANDIDATES; index += 1) {
+    tail += `${901 + index} 0 obj\n${stranger.encryptDictionary}\nendobj\n`;
+  }
+  for (let index = 0; index < FAKE_CANDIDATES; index += 1) {
+    tail += fakeTrailer(`/Encrypt ${numberOf(index)} 0 R`);
+  }
+  return append(breakStartXref(buildClassicEncryptedPdf(security, objects)), tail);
+}
+
+test('la autenticación y la segunda pasada comparten el plazo de apertura', () => {
+  const repeated = withCandidates(() => 900);
+  const distinct = withCandidates((index) => 901 + index);
+  const checks = deadlineChecks(distinct);
+  expect(checks - deadlineChecks(repeated)).toBeGreaterThanOrEqual(FAKE_CANDIDATES);
+  const larger = withCandidates((index) => 901 + index, EXTRA_OBJECTS);
+  expect(deadlineChecks(larger) - checks).toBeGreaterThanOrEqual(2 * EXTRA_OBJECTS);
+  for (let limit = 0; limit < checks; limit += 1) {
+    const now = countingClock();
+    expect(() => CosDocument.open(distinct, { maxOpenMilliseconds: limit, now })).toThrow(/plazo/);
+  }
+  const now = countingClock();
+  expect(() => CosDocument.open(distinct, { maxOpenMilliseconds: checks, now })).not.toThrow();
 });
