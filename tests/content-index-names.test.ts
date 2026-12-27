@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { createRecordingTarget } from './content-fixtures.ts';
 import { text } from './damaged-font-fixtures.ts';
-import { buildTextPdf, interpretTextPdf, SQUARE_GLYPH, type TestGlyph } from './text-fixtures.ts';
+import { buildTextPdf, interpretTextPdf, SQUARE_GLYPH } from './text-fixtures.ts';
+import type { TestGlyph } from './truetype-builder.ts';
 
 const TRIANGLE_GLYPH: TestGlyph = {
   kind: 'simple',

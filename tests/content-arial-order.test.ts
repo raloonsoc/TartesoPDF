@@ -4,7 +4,8 @@ import { text } from './damaged-font-fixtures.ts';
 import { interpretTextPdf } from './text-fixtures.ts';
 import { buildType0Pdf } from './type0-fixtures.ts';
 
-const ARIAL_WIDTHS = '3 [278 278 355 556] 36 [667 667 722 722 667 611] 589 [635] 602 [556 573 531 365]';
+const ARIAL_WIDTHS =
+  '3 [278 278 355 556] 36 [667 667 722 722 667 611] 589 [635] 602 [556 573 531 365]';
 const CODES = '<024D025D00030024>';
 
 function show(options: { name?: string; widths?: string; encoding?: string; map?: boolean }) {

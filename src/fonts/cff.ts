@@ -8,7 +8,6 @@ import {
 } from './cff-encoding.ts';
 import { readCidFontDicts, readFdSelect } from './cff-cid.ts';
 import {
-  type CffDict,
   dictNumber,
   parseDict,
   parseIndex,

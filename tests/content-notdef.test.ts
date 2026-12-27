@@ -108,7 +108,10 @@ endbfchar
       fontDicts: [{}],
     });
     expect(
-      composite({ subtype: 'CIDFontType0', program: { entry: 'FontFile3', bytes: empty } }, '<0000>'),
+      composite(
+        { subtype: 'CIDFontType0', program: { entry: 'FontFile3', bytes: empty } },
+        '<0000>',
+      ),
     ).toEqual([false]);
   });
 });

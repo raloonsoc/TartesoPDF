@@ -503,7 +503,19 @@ describe('Charstrings Type 2', () => {
 
   test('un operando de más en un desplazamiento posterior al primero no pierde el glifo', () => {
     const clean = type2(
-      cffProgram([100, 200, cffOp(21), 50, cffOp(6), 300, 400, cffOp(21), 60, cffOp(22), cffOp(14)]),
+      cffProgram([
+        100,
+        200,
+        cffOp(21),
+        50,
+        cffOp(6),
+        300,
+        400,
+        cffOp(21),
+        60,
+        cffOp(22),
+        cffOp(14),
+      ]),
     );
     const surplus = type2(
       cffProgram([
@@ -528,7 +540,9 @@ describe('Charstrings Type 2', () => {
 
   test('dos operandos de más o uno de menos siguen siendo un glifo roto', () => {
     const start = [100, 200, cffOp(21), 50, cffOp(6)];
-    expect(() => type2(cffProgram([...start, 1, 2, 3, 4, cffOp(21), cffOp(14)]))).toThrow(FontError);
+    expect(() => type2(cffProgram([...start, 1, 2, 3, 4, cffOp(21), cffOp(14)]))).toThrow(
+      FontError,
+    );
     expect(() => type2(cffProgram([...start, 1, cffOp(21), cffOp(14)]))).toThrow(FontError);
     expect(() => type2(cffProgram([...start, cffOp(22), cffOp(14)]))).toThrow(FontError);
   });
