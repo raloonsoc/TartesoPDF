@@ -10,8 +10,6 @@ const THIN_STROKE_PER_WEIGHT = 0.0001;
 const MAX_THINNING = 0.025;
 
 const STEM_WEIGHTS: readonly (readonly [number, number])[] = [
-  [50, 300],
-  [70, REGULAR_WEIGHT],
   [100, REGULAR_WEIGHT],
   [130, BOLD_WEIGHT],
   [170, BLACK_WEIGHT],

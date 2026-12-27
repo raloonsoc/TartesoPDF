@@ -63,6 +63,11 @@ describe('Grosor pedido por una fuente CJK', () => {
     expect(emboldeningFor({ ...request, forceBold: true })).toBe(bold);
     expect(emboldeningFor({ ...request, stemV: 0 })).toBe(0);
   });
+
+  test('un StemV bajo no adelgaza una fuente', () => {
+    expect(emboldeningFor({ ...request, stemV: 50 })).toBe(0);
+    expect(emboldeningFor({ ...request, names: ['AdobeHeitiStd-Regular'], stemV: 56 })).toBe(0);
+  });
 });
 
 describe('Región de la sustituta CJK', () => {
