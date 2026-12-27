@@ -32,6 +32,7 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 
 ### Corregido
 
+- Los degradados y colores con funciones muestreadas `/Order 3` se dibujan, con interpolación cúbica.
 - Las capas respetan `/Intent`: una capa `Design` apagada ya no oculta nada en la vista normal, ni directamente ni a través de sus `/OCMD`.
 - Los glifos Type 3 se dibujan también en el modo de texto 7: solo el modo 3 los oculta.
 - El relleno y el trazo de un mismo objeto, y los glifos de un mismo texto (salvo los Type 3), se componen como un solo objeto: con transparencia ya no sale un reborde de otro color ni se oscurecen los glifos solapados, y `/BM /Compatible` equivale a `Normal`.
