@@ -1,5 +1,6 @@
-import { expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { drawImage, type RasterImage } from '../src/raster/draw-image.ts';
+import { reduceImage } from '../src/raster/reduce-plane.ts';
 import { createSurface, type Surface } from '../src/raster/surface.ts';
 
 const WHITE = { red: 255, green: 255, blue: 255 };
@@ -86,4 +87,41 @@ test('una máscara reducida no deja ver los colores que tapaba', () => {
   expect(second).toBe(third ?? -1);
   expect(Math.abs((first ?? -1) - 127.5)).toBeLessThanOrEqual(1);
   expect(Math.abs((second ?? -1) - 127.5)).toBeLessThanOrEqual(1);
+});
+
+describe('reducción de una imagen por filas', () => {
+  const rows = (values: readonly (readonly number[])[]) => () =>
+    values.map((row) => Uint8Array.from(row))[Symbol.iterator]();
+
+  test('promedia cada canal por separado', () => {
+    const image = {
+      width: 2,
+      height: 2,
+      rows: rows([
+        [10, 20, 30, 30, 40, 50],
+        [50, 60, 70, 70, 80, 90],
+      ]),
+    };
+
+    const { image: reduced, validRows } = reduceImage(image, 1, 1);
+
+    expect([...(reduced.rows().next().value ?? [])]).toEqual([40, 50, 60]);
+    expect(validRows).toBe(1);
+  });
+
+  test('si faltan filas, promedia las que hay y repite la última', () => {
+    const image = {
+      width: 1,
+      height: 4,
+      rows: rows([
+        [8, 8, 8],
+        [10, 10, 10],
+      ]),
+    };
+
+    const { image: reduced, validRows } = reduceImage(image, 1, 4);
+
+    expect([...(reduced.rows().next().value ?? [])]).toEqual([8, 8, 8]);
+    expect(validRows).toBe(2);
+  });
 });

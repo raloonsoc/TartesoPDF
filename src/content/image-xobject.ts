@@ -20,6 +20,7 @@ import { readBitsPerComponent, readDecodeArray, readImageDimensions } from './im
 import { readImageMasks, readStencilSoftMask } from './image-mask.ts';
 import { alignMask, sharesGrid } from './image-mask-grid.ts';
 import { isStencilImage, readStencil } from './image-stencil.ts';
+import { createStreamedImage } from './image-stream.ts';
 import { hideMissingRows } from './missing-rows.ts';
 
 type Pixels =
@@ -75,9 +76,12 @@ export function createImageXObjectSource(
   resources: PdfDictionary | undefined,
   name: string,
   budget = createJpxBudget((units) => document.chargeWork(units)),
+  streamable = true,
 ): DrawImage {
   const dictionary = stream.dictionary;
   const base = readImageHeader(document, stream, name);
+  const streamed = streamable ? createStreamedImage(document, stream, resources, base) : undefined;
+  if (streamed !== undefined) return streamed;
   if (isStencilImage(document, dictionary)) {
     const stencil = readStencil(document, stream, base, `La máscara de imagen /${name}`, budget);
     const { width, height } = stencil;

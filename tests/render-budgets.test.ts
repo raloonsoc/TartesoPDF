@@ -117,11 +117,11 @@ test('una bomba Flate acaba en un error dentro del tiempo y la memoria fijados',
   expect(run.residentBytes).toBeLessThan(MAX_RESIDENT_BYTES);
 }, 30_000);
 
+const HUGE_IMAGE =
+  '/Type /XObject /Subtype /Image /Width 65535 /Height 32768 /ColorSpace /DeviceRGB /BitsPerComponent 8';
+
 test('las imágenes de dimensiones desmesuradas agotan el presupuesto sin reservarlas', () => {
-  const image = stream(
-    'x',
-    '/Type /XObject /Subtype /Image /Width 65535 /Height 32768 /ColorSpace /DeviceRGB /BitsPerComponent 8',
-  );
+  const image = stream('x', `${HUGE_IMAGE} /Filter /ASCIIHexDecode`);
   const bytes = buildPages(
     [`${FIRST_SQUARE}${'/Im Do '.repeat(5)}`],
     '<< /XObject << /Im 4 0 R >> >>',
@@ -131,6 +131,20 @@ test('las imágenes de dimensiones desmesuradas agotan el presupuesto sin reserv
   const run = runFirstPage('imagen', bytes);
 
   expect(run.stderr).toContain('presupuesto agotado: work');
+  expect(run.residentBytes).toBeLessThan(MAX_RESIDENT_BYTES);
+}, 30_000);
+
+test('una imagen desmesurada sin datos se lee por filas sin reservarla', () => {
+  const bytes = buildPages(
+    [`${FIRST_SQUARE}${'/Im Do '.repeat(5)}`],
+    '<< /XObject << /Im 4 0 R >> >>',
+    [[4, stream('x', HUGE_IMAGE)]],
+  );
+
+  const run = runEngine('imagen-por-filas', bytes);
+
+  expect(run.exitCode).toBe(0);
+  expect(run.stderr).toContain('truncado');
   expect(run.residentBytes).toBeLessThan(MAX_RESIDENT_BYTES);
 }, 30_000);
 

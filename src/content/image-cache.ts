@@ -114,7 +114,8 @@ function buildImage(
   try {
     const header = readImageHeader(document, stream, name);
     document.chargeWork(header.width * header.height * DECODE_PIXEL_WORK);
-    const source = createImageXObjectSource(document, stream, resources, name);
+    const inline = state === undefined;
+    const source = createImageXObjectSource(document, stream, resources, name, undefined, !inline);
     const channels = channelCount(source);
     const { coverage } = source;
     const coveragePixels = coverage === undefined ? 0 : coverage.width * coverage.height;

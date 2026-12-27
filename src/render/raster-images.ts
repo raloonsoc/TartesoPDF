@@ -5,8 +5,16 @@ import { ImageError } from '../images/image-error.ts';
 import { intersectPathClip } from '../raster/clip.ts';
 import { type Clip, isEmptyClip } from '../raster/clip-region.ts';
 import { drawImage as drawRasterImage } from '../raster/draw-image.ts';
+import {
+  imageDrawFits,
+  imageIsVisible,
+  reducedImageSize,
+  scaleMatrix,
+} from '../raster/image-fit.ts';
 import { type Path, PathVerb, transformPath } from '../raster/path.ts';
 import { RasterError } from '../raster/raster-error.ts';
+import { reduceImage } from '../raster/reduce-plane.ts';
+import type { Surface } from '../raster/surface.ts';
 import { paintArea, type TilePainter } from './frame-paint.ts';
 import { imageRegion, paintBounds } from './paint-region.ts';
 import { createStencilInk } from './paint-source.ts';
@@ -28,6 +36,11 @@ export function drawFrameImage(
   stencil?: StencilPaint,
 ): void {
   if (frame.surface === undefined || isEmptyClip(frame.clip)) return;
+  if (needsReduction(frame.surface, frame, image, matrix)) {
+    const reduced = reduceForFrame(state, frame.surface, frame, image, matrix);
+    drawFrameImage(state, frame, paintTile, reduced.image, reduced.matrix, paint, stencil);
+    return;
+  }
   const { shownRows } = image;
   if (shownRows !== undefined) {
     if (shownRows <= 0) return;
@@ -77,13 +90,51 @@ export function drawFrameImage(
         { cause: error },
       );
     }
-    if (error instanceof ImageError || error instanceof RasterError) {
-      throw new PdfError(`No se pudo dibujar la imagen: ${error.message}`, undefined, {
-        cause: error,
-      });
-    }
-    throw error;
+    throw drawingFailure(error);
   }
+}
+
+function needsReduction(surface: Surface, frame: Frame, image: DrawImage, matrix: Matrix): boolean {
+  if (image.coverage !== undefined || image.extent !== undefined) return false;
+  const localMatrix = translateMatrix(matrix, frame.originX, frame.originY);
+  if (image.oversized === true) return imageIsVisible(surface, image, localMatrix, frame.clip);
+  return !imageDrawFits(surface, image, localMatrix, frame.clip);
+}
+
+function reduceForFrame(
+  state: SharedRenderState,
+  surface: Surface,
+  frame: Frame,
+  image: DrawImage,
+  matrix: Matrix,
+): { readonly image: DrawImage; readonly matrix: Matrix } {
+  const localMatrix = translateMatrix(matrix, frame.originX, frame.originY);
+  const size = reducedImageSize(surface, image, localMatrix, frame.clip);
+  try {
+    const { image: reduced, validRows } = reduceImage(image, size.width, size.height, state.charge);
+    const shownRows =
+      image.shownRows === undefined
+        ? validRows
+        : Math.min(validRows, (image.shownRows * size.height) / image.height);
+    return {
+      image: {
+        ...reduced,
+        format: image.format,
+        problem: image.problem,
+        shownRows: shownRows < size.height ? shownRows : undefined,
+      },
+      matrix: scaleMatrix(matrix, image.width / size.width, image.height / size.height),
+    };
+  } catch (error) {
+    throw drawingFailure(error);
+  }
+}
+
+function drawingFailure(error: unknown): unknown {
+  if (!(error instanceof ImageError) && !(error instanceof RasterError)) return error;
+  return new PdfError(`No se pudo dibujar la imagen: ${error.message}`, undefined, {
+    cause: error,
+  });
 }
 
 function clipShownRows(

@@ -1,7 +1,7 @@
 import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
-import { MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS } from '../images/image-limits.ts';
+import { MAX_DECLARED_IMAGE_PIXELS, MAX_IMAGE_DIMENSION } from '../images/image-limits.ts';
 
 const DEFAULT_BITS_PER_COMPONENT = 8;
 
@@ -32,7 +32,7 @@ export function readImageDimensions(
   if (
     width > MAX_IMAGE_DIMENSION ||
     height > MAX_IMAGE_DIMENSION ||
-    width * height > MAX_IMAGE_PIXELS
+    width * height > MAX_DECLARED_IMAGE_PIXELS
   ) {
     throw new PdfError(`${label}: dimensiones fuera de los límites: ${width} × ${height}`);
   }

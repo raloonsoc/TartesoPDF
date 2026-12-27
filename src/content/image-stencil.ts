@@ -39,7 +39,7 @@ export function readStencil(
   return { width, height, rows: () => stencil.rows(), problem: streamData.problem };
 }
 
-function readPaintedBit(document: CosDocument, dictionary: PdfDictionary): 0 | 1 {
+export function readPaintedBit(document: CosDocument, dictionary: PdfDictionary): 0 | 1 {
   const entry = dictionary.entries.get('Decode');
   if (entry === undefined) return 0;
   const value = document.resolve(entry);

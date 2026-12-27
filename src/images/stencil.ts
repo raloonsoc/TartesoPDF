@@ -34,17 +34,25 @@ export function unpackStencil(
         next(): IteratorResult<Uint8Array> {
           if (rowIndex >= height) return { done: true, value: undefined };
           const row = new Uint8Array(width);
-          const start = rowIndex * rowBytes;
-          const available = Math.min(width, Math.max(0, data.length - start) * BITS_PER_BYTE);
-          for (let x = 0; x < available; x++) {
-            const byte = data[start + Math.floor(x / BITS_PER_BYTE)] ?? 0;
-            const bit = (byte & (HIGH_BIT >> (x % BITS_PER_BYTE))) === 0 ? 0 : 1;
-            if (bit === paintedBit) row[x] = PAINTED;
-          }
+          const start = Math.min(data.length, rowIndex * rowBytes);
+          unpackStencilRow(data.subarray(start, start + rowBytes), paintedBit, row);
           rowIndex += 1;
           return { done: false, value: row };
         },
       };
     },
   };
+}
+
+export function unpackStencilRow(data: Uint8Array, paintedBit: 0 | 1, row: Uint8Array): void {
+  const available = Math.min(row.length, data.length * BITS_PER_BYTE);
+  const flip = paintedBit === 1 ? 0 : 0xff;
+  for (let x = 0; x < available; x += BITS_PER_BYTE) {
+    const byte = (data[x >> 3] ?? 0) ^ flip;
+    const end = Math.min(BITS_PER_BYTE, available - x);
+    for (let bit = 0; bit < end; bit++) {
+      row[x + bit] = (byte & (HIGH_BIT >> bit)) === 0 ? 0 : PAINTED;
+    }
+  }
+  row.fill(0, available);
 }

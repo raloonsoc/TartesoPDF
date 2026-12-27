@@ -1,5 +1,11 @@
 import type { WorkCharge } from './coverage.ts';
-import { checkImageWork, type ImagePlane, MAX_BUFFERED_SOURCE_BYTES } from './image-draw-types.ts';
+import {
+  checkImageWork,
+  type ImagePlane,
+  imageChannels,
+  MAX_BUFFERED_SOURCE_BYTES,
+  type RasterImage,
+} from './image-draw-types.ts';
 import { RasterError } from './raster-error.ts';
 
 const MIN_REDUCED_PIXELS = 1 << 20;
@@ -41,26 +47,108 @@ function reducedSize(size: number, imageSize: number, deviceSize: number): numbe
 }
 
 function averagePlane(plane: ImagePlane, width: number, height: number): ImagePlane {
-  const data = new Uint8Array(width * height);
-  const columnEnds = cellEnds(plane.width, width);
-  const rowEnds = cellEnds(plane.height, height);
-  const sums = new Float64Array(width);
-  const source = plane.rows();
-  let sourceRow = 0;
-  for (let y = 0; y < height; y++) {
-    const firstRow = sourceRow;
-    const lastRow = rowEnds[y] ?? 0;
-    sums.fill(0);
-    for (; sourceRow < lastRow; sourceRow++) addRow(sums, source.next(), plane.width, columnEnds);
-    let start = 0;
-    for (let x = 0; x < width; x++) {
-      const end = columnEnds[x] ?? 0;
-      const samples = (end - start) * (lastRow - firstRow);
-      data[y * width + x] = Math.round((sums[x] ?? 0) / samples);
-      start = end;
-    }
+  const { data, sourceRows } = averageRows(plane, width, height, 1);
+  if (sourceRows < plane.height) {
+    throw new RasterError('La máscara de la imagen no entrega todas sus filas');
   }
   return { width, height, rows: () => planeRows(data, width, height) };
+}
+
+export type Reduction = {
+  readonly image: RasterImage;
+  readonly validRows: number;
+};
+
+const imageReductions = new WeakMap<RasterImage, Reduction>();
+
+export function reduceImage(
+  image: RasterImage,
+  width: number,
+  height: number,
+  charge?: WorkCharge,
+): Reduction {
+  const known = imageReductions.get(image);
+  if (known?.image.width === width && known.image.height === height) return known;
+  const channels = imageChannels(image);
+  const { data, sourceRows } = averageRows(image, width, height, channels, charge);
+  const rowBytes = width * channels;
+  const reduction: Reduction = {
+    image: {
+      width,
+      height,
+      format: image.format ?? 'rgb',
+      rows: () => planeRows(data, rowBytes, height),
+    },
+    validRows: (sourceRows * height) / image.height,
+  };
+  imageReductions.set(image, reduction);
+  return reduction;
+}
+
+function averageRows(
+  plane: ImagePlane,
+  width: number,
+  height: number,
+  channels: number,
+  charge?: WorkCharge,
+): { readonly data: Uint8Array; readonly sourceRows: number } {
+  const rowBytes = width * channels;
+  const data = new Uint8Array(rowBytes * height);
+  const columnEnds = cellEnds(plane.width, width);
+  const rowEnds = cellEnds(plane.height, height);
+  const sums = new Float64Array(rowBytes);
+  const sourceBytes = plane.width * channels;
+  const source = plane.rows();
+  let sourceRow = 0;
+  let ended = false;
+  try {
+    for (let y = 0; y < height; y++) {
+      const firstRow = sourceRow;
+      const lastRow = rowEnds[y] ?? 0;
+      sums.fill(0);
+      while (!ended && sourceRow < lastRow) {
+        charge?.(sourceBytes);
+        const next = source.next();
+        if (next.done) {
+          ended = true;
+          break;
+        }
+        if (next.value.length < sourceBytes) {
+          throw new RasterError('Una fila de imagen tiene menos píxeles de los declarados');
+        }
+        addRow(sums, next.value, columnEnds, channels);
+        sourceRow += 1;
+      }
+      if (sourceRow === firstRow) {
+        data.copyWithin(y * rowBytes, (y - 1) * rowBytes, y * rowBytes);
+        continue;
+      }
+      writeCells(data, y * rowBytes, sums, columnEnds, channels, sourceRow - firstRow);
+    }
+  } finally {
+    source.return?.();
+  }
+  return { data, sourceRows: sourceRow };
+}
+
+function writeCells(
+  data: Uint8Array,
+  offset: number,
+  sums: Float64Array,
+  columnEnds: Int32Array,
+  channels: number,
+  rows: number,
+): void {
+  let start = 0;
+  for (let cell = 0; cell < columnEnds.length; cell++) {
+    const end = columnEnds[cell] ?? 0;
+    const samples = (end - start) * rows;
+    for (let channel = 0; channel < channels; channel++) {
+      const index = cell * channels + channel;
+      data[offset + index] = Math.round((sums[index] ?? 0) / samples);
+    }
+    start = end;
+  }
 }
 
 function cellEnds(size: number, cells: number): Int32Array {
@@ -73,24 +161,22 @@ function cellEnds(size: number, cells: number): Int32Array {
 
 function addRow(
   sums: Float64Array,
-  next: IteratorResult<Uint8Array>,
-  width: number,
+  row: Uint8Array,
   columnEnds: Int32Array,
+  channels: number,
 ): void {
-  if (next.done) throw new RasterError('La máscara de la imagen no entrega todas sus filas');
-  const row = next.value;
-  if (row.length < width) {
-    throw new RasterError('Una fila de máscara tiene menos píxeles de los declarados');
-  }
-  let x = 0;
-  for (let cell = 0; cell < sums.length; cell++) {
-    const end = columnEnds[cell] ?? 0;
-    let sum = 0;
-    for (; x < end; x++) sum += row[x] ?? 0;
-    sums[cell] = (sums[cell] ?? 0) + sum;
+  for (let channel = 0; channel < channels; channel++) {
+    let at = channel;
+    for (let cell = 0; cell < columnEnds.length; cell++) {
+      const end = (columnEnds[cell] ?? 0) * channels;
+      let sum = 0;
+      for (; at < end; at += channels) sum += row[at] ?? 0;
+      const index = cell * channels + channel;
+      sums[index] = (sums[index] ?? 0) + sum;
+    }
   }
 }
 
-function* planeRows(data: Uint8Array, width: number, height: number): Generator<Uint8Array> {
-  for (let y = 0; y < height; y++) yield data.subarray(y * width, (y + 1) * width);
+function* planeRows(data: Uint8Array, rowBytes: number, height: number): Generator<Uint8Array> {
+  for (let y = 0; y < height; y++) yield data.subarray(y * rowBytes, (y + 1) * rowBytes);
 }
