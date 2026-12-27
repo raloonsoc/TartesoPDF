@@ -62,11 +62,11 @@ function sourcePath(url: string): string {
 }
 
 function parseNode(value: unknown): readonly [number, ProfileNode] {
-  if (isRecord(value) && typeof value['id'] === 'number' && isRecord(value['callFrame'])) {
-    const { url, functionName } = value['callFrame'];
-    const children = value['children'] ?? [];
+  if (isRecord(value) && typeof value.id === 'number' && isRecord(value.callFrame)) {
+    const { url, functionName } = value.callFrame;
+    const children = value.children ?? [];
     if (typeof url === 'string' && typeof functionName === 'string' && isNumberList(children)) {
-      return [value['id'], { url: sourcePath(url), functionName, children }];
+      return [value.id, { url: sourcePath(url), functionName, children }];
     }
   }
   throw new ColdProfileError('el perfil tiene un nodo mal formado');
@@ -79,10 +79,10 @@ export function parseCpuProfile(text: string): CpuProfile {
   } catch (error) {
     throw new ColdProfileError('el perfil no es JSON válido', { cause: error });
   }
-  if (isRecord(value) && Array.isArray(value['nodes'])) {
+  if (isRecord(value) && Array.isArray(value.nodes)) {
     const { samples, timeDeltas } = value;
     if (isNumberList(samples) && isNumberList(timeDeltas) && samples.length === timeDeltas.length) {
-      return { nodes: new Map(value['nodes'].map(parseNode)), samples, timeDeltas };
+      return { nodes: new Map(value.nodes.map(parseNode)), samples, timeDeltas };
     }
   }
   throw new ColdProfileError('el perfil no tiene nodos, muestras y tiempos coherentes');
