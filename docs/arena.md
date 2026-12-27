@@ -6,6 +6,8 @@ Los tiempos solo valen con el equipo en calma. La salida indica la carga media; 
 
 La nota sale del criterio y del corpus de la arena, no de una ronda oficial del mantenedor.
 
+El reparto del tiempo en frío en documentos normales se mide aparte: ver [`frio.md`](frio.md).
+
 La conformidad y la estabilidad se miden aparte: ver [`conformidad.md`](conformidad.md).
 
 ## Qué hace falta
