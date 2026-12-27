@@ -121,6 +121,7 @@ function scanObjects(
     }
     const parsed = parseIndirect(bytes, candidate.headerStart);
     if (parsed === undefined) {
+      state.findings.damagedObjects.add(candidate.objectNumber);
       noteDamagedXrefStream(bytes, candidate.keywordEnd, state.findings);
       registerFailedCandidate(state);
       position = candidate.keywordEnd;

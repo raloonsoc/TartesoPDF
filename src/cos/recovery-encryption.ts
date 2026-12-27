@@ -3,7 +3,6 @@ import {
   type OpenedEncryption,
   openDocumentEncryption,
 } from './encryption.ts';
-import { findNextCandidate } from './object-scan.ts';
 import type { PdfDictionary, PdfObject } from './objects.ts';
 import { PdfError, PdfPasswordError, PdfUnrecoverableError } from './pdf-error.ts';
 import { hasReadableStream } from './recovery-evidence.ts';
@@ -35,7 +34,7 @@ export function recoverEncryption(
     hasReadableStream(bytes, entries, checkDeadline, handler);
   const encrypts = [...findings.encrypts.values()]
     .reverse()
-    .filter((encrypt) => !findings.hasPlainTrailer || !isAbsent(bytes, entries, encrypt));
+    .filter((encrypt) => !findings.hasPlainTrailer || !isAbsent(entries, findings, encrypt));
   if (encrypts.length === 0) {
     if (isOrphaned(findings) && !readsInClear()) {
       throw new PdfError('El documento está cifrado y se ha perdido el tráiler que lo describe');
@@ -88,27 +87,13 @@ function isOrphaned(findings: RecoveryFindings): boolean {
 }
 
 function isAbsent(
-  bytes: Uint8Array,
   entries: ReadonlyMap<number, XrefEntry>,
+  findings: RecoveryFindings,
   encrypt: PdfObject,
 ): boolean {
   if (typeof encrypt !== 'object' || encrypt?.kind !== 'reference') return false;
-  const { objectNumber, generation } = encrypt;
-  if (entries.has(objectNumber)) return false;
-  let position = 0;
-  while (position < bytes.length) {
-    const candidate = findNextCandidate(bytes, position);
-    if (candidate === undefined) break;
-    if (
-      candidate.kind === 'object' &&
-      candidate.objectNumber === objectNumber &&
-      candidate.generation === generation
-    ) {
-      return false;
-    }
-    position = candidate.keywordEnd;
-  }
-  return true;
+  const { objectNumber } = encrypt;
+  return !entries.has(objectNumber) && !findings.damagedObjects.has(objectNumber);
 }
 
 function targetsOf(

@@ -1,5 +1,5 @@
 import type { DocumentEncryption } from './encryption.ts';
-import { isStream, parseIndirect } from './object-scan.ts';
+import { asReference, isStream, parseIndirect } from './object-scan.ts';
 import type { PdfDictionary, PdfObject } from './objects.ts';
 import { PdfError, PdfStreamLimitError } from './pdf-error.ts';
 import { locateStreamData } from './stream-data.ts';
@@ -30,7 +30,9 @@ export function hasReadableStream(
     const parsed = parseIndirect(bytes, entry.offset);
     if (parsed === undefined || !isStream(parsed.value)) continue;
     const { dictionary } = parsed.value;
-    const type = nameOf(dictionary.entries.get('Type'));
+    const typeEntry = dictionary.entries.get('Type');
+    if (asReference(typeEntry) !== undefined) continue;
+    const type = nameOf(typeEntry);
     if (type === 'XRef' || (handler === undefined && type === 'Metadata')) continue;
     try {
       const length = dictionary.entries.get('Length');

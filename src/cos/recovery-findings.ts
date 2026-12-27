@@ -21,6 +21,7 @@ export type RecoveryFindings = {
   readonly encrypts: Map<string, PdfObject>;
   readonly ids: Map<string, Uint8Array>;
   readonly definitions: SecurityDefinition[];
+  readonly damagedObjects: Set<number>;
   hasTrailer: boolean;
   hasPlainTrailer: boolean;
 };
@@ -30,6 +31,7 @@ export function createRecoveryFindings(): RecoveryFindings {
     encrypts: new Map(),
     ids: new Map(),
     definitions: [],
+    damagedObjects: new Set(),
     hasTrailer: false,
     hasPlainTrailer: false,
   };

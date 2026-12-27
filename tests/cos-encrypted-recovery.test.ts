@@ -300,13 +300,13 @@ test.each(FAMILIES)('reconstruye %s si la xref apunta mal a /Encrypt', (family) 
 
 const PLAIN_TRAILER = fakeTrailer('');
 
-test.each(['StmF', 'Crypt', 'metadatos'] as const)(
+test.each(['StmF', 'Crypt', 'metadatos', 'metadatos con /Type indirecto'] as const)(
   'descifra las cadenas aunque un stream que el cifrado deja intacto se lea en claro (%s)',
   (intact) => {
     const security = createSecurityFixture({
       family: 'r4-aes',
       streamFilter: intact === 'StmF' ? 'Identity' : 'StdCF',
-      encryptMetadata: intact !== 'metadatos',
+      encryptMetadata: !intact.startsWith('metadatos'),
     });
     const objects = new Map<number, EncryptedObjectFixture>([
       [1, '<< /Type /Catalog /Pages 2 0 R >>'],
@@ -325,6 +325,14 @@ test.each(['StmF', 'Crypt', 'metadatos'] as const)(
     if (intact === 'metadatos') {
       objects.set(4, {
         dictionary: '/Type /Metadata /Subtype /XML /Filter /FlateDecode',
+        data,
+        plaintext: true,
+      });
+    }
+    if (intact === 'metadatos con /Type indirecto') {
+      objects.set(6, '/Metadata');
+      objects.set(4, {
+        dictionary: '/Type 6 0 R /Subtype /XML /Filter /FlateDecode',
         data,
         plaintext: true,
       });
@@ -354,6 +362,15 @@ test('abre un documento en claro cuyo trailer falso apunta a un objeto inexisten
   const document = CosDocument.open(append(bytes, fakeTrailer('/Encrypt 77 0 R')));
   expect(content(document)).toBe('q Q');
   expect(title(document)).toBe('secreto');
+});
+
+test('no confunde una cadena con la definición del objeto al que apunta un trailer falso', () => {
+  const objects = plainObjects();
+  objects.set(4, { dictionary: '', data: fromLatin1('q Q') });
+  objects.set(6, '(77 0 obj)');
+  const bytes = breakStartXref(buildClassicPdf(objects, '/Root 1 0 R'));
+  const document = CosDocument.open(append(bytes, fakeTrailer('/Encrypt 77 0 R')));
+  expect(content(document)).toBe('q Q');
 });
 
 test('abre un documento en claro sin tráiler con un diccionario /Standard suelto', () => {
