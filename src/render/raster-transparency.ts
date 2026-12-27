@@ -23,6 +23,7 @@ import {
   validateTransparencyLayer,
 } from '../raster/transparency.ts';
 import { MAX_IMAGE_DRAW_WORK } from '../raster/image-draw-types.ts';
+import { type PaintSourceCache, createPaintSourceCache } from './paint-source.ts';
 
 export type ClipFrame = {
   readonly clip: Clip | undefined;
@@ -54,6 +55,7 @@ export type SharedRenderState = {
   readonly clipBudget: ClipBudget;
   readonly transparencyBudget: TransparencyBudget;
   readonly masks: WeakMap<SoftMaskHandle, RasterSoftMask>;
+  readonly paintSources: PaintSourceCache;
   clipOperations: number;
 };
 
@@ -68,6 +70,7 @@ export function createSharedRenderState(): SharedRenderState {
     clipBudget: createClipBudget(),
     transparencyBudget: createTransparencyBudget(),
     masks: new WeakMap(),
+    paintSources: createPaintSourceCache(),
     clipOperations: 0,
   };
 }

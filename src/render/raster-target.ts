@@ -1,4 +1,4 @@
-import type { DrawTarget, SoftMaskHandle, SoftMaskOptions } from '../content/draw-target.ts';
+import type { Color, DrawTarget, SoftMaskHandle, SoftMaskOptions } from '../content/draw-target.ts';
 import { type Matrix, multiply } from '../content/matrix.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { ImageError } from '../images/image-error.ts';
@@ -6,10 +6,13 @@ import { MAX_CLIP_OPERATIONS, intersectPathClip } from '../raster/clip.ts';
 import { clipCoverageAt, emptyClip, isEmptyClip } from '../raster/clip-region.ts';
 import { drawImage as drawRasterImage } from '../raster/draw-image.ts';
 import { fillPath as fillRasterPath } from '../raster/fill.ts';
+import { fillPathWithSource } from '../raster/fill-source.ts';
+import { compositePixel } from '../raster/composite.ts';
 import { transformPath } from '../raster/path.ts';
 import { RasterError } from '../raster/raster-error.ts';
 import { createSurface, createTransparentSurface, type Surface } from '../raster/surface.ts';
 import { strokePath as strokeRasterPath } from '../raster/stroke.ts';
+import { createPixelSource } from './paint-source.ts';
 import {
   chargeTransparencyBudget,
   type TransparencyBudget,
@@ -34,6 +37,7 @@ const MAX_CHANNEL = 255;
 const LUMINANCE_RED = 0.3;
 const LUMINANCE_GREEN = 0.59;
 const LUMINANCE_BLUE = 0.11;
+const FALLBACK_COLOR: Color = { red: 0, green: 0, blue: 0 };
 
 export function createRasterTarget(surface: Surface): DrawTarget {
   return createTargetState(surface, 0, 0, createSharedRenderState()).target;
@@ -52,7 +56,7 @@ function createTargetState(
 
 function createTarget(frames: TargetState['frames'], state: SharedRenderState): DrawTarget {
   return {
-    fillPath(path, rule, matrix, color, paint) {
+    fillPath(path, rule, matrix, color, paint, source) {
       const frame = currentFrame(frames);
       if (frame.surface === undefined || isEmptyClip(frame.clip)) return;
       const localMatrix = translateMatrix(matrix, frame.originX, frame.originY);
@@ -64,6 +68,24 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
         paint?.softMask,
       );
       try {
+        if (source !== undefined) {
+          const pixelSource = createPixelSource(
+            source,
+            frame.originX,
+            frame.originY,
+            state.paintSources,
+            tileTargetFactory(state),
+          );
+          fillPathWithSource(
+            frame.surface,
+            transformPath(path, localMatrix),
+            rule,
+            pixelSource,
+            frame.clip,
+            options,
+          );
+          return;
+        }
         fillRasterPath(
           frame.surface,
           transformPath(path, localMatrix),
@@ -76,7 +98,7 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
         throw rasterFailure(error, 'No se pudo rellenar el trazado');
       }
     },
-    strokePath(path, style, matrix, color, paint) {
+    strokePath(path, style, matrix, color, paint, source) {
       const frame = currentFrame(frames);
       if (frame.surface === undefined || isEmptyClip(frame.clip)) return;
       const localMatrix = translateMatrix(matrix, frame.originX, frame.originY);
@@ -88,7 +110,26 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
         paint?.softMask,
       );
       try {
-        strokeRasterPath(frame.surface, path, style, localMatrix, color, frame.clip, options);
+        const pixelSource =
+          source === undefined
+            ? undefined
+            : createPixelSource(
+                source,
+                frame.originX,
+                frame.originY,
+                state.paintSources,
+                tileTargetFactory(state),
+              );
+        strokeRasterPath(
+          frame.surface,
+          path,
+          style,
+          localMatrix,
+          color,
+          frame.clip,
+          options,
+          pixelSource,
+        );
       } catch (error) {
         throw rasterFailure(error, 'No se pudo trazar el contorno');
       }
@@ -96,7 +137,14 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
     showGlyphs(run) {
       const frame = currentFrame(frames);
       if (frame.surface === undefined || isEmptyClip(frame.clip)) return;
-      if (run.fill === undefined && run.stroke === undefined) return;
+      if (
+        run.fill === undefined &&
+        run.stroke === undefined &&
+        run.fillSource === undefined &&
+        run.strokeSource === undefined
+      ) {
+        return;
+      }
       const { font, codes, codeLengths, offsets, yOffsets, fontSize, horizontalScale, rise } = run;
       const { textMatrix } = run;
       const matrix = translateMatrix(run.matrix, frame.originX, frame.originY);
@@ -114,6 +162,27 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
         run.blendMode ?? 'normal',
         run.softMask,
       );
+      const fillSource =
+        run.fillSource === undefined
+          ? undefined
+          : createPixelSource(
+              run.fillSource,
+              frame.originX,
+              frame.originY,
+              state.paintSources,
+              tileTargetFactory(state),
+            );
+      const strokeSource =
+        run.strokeSource === undefined
+          ? undefined
+          : createPixelSource(
+              run.strokeSource,
+              frame.originX,
+              frame.originY,
+              state.paintSources,
+              tileTargetFactory(state),
+            );
+      const fillColor = run.fill ?? FALLBACK_COLOR;
       for (let index = 0; index < codes.length; index++) {
         const code = codes[index];
         if (code === undefined) continue;
@@ -131,17 +200,29 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
           f: rise + yOffset,
         };
         const glyphMatrix = multiply(local, textMatrix);
-        if (run.fill !== undefined) {
+        if (run.fill !== undefined || run.fillSource !== undefined) {
           const pixelMatrix = multiply(glyphMatrix, matrix);
           try {
-            fillRasterPath(
-              frame.surface,
-              transformPath(outline, pixelMatrix),
-              'nonzero',
-              run.fill,
-              frame.clip,
-              fillPaint,
-            );
+            const deviceOutline = transformPath(outline, pixelMatrix);
+            if (fillSource !== undefined) {
+              fillPathWithSource(
+                frame.surface,
+                deviceOutline,
+                'nonzero',
+                fillSource,
+                frame.clip,
+                fillPaint,
+              );
+            } else {
+              fillRasterPath(
+                frame.surface,
+                deviceOutline,
+                'nonzero',
+                fillColor,
+                frame.clip,
+                fillPaint,
+              );
+            }
           } catch (error) {
             throw rasterFailure(error, 'No se pudo rellenar un glifo');
           }
@@ -157,6 +238,7 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
               run.stroke.color,
               frame.clip,
               strokePaint,
+              strokeSource,
             );
           } catch (error) {
             throw rasterFailure(error, 'No se pudo trazar un glifo');
@@ -184,6 +266,58 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
           });
         }
         throw error;
+      }
+    },
+    paintShading(source, paint) {
+      const frame = currentFrame(frames);
+      if (frame.surface === undefined || isEmptyClip(frame.clip)) return;
+      const surface = frame.surface;
+      const clip = frame.clip;
+      const left = Math.max(0, clip?.left ?? 0);
+      const top = Math.max(0, clip?.top ?? 0);
+      const right = Math.min(surface.width, clip?.right ?? surface.width);
+      const bottom = Math.min(surface.height, clip?.bottom ?? surface.height);
+      if (left >= right || top >= bottom) return;
+      const options = resolvePaintOptions(
+        state,
+        frame,
+        paint?.alpha ?? 1,
+        paint?.blendMode ?? 'normal',
+        paint?.softMask,
+      );
+      try {
+        const pixelSource = createPixelSource(
+          source,
+          frame.originX,
+          frame.originY,
+          state.paintSources,
+          tileTargetFactory(state),
+        );
+        const sample = new Float64Array(4);
+        for (let row = top; row < bottom; row++) {
+          for (let column = left; column < right; column++) {
+            let coverage = 1;
+            if (clip?.mask !== undefined) {
+              coverage = clipCoverageAt(clip, column, row);
+              if (coverage <= 0) continue;
+            }
+            pixelSource.sample(column + 0.5, row + 0.5, sample);
+            if (!((sample[3] ?? 0) > 0)) continue;
+            compositePixel(
+              surface,
+              column,
+              row,
+              sample[0] ?? 0,
+              sample[1] ?? 0,
+              sample[2] ?? 0,
+              sample[3] ?? 0,
+              coverage,
+              options,
+            );
+          }
+        }
+      } catch (error) {
+        throw rasterFailure(error, 'No se pudo pintar el sombreado');
       }
     },
     clipPath(path, rule, matrix) {
@@ -339,4 +473,8 @@ function isIdentityMatrix(matrix: Matrix): boolean {
     matrix.e === 0 &&
     matrix.f === 0
   );
+}
+
+function tileTargetFactory(state: SharedRenderState): (surface: Surface) => DrawTarget {
+  return (surface) => createTargetState(surface, 0, 0, state).target;
 }

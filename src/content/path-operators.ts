@@ -10,6 +10,7 @@ import {
 } from './interpreter-context.ts';
 import type { FillRule } from './draw-target.ts';
 import type { Operand } from './operand-parser.ts';
+import { fillPatternSource, strokePatternSource } from './paint-selection.ts';
 import type { Path } from './path.ts';
 import {
   addRectangle,
@@ -201,6 +202,19 @@ function applyPendingClip(
 
 function emitFill(context: InterpreterContext, path: Path, rule: FillRule): void {
   if (context.graphics.fillSpace === 'unsupported') return;
+  if (context.graphics.fillSpace === 'pattern') {
+    const source = fillPatternSource(context);
+    if (source === undefined) return;
+    context.target.fillPath(
+      path,
+      rule,
+      context.graphics.ctm,
+      context.graphics.fillColor,
+      fillPaintFromState(context.graphics),
+      source,
+    );
+    return;
+  }
   context.target.fillPath(
     path,
     rule,
@@ -212,6 +226,19 @@ function emitFill(context: InterpreterContext, path: Path, rule: FillRule): void
 
 function emitStroke(context: InterpreterContext, path: Path): void {
   if (context.graphics.strokeSpace === 'unsupported') return;
+  if (context.graphics.strokeSpace === 'pattern') {
+    const source = strokePatternSource(context);
+    if (source === undefined) return;
+    context.target.strokePath(
+      path,
+      strokeStyleFromState(context.graphics),
+      context.graphics.ctm,
+      context.graphics.strokeColor,
+      strokePaintFromState(context.graphics),
+      source,
+    );
+    return;
+  }
   context.target.strokePath(
     path,
     strokeStyleFromState(context.graphics),

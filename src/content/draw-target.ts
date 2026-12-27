@@ -1,5 +1,7 @@
 import type { Matrix } from './matrix.ts';
 import type { Path } from './path.ts';
+import type { TilingPattern } from './pattern.ts';
+import type { Shading } from './shading.ts';
 import type { PdfFont } from './simple-font.ts';
 
 export type Color = {
@@ -7,6 +9,22 @@ export type Color = {
   readonly green: number;
   readonly blue: number;
 };
+
+export type ShadingPaintSource = {
+  readonly kind: 'shading';
+  readonly shading: Shading;
+  readonly matrix: Matrix;
+  readonly allowBackground: boolean;
+};
+
+export type TilingPaintSource = {
+  readonly kind: 'tiling';
+  readonly pattern: TilingPattern;
+  readonly matrix: Matrix;
+  readonly baseColor: Color | undefined;
+};
+
+export type PaintSource = ShadingPaintSource | TilingPaintSource;
 
 export type FillRule = 'nonzero' | 'even-odd';
 
@@ -86,6 +104,8 @@ export type GlyphRun = {
   readonly strokeAlpha: number;
   readonly blendMode: BlendMode;
   readonly softMask: SoftMaskHandle | undefined;
+  readonly fillSource?: PaintSource | undefined;
+  readonly strokeSource?: PaintSource | undefined;
 };
 
 export type ImageFormat = 'rgb' | 'rgba-premultiplied';
@@ -98,16 +118,25 @@ export type DrawImage = {
 };
 
 export type DrawTarget = {
-  fillPath(path: Path, rule: FillRule, matrix: Matrix, color: Color, paint?: PaintState): void;
+  fillPath(
+    path: Path,
+    rule: FillRule,
+    matrix: Matrix,
+    color: Color,
+    paint?: PaintState,
+    source?: PaintSource,
+  ): void;
   strokePath(
     path: Path,
     style: StrokeStyle,
     matrix: Matrix,
     color: Color,
     paint?: PaintState,
+    source?: PaintSource,
   ): void;
   showGlyphs(run: GlyphRun): void;
   drawImage(image: DrawImage, matrix: Matrix, paint?: PaintState): void;
+  paintShading?(source: ShadingPaintSource, paint?: PaintState): void;
   clipPath?(path: Path, rule: FillRule, matrix: Matrix): void;
   saveClip?(): void;
   restoreClip?(): void;

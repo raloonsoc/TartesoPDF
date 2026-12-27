@@ -4,10 +4,11 @@ import { asDictionary } from '../cos/page-attributes.ts';
 import type { Color } from './draw-target.ts';
 
 export type SupportedColorSpace = 'gray' | 'rgb' | 'cmyk';
-export type ActiveColorSpace = SupportedColorSpace | 'unsupported';
+export type ActiveColorSpace = SupportedColorSpace | 'pattern' | 'unsupported';
 
 export type ColorSpaceResolution =
   | { readonly kind: 'supported'; readonly space: SupportedColorSpace }
+  | { readonly kind: 'pattern'; readonly base: SupportedColorSpace | undefined }
   | { readonly kind: 'unsupported'; readonly problem: string };
 
 export const BLACK_COLOR: Color = { red: 0, green: 0, blue: 0 };
@@ -122,8 +123,12 @@ function resolveImageColorSpaceAt(
       problem: 'El espacio de color /Indexed todavía no se admite en imágenes',
     };
   }
-  const resolved = resolveColorSpaceObject(document, value);
-  if (resolved.kind === 'unsupported') return resolved;
+  const resolved = resolveColorSpaceObject(document, value, 0);
+  if (resolved.kind !== 'supported') {
+    return resolved.kind === 'pattern'
+      ? { kind: 'unsupported', problem: 'El espacio /Pattern no se admite en imágenes' }
+      : resolved;
+  }
   return supportedImageSpace(resolved.space);
 }
 
@@ -138,6 +143,7 @@ export function resolveColorSpace(
 ): ColorSpaceResolution {
   const direct = deviceColorSpace(name);
   if (direct !== undefined) return { kind: 'supported', space: direct };
+  if (name === 'Pattern') return { kind: 'pattern', base: undefined };
   if (resources === undefined) {
     return unsupported(`No se encontró el espacio de color /${name} en los recursos`);
   }
@@ -153,10 +159,29 @@ export function resolveColorSpace(
   if (entry === undefined) {
     return unsupported(`No se encontró el espacio de color /${name} en los recursos`);
   }
-  return resolveColorSpaceObject(document, entry);
+  return resolveColorSpaceObject(document, entry, 0);
 }
 
-function resolveColorSpaceObject(document: CosDocument, object: PdfObject): ColorSpaceResolution {
+export function resolveColorSpaceValue(
+  document: CosDocument,
+  resources: PdfDictionary | undefined,
+  object: PdfObject,
+): ColorSpaceResolution {
+  const value = document.resolve(object);
+  if (value !== null && typeof value === 'object' && value.kind === 'name') {
+    return resolveColorSpace(document, resources, value.value);
+  }
+  return resolveColorSpaceObject(document, value, 0);
+}
+
+function resolveColorSpaceObject(
+  document: CosDocument,
+  object: PdfObject,
+  depth: number,
+): ColorSpaceResolution {
+  if (depth >= MAX_COLOR_SPACE_DEPTH) {
+    return unsupported('Demasiados niveles en el espacio de color');
+  }
   const value = document.resolve(object);
   if (value === null || typeof value !== 'object') {
     return unsupported('El espacio de color de los recursos no es válido');
@@ -164,6 +189,7 @@ function resolveColorSpaceObject(document: CosDocument, object: PdfObject): Colo
   if (value.kind === 'name') {
     const device = deviceColorSpace(value.value);
     if (device !== undefined) return { kind: 'supported', space: device };
+    if (value.value === 'Pattern') return { kind: 'pattern', base: undefined };
     return unsupported(`Espacio de color no admitido: /${value.value}`);
   }
   if (value.kind !== 'array') {
@@ -186,6 +212,19 @@ function resolveColorSpaceObject(document: CosDocument, object: PdfObject): Colo
       return { kind: 'supported', space: 'cmyk' };
     case 'ICCBased':
       return resolveIccBased(document, value.items[1]);
+    case 'Pattern': {
+      const baseItem = value.items[1];
+      if (baseItem === undefined) return { kind: 'pattern', base: undefined };
+      const base = resolveColorSpaceObject(document, baseItem, depth + 1);
+      if (base.kind !== 'supported') {
+        return unsupported(
+          base.kind === 'unsupported'
+            ? `Espacio base de /Pattern no admitido: ${base.problem}`
+            : 'No se admite /Pattern como espacio base de /Pattern',
+        );
+      }
+      return { kind: 'pattern', base: base.space };
+    }
     default:
       return unsupported(`Espacio de color no admitido: /${family.value}`);
   }
