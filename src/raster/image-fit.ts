@@ -68,22 +68,28 @@ export function reducedImageSize(
   image: RasterImage,
   matrix: RasterMatrix,
   clip?: Clip,
-): ImageSize {
+): ImageSize | undefined {
   const deviceWidth = Math.hypot(matrix.a, matrix.b) * image.width;
   const deviceHeight = Math.hypot(matrix.c, matrix.d) * image.height;
   const channels = imageChannels(image);
-  let size: ImageSize = { width: 1, height: 1 };
+  const fits = (size: ImageSize): boolean => {
+    if (size.width * size.height * channels > MAX_BUFFERED_SOURCE_BYTES) return false;
+    const placed = scaleMatrix(matrix, image.width / size.width, image.height / size.height);
+    return imageDrawFits(surface, { ...image, ...size }, placed, clip);
+  };
+  let size: ImageSize = image;
   for (const samples of DETAIL_SAMPLES_PER_PIXEL) {
     size = {
       width: Math.min(image.width, Math.max(1, Math.ceil(deviceWidth * samples))),
       height: Math.min(image.height, Math.max(1, Math.ceil(deviceHeight * samples))),
     };
-    if (size.width * size.height * channels > MAX_BUFFERED_SOURCE_BYTES) continue;
-    const scaled = { ...image, ...size };
-    const placed = scaleMatrix(matrix, image.width / size.width, image.height / size.height);
-    if (imageDrawFits(surface, scaled, placed, clip)) break;
+    if (fits(size)) return { width: size.width, height: size.height };
   }
-  return size;
+  while (size.width > 1 || size.height > 1) {
+    size = { width: Math.ceil(size.width / 2), height: Math.ceil(size.height / 2) };
+    if (fits(size)) return size;
+  }
+  return undefined;
 }
 
 export function scaleMatrix(matrix: RasterMatrix, x: number, y: number): RasterMatrix {

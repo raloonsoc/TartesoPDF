@@ -78,7 +78,9 @@ function openRows(
   rowBytes: number,
   height: number,
 ): ImageRows {
-  const bytes = compressed ? openInflateStream(data, () => pace(0)) : openBytes(data);
+  const bytes = compressed
+    ? asPdfFailure(() => openInflateStream(data, () => pace(0)))
+    : openBytes(data);
   const rows = createRowSource(bytes, rowBytes, plan);
   let count = 0;
   let closed = false;
@@ -92,7 +94,7 @@ function openRows(
     next() {
       if (closed) return undefined;
       pace(rowBytes);
-      const row = rows.next();
+      const row = asPdfFailure(() => rows.next(), close);
       if (row === undefined) {
         close();
         reportDamage?.('El stream de la imagen está truncado o dañado');
@@ -103,6 +105,18 @@ function openRows(
       return row;
     },
   };
+}
+
+function asPdfFailure<Value>(task: () => Value, release?: () => void): Value {
+  try {
+    return task();
+  } catch (error) {
+    release?.();
+    if (!(error instanceof FilterError)) throw error;
+    throw new PdfError(`No se pudo descomprimir la imagen: ${error.message}`, undefined, {
+      cause: error,
+    });
+  }
 }
 
 function openBytes(data: Uint8Array): OpenBytes {

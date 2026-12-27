@@ -15,7 +15,8 @@ const INPUT_WANTED = 3;
 const INPUT_LENGTH = 4;
 const FINISHED = 5;
 const STOPPED = 6;
-const FIRST_SLOT_LENGTH = 7;
+const FAILED = 7;
+const FIRST_SLOT_LENGTH = 8;
 const CONTROL_BYTES = (FIRST_SLOT_LENGTH + SLOTS) * Int32Array.BYTES_PER_ELEMENT;
 
 const PROTOCOL = {
@@ -31,11 +32,11 @@ const PROTOCOL = {
   inputLength: INPUT_LENGTH,
   finished: FINISHED,
   stopped: STOPPED,
+  failed: FAILED,
   firstSlotLength: FIRST_SLOT_LENGTH,
 };
 
 function inflateWorker(protocol: typeof PROTOCOL): void {
-  const zlib = process.getBuiltinModule('node:zlib');
   const { parentPort } = process.getBuiltinModule('node:worker_threads');
   parentPort?.once('message', (shared: SharedArrayBuffer) => {
     const control = new Int32Array(shared, 0, protocol.controlBytes / 4);
@@ -64,27 +65,44 @@ function inflateWorker(protocol: typeof PROTOCOL): void {
       Atomics.store(control, protocol.finished, 1);
       announce();
     };
-    const inflate = zlib.createInflate({
-      finishFlush: zlib.constants.Z_SYNC_FLUSH,
-      chunkSize: protocol.chunkBytes,
+    const guarded =
+      <Arguments extends unknown[]>(task: (...values: Arguments) => void) =>
+      (...values: Arguments) => {
+        try {
+          task(...values);
+        } catch {
+          Atomics.store(control, protocol.failed, 1);
+          announce();
+        }
+      };
+    const start = guarded(() => {
+      const zlib = process.getBuiltinModule('node:zlib');
+      const inflate = zlib.createInflate({
+        finishFlush: zlib.constants.Z_SYNC_FLUSH,
+        chunkSize: protocol.chunkBytes,
+      });
+      const feed: () => void = guarded(() => {
+        Atomics.store(control, protocol.inputWanted, 1);
+        announce();
+        if (!stopped()) Atomics.wait(control, protocol.inputWanted, 1);
+        if (stopped()) return;
+        const length = control[protocol.inputLength] ?? 0;
+        if (length === 0) inflate.end();
+        else inflate.write(input.slice(0, length), feed);
+      });
+      inflate.on(
+        'data',
+        guarded((chunk: Uint8Array) => {
+          for (let first = 0; first < chunk.length; first += protocol.slotBytes) {
+            publish(chunk.subarray(first, first + protocol.slotBytes));
+          }
+        }),
+      );
+      inflate.on('end', finish);
+      inflate.on('error', finish);
+      feed();
     });
-    const feed = () => {
-      Atomics.store(control, protocol.inputWanted, 1);
-      announce();
-      if (!stopped()) Atomics.wait(control, protocol.inputWanted, 1);
-      if (stopped()) return;
-      const length = control[protocol.inputLength] ?? 0;
-      if (length === 0) inflate.end();
-      else inflate.write(input.slice(0, length), feed);
-    };
-    inflate.on('data', (chunk: Uint8Array) => {
-      for (let start = 0; start < chunk.length; start += protocol.slotBytes) {
-        publish(chunk.subarray(start, start + protocol.slotBytes));
-      }
-    });
-    inflate.on('end', finish);
-    inflate.on('error', finish);
-    feed();
+    start();
   });
 }
 
@@ -100,13 +118,26 @@ function inflateWorkerUrl(): string {
   return workerUrl;
 }
 
+function startWorker(): Worker {
+  try {
+    const worker = new Worker(inflateWorkerUrl());
+    worker.unref();
+    return worker;
+  } catch (error) {
+    throw new FilterError('No se pudo crear el hilo de descompresión', { cause: error });
+  }
+}
+
 export function openInflateStream(data: Uint8Array, pace: () => void): InflateStream {
-  const worker = new Worker(inflateWorkerUrl());
-  worker.unref();
+  const worker = startWorker();
   const shared = new SharedArrayBuffer(CONTROL_BYTES + INPUT_BYTES + SLOTS * SLOT_BYTES);
   const control = new Int32Array(shared, 0, CONTROL_BYTES / Int32Array.BYTES_PER_ELEMENT);
   const input = new Uint8Array(shared, CONTROL_BYTES, INPUT_BYTES);
   const slots = new Uint8Array(shared, CONTROL_BYTES + INPUT_BYTES);
+  worker.addEventListener('error', (event) => {
+    event.preventDefault();
+    Atomics.store(control, FAILED, 1);
+  });
   worker.postMessage(shared);
 
   let sent = 0;
@@ -137,6 +168,9 @@ export function openInflateStream(data: Uint8Array, pace: () => void): InflateSt
     for (;;) {
       const events = Atomics.load(control, EVENTS);
       serveInput();
+      if (Atomics.load(control, FAILED) === 1) {
+        throw new FilterError('El hilo de descompresión ha fallado');
+      }
       const finished = Atomics.load(control, FINISHED) === 1;
       if (Atomics.load(control, PRODUCED) > consumed) {
         const slot = consumed % SLOTS;

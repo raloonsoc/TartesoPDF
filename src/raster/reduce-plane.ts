@@ -93,6 +93,9 @@ function averageRows(
   charge?: WorkCharge,
 ): { readonly data: Uint8Array; readonly sourceRows: number } {
   const rowBytes = width * channels;
+  if (rowBytes * height > MAX_BUFFERED_SOURCE_BYTES) {
+    throw new RasterError('La imagen reducida supera el tope de memoria intermedia');
+  }
   const data = new Uint8Array(rowBytes * height);
   const columnEnds = cellEnds(plane.width, width);
   const rowEnds = cellEnds(plane.height, height);

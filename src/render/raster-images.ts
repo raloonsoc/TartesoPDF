@@ -38,9 +38,22 @@ export function drawFrameImage(
   if (frame.surface === undefined || isEmptyClip(frame.clip)) return;
   if (needsReduction(frame.surface, frame, image, matrix)) {
     const reduced = reduceForFrame(state, frame.surface, frame, image, matrix);
-    drawFrameImage(state, frame, paintTile, reduced.image, reduced.matrix, paint, stencil);
+    drawFittedImage(state, frame, paintTile, reduced.image, reduced.matrix, paint, stencil);
     return;
   }
+  drawFittedImage(state, frame, paintTile, image, matrix, paint, stencil);
+}
+
+function drawFittedImage(
+  state: SharedRenderState,
+  frame: Frame,
+  paintTile: TilePainter,
+  image: DrawImage,
+  matrix: Matrix,
+  paint?: PaintState,
+  stencil?: StencilPaint,
+): void {
+  if (frame.surface === undefined) return;
   const { shownRows } = image;
   if (shownRows !== undefined) {
     if (shownRows <= 0) return;
@@ -48,7 +61,9 @@ export function drawFrameImage(
     try {
       const clip = clipShownRows(state, frame, image, shownRows, matrix);
       const whole = { ...image, shownRows: undefined };
-      drawFrameImage(state, { ...frame, clip }, paintTile, whole, matrix, paint, stencil);
+      if (!isEmptyClip(clip)) {
+        drawFittedImage(state, { ...frame, clip }, paintTile, whole, matrix, paint, stencil);
+      }
     } finally {
       state.clipBudget.remainingMaskBytes = remainingMaskBytes;
     }
@@ -110,6 +125,9 @@ function reduceForFrame(
 ): { readonly image: DrawImage; readonly matrix: Matrix } {
   const localMatrix = translateMatrix(matrix, frame.originX, frame.originY);
   const size = reducedImageSize(surface, image, localMatrix, frame.clip);
+  if (size === undefined) {
+    throw new PdfError('No se pudo dibujar la imagen: ninguna reducción permite dibujarla');
+  }
   try {
     const { image: reduced, validRows } = reduceImage(image, size.width, size.height, state.charge);
     const shownRows =

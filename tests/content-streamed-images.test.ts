@@ -122,6 +122,16 @@ describe('imagen descomprimida por filas', () => {
     ['gris de 1 bit', '/ColorSpace /DeviceGray /BitsPerComponent 1', Math.ceil(WIDTH / 8)],
     ['RGB de 1 bit', '/ColorSpace /DeviceRGB /BitsPerComponent 1', Math.ceil((WIDTH * 3) / 8)],
     ['gris de 16 bits', '/ColorSpace /DeviceGray /BitsPerComponent 16', WIDTH * 2],
+    [
+      'CalGray de 16 bits',
+      '/ColorSpace [/CalGray << /WhitePoint [0.9505 1 1.089] >>] /BitsPerComponent 16',
+      WIDTH * 2,
+    ],
+    [
+      'Lab de 16 bits',
+      '/ColorSpace [/Lab << /WhitePoint [0.9505 1 1.089] >>] /BitsPerComponent 16',
+      WIDTH * 6,
+    ],
     ['gris invertido', '/ColorSpace /DeviceGray /BitsPerComponent 8 /Decode [1 0]', WIDTH],
     [
       'Indexed de 8 bits',

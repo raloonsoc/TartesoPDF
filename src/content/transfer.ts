@@ -61,6 +61,10 @@ function transferRows(
       if (next.done) return { done: true, value: undefined };
       return { done: false, value: transferRow(table, stride, next.value) };
     },
+    return(): IteratorResult<Uint8Array> {
+      rows.return?.();
+      return { done: true, value: undefined };
+    },
   };
 }
 

@@ -68,18 +68,22 @@ export function unpackWideSamples(
       return {
         next(): IteratorResult<Uint16Array> {
           if (rowIndex >= height) return { done: true, value: undefined };
-          const row = new Uint16Array(width * components);
-          const start = rowIndex * rowBytes;
-          for (let index = 0; index < row.length; index++) {
-            const offset = start + index * 2;
-            row[index] = ((data[offset] ?? 0) << 8) | (data[offset + 1] ?? 0);
-          }
+          const row = unpackWideRow(data, rowIndex * rowBytes, width * components);
           rowIndex += 1;
           return { done: false, value: row };
         },
       };
     },
   };
+}
+
+export function unpackWideRow(data: Uint8Array, start: number, count: number): Uint16Array {
+  const row = new Uint16Array(count);
+  for (let index = 0; index < count; index++) {
+    const offset = start + index * 2;
+    row[index] = ((data[offset] ?? 0) << 8) | (data[offset + 1] ?? 0);
+  }
+  return row;
 }
 
 export function completeTruncatedRows(

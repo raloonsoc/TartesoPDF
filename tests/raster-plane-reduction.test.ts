@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { drawImage, type RasterImage } from '../src/raster/draw-image.ts';
+import { reducedImageSize } from '../src/raster/image-fit.ts';
 import { reduceImage } from '../src/raster/reduce-plane.ts';
 import { createSurface, type Surface } from '../src/raster/surface.ts';
 
@@ -109,6 +110,21 @@ describe('reducción de una imagen por filas', () => {
     expect(validRows).toBe(1);
   });
 
+  test('rechaza un tamaño que no cabe antes de reservarlo y de leer filas', () => {
+    let opened = 0;
+    const image = {
+      width: 65_535,
+      height: 65_535,
+      rows: () => {
+        opened += 1;
+        return rows([])();
+      },
+    };
+
+    expect(() => reduceImage(image, 65_535, 65_535)).toThrow('tope');
+    expect(opened).toBe(0);
+  });
+
   test('si faltan filas, promedia las que hay y repite la última', () => {
     const image = {
       width: 1,
@@ -124,4 +140,12 @@ describe('reducción de una imagen por filas', () => {
     expect([...(reduced.rows().next().value ?? [])]).toEqual([8, 8, 8]);
     expect(validRows).toBe(2);
   });
+});
+
+test('si ningún tamaño se puede dibujar, no propone ninguno', () => {
+  const surface = { ...createSurface(1, 1, WHITE), width: 50_000, height: 50_000 };
+  const image: RasterImage = { width: 400, height: 400, rows: () => [][Symbol.iterator]() };
+  const rotated = { a: 100, b: 100, c: -100, d: 100, e: 25_000, f: 0 };
+
+  expect(reducedImageSize(surface, image, rotated)).toBeUndefined();
 });

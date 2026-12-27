@@ -2,7 +2,7 @@ import type { CosDocument } from '../cos/document.ts';
 import { findImageRows, type ImageRows } from '../cos/image-rows.ts';
 import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import { MAX_DECODED_STREAM_BYTES } from '../cos/stream-data.ts';
-import { unpackRow } from '../images/samples.ts';
+import { unpackRow, unpackWideRow } from '../images/samples.ts';
 import { unpackStencilRow } from '../images/stencil.ts';
 import { type ColorSpace, defaultDecode, withoutIccIdentity } from './color-space.ts';
 import { declaredComponentCount } from './color-component-count.ts';
@@ -15,6 +15,8 @@ import { isStencilImage, readPaintedBit } from './image-stencil.ts';
 
 const BITS_PER_BYTE = 8;
 const MAX_SAMPLE = 255;
+const WIDE_BITS = 16;
+const MAX_WIDE_SAMPLE = 65_535;
 
 type Layout = ImageDimensions & {
   readonly components: number;
@@ -48,7 +50,6 @@ export function createStreamedImage(
   const space = readSpace(document, dictionary, resources);
   if (space === undefined || space.components !== components) return undefined;
   const device = deviceKind(space);
-  if (device === undefined && bitsPerComponent > BITS_PER_BYTE) return undefined;
   const open = findRows(document, stream, layout);
   if (open === undefined) return undefined;
   const decode = readDecodeArray(document, dictionary, defaultDecode(space, bitsPerComponent));
@@ -59,17 +60,21 @@ export function createStreamedImage(
     format: space.kind === 'none' ? 'rgba-premultiplied' : 'rgb',
     oversized: true,
     rows: () => {
-      const source = open();
+      const source = openedOnFirstRow(open);
       if (device !== undefined) {
         const rows = sampleRows(source, layout, decode);
         if (device === 'rgb') return closing(source, rows);
         return closing(source, createRgbRows(width, components, device, rows));
       }
+      const wide = bitsPerComponent === WIDE_BITS;
       const identity = Array.from({ length: components * 2 }, (_, index) => index % 2);
-      const rows = sampleRows(source, layout, identity);
+      const rows = wide
+        ? wideRows(source, width * components)
+        : sampleRows(source, layout, identity);
+      const maxSample = wide ? MAX_WIDE_SAMPLE : MAX_SAMPLE;
       return closing(
         source,
-        createConvertedRows(width, space, decode, rows, undefined, MAX_SAMPLE, undefined, {
+        createConvertedRows(width, space, decode, rows, undefined, maxSample, undefined, {
           pixels: width * height,
           chargeWork: (units) => document.chargeWork(units),
         }),
@@ -95,7 +100,7 @@ function streamedStencil(
     format: 'stencil',
     oversized: true,
     rows: () => {
-      const source = open();
+      const source = openedOnFirstRow(open);
       const output = new Uint8Array(width);
       return closing(source, {
         next(): IteratorResult<Uint8Array> {
@@ -119,6 +124,32 @@ function findRows(
   layout: Layout,
 ): (() => ImageRows) | undefined {
   return findImageRows(document, stream, { rowBytes: rowBytesOf(layout), height: layout.height });
+}
+
+function openedOnFirstRow(open: () => ImageRows): ImageRows {
+  let source: ImageRows | undefined;
+  let closed = false;
+  return {
+    next() {
+      if (closed) return undefined;
+      source ??= open();
+      return source.next();
+    },
+    close() {
+      closed = true;
+      source?.close();
+    },
+  };
+}
+
+function wideRows(source: ImageRows, count: number): Iterator<Uint16Array> {
+  return {
+    next(): IteratorResult<Uint16Array> {
+      const row = source.next();
+      if (row === undefined) return { done: true, value: undefined };
+      return { done: false, value: unpackWideRow(row, 0, count) };
+    },
+  };
 }
 
 function closing(source: ImageRows, rows: Iterator<Uint8Array>): Iterator<Uint8Array> {

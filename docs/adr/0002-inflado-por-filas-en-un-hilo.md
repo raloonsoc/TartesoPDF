@@ -30,3 +30,4 @@ El inflador propio sigue siendo el que rescata los streams dañados que caben en
 - La memoria del inflado es fija: el anillo y las ventanas de `zlib`.
 - De un stream dañado en mitad solo se conserva lo que `zlib` llegó a entregar.
 - El hilo se arranca por imagen y solo para las que no caben, así que los documentos normales no pagan nada.
+- Si el hilo no se puede crear, falla o no responde, cuesta la imagen y no la página. Mientras el hilo principal está bloqueado no recibe eventos, así que el hilo avisa de sus fallos por la memoria compartida; un fallo que no llegue a avisar se detecta por el plazo de 10 s.
