@@ -15,12 +15,13 @@ export function parseFontWidths(
   document: CosDocument,
   fontDictionary: PdfDictionary,
   descriptor: PdfDictionary | undefined,
+  textUnitsPerWidth = 1 / WIDTH_UNITS,
 ): ParsedWidths {
   const missingValue =
     readNumberEntry(document, descriptor, 'MissingWidth') ??
     readNumberEntry(document, fontDictionary, 'MissingWidth') ??
     DEFAULT_MISSING_WIDTH;
-  const missingWidth = missingValue / WIDTH_UNITS;
+  const missingWidth = missingValue * textUnitsPerWidth;
   const widthsEntry = fontDictionary.entries.get('Widths');
   if (widthsEntry === undefined) {
     return { present: false, widths: new Float64Array(0), missingWidth };
@@ -39,7 +40,7 @@ export function parseFontWidths(
       const itemObject = widthsObject.items[index];
       if (itemObject !== undefined) {
         const item = document.resolve(itemObject);
-        if (typeof item === 'number' && Number.isFinite(item)) value = item / WIDTH_UNITS;
+        if (typeof item === 'number' && Number.isFinite(item)) value = item * textUnitsPerWidth;
       }
     }
     widths[code] = value;
