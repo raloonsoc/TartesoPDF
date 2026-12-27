@@ -8,7 +8,7 @@ import {
   decodeTwoDimensional,
 } from './ccitt-rows.ts';
 import { ImageError } from './image-error.ts';
-import { MAX_BITMAP_PIXELS, MAX_IMAGE_DIMENSION } from './image-limits.ts';
+import { MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS } from './image-limits.ts';
 
 export type CcittParameters = {
   readonly k: number;
@@ -31,6 +31,16 @@ export type CcittImage = {
 const EOL_ZEROS = 11;
 const END_OF_BLOCK_EOLS = 2;
 
+export type CcittLimits = {
+  readonly maxColumns: number;
+  readonly maxPixels: number;
+};
+
+const OUTPUT_LIMITS: CcittLimits = {
+  maxColumns: MAX_IMAGE_DIMENSION,
+  maxPixels: MAX_IMAGE_PIXELS,
+};
+
 type Lines = {
   current: CodingLine;
   previous: CodingLine;
@@ -41,22 +51,21 @@ export function decodeCcitt(
   parameters: CcittParameters,
   height: number,
   chargeWork?: ChargeWork,
-  maxColumns = MAX_IMAGE_DIMENSION,
+  limits: CcittLimits = OUTPUT_LIMITS,
 ): CcittImage {
   const { columns } = parameters;
-  checkSize(columns, height, maxColumns);
-  const bitmap = createBitmap(columns, height);
+  checkSize(columns, height, limits);
+  const bitmap = createBitmap(columns, height, 0, limits.maxPixels);
   const reader = createBitReader(data);
   const lines = { current: createCodingLine(columns), previous: createCodingLine(columns) };
   const limit =
     !parameters.endOfBlock && parameters.rows > 0 ? Math.min(parameters.rows, height) : height;
   let row = 0;
-  let damaged = 0;
   let previousDamaged = false;
   let problem: string | undefined;
   let ended = false;
   while (row < limit && !ended) {
-    if (parameters.encodedByteAlign && !parameters.endOfLine) alignToByte(reader);
+    if (parameters.encodedByteAlign) alignRow(reader, parameters.endOfLine);
     const start = skipEndOfLines(reader, parameters);
     if (start.eols >= END_OF_BLOCK_EOLS) {
       ended = true;
@@ -69,6 +78,7 @@ export function decodeCcitt(
       break;
     }
     chargeWork?.(columns);
+    const rowData = reader.position;
     const twoDimensional = parameters.k < 0 || (parameters.k > 0 && start.tag === 0);
     const decoded = twoDimensional
       ? decodeTwoDimensional(reader, lines.current, lines.previous, columns)
@@ -81,10 +91,11 @@ export function decodeCcitt(
       continue;
     }
     problem = `CCITT: datos dañados en la fila ${row}`;
-    damaged += 1;
-    const tolerated =
-      parameters.endOfLine && parameters.k >= 0 && damaged <= parameters.damagedRowsBeforeError;
-    if (!tolerated || !seekEndOfLine(reader)) break;
+    if (parameters.k < 0) break;
+    reader.position = rowData;
+    const found = seekEndOfLine(reader);
+    chargeWork?.(Math.ceil((reader.position - rowData) / 8));
+    if (!found) break;
     if (!previousDamaged) paintLine(bitmap, row, lines.previous);
     else lines.previous = createCodingLine(columns);
     previousDamaged = true;
@@ -111,11 +122,21 @@ export function decodeCcittSamples(
   return { data: samples, problem };
 }
 
-function checkSize(columns: number, height: number, maxColumns: number): void {
-  if (!Number.isInteger(columns) || columns < 1 || columns > maxColumns) {
+function alignRow(reader: BitReader, endOfLine: boolean): void {
+  if (endOfLine) {
+    const start = reader.position;
+    const aligned = consumeEndOfLine(reader) && reader.position % 8 === 0;
+    reader.position = start;
+    if (aligned) return;
+  }
+  alignToByte(reader);
+}
+
+function checkSize(columns: number, height: number, limits: CcittLimits): void {
+  if (!Number.isInteger(columns) || columns < 1 || columns > limits.maxColumns) {
     throw new ImageError(`CCITT: /Columns fuera de los límites: ${columns}`);
   }
-  if (columns * height > MAX_BITMAP_PIXELS) {
+  if (columns * height > limits.maxPixels) {
     throw new ImageError(`CCITT: la imagen supera los límites: ${columns} × ${height}`);
   }
 }

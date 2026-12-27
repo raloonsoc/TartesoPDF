@@ -10,14 +10,19 @@ export type Bitmap = {
 
 export type CombinationOperator = 'or' | 'and' | 'xor' | 'xnor' | 'replace';
 
-export function createBitmap(width: number, height: number, value: 0 | 1 = 0): Bitmap {
+export function createBitmap(
+  width: number,
+  height: number,
+  value: 0 | 1 = 0,
+  maxPixels = MAX_BITMAP_PIXELS,
+): Bitmap {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 0 || height < 0) {
     throw new ImageError(`Dimensiones de mapa de bits no válidas: ${width} × ${height}`);
   }
   if (width > MAX_BITMAP_WIDTH || height > MAX_IMAGE_DIMENSION) {
     throw new ImageError(`Mapa de bits demasiado grande: ${width} × ${height}`);
   }
-  if (width * height > MAX_BITMAP_PIXELS) {
+  if (width * height > maxPixels) {
     throw new ImageError(`Mapa de bits demasiado grande: ${width} × ${height}`);
   }
   const stride = Math.ceil(width / 8);

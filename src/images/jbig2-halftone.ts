@@ -9,7 +9,7 @@ import {
 import { ImageError } from './image-error.ts';
 import { MAX_JBIG2_GRID_CELLS, MAX_JBIG2_PATTERNS } from './image-limits.ts';
 import { ArithmeticDecoder } from './jbig2-arithmetic.ts';
-import { type Budget, spendMemory, spendWork } from './jbig2-budget.ts';
+import { bitmapBytes, type Budget, reserveWork, spendMemory, spendWork } from './jbig2-budget.ts';
 import { decodeGeneric, genericContextSize } from './jbig2-generic.ts';
 import { decodeMmr } from './jbig2-mmr.ts';
 
@@ -32,9 +32,8 @@ export function decodePatterns(parameters: PatternParameters, budget: Budget): r
       `JBIG2: diccionario de patrones no válido: ${count} de ${width} × ${height}`,
     );
   }
-  spendWork(budget, count * (width * height + PATTERN_COST));
   const collective = mmr
-    ? decodeMmr(data, width * count, height)
+    ? decodeMmr(data, width * count, height, budget)
     : decodeGeneric(
         new ArithmeticDecoder(data),
         new Uint8Array(genericContextSize(template)),
@@ -54,7 +53,8 @@ export function decodePatterns(parameters: PatternParameters, budget: Budget): r
         budget,
       );
   return Array.from({ length: count }, (_, index) => {
-    spendMemory(budget, width * height);
+    spendWork(budget, width * height + PATTERN_COST);
+    spendMemory(budget, bitmapBytes(width, height));
     const pattern = createBitmap(width, height);
     combineBitmap(pattern, collective, -index * width, 0, 'replace');
     return pattern;
@@ -89,7 +89,9 @@ export function decodeHalftone(parameters: HalftoneParameters, budget: Budget): 
   if (cells > MAX_JBIG2_GRID_CELLS) {
     throw new ImageError(`JBIG2: rejilla de semitonos demasiado grande: ${cells}`);
   }
-  spendWork(budget, width * height + cells * (sample.width * sample.height + PATTERN_COST));
+  const cellCost = sample.width * sample.height + PATTERN_COST;
+  reserveWork(budget, width * height + cells * cellCost);
+  for (let y = 0; y < height; y++) budget.chargeWork?.(width);
   const place: Place = (column, row) => ({
     x: Math.floor(
       (parameters.gridX + row * parameters.stepY + column * parameters.stepX) / GRID_FRACTION,
@@ -104,6 +106,7 @@ export function decodeHalftone(parameters: HalftoneParameters, budget: Budget): 
   const last = patterns.length - 1;
   for (let row = 0; row < gridHeight; row++) {
     for (let column = 0; column < gridWidth; column++) {
+      budget.chargeWork?.(cellCost);
       const pattern = patterns[Math.min(values[row * gridWidth + column] ?? 0, last)] ?? sample;
       const { x, y } = place(column, row);
       combineBitmap(region, pattern, x, y, parameters.operator);
@@ -151,8 +154,7 @@ function decodeGrayImage(
   for (let bit = bits - 1; bit >= 0; bit--) {
     let plane: Bitmap;
     if (decoder === undefined) {
-      spendWork(budget, gridWidth * gridHeight);
-      const decoded = decodeMmr(data.subarray(offset), gridWidth, gridHeight);
+      const decoded = decodeMmr(data.subarray(offset), gridWidth, gridHeight, budget);
       offset += decoded.bytesRead;
       plane = decoded;
     } else {

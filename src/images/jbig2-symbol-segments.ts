@@ -3,7 +3,15 @@ import type { Bitmap } from './bitmap.ts';
 import { ImageError } from './image-error.ts';
 import { MAX_JBIG2_SYMBOL_ARRAY } from './image-limits.ts';
 import { ArithmeticDecoder } from './jbig2-arithmetic.ts';
-import { type Budget, spendWork } from './jbig2-budget.ts';
+import {
+  type Budget,
+  HUFFMAN_LINE_BYTES,
+  HUFFMAN_LINE_WORK,
+  requireMemory,
+  spendMemory,
+  spendWork,
+} from './jbig2-budget.ts';
+import { genericContextSize } from './jbig2-generic.ts';
 import {
   buildHuffmanTable,
   checkData,
@@ -82,6 +90,8 @@ export function decodeSymbolSegment(
   if ((flags & 0x100) !== 0 && reused === undefined) {
     throw new ImageError('JBIG2: no hay contextos retenidos que reutilizar');
   }
+  const retained = (flags & 0x200) !== 0;
+  if (retained) spendMemory(budget, genericContextSize(template) + REFINEMENT_CONTEXTS);
   const decoded = decodeSymbolDictionary(
     {
       data: cursor.rest(),
@@ -98,7 +108,6 @@ export function decodeSymbolSegment(
     },
     budget,
   );
-  const retained = (flags & 0x200) !== 0;
   return { symbols: decoded.symbols, contexts: retained ? decoded.contexts : undefined };
 }
 
@@ -152,7 +161,7 @@ export function decodeTextSegment(
       size: select(((huffmanFlags >> 14) & 1) * 3, [1]),
     };
     const reader = createBitReader(cursor.rest());
-    const ids = readSymbolTable(reader, symbols.length);
+    const ids = readSymbolTable(reader, symbols.length, budget);
     const symbolId = () => requireHuffman(reader, ids);
     coding = huffmanTextCoding({ reader, tables, symbolId, refine, refinement });
   } else {
@@ -184,7 +193,9 @@ export function decodeTextSegment(
   return { info, bitmap };
 }
 
-function readSymbolTable(reader: BitReader, count: number): HuffmanTable {
+function readSymbolTable(reader: BitReader, count: number, budget: Budget): HuffmanTable {
+  requireMemory(budget, count * HUFFMAN_LINE_BYTES);
+  spendWork(budget, count * HUFFMAN_LINE_WORK);
   const line = (prefixLength: number, low: number): HuffmanLine => ({
     prefixLength,
     rangeLength: 0,

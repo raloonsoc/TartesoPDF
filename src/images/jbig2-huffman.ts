@@ -1,6 +1,13 @@
 import { type BitReader, bitsLeft, readBit, readBits } from './bit-reader.ts';
 import { ImageError } from './image-error.ts';
 import { MAX_HUFFMAN_LINES } from './image-limits.ts';
+import {
+  type Budget,
+  HUFFMAN_LINE_BYTES,
+  HUFFMAN_LINE_WORK,
+  spendMemory,
+  spendWork,
+} from './jbig2-budget.ts';
 
 type LineKind = 'range' | 'below' | 'out-of-band';
 
@@ -63,7 +70,7 @@ function readValue(reader: BitReader, line: HuffmanLine | undefined): number | u
   return line.kind === 'below' ? line.low - offset : line.low + offset;
 }
 
-export function readHuffmanTableSegment(data: Uint8Array): HuffmanTable {
+export function readHuffmanTableSegment(data: Uint8Array, budget: Budget): HuffmanTable {
   if (data.length < 9) throw new ImageError('JBIG2: tabla de Huffman truncada');
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const flags = view.getUint8(0);
@@ -77,21 +84,28 @@ export function readHuffmanTableSegment(data: Uint8Array): HuffmanTable {
     checkData(reader);
     return readBits(reader, bits);
   };
+  const reserveLine = (): void => {
+    spendMemory(budget, HUFFMAN_LINE_BYTES);
+    spendWork(budget, HUFFMAN_LINE_WORK);
+  };
   let current = low;
   while (current < high) {
     if (lines.length >= MAX_HUFFMAN_LINES) throw new ImageError('JBIG2: tabla demasiado grande');
+    reserveLine();
     const prefixLength = read(prefixBits);
     const rangeLength = read(rangeBits);
     if (rangeLength > OPEN_RANGE_BITS) throw new ImageError('JBIG2: rango de Huffman no válido');
     lines.push({ prefixLength, rangeLength, low: current, kind: 'range' });
     current += 2 ** rangeLength;
   }
+  reserveLine();
   lines.push({
     prefixLength: read(prefixBits),
     rangeLength: OPEN_RANGE_BITS,
     low: low - 1,
     kind: 'below',
   });
+  reserveLine();
   lines.push({
     prefixLength: read(prefixBits),
     rangeLength: OPEN_RANGE_BITS,
@@ -99,6 +113,7 @@ export function readHuffmanTableSegment(data: Uint8Array): HuffmanTable {
     kind: 'range',
   });
   if ((flags & 1) === 1) {
+    reserveLine();
     lines.push({ prefixLength: read(prefixBits), rangeLength: 0, low: 0, kind: 'out-of-band' });
   }
   return buildHuffmanTable(lines);

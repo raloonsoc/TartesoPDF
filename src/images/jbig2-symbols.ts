@@ -9,7 +9,13 @@ import {
   MAX_BITMAP_WIDTH,
 } from './image-limits.ts';
 import { ArithmeticDecoder } from './jbig2-arithmetic.ts';
-import { type Budget, spendMemory, spendWork } from './jbig2-budget.ts';
+import {
+  bitmapBytes,
+  type Budget,
+  LIST_ENTRY_BYTES,
+  spendMemory,
+  spendWork,
+} from './jbig2-budget.ts';
 import { type AdaptivePixel, decodeGeneric, genericContextSize } from './jbig2-generic.ts';
 import {
   checkData,
@@ -137,15 +143,13 @@ function decodeHeightClasses(decoding: Decoding, total: number): void {
       }
       spendWork(budget, SYMBOL_COST);
       if (collective) widths.push(width);
-      else symbols.push(retain(budget, decodeSymbol(decoding, width, height)));
+      else {
+        spendMemory(budget, bitmapBytes(width, height));
+        symbols.push(decodeSymbol(decoding, width, height));
+      }
     }
     if (collective) splitCollective(decoding, widths, height);
   }
-}
-
-function retain(budget: Budget, bitmap: Bitmap): Bitmap {
-  spendMemory(budget, bitmap.width * bitmap.height);
-  return bitmap;
 }
 
 function readHeightDelta({ parameters, reader, arithmetic, integers }: Decoding): number {
@@ -246,16 +250,17 @@ function splitCollective(decoding: Decoding, widths: readonly number[], height: 
   }
   const data = reader.data.subarray(start, start + bytes);
   reader.position = (start + bytes) * 8;
-  spendWork(budget, total * height);
   const collective =
     size === 0 || total === 0
       ? { width: total, height, stride: Math.ceil(total / 8), data }
-      : decodeMmr(data, total, height);
+      : decodeMmr(data, total, height, budget);
   let left = 0;
   for (const width of widths) {
+    spendWork(budget, width * height + SYMBOL_COST);
+    spendMemory(budget, bitmapBytes(width, height));
     const symbol = createBitmap(width, height);
     combineBitmap(symbol, collective, -left, 0, 'replace');
-    symbols.push(retain(budget, symbol));
+    symbols.push(symbol);
     left += width;
   }
 }
@@ -277,6 +282,7 @@ function exportSymbols(decoding: Decoding, total: number): readonly Bitmap[] {
     }
     if (flag) {
       spendWork(budget, run * SYMBOL_COST);
+      spendMemory(budget, run * LIST_ENTRY_BYTES);
       for (const symbol of symbols.slice(index, index + run)) exported.push(symbol);
     }
     index += run;

@@ -1,6 +1,6 @@
 import type { ArithmeticDecoder } from './jbig2-arithmetic.ts';
 import { type Bitmap, createBitmap, getPixel, setPixel } from './bitmap.ts';
-import { type Budget, spendWork } from './jbig2-budget.ts';
+import { type Budget, reserveWork } from './jbig2-budget.ts';
 import type { AdaptivePixel } from './jbig2-generic.ts';
 
 export type RefinementParameters = {
@@ -27,12 +27,14 @@ export function decodeRefinement(
   budget: Budget,
 ): Bitmap {
   const { width, height, template, reference, offsetX, offsetY } = parameters;
-  spendWork(budget, width * height * PREDICTION_COST + height);
+  const rowCost = width * PREDICTION_COST + 1;
+  reserveWork(budget, rowCost * height);
   const bitmap = createBitmap(width, height);
   const coded = parameters.adaptive[0] ?? NOMINAL;
   const referenced = parameters.adaptive[1] ?? NOMINAL;
   let typical = 0;
   for (let y = 0; y < height; y++) {
+    budget.chargeWork?.(rowCost);
     const rowY = y - offsetY;
     if (parameters.typical) {
       typical ^= decoder.decode(contexts, TYPICAL_CONTEXT[template === 0 ? 0 : 1]);

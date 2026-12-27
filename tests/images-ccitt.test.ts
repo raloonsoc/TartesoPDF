@@ -102,17 +102,61 @@ test('con datos truncados conserva las filas buenas y rellena de blanco', () => 
   expect(result.bitmap.data.subarray(bytes).every((byte) => byte === 0)).toBe(true);
 });
 
-test('con fin de línea repite la fila anterior en lugar de una fila dañada', () => {
-  const eol = '000000000001';
-  const good = `${eol} 1000 11`;
-  const data = bitsToBytes(`${good} ${eol} 1110 ${good}`);
-  const tolerated = decode(data, 3, { columns: 5, endOfLine: true, damagedRowsBeforeError: 1 });
-  const strict = decode(data, 3, { columns: 5, endOfLine: true });
+const EOL = '000000000001';
+const GOOD_ROW = `${EOL} 1000 11`;
+const DAMAGED = bitsToBytes(`${GOOD_ROW} ${EOL} 1110 ${GOOD_ROW}`);
+const REPEATED = [0b00011000, 0b00011000, 0b00011000];
 
-  expect([...tolerated.bitmap.data]).toEqual([0b00011000, 0b00011000, 0b00011000]);
-  expect([...strict.bitmap.data]).toEqual([0b00011000, 0, 0]);
-  expect(strict.problem).toContain('CCITT');
+test.each([
+  ['dentro del margen', { endOfLine: true, damagedRowsBeforeError: 1 }],
+  ['sin margen', { endOfLine: true }],
+  ['sin declarar /EndOfLine', {}],
+])('con marcas de fin de línea recupera las filas tras una dañada %s', (_name, parameters) => {
+  const result = decode(DAMAGED, 3, { columns: 5, ...parameters });
+
+  expect([...result.bitmap.data]).toEqual(REPEATED);
+  expect(result.rows).toBe(3);
+  expect(result.problem).toContain('CCITT');
 });
+
+test('sin marcas de fin de línea para en la fila dañada', () => {
+  const result = decode(bitsToBytes('1000 11 1110 1000 11'), 3, { columns: 5 });
+
+  expect(result.rows).toBe(1);
+  expect(result.problem).toContain('CCITT');
+});
+
+test.each([0, -1, 4])('alinea las filas sin EOL aunque se declare /EndOfLine con /K %i', (k) => {
+  const group4 = bitsToBytes('001 1011 011 000000 11 000000');
+  const group3 = bitsToBytes('1000 11 00 00110101 010 1011 0');
+  const mixed = bitsToBytes('1 1000 11 0 1 1000 11 0');
+  const data = k === -1 ? group4 : k === 0 ? group3 : mixed;
+  const columns = k === -1 ? 8 : 5;
+  const result = decode(data, 2, {
+    k,
+    columns,
+    endOfLine: true,
+    encodedByteAlign: true,
+    endOfBlock: false,
+  });
+  const expected = k === -1 ? [0x0f, 0x0f] : k === 0 ? [0x18, 0x80] : [0x18, 0x18];
+
+  expect(result.problem).toBeUndefined();
+  expect([...result.bitmap.data]).toEqual(expected);
+});
+
+test('admite una imagen de salida del tamaño de un A0 a 600 ppp', () => {
+  const data = new Uint8Array(28_087).fill(0xff);
+  const result = decode(data, 28_087, {
+    k: -1,
+    columns: 19_866,
+    encodedByteAlign: true,
+    endOfBlock: false,
+  });
+
+  expect(result.problem).toBeUndefined();
+  expect(result.rows).toBe(28_087);
+}, 30_000);
 
 test('rechaza columnas o alturas fuera de los límites', () => {
   expect(() => decode(new Uint8Array(4), 1, { columns: 0 })).toThrow(ImageError);

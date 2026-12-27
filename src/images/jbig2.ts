@@ -1,8 +1,16 @@
 import type { ChargeWork } from './charge-work.ts';
 import { type Bitmap, combineBitmap, createBitmap, fillSpan } from './bitmap.ts';
 import { ImageError } from './image-error.ts';
-import { MAX_JBIG2_SEGMENTS } from './image-limits.ts';
-import { type Budget, createBudget, spendMemory, spendWork } from './jbig2-budget.ts';
+import { MAX_IMAGE_PIXELS, MAX_JBIG2_SEGMENTS } from './image-limits.ts';
+import {
+  bitmapBytes,
+  type Budget,
+  createBudget,
+  RETAINED_RESULT_BYTES,
+  spendMemory,
+  spendRows,
+  spendWork,
+} from './jbig2-budget.ts';
 import { type HuffmanTable, readHuffmanTableSegment } from './jbig2-huffman.ts';
 import {
   decodeGenericSegment,
@@ -62,7 +70,7 @@ export function decodeJbig2(
   chargeWork?: ChargeWork,
 ): Jbig2Image {
   const page: Page = {
-    bitmap: createBitmap(width, height),
+    bitmap: createBitmap(width, height, 0, MAX_IMAGE_PIXELS),
     results: new Map(),
     budget: createBudget(chargeWork),
     problems: [],
@@ -109,22 +117,22 @@ function decodeSafely(page: Page, segment: Segment): void {
 
 function decodeSegment(page: Page, segment: Segment): void {
   const { type, data, number } = segment;
-  const { budget, results } = page;
+  const { budget } = page;
   if (type === PAGE_INFORMATION) {
     if (((data[PAGE_FLAGS_OFFSET] ?? 0) & PAGE_DEFAULT_PIXEL) !== 0) {
-      spendWork(budget, page.bitmap.width * page.bitmap.height);
+      spendRows(budget, page.bitmap.height, page.bitmap.width);
       blacken(page.bitmap);
     }
     return;
   }
   if (type === TABLES) {
-    results.set(number, { kind: 'table', table: readHuffmanTableSegment(data) });
+    keep(page, number, { kind: 'table', table: readHuffmanTableSegment(data, budget) });
   } else if (type === SYMBOL_DICTIONARY) {
     const { dictionaries, tables } = referred(page, segment);
     const dictionary = decodeSymbolSegment(data, dictionaries, tables, budget);
-    results.set(number, { kind: 'symbols', dictionary });
+    keep(page, number, { kind: 'symbols', dictionary });
   } else if (type === PATTERN_DICTIONARY) {
-    results.set(number, { kind: 'patterns', patterns: decodePatternSegment(data, budget) });
+    keep(page, number, { kind: 'patterns', patterns: decodePatternSegment(data, budget) });
   } else if (TEXT_REGIONS.has(type)) {
     const { dictionaries, tables } = referred(page, segment);
     const { info, bitmap } = decodeTextSegment(data, dictionaries, tables, budget);
@@ -136,6 +144,11 @@ function decodeSegment(page: Page, segment: Segment): void {
   ) {
     decodeRegion(page, segment);
   }
+}
+
+function keep(page: Page, number: number, result: Result): void {
+  spendMemory(page.budget, RETAINED_RESULT_BYTES);
+  page.results.set(number, result);
 }
 
 function blacken({ data, width, height, stride }: Bitmap): void {
@@ -177,7 +190,7 @@ function referred(page: Page, segment: Segment) {
 function referenceBitmap(page: Page, segment: Segment, info: RegionInfo): Bitmap {
   const [number] = segment.references;
   if (number === undefined) {
-    spendWork(page.budget, info.width * info.height);
+    spendRows(page.budget, info.height, info.width);
     const copy = createBitmap(info.width, info.height);
     combineBitmap(copy, page.bitmap, -info.x, -info.y, 'replace');
     return copy;
@@ -192,8 +205,8 @@ function referenceBitmap(page: Page, segment: Segment, info: RegionInfo): Bitmap
 
 function place(page: Page, segment: Segment, info: RegionInfo, bitmap: Bitmap): void {
   if (INTERMEDIATE_REGIONS.has(segment.type)) {
-    spendMemory(page.budget, bitmap.width * bitmap.height);
-    page.results.set(segment.number, { kind: 'region', bitmap });
+    spendMemory(page.budget, bitmapBytes(bitmap.width, bitmap.height));
+    keep(page, segment.number, { kind: 'region', bitmap });
     return;
   }
   combineBitmap(page.bitmap, bitmap, info.x, info.y, info.operator);

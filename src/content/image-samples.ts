@@ -20,7 +20,9 @@ export function readImageData(
   if (image.kind === 'jbig2') {
     const { data, globals } = image;
     const { bitmap, problem } = decodeJbig2(data, globals, width, height, chargeWork);
-    return { kind: 'decoded', data: bitmap.data.map((byte) => ~byte), problem };
+    const samples = bitmap.data;
+    for (let index = 0; index < samples.length; index++) samples[index] = ~(samples[index] ?? 0);
+    return { kind: 'decoded', data: samples, problem };
   }
   const byteLength = Math.ceil(width / 8) * height;
   return {

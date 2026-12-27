@@ -23,6 +23,9 @@ const UNKNOWN_LENGTH = 0xffffffff;
 const IMMEDIATE_GENERIC = new Set([38, 39]);
 const GENERIC_FLAGS_OFFSET = 17;
 const ROW_COUNT_BYTES = 4;
+const NOMINAL_AT_BYTES = 8;
+const EXTENDED_AT_BYTES = 24;
+const SHORT_AT_BYTES = 2;
 
 export function createByteCursor(data: Uint8Array): ByteCursor {
   let position = 0;
@@ -75,9 +78,17 @@ export function readSegment(data: Uint8Array): { segment: Segment; size: number 
 }
 
 function unknownLength(data: Uint8Array): number {
-  const mmr = ((data[GENERIC_FLAGS_OFFSET] ?? 0) & 1) === 1;
+  const flags = data[GENERIC_FLAGS_OFFSET] ?? 0;
+  const mmr = (flags & 1) === 1;
+  const start = GENERIC_FLAGS_OFFSET + 1 + adaptiveBytes(flags);
   const [first, second] = mmr ? [0x00, 0x00] : [0xff, 0xac];
-  let marker = data.indexOf(first ?? 0, GENERIC_FLAGS_OFFSET + 1);
+  let marker = data.indexOf(first ?? 0, start);
   while (marker >= 0 && data[marker + 1] !== second) marker = data.indexOf(first ?? 0, marker + 1);
   return marker < 0 ? data.length + 1 : marker + 2 + ROW_COUNT_BYTES;
+}
+
+function adaptiveBytes(flags: number): number {
+  if ((flags & 1) === 1) return 0;
+  if (((flags >> 1) & 3) !== 0) return SHORT_AT_BYTES;
+  return (flags & 16) !== 0 ? EXTENDED_AT_BYTES : NOMINAL_AT_BYTES;
 }

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { createBitReader } from '../src/images/bit-reader.ts';
 import { readHuffman, standardTable } from '../src/images/jbig2-huffman.ts';
 import { ArithmeticEncoder, BitWriter, type Contexts, encodeMmr } from './jbig2-coders.ts';
+import { huffmanAggregateData } from './jbig2-aggregate-fixtures.ts';
 import { DRAWING, expectDrawing, HEIGHT, WIDTH } from './jbig2-drawing.ts';
 import { blank, crop, encodeGeneric, NOMINAL_AT, pixel, type Rows } from './jbig2-fixtures.ts';
 import { STANDARD_CODES, writeHuffman } from './jbig2-huffman-fixtures.ts';
@@ -203,6 +204,37 @@ describe('diccionarios de símbolos y regiones de texto', () => {
         dictionary(dictionaryData(inputs)),
         dictionary(second, 2, [1]),
         region(textData(text), [2]),
+      ),
+    );
+  });
+
+  test('de Huffman refinan y agregan símbolos de otro diccionario', () => {
+    const halves = tiles.slice(0, 4).flatMap((tile) => {
+      const height = tile.length;
+      const width = tile[0]?.length ?? 0;
+      return [crop(tile, 0, 0, 9, height), crop(tile, 9, 0, width - 9, height)];
+    });
+    const inputs = [...halves, ...tiles.slice(4).map(degraded)];
+    const built = tiles.map((tile, index) =>
+      index < 4
+        ? {
+            kind: 'aggregate' as const,
+            rows: tile,
+            parts: [
+              { id: index * 2, x: 0 },
+              { id: index * 2 + 1, x: 9 },
+            ],
+          }
+        : { kind: 'refine' as const, rows: tile, id: 8 + index - 4 },
+    );
+    const second = huffmanAggregateData(inputs, built);
+
+    expectDrawing(
+      segments(
+        PAGE,
+        dictionary(dictionaryData(inputs)),
+        dictionary(second, 2, [1]),
+        region(huffmanTextData(text), [2]),
       ),
     );
   });

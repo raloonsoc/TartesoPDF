@@ -1,6 +1,6 @@
 import type { ArithmeticDecoder } from './jbig2-arithmetic.ts';
 import { type Bitmap, createBitmap, getPixel } from './bitmap.ts';
-import { type Budget, spendWork } from './jbig2-budget.ts';
+import { type Budget, reserveWork } from './jbig2-budget.ts';
 
 export type AdaptivePixel = {
   readonly x: number;
@@ -80,7 +80,8 @@ export function decodeGeneric(
   const template = templateOf(parameters.template);
   const moved = movedPixels(template, parameters);
   const pixelCost = 1 + Math.ceil(moved.length / MOVED_PIXELS_PER_COST);
-  spendWork(budget, width * height * pixelCost + height);
+  const rowCost = width * pixelCost + 1;
+  reserveWork(budget, rowCost * height);
   const bitmap = createBitmap(width, height);
   const movedMask = moved.reduce((mask, pixel) => mask | (1 << pixel.bit), 0);
   const [rightAbove, rightPrevious] = template.rights;
@@ -92,6 +93,7 @@ export function decodeGeneric(
   let typical = 0;
   for (let y = 0; y < height; y++) {
     const row = y * stride;
+    budget.chargeWork?.(rowCost);
     if (parameters.typical) {
       typical ^= decoder.decode(contexts, template.typical);
       if (typical === 1) {

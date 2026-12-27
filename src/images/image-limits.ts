@@ -16,6 +16,6 @@ export const MAX_JBIG2_SYMBOL_ARRAY = 1 << 22;
 export const MAX_JBIG2_INSTANCES = 1 << 24;
 export const MAX_JBIG2_PATTERNS = 1 << 16;
 export const MAX_JBIG2_GRID_CELLS = 1 << 24;
-export const MAX_JBIG2_RETAINED_PIXELS = 2 ** 29;
+export const MAX_JBIG2_RETAINED_BYTES = 256 * 1024 * 1024;
 export const MAX_JBIG2_WORK = 400_000_000;
 export const MAX_HUFFMAN_LINES = 1 << 17;
