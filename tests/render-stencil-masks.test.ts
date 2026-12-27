@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { deflateSync } from 'node:zlib';
 import type { Surface } from '../src/raster/surface.ts';
 import { openDocument } from '../src/render/open-document.ts';
 import { buildClassicPdf, type PdfFixture } from './pdf-builder.ts';
@@ -488,5 +489,274 @@ describe('Máscaras de tamaño distinto al de la imagen', () => {
     expect(problems).toHaveLength(1);
     expect(problems[0]).toContain('dibujo de imagen');
     expectColor(surface, 10, 20, BLUE);
+  });
+});
+
+describe('/SMask en una máscara de imagen', () => {
+  const GRAY = '/ColorSpace /DeviceGray /BitsPerComponent 8';
+  const stencil = '/Width 2 /Height 1 /ImageMask true /SMask 5 0 R';
+
+  test('la plantilla deja ver el fondo donde la máscara es transparente', () => {
+    const { surface } = render({
+      image: stencil,
+      data: Uint8Array.of(0),
+      objects: [[5, maskObject(`/Width 2 /Height 1 ${GRAY}`, Uint8Array.of(0, 255))]],
+    });
+    expectColor(surface, 10, 20, BLUE);
+    expectColor(surface, 30, 20, RED);
+  });
+
+  test('la opacidad de la máscara se combina con la forma de la plantilla', () => {
+    const { surface } = render({
+      image: stencil,
+      objects: [[5, maskObject(`/Width 2 /Height 1 ${GRAY}`, Uint8Array.of(128, 128))]],
+    });
+    expectColor(surface, 10, 20, HALF_RED);
+    expectColor(surface, 30, 20, BLUE);
+  });
+
+  test('una máscara de otro tamaño conserva las dos rejillas', () => {
+    const { surface } = render({
+      image: stencil,
+      objects: [[5, maskObject(`/Width 1 /Height 2 ${GRAY}`, Uint8Array.of(255, 0))]],
+    });
+    expectColor(surface, 10, 10, RED);
+    expectColor(surface, 30, 10, BLUE);
+    expectColor(surface, 10, 30, BLUE);
+  });
+
+  test('girada también respeta la máscara', () => {
+    const { surface } = render({
+      image: stencil,
+      data: Uint8Array.of(0),
+      content: `${BACKGROUND} 1 0 0 rg q 0 40 -40 0 40 0 cm /Im Do Q`,
+      objects: [[5, maskObject(`/Width 2 /Height 1 ${GRAY}`, Uint8Array.of(0, 255))]],
+    });
+    expectColor(surface, 20, 30, BLUE);
+    expectColor(surface, 20, 10, RED);
+  });
+
+  test('con un patrón como color', () => {
+    const { surface } = render({
+      image: stencil,
+      data: Uint8Array.of(0),
+      content: `${BACKGROUND} /Pattern cs /P scn q 40 0 0 40 0 0 cm /Im Do Q`,
+      resources:
+        '/Pattern << /P << /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 40 0] /Extend [true true] /Function << /FunctionType 2 /Domain [0 1] /C0 [0 1 0] /C1 [0 1 0] /N 1 >> >> >> >>',
+      objects: [[5, maskObject(`/Width 2 /Height 1 ${GRAY}`, Uint8Array.of(0, 255))]],
+    });
+    expectColor(surface, 10, 20, BLUE);
+    expectColor(surface, 30, 20, GREEN);
+  });
+
+  test('sustituye a la máscara suave del estado gráfico', () => {
+    const { surface } = render({
+      image: stencil,
+      data: Uint8Array.of(0),
+      content: `${BACKGROUND} /G gs 1 0 0 rg q 40 0 0 40 0 0 cm /Im Do Q`,
+      resources: '/ExtGState << /G << /SMask << /S /Alpha /G 6 0 R >> >> >>',
+      objects: [
+        [5, maskObject(`/Width 2 /Height 1 ${GRAY}`, Uint8Array.of(255, 255))],
+        [
+          6,
+          {
+            dictionary:
+              '/Type /XObject /Subtype /Form /BBox [0 0 40 40] /Group << /S /Transparency >>',
+            data: new Uint8Array(0),
+          },
+        ],
+      ],
+    });
+    expectColor(surface, 10, 20, RED);
+  });
+});
+
+test('un /Mask con su propio /SMask no hace desaparecer la imagen', () => {
+  const { surface, problems } = render({
+    image: '/Width 2 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Mask 5 0 R',
+    data: Uint8Array.of(255, 0, 0, 255, 0, 0),
+    objects: [
+      [5, maskObject('/Width 2 /Height 1 /ImageMask true /SMask 6 0 R', Uint8Array.of(0b01000000))],
+      [
+        6,
+        maskObject(
+          '/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8',
+          Uint8Array.of(0),
+        ),
+      ],
+    ],
+  });
+  expectColor(surface, 10, 20, RED);
+  expectColor(surface, 30, 20, BLUE);
+  expect(problems).toEqual(['/Mask de imagen: se ignora su /SMask']);
+});
+
+describe('un /SMask nulo en una imagen es como no tenerlo (§7.3.9)', () => {
+  test.each([
+    ['nulo', '/SMask null', []],
+    ['que apunta a un objeto inexistente', '/SMask 99 0 R', []],
+    ['que apunta a un objeto nulo', '/SMask 5 0 R', [[5, 'null']] as const],
+  ] as const)('una plantilla con un /SMask %s se pinta sin avisos', (_, entry, objects) => {
+    const { surface, problems } = render({
+      image: `/Width 2 /Height 1 /ImageMask true ${entry}`,
+      data: Uint8Array.of(0),
+      objects,
+    });
+    expectColor(surface, 10, 20, RED);
+    expectColor(surface, 30, 20, RED);
+    expect(problems).toEqual([]);
+  });
+
+  const rgb = '/Width 2 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8';
+  const reds = Uint8Array.of(255, 0, 0, 255, 0, 0);
+
+  test('una imagen RGB con /SMask nulo se dibuja', () => {
+    const { surface, problems } = render({ image: `${rgb} /SMask 99 0 R`, data: reds });
+    expectColor(surface, 10, 20, RED);
+    expect(problems).toEqual([]);
+  });
+
+  test('con /SMask nulo rige /Mask', () => {
+    const { surface } = render({
+      image: `${rgb} /SMask null /Mask 5 0 R`,
+      data: reds,
+      objects: [[5, maskObject('/Width 2 /Height 1 /ImageMask true', Uint8Array.of(0b01000000))]],
+    });
+    expectColor(surface, 10, 20, RED);
+    expectColor(surface, 30, 20, BLUE);
+  });
+
+  test('una /SMask cuyo propio /SMask es nulo sigue valiendo', () => {
+    const { surface, problems } = render({
+      image: `${rgb} /SMask 5 0 R`,
+      data: reds,
+      objects: [
+        [
+          5,
+          maskObject(
+            '/Width 2 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /SMask null',
+            Uint8Array.of(255, 0),
+          ),
+        ],
+      ],
+    });
+    expectColor(surface, 10, 20, RED);
+    expectColor(surface, 30, 20, BLUE);
+    expect(problems).toEqual([]);
+  });
+
+  test('un /Mask cuyo /SMask es nulo no avisa', () => {
+    const { problems } = render({
+      image: `${rgb} /Mask 5 0 R`,
+      data: reds,
+      objects: [
+        [5, maskObject('/Width 2 /Height 1 /ImageMask true /SMask 99 0 R', Uint8Array.of(0))],
+      ],
+    });
+    expect(problems).toEqual([]);
+  });
+});
+
+describe('un /SMask roto cuesta la máscara y no la plantilla', () => {
+  const gray = '/ColorSpace /DeviceGray /BitsPerComponent 8';
+
+  test.each([
+    ['en DeviceRGB', '/Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8', 3],
+    ['truncado', `/Width 1 /Height 2 ${gray}`, 1],
+    ['sin ningún dato', `/Width 2 /Height 1 ${gray}`, 0],
+    ['que es otra ImageMask', '/Width 1 /Height 1 /ImageMask true', 1],
+    ['con /Matte de otro tamaño', `/Width 2 /Height 1 ${gray} /Matte [1 0 0]`, 2],
+    ['demasiado grande', `/Width 60000 /Height 60000 ${gray}`, 1],
+  ])('%s', (_, dictionary, length) => {
+    const { surface, problems } = render({
+      image: '/Width 2 /Height 1 /ImageMask true /SMask 5 0 R',
+      data: Uint8Array.of(0),
+      objects: [[5, maskObject(dictionary, new Uint8Array(length))]],
+    });
+    expectColor(surface, 10, 20, RED);
+    expectColor(surface, 30, 20, RED);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('/SMask');
+  });
+
+  test('autorreferente', () => {
+    const { surface, problems } = render({
+      image: '/Width 2 /Height 1 /ImageMask true /SMask 4 0 R',
+      data: Uint8Array.of(0),
+    });
+    expectColor(surface, 10, 20, RED);
+    expect(problems).toHaveLength(1);
+  });
+
+  test('y rige entonces la máscara suave del estado gráfico', () => {
+    const { surface } = render({
+      image: '/Width 2 /Height 1 /ImageMask true /SMask 4 0 R',
+      data: Uint8Array.of(0),
+      content: `${BACKGROUND} /G gs 1 0 0 rg q 40 0 0 40 0 0 cm /Im Do Q`,
+      resources: '/ExtGState << /G << /SMask << /S /Alpha /G 6 0 R >> >> >>',
+      objects: [
+        [
+          6,
+          {
+            dictionary:
+              '/Type /XObject /Subtype /Form /BBox [0 0 40 40] /Group << /S /Transparency >>',
+            data: new Uint8Array(0),
+          },
+        ],
+      ],
+    });
+    expectColor(surface, 10, 20, BLUE);
+  });
+});
+
+describe('una /SMask que no cabe en memoria cuesta solo la máscara', () => {
+  const HUGE_SIDE = 16_384;
+  const deflated = (length: number) => ({
+    filter: '/Filter /FlateDecode',
+    data: new Uint8Array(deflateSync(new Uint8Array(length))),
+  });
+
+  test('cuando la plantilla y la máscara superan el búfer de dibujo', () => {
+    const { filter, data } = deflated((HUGE_SIDE / 8) * HUGE_SIDE);
+
+    const { surface, problems } = render({
+      image: `/Width ${HUGE_SIDE} /Height ${HUGE_SIDE} /ImageMask true /SMask 5 0 R ${filter}`,
+      data,
+      objects: [
+        [
+          5,
+          maskObject(
+            '/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8',
+            Uint8Array.of(255),
+          ),
+        ],
+      ],
+    });
+
+    expectColor(surface, 20, 20, RED);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('sin su /SMask');
+  });
+
+  test('cuando la máscara descomprimida supera el tope de un stream', () => {
+    const { filter, data } = deflated(HUGE_SIDE * (HUGE_SIDE + 1));
+
+    const { surface, problems } = render({
+      image: '/Width 2 /Height 1 /ImageMask true /SMask 5 0 R',
+      data: Uint8Array.of(0),
+      objects: [
+        [
+          5,
+          maskObject(
+            `/Width ${HUGE_SIDE} /Height ${HUGE_SIDE + 1} /ColorSpace /DeviceGray /BitsPerComponent 8 ${filter}`,
+            data,
+          ),
+        ],
+      ],
+    });
+
+    expectColor(surface, 20, 20, RED);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('sin su /SMask');
   });
 });

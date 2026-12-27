@@ -138,3 +138,68 @@ test('un EMC de más no rompe nada', () => {
   const { colorAt } = renderSpec(layered(`EMC EMC ${LEFT}`));
   expect(colorAt(20, 20)).toEqual([...BLACK]);
 });
+
+const DESIGN_GROUP = '<< /Type /OCG /Name (diseño) /Intent /Design >>';
+
+function intentLayered(
+  content: string,
+  configuration: string,
+  extra: Omit<PageSpec, 'content'> = {},
+): PageSpec {
+  return {
+    content,
+    catalog: `/OCProperties << /OCGs [10 0 R 11 0 R 12 0 R 13 0 R] /D << /OFF [10 0 R 12 0 R] ${configuration} >> >>`,
+    resources: '<< /Properties << /DOff 10 0 R /VOn 11 0 R /VOff 12 0 R /M 20 0 R >> >>',
+    ...extra,
+    objects: [
+      [10, DESIGN_GROUP],
+      [11, GROUP],
+      [12, GROUP],
+      [13, DESIGN_GROUP],
+      ...(extra.objects ?? []),
+    ],
+  };
+}
+
+test.each([
+  ['sin /Intent', '', true, false],
+  ['/View', '/Intent /View', true, false],
+  ['/Design', '/Intent /Design', false, true],
+  ['la lista [/View /Design]', '/Intent [/View /Design]', false, false],
+  ['/All', '/Intent /All', false, false],
+  ['la lista vacía', '/Intent []', true, true],
+])('con la configuración %s solo ocultan las capas de su intención', (_, intent, design, view) => {
+  const content = `/OC /DOff BDC ${LEFT} EMC /OC /VOff BDC ${RIGHT} EMC`;
+  const { colorAt, problems } = renderSpec(intentLayered(content, intent));
+  expect(colorAt(20, 20)).toEqual(design ? [...BLACK] : [...WHITE]);
+  expect(colorAt(70, 70)).toEqual(view ? [...BLACK] : [...WHITE]);
+  expect(problems).toEqual([]);
+});
+
+test('una capa con varias intenciones oculta si alguna coincide', () => {
+  const { colorAt } = renderSpec(
+    intentLayered(`/OC /DOff BDC ${LEFT} EMC`, '', {
+      objects: [[10, '<< /Type /OCG /Name (dos) /Intent [/Design /View] >>']],
+    }),
+  );
+  expect(colorAt(20, 20)).toEqual([...WHITE]);
+});
+
+test.each([
+  ['/OCGs [10 0 R]', true],
+  ['/P /AnyOff /OCGs [10 0 R 11 0 R]', false],
+  ['/P /AllOn /OCGs [10 0 R 11 0 R]', true],
+  ['/P /AllOff /OCGs [13 0 R 12 0 R]', true],
+  ['/VE [/Not 13 0 R]', true],
+  ['/VE [/Not [/And 10 0 R 13 0 R]]', true],
+  ['/VE [/And 10 0 R 11 0 R]', true],
+  ['/VE [/Or 13 0 R 12 0 R]', false],
+])('en la pertenencia %s no cuentan las capas de otra intención', (membership, visible) => {
+  const { colorAt, problems } = renderSpec(
+    intentLayered(`/OC /M BDC ${LEFT} EMC`, '', {
+      objects: [[20, `<< /Type /OCMD ${membership} >>`]],
+    }),
+  );
+  expect(colorAt(20, 20)).toEqual(visible ? [...BLACK] : [...WHITE]);
+  expect(problems).toEqual([]);
+});

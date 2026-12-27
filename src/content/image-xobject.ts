@@ -17,7 +17,7 @@ import {
 } from './image-component-rows.ts';
 import { createMaskedRows, createRgbRows, type DeviceKind } from './image-device-rows.ts';
 import { readBitsPerComponent, readDecodeArray, readImageDimensions } from './image-fields.ts';
-import { readImageMasks } from './image-mask.ts';
+import { readImageMasks, readStencilSoftMask } from './image-mask.ts';
 import { alignMask, sharesGrid } from './image-mask-grid.ts';
 import { isStencilImage, readStencil } from './image-stencil.ts';
 import { hideMissingRows } from './missing-rows.ts';
@@ -80,8 +80,15 @@ export function createImageXObjectSource(
   const base = readImageHeader(document, stream, name);
   if (isStencilImage(document, dictionary)) {
     const stencil = readStencil(document, stream, base, `La máscara de imagen /${name}`, budget);
-    const { width, height, problem } = stencil;
-    return { width, height, format: 'stencil', problem, rows: () => stencil.rows() };
+    const { width, height } = stencil;
+    const { mask: coverage, problem: maskProblem } = readStencilSoftMask(
+      document,
+      stream,
+      resources,
+      budget,
+    );
+    const problem = stencil.problem ?? maskProblem;
+    return { width, height, coverage, format: 'stencil', problem, rows: () => stencil.rows() };
   }
   const isJpx = isJpxStream(document, dictionary);
   const declared = isJpx
@@ -96,7 +103,9 @@ export function createImageXObjectSource(
   const bitsPerComponent = jpx?.bitsPerComponent ?? readBitsPerComponent(document, dictionary);
   const standard = defaultDecode(space, bitsPerComponent);
   const decode =
-    isJpx && declared === undefined ? standard : readDecodeArray(document, dictionary, standard);
+    isJpx && declared === undefined
+      ? (jpx?.decode ?? standard)
+      : readDecodeArray(document, dictionary, standard);
   const layout = { ...base, components, bitsPerComponent };
   const device = colorKeyArray === undefined ? deviceKind(space) : undefined;
   const pixels: Pixels =

@@ -1,6 +1,5 @@
 import type {
   Color,
-  DrawTarget,
   PaintSource,
   ShadingPaintSource,
   StencilPaint,
@@ -18,16 +17,17 @@ import type { PixelSource } from '../raster/paint-source.ts';
 import { createTransparentSurface, type Surface } from '../raster/surface.ts';
 import type { TilePainter } from './frame-paint.ts';
 import { createMeshCache, createMeshPixelSource, type MeshCache } from './mesh-source.ts';
+import { createWindowPixelSource } from './pattern-window.ts';
+import { transferPixels } from './transfer-source.ts';
 
 const MAX_PATTERN_TILE_DIMENSION = 2048;
 const MAX_PATTERN_TILE_PIXELS = 1 << 20;
 const MAX_PATTERN_CACHE_PIXELS = 4 * 1024 * 1024;
-const PATTERN_CELL_WORK = 1024;
-const PATTERN_ROW_WORK = 64;
-const WINDOW_PIXEL_WORK = 4;
-const STEP_TOLERANCE = 1e-9;
-const CHANNELS = 4;
-const MAX_CHANNEL = 255;
+
+type Tile = {
+  readonly surface: Surface;
+  readonly opaque: boolean;
+};
 
 export type PaintArea = {
   readonly visible: PixelWindow;
@@ -36,7 +36,7 @@ export type PaintArea = {
 };
 
 export type PaintSourceCache = {
-  readonly tiles: WeakMap<object, Map<string, Surface>>;
+  readonly tiles: WeakMap<object, Map<string, Tile>>;
   readonly resourceIds: WeakMap<object, number>;
   nextResourceId: number;
   cachedPixels: number;
@@ -63,11 +63,12 @@ export function createPixelSource(
 ): PixelSource {
   const localMatrix = translateSourceMatrix(source.matrix, originX, originY);
   if (source.kind === 'shading') {
-    const { shading, allowBackground } = source;
-    if (shading.kind === 'mesh') {
-      return createMeshPixelSource(shading, allowBackground, localMatrix, area, cache.meshes);
-    }
-    return createShadingPixelSource(shading, allowBackground, localMatrix);
+    const { shading, allowBackground, transfer } = source;
+    const pixels =
+      shading.kind === 'mesh'
+        ? createMeshPixelSource(shading, allowBackground, localMatrix, area, cache.meshes)
+        : createShadingPixelSource(shading, allowBackground, localMatrix);
+    return transferPixels(transfer, pixels);
   }
   return createTilingPixelSource(source, localMatrix, cache, paintTile, area);
 }
@@ -111,13 +112,13 @@ export function createShadingFill(
   area: PaintArea,
 ): { readonly pixels: PixelSource; readonly area: PixelWindow } {
   const localMatrix = translateSourceMatrix(source.matrix, originX, originY);
-  const { shading, allowBackground } = source;
+  const { shading, allowBackground, transfer } = source;
   if (shading.kind !== 'mesh') {
     const pixels = createShadingPixelSource(shading, allowBackground, localMatrix);
-    return { pixels, area: area.visible };
+    return { pixels: transferPixels(transfer, pixels), area: area.visible };
   }
   const pixels = createMeshPixelSource(shading, allowBackground, localMatrix, area, cache.meshes);
-  return { pixels, area: pixels.window };
+  return { pixels: transferPixels(transfer, pixels), area: pixels.window };
 }
 
 function createTilingPixelSource(
@@ -144,16 +145,16 @@ function createTilingPixelSource(
   const resourceKey = resources === undefined ? 0 : resourceId(cache, resources);
   const key = tileKey(width, height, source.baseColor, resourceKey);
   let tiles = cache.tiles.get(pattern.object);
-  let surface = tiles?.get(key);
+  let tile = tiles?.get(key);
   const fitsTile =
     width <= MAX_PATTERN_TILE_DIMENSION &&
     height <= MAX_PATTERN_TILE_DIMENSION &&
     pixels <= MAX_PATTERN_TILE_PIXELS;
   if (
-    surface === undefined &&
+    tile === undefined &&
     !(fitsTile && cache.cachedPixels + pixels <= MAX_PATTERN_CACHE_PIXELS)
   ) {
-    return createWindowPixelSource(
+    const window = createWindowPixelSource(
       source,
       localMatrix,
       inverse,
@@ -161,9 +162,10 @@ function createTilingPixelSource(
       paintTile,
       area.charge,
     );
+    return paintedWith(source, window.pixels, window.opaque);
   }
-  if (surface === undefined) {
-    surface = createTransparentSurface(width, height);
+  if (tile === undefined) {
+    const surface = createTransparentSurface(width, height);
     cache.cachedPixels += pixels;
     const originU = pattern.bbox.left;
     const originV = pattern.bbox.bottom;
@@ -177,23 +179,25 @@ function createTilingPixelSource(
       e: -originU * stepScaleX,
       f: (originV + pattern.yStep) * stepScaleY,
     };
+    let opaque = true;
     paintTile(surface, (target) => {
-      interpretTilingPattern(pattern, target, tileMatrix, source.baseColor);
+      opaque = interpretTilingPattern(pattern, target, tileMatrix, source.baseColor);
     });
     if (tiles === undefined) {
       tiles = new Map();
       cache.tiles.set(pattern.object, tiles);
     }
-    tiles.set(key, surface);
+    tile = { surface, opaque };
+    tiles.set(key, tile);
   }
-  const tileSurface = surface;
+  const tileSurface = tile.surface;
   const tileScaleX = width / pattern.xStep;
   const tileScaleY = height / pattern.yStep;
   const xStep = pattern.xStep;
   const yStep = pattern.yStep;
   const originU = pattern.bbox.left;
   const originV = pattern.bbox.bottom;
-  return {
+  const cells: PixelSource = {
     sample(x, y, out) {
       const u = inverse.a * x + inverse.c * y + inverse.e;
       const v = inverse.b * x + inverse.d * y + inverse.f;
@@ -215,140 +219,13 @@ function createTilingPixelSource(
       out[3] = (pixels[offset + 3] ?? 0) / 255;
     },
   };
+  return paintedWith(source, cells, tile.opaque);
 }
 
-function createWindowPixelSource(
-  source: TilingPaintSource,
-  localMatrix: Matrix,
-  inverse: Matrix,
-  window: PixelWindow,
-  paintTile: TilePainter,
-  charge: WorkCharge,
-): PixelSource {
-  const width = window.right - window.left;
-  const height = window.bottom - window.top;
-  if (!(width > 0) || !(height > 0)) {
-    return {
-      sample(_x, _y, out) {
-        out.fill(0);
-      },
-    };
-  }
-  charge(width * height * WINDOW_PIXEL_WORK);
-  const surface = createTransparentSurface(width, height);
-  paintTile(surface, (target) => {
-    paintPatternCells(source, localMatrix, inverse, window, target, charge);
-  });
-  const pixels = surface.pixels;
-  return {
-    sample(x, y, out) {
-      const column = Math.floor(x) - window.left;
-      const row = Math.floor(y) - window.top;
-      if (column < 0 || row < 0 || column >= width || row >= height) {
-        out.fill(0);
-        return;
-      }
-      const offset = (row * width + column) * CHANNELS;
-      out[0] = (pixels[offset] ?? 0) / MAX_CHANNEL;
-      out[1] = (pixels[offset + 1] ?? 0) / MAX_CHANNEL;
-      out[2] = (pixels[offset + 2] ?? 0) / MAX_CHANNEL;
-      out[3] = (pixels[offset + 3] ?? 0) / MAX_CHANNEL;
-    },
-  };
-}
-
-function paintPatternCells(
-  source: TilingPaintSource,
-  localMatrix: Matrix,
-  inverse: Matrix,
-  window: PixelWindow,
-  target: DrawTarget,
-  charge: WorkCharge,
-): void {
-  const { pattern, baseColor } = source;
-  const { bbox, xStep, yStep } = pattern;
-  let minU = Number.POSITIVE_INFINITY;
-  let minV = Number.POSITIVE_INFINITY;
-  let maxU = Number.NEGATIVE_INFINITY;
-  let maxV = Number.NEGATIVE_INFINITY;
-  for (const x of [window.left, window.right]) {
-    for (const y of [window.top, window.bottom]) {
-      const u = inverse.a * x + inverse.c * y + inverse.e;
-      const v = inverse.b * x + inverse.d * y + inverse.f;
-      minU = Math.min(minU, u);
-      minV = Math.min(minV, v);
-      maxU = Math.max(maxU, u);
-      maxV = Math.max(maxV, v);
-    }
-  }
-  const firstColumn = Math.floor((minU - bbox.right) / xStep) + 1;
-  const lastColumn = Math.ceil((maxU - bbox.left) / xStep) - 1;
-  const firstRow = Math.floor((minV - bbox.top) / yStep) + 1;
-  const lastRow = Math.ceil((maxV - bbox.bottom) / yStep) - 1;
-  if (lastColumn < firstColumn || lastRow < firstRow) return;
-  if (![firstColumn, lastColumn, firstRow, lastRow].every(Number.isSafeInteger)) {
-    throw new PdfError('El paso de un patrón es demasiado pequeño para recorrer sus celdas');
-  }
-  const origin: Matrix = {
-    ...localMatrix,
-    e: localMatrix.e - window.left,
-    f: localMatrix.f - window.top,
-  };
-  for (let row = firstRow; row <= lastRow; row++) {
-    charge(PATTERN_ROW_WORK);
-    for (let column = firstColumn; column <= lastColumn; column++) {
-      charge(PATTERN_CELL_WORK);
-      interpretTilingPattern(pattern, target, cellMatrix(origin, pattern, column, row), baseColor);
-    }
-  }
-}
-
-function cellMatrix(
-  matrix: Matrix,
-  { bbox, xStep, yStep }: TilingPaintSource['pattern'],
-  column: number,
-  row: number,
-): Matrix {
-  const u = column * xStep;
-  const v = row * yStep;
-  const cell: Matrix = {
-    ...matrix,
-    e: matrix.a * u + matrix.c * v + matrix.e,
-    f: matrix.b * u + matrix.d * v + matrix.f,
-  };
-  if (matrix.b !== 0 || matrix.c !== 0) return cell;
-  const horizontal = { low: bbox.left, high: bbox.right, step: xStep, index: column };
-  const vertical = { low: bbox.bottom, high: bbox.top, step: yStep, index: row };
-  const x = snapToPixels(horizontal, matrix.a, matrix.e);
-  const y = snapToPixels(vertical, matrix.d, matrix.f);
-  return {
-    ...cell,
-    a: x?.scale ?? cell.a,
-    e: x?.offset ?? cell.e,
-    d: y?.scale ?? cell.d,
-    f: y?.offset ?? cell.f,
-  };
-}
-
-type CellAxis = {
-  readonly low: number;
-  readonly high: number;
-  readonly step: number;
-  readonly index: number;
-};
-
-function snapToPixels(
-  { low, high, step, index }: CellAxis,
-  scale: number,
-  offset: number,
-): { readonly scale: number; readonly offset: number } | undefined {
-  const extent = high - low;
-  if (Math.abs(extent - step) > step * STEP_TOLERANCE) return undefined;
-  const near = Math.round(scale * (low + index * step) + offset);
-  const far = Math.round(scale * (low + (index + 1) * step) + offset);
-  if (near === far) return undefined;
-  const snapped = (far - near) / extent;
-  return { scale: snapped, offset: near - snapped * low };
+function paintedWith(source: TilingPaintSource, cells: PixelSource, opaque: boolean): PixelSource {
+  if (opaque) return transferPixels(source.transfer, cells);
+  if (source.enclosing !== undefined) source.enclosing.opaque = false;
+  return cells;
 }
 
 function tileDimension(extent: number): number {

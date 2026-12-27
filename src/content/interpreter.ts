@@ -200,17 +200,17 @@ export function interpretTilingPattern(
   target: DrawTarget,
   tileMatrix: Matrix,
   baseColor: Color | undefined,
-): void {
+): boolean {
   const runtime = pattern.runtime;
   const recorder = runtime.recorder;
   const state = runtime.patternState;
   if (state.active.has(pattern.object)) {
     addProblem(recorder, 'Ciclo de anidamiento en un patrón de mosaico');
-    return;
+    return true;
   }
   if (state.active.size >= MAX_PATTERN_DEPTH) {
     addProblem(recorder, `La anidación de patrones supera el límite de ${MAX_PATTERN_DEPTH}`);
-    return;
+    return true;
   }
   runtime.document.chargeWork(PATTERN_WORK);
   let bytes = state.streamBytes.get(pattern.stream);
@@ -219,7 +219,7 @@ export function interpretTilingPattern(
       const remaining = MAX_PATTERN_TOTAL_BYTES - state.bytes;
       if (remaining <= 0) {
         addProblem(recorder, 'Se superó el presupuesto de bytes de patrones de la página');
-        return;
+        return true;
       }
       bytes = runtime.document.readStream(
         pattern.stream,
@@ -231,12 +231,14 @@ export function interpretTilingPattern(
     } catch (error) {
       if (error instanceof PdfError) {
         addProblem(recorder, `No se pudo leer el patrón de mosaico: ${error.message}`);
-        return;
+        return true;
       }
       throw error;
     }
   }
   const graphics = createGraphicsState(tileMatrix);
+  const cell = { opaque: true };
+  graphics.cell = cell;
   if (pattern.paintType === 2 && baseColor !== undefined) {
     graphics.fillSpace = DEVICE_RGB;
     graphics.strokeSpace = DEVICE_RGB;
@@ -290,4 +292,5 @@ export function interpretTilingPattern(
       for (let index = 0; index <= context.stack.saved.length; index += 1) target.restoreClip?.();
     }
   }
+  return cell.opaque;
 }

@@ -28,6 +28,7 @@ import {
 } from './path-builder.ts';
 
 import { composesSingleObjects } from './text-knockout.ts';
+import { fillTransfer, strokeTransfer, transferColor } from './transfer.ts';
 const POINT_OPERANDS = 2;
 const RECTANGLE_OPERANDS = 4;
 const CURVE_V_OPERANDS = 4;
@@ -223,7 +224,7 @@ function emitFill(context: InterpreterContext, path: Path, rule: FillRule): void
       path,
       rule,
       context.graphics.ctm,
-      context.graphics.fillColor,
+      transferColor(fillTransfer(context.graphics), context.graphics.fillColor),
       fillPaintFromState(context.graphics),
       source,
     );
@@ -233,7 +234,7 @@ function emitFill(context: InterpreterContext, path: Path, rule: FillRule): void
     path,
     rule,
     context.graphics.ctm,
-    context.graphics.fillColor,
+    transferColor(fillTransfer(context.graphics), context.graphics.fillColor),
     fillPaintFromState(context.graphics),
   );
 }
@@ -247,7 +248,7 @@ function emitStroke(context: InterpreterContext, path: Path): void {
       path,
       strokeStyleFromState(context.graphics),
       context.graphics.ctm,
-      context.graphics.strokeColor,
+      transferColor(strokeTransfer(context.graphics), context.graphics.strokeColor),
       strokePaintFromState(context.graphics),
       source,
     );
@@ -257,7 +258,7 @@ function emitStroke(context: InterpreterContext, path: Path): void {
     path,
     strokeStyleFromState(context.graphics),
     context.graphics.ctm,
-    context.graphics.strokeColor,
+    transferColor(strokeTransfer(context.graphics), context.graphics.strokeColor),
     strokePaintFromState(context.graphics),
   );
 }

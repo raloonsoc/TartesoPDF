@@ -33,6 +33,13 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 
 ### Corregido
 
+- Dibuja las imágenes JPEG 2000 en CIELab, también con sus rangos, desplazamientos e iluminante propios.
+- Un `/SMask` nulo ya no hace desaparecer la imagen, y uno roto en una máscara de imagen cuesta solo la máscara.
+- Una máscara de imagen con `/SMask` ya no sale opaca, y una imagen cuya `/Mask` lleva su propio `/SMask` ya no desaparece.
+- Aplica las funciones de transferencia `/TR` y `/TR2` del estado gráfico a rellenos, trazos, texto, imágenes, plantillas, sombreados y mosaicos opacos.
+- Los degradados y colores con funciones muestreadas `/Order 3` se dibujan, con interpolación cúbica.
+- Las capas respetan `/Intent`: una capa `Design` apagada ya no oculta nada en la vista normal, ni directamente ni a través de sus `/OCMD`.
+- Los glifos Type 3 se dibujan también en el modo de texto 7: solo el modo 3 los oculta.
 - El relleno y el trazo de un mismo objeto, y los glifos de un mismo texto (salvo los Type 3), se componen como un solo objeto: con transparencia ya no sale un reborde de otro color ni se oscurecen los glifos solapados, y `/BM /Compatible` equivale a `Normal`.
 - Un documento cifrado sin contraseña de apertura y con la tabla xref dañada ya se abre: se reconstruye y se descifra con el `/Encrypt` y el `/ID` que de verdad autentican.
 - Un ciclo en el árbol de páginas ya no tumba el documento: se salta el `/Kids` que apunta a un antecesor, y una rama repetida sin ciclo cuenta sus páginas cada vez.

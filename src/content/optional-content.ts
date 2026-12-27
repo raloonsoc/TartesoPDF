@@ -8,13 +8,23 @@ import { addProblem } from './problem-report.ts';
 const MAX_EXPRESSION_DEPTH = 32;
 const MAX_EXPRESSION_NODES = 1024;
 const MEMBERSHIP_WORK = 64;
+const DEFAULT_INTENT = 'View';
+const EVERY_INTENT = 'All';
 
-export type OptionalContent = {
-  off: ReadonlySet<PdfDictionary> | undefined;
+type Configuration = {
+  readonly off: ReadonlySet<PdfDictionary>;
+  readonly intents: ReadonlySet<string>;
+  readonly considered: Map<PdfDictionary, boolean>;
 };
 
+export type OptionalContent = {
+  configuration: Configuration | undefined;
+};
+
+type Term = boolean | 'ignored' | undefined;
+
 export function createOptionalContent(): OptionalContent {
-  return { off: undefined };
+  return { configuration: undefined };
 }
 
 export function readPropertyList(
@@ -42,17 +52,51 @@ export function isStreamVisible(context: InterpreterContext, stream: PdfStream):
 
 export function isContentVisible(context: InterpreterContext, content: PdfDictionary): boolean {
   const { document } = context;
-  context.optionalContent.off ??= readOffGroups(context);
-  const off = context.optionalContent.off;
+  context.optionalContent.configuration ??= readConfiguration(context);
+  const { configuration } = context.optionalContent;
   document.chargeWork(MEMBERSHIP_WORK);
-  if (!isMembership(document, content)) return !off.has(content);
+  if (!isMembership(document, content)) {
+    return !configuration.off.has(content) || !isConsidered(document, configuration, content);
+  }
   const expression = content.entries.get('VE');
   if (expression !== undefined) {
-    const result = evaluate(document, off, expression, 0, { nodes: MAX_EXPRESSION_NODES });
-    if (result !== undefined) return result;
+    const budget = { nodes: MAX_EXPRESSION_NODES };
+    const result = evaluate(document, configuration, expression, 0, budget);
+    if (result !== undefined) return result !== false;
     addProblem(context.recorder, 'La expresión /VE de contenido opcional no es válida');
   }
-  return evaluatePolicy(document, off, content);
+  return evaluatePolicy(document, configuration, content);
+}
+
+function isConsidered(
+  document: CosDocument,
+  configuration: Configuration,
+  group: PdfDictionary,
+): boolean {
+  const { intents, considered } = configuration;
+  if (intents.has(EVERY_INTENT)) return true;
+  let result = considered.get(group);
+  if (result === undefined) {
+    result = readIntents(document, group.entries.get('Intent')).some((name) => intents.has(name));
+    considered.set(group, result);
+  }
+  return result;
+}
+
+function readIntents(document: CosDocument, entry: PdfObject | undefined): string[] {
+  const value = entry === undefined ? null : document.resolve(entry);
+  const single = nameOf(document, value);
+  if (single !== undefined) return [single];
+  if (value === null || typeof value !== 'object' || value.kind !== 'array') {
+    return [DEFAULT_INTENT];
+  }
+  const names: string[] = [];
+  for (const item of value.items) {
+    document.chargeWork(MEMBERSHIP_WORK);
+    const name = nameOf(document, item);
+    if (name !== undefined) names.push(name);
+  }
+  return names;
 }
 
 function isMembership(document: CosDocument, content: PdfDictionary): boolean {
@@ -62,38 +106,46 @@ function isMembership(document: CosDocument, content: PdfDictionary): boolean {
 
 function evaluate(
   document: CosDocument,
-  off: ReadonlySet<PdfDictionary>,
+  configuration: Configuration,
   object: PdfObject,
   depth: number,
   budget: { nodes: number },
-): boolean | undefined {
+): Term {
   if (depth > MAX_EXPRESSION_DEPTH || budget.nodes <= 0) return undefined;
   budget.nodes -= 1;
   document.chargeWork(MEMBERSHIP_WORK);
   const value = document.resolve(object);
   if (value === null || typeof value !== 'object') return undefined;
-  if (value.kind === 'dictionary') return !off.has(value);
+  if (value.kind === 'dictionary') {
+    if (!isConsidered(document, configuration, value)) return 'ignored';
+    return !configuration.off.has(value);
+  }
   if (value.kind !== 'array') return undefined;
   const [first, ...operands] = value.items;
   const operator = nameOf(document, first);
   if (operator !== 'And' && operator !== 'Or' && operator !== 'Not') return undefined;
   if (operands.length === 0 || (operator === 'Not' && operands.length !== 1)) return undefined;
-  let result = operator === 'And';
+  let result: Term = 'ignored';
   for (const operand of operands) {
-    const item = evaluate(document, off, operand, depth + 1, budget);
+    const item = evaluate(document, configuration, operand, depth + 1, budget);
     if (item === undefined) return undefined;
+    if (item === 'ignored') continue;
     if (operator === 'Not') return !item;
-    result = operator === 'And' ? result && item : result || item;
+    if (result === 'ignored') result = item;
+    else result = operator === 'And' ? result && item : result || item;
   }
   return result;
 }
 
 function evaluatePolicy(
   document: CosDocument,
-  off: ReadonlySet<PdfDictionary>,
+  configuration: Configuration,
   membership: PdfDictionary,
 ): boolean {
-  const groups = readGroups(document, membership.entries.get('OCGs'));
+  const { off } = configuration;
+  const groups = readGroups(document, membership.entries.get('OCGs')).filter((group) =>
+    isConsidered(document, configuration, group),
+  );
   if (groups.length === 0) return true;
   const isOn = (group: PdfDictionary) => !off.has(group);
   const isOff = (group: PdfDictionary) => off.has(group);
@@ -123,22 +175,31 @@ function readGroups(document: CosDocument, entry: PdfObject | undefined): PdfDic
   return groups;
 }
 
-function readOffGroups(context: InterpreterContext): ReadonlySet<PdfDictionary> {
+function readConfiguration(context: InterpreterContext): Configuration {
   const off = new Set<PdfDictionary>();
+  let intents: readonly string[] = [DEFAULT_INTENT];
   try {
-    addConfiguredGroups(context.document, off);
+    const { document } = context;
+    const catalog = asDictionary(document.resolve(document.trailer.entries.get('Root') ?? null));
+    const properties = lookup(document, catalog, 'OCProperties');
+    const defaults = lookup(document, properties, 'D');
+    if (defaults !== undefined) {
+      intents = readIntents(document, defaults.entries.get('Intent'));
+      addConfiguredGroups(document, properties, defaults, off);
+    }
   } catch (error) {
     if (!(error instanceof PdfError)) throw error;
     addProblem(context.recorder, `No se pudo leer /OCProperties: ${error.message}`);
   }
-  return off;
+  return { off, intents: new Set(intents), considered: new Map() };
 }
 
-function addConfiguredGroups(document: CosDocument, off: Set<PdfDictionary>): void {
-  const catalog = asDictionary(document.resolve(document.trailer.entries.get('Root') ?? null));
-  const properties = lookup(document, catalog, 'OCProperties');
-  const configuration = lookup(document, properties, 'D');
-  if (configuration === undefined) return;
+function addConfiguredGroups(
+  document: CosDocument,
+  properties: PdfDictionary | undefined,
+  configuration: PdfDictionary,
+  off: Set<PdfDictionary>,
+): void {
   if (nameOf(document, configuration.entries.get('BaseState')) === 'OFF') {
     for (const group of readGroups(document, properties?.entries.get('OCGs'))) off.add(group);
     for (const group of readGroups(document, configuration.entries.get('ON'))) off.delete(group);

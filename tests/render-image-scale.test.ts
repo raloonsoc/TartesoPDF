@@ -247,6 +247,35 @@ describe('fidelidad de las imágenes reducidas', () => {
   );
 });
 
+describe('máscaras de imagen con una máscara suave reducida', () => {
+  test(
+    'coloca la /SMask reducida sobre toda la máscara de imagen',
+    () => {
+      const { colorAt, problems } = render({
+        image: '/Width 8 /Height 8 /ImageMask true /SMask 6 0 R',
+        data: new Uint8Array(8),
+        content: '1 0 0 rg 600 0 0 800 0 0 cm /Im Do',
+        objects: [
+          [
+            6,
+            {
+              dictionary: `/Subtype /Image /Width 8193 /Height 8201 /ColorSpace /DeviceGray ${DCT}`,
+              data: halves(8193, 8201, [255], [0]),
+            },
+          ],
+        ],
+      });
+
+      expect(problems).toEqual([]);
+      for (const x of [0.01, 0.99]) {
+        expectColor(colorAt(x, 0.49), [255, 0, 0]);
+        expectColor(colorAt(x, 0.51), [255, 255, 255]);
+      }
+    },
+    TIMEOUT_MILLISECONDS,
+  );
+});
+
 describe('imágenes que caben enteras', () => {
   const size = { width: 4096, height: 2048 };
   const stripes = new Int32Array(64);

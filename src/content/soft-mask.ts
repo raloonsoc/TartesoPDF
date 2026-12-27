@@ -9,13 +9,10 @@ import { formDeviceBounds, type FormGeometry, readFormGeometry } from './form-ge
 import { renderSoftMaskForm, readXObjectSubtype } from './form-xobject.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
 import { multiply } from './matrix.ts';
-import { compileFunction } from './pdf-function.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
+import { sampleTransferFunction } from './transfer-function.ts';
 
 const BLACK: Color = { red: 0, green: 0, blue: 0 };
-const TRANSFER_SAMPLES = 256;
-
-const transferTables = new WeakMap<object, Float32Array>();
 
 export function applyExtGStateSoftMask(
   context: InterpreterContext,
@@ -96,22 +93,7 @@ function readTransfer(document: CosDocument, mask: PdfDictionary): Float32Array 
   if (value === null) return undefined;
   if (typeof value !== 'object') throw new PdfError('/TR no es una función');
   if (value.kind === 'name' && value.value === 'Identity') return undefined;
-  const cached = transferTables.get(value);
-  if (cached !== undefined) return cached;
-  const transfer = compileFunction(document, value);
-  if (transfer.inputCount !== 1 || transfer.outputCount !== 1) {
-    throw new PdfError('/TR debe tener una entrada y un resultado');
-  }
-  const table = new Float32Array(TRANSFER_SAMPLES);
-  const input = new Float64Array(1);
-  const output = new Float64Array(1);
-  for (let index = 0; index < TRANSFER_SAMPLES; index++) {
-    input[0] = index / (TRANSFER_SAMPLES - 1);
-    transfer.evaluate(input, output, 0);
-    table[index] = Math.min(1, Math.max(0, output[0] ?? 0));
-  }
-  transferTables.set(value, table);
-  return table;
+  return sampleTransferFunction(document, value);
 }
 
 function readMaskSubtype(

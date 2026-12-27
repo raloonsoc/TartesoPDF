@@ -20,6 +20,7 @@ import {
   renderModePaintsStroke,
   translationMatrix,
 } from './text-state.ts';
+import { fillTransfer, strokeTransfer, transferColor } from './transfer.ts';
 import type { Type3Program } from './type3-font.ts';
 import { paintType3Glyphs } from './type3-glyphs.ts';
 
@@ -28,7 +29,6 @@ export const MAX_GLYPHS_PER_PAGE = 1_000_000;
 const SPACE_CODE = 32;
 const TJ_NUMBER_SCALE = 1000;
 const INVISIBLE_MODE = 3;
-const CLIP_ONLY_MODE = 7;
 
 export function isStringOperand(operand: PdfObject | undefined): operand is PdfString {
   return (
@@ -96,7 +96,7 @@ function emitRun(
       fillSource = fillPatternSource(context);
       if (fillSource !== undefined) fill = graphics.fillColor;
     } else {
-      fill = graphics.fillColor;
+      fill = transferColor(fillTransfer(graphics), graphics.fillColor);
     }
   }
   let stroke: GlyphRun['stroke'];
@@ -112,7 +112,8 @@ function emitRun(
         stroke = { color: graphics.strokeColor, style: strokeStyleFromState(graphics) };
       }
     } else {
-      stroke = { color: graphics.strokeColor, style: strokeStyleFromState(graphics) };
+      const color = transferColor(strokeTransfer(graphics), graphics.strokeColor);
+      stroke = { color, style: strokeStyleFromState(graphics) };
     }
   }
   const translucent =
@@ -158,8 +159,7 @@ function emitRun(
 }
 
 function paintsType3(context: InterpreterContext): boolean {
-  const mode = context.graphics.renderMode;
-  return context.drawImages && mode !== INVISIBLE_MODE && mode !== CLIP_ONLY_MODE;
+  return context.drawImages && context.graphics.renderMode !== INVISIBLE_MODE;
 }
 
 function paintType3Run(context: InterpreterContext, program: Type3Program, run: GlyphRun): void {

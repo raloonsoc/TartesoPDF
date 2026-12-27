@@ -1,9 +1,10 @@
 import { ImageError } from './image-error.ts';
 import { type JpxBudget, spendMemory } from './jpx-budget.ts';
 import { MAX_JPX_BOXES, MAX_JPX_COMPONENTS, MAX_JPX_PALETTE_ENTRIES } from './image-limits.ts';
+import { CIELAB_PARAMETER_COUNT } from './jpx-cielab.ts';
 import { type ByteCursor, bytesLeft, cursorOf, readUint, takeBytes } from './jpx-bytes.ts';
 
-export type JpxColorSpace = 'gray' | 'rgb' | 'cmyk' | 'sycc';
+export type JpxColorSpace = 'gray' | 'rgb' | 'cmyk' | 'sycc' | 'cielab';
 
 export type PaletteColumn = {
   readonly depth: number;
@@ -24,6 +25,7 @@ export type ChannelDefinition = {
 export type JpxContainer = {
   codestream: Uint8Array;
   color: JpxColorSpace | undefined;
+  cielab: readonly number[] | undefined;
   palette: readonly PaletteColumn[] | undefined;
   mapping: readonly ComponentMapping[] | undefined;
   definitions: readonly ChannelDefinition[];
@@ -57,6 +59,7 @@ export function readContainer(data: Uint8Array, budget: JpxBudget): JpxContainer
   const container: JpxContainer = {
     codestream: data,
     color: undefined,
+    cielab: undefined,
     palette: undefined,
     mapping: undefined,
     definitions: [],
@@ -119,7 +122,11 @@ function readColor(data: Uint8Array, container: JpxContainer): boolean {
   takeBytes(cursor, 2);
   if (method === ENUMERATED_METHOD) {
     const space = readUint(cursor, 4);
-    if (space === CIELAB_SPACE) throw new ImageError('JPX: el espacio CIELab no está admitido');
+    if (space === CIELAB_SPACE) {
+      container.color = 'cielab';
+      container.cielab = readCielabParameters(cursor);
+      return true;
+    }
     container.color = ENUMERATED_SPACES.get(space);
     return container.color !== undefined;
   }
@@ -128,6 +135,11 @@ function readColor(data: Uint8Array, container: JpxContainer): boolean {
   const signature = profile.subarray(ICC_SPACE_OFFSET, ICC_SPACE_OFFSET + 4);
   container.color = ICC_SPACES.get(String.fromCharCode(...signature));
   return true;
+}
+
+function readCielabParameters(cursor: ByteCursor): number[] | undefined {
+  if (bytesLeft(cursor) < CIELAB_PARAMETER_COUNT * 4) return undefined;
+  return Array.from({ length: CIELAB_PARAMETER_COUNT }, () => readUint(cursor, 4));
 }
 
 function readPalette(data: Uint8Array, budget: JpxBudget): PaletteColumn[] {
