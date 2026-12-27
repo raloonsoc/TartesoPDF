@@ -5,27 +5,17 @@ import {
   type PageBudget,
 } from './budget.ts';
 import { chargeDecodedStage, decodeForPage, paceForPage } from './page-decoding.ts';
-import {
-  type DocumentEncryption,
-  type OpenedEncryption,
-  openDocumentEncryption,
-} from './encryption.ts';
+import { type DocumentSource, readDocumentSource } from './document-source.ts';
+import type { DocumentEncryption } from './encryption.ts';
 import { type ImageStream, withGlobals } from './jbig2-globals.ts';
 import { Lexer } from './lexer.ts';
 import { ObjectParser } from './object-parser.ts';
 import { type ObjectStream, readCompressedObject, readObjectStream } from './object-stream.ts';
 import type { PdfDictionary, PdfObject, PdfStream } from './objects.ts';
-import {
-  PdfError,
-  PdfOffsetError,
-  PdfRecursionError,
-  PdfStreamLimitError,
-  PdfUnrecoverableError,
-} from './pdf-error.ts';
+import { PdfError, PdfOffsetError, PdfRecursionError, PdfStreamLimitError } from './pdf-error.ts';
 import { MAX_DECODED_STREAM_BYTES, readStreamData } from './stream-data.ts';
 import { type DecodedImageStream, decodeStream, decodeStreamForImage } from './stream-decoder.ts';
 import { decryptObjectStrings } from './string-decryption.ts';
-import { readXref } from './xref.ts';
 import { rebuildXref } from './xref-recovery.ts';
 import type { XrefEntry } from './xref-section.ts';
 
@@ -63,14 +53,17 @@ export class CosDocument {
   private readonly encryption: DocumentEncryption | undefined;
   private readonly encryptedObjectNumber: number | undefined;
 
+  private readonly entries: ReadonlyMap<number, XrefEntry>;
+  readonly trailer: PdfDictionary;
+
   private constructor(
     private readonly bytes: Uint8Array,
-    private readonly entries: ReadonlyMap<number, XrefEntry>,
-    readonly trailer: PdfDictionary,
-    encryption: OpenedEncryption | undefined,
+    { entries, trailer, encryption }: DocumentSource,
     private readonly limits: DocumentLimits,
     readonly checkOpenDeadline: () => void,
   ) {
+    this.entries = entries;
+    this.trailer = trailer;
     this.remainingRetainedBytes = limits.maxRetainedBytes ?? MAX_DOCUMENT_RETAINED_BYTES;
     this.remainingDecryptedBytes = this.remainingRetainedBytes + bytes.length;
     this.encryption = encryption?.handler;
@@ -79,20 +72,8 @@ export class CosDocument {
 
   static open(bytes: Uint8Array, limits: DocumentLimits = {}): CosDocument {
     const checkDeadline = createOpenDeadline(limits);
-    let entries: ReadonlyMap<number, XrefEntry>;
-    let trailer: PdfDictionary;
-    try {
-      const xref = readXref(bytes, checkDeadline);
-      entries = xref.entries;
-      trailer = xref.trailer;
-    } catch (error) {
-      if (!(error instanceof PdfError) || error instanceof PdfUnrecoverableError) throw error;
-      const rebuilt = CosDocument.openRebuilt(bytes, limits, checkDeadline);
-      if (rebuilt === undefined) throw error;
-      return rebuilt;
-    }
-    const encryption = openDocumentEncryption(bytes, entries, trailer);
-    return new CosDocument(bytes, entries, trailer, encryption, limits, checkDeadline);
+    const source = readDocumentSource(bytes, checkDeadline);
+    return new CosDocument(bytes, source, limits, checkDeadline);
   }
 
   static openRebuilt(
@@ -102,8 +83,7 @@ export class CosDocument {
   ): CosDocument | undefined {
     const rebuilt = rebuildXref(bytes, checkDeadline);
     if (rebuilt === undefined) return undefined;
-    const { entries, trailer } = rebuilt;
-    return new CosDocument(bytes, entries, trailer, undefined, limits, checkDeadline);
+    return new CosDocument(bytes, rebuilt, limits, checkDeadline);
   }
 
   resolve(object: PdfObject): PdfObject {

@@ -151,7 +151,7 @@ export function classifyMessage(message: string): CauseId | undefined {
   }
   if (
     message.startsWith('Subsección xref fuera del intervalo') ||
-    message.startsWith('La reconstrucción no admite documentos cifrados') ||
+    message.startsWith('Diccionario de cifrado inválido o perdido al reconstruir la xref') ||
     message.startsWith('El árbol de páginas repite el objeto') ||
     message.startsWith('El objeto indirecto no coincide con la entrada xref') ||
     message.startsWith('Se esperaba endobj o stream')
