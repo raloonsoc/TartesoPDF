@@ -1,4 +1,4 @@
-import type { Edges } from './band.ts';
+import type { Edges } from './edge-list.ts';
 import { FLATTEN_TOLERANCE_PX, flattenPath } from './flatten.ts';
 import type { Path } from './path.ts';
 

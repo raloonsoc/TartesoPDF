@@ -45,8 +45,9 @@ Su cometido es escribir cada página en `PREFIJO_pN.ppm` e imprimir una línea J
 ```
 cli ──► render ──► content ──► cos ──► filters
            │          ├──────► fonts
-           │          └──────► images
-           └──► raster
+           │          ├──────► images
+           │          └──────► wasm
+           └──► raster ──────► wasm
 ```
 
 Cada módulo tiene una sola responsabilidad, descrita en [`AGENTS.md`](AGENTS.md#arquitectura), y un test vigila qué puede importar cada uno. Las decisiones se registran en [`docs/adr/`](docs/adr/).
@@ -56,7 +57,7 @@ Cada módulo tiene una sola responsabilidad, descrita en [`AGENTS.md`](AGENTS.md
 1. **Primeras páginas:** objetos y xref, Flate, paths, trazos, color y texto TrueType.
 2. **Documentos reales:** fuentes CFF y Type 1, JPEG, recortes, transparencia, degradados y reparación de ficheros rotos.
 3. **Estabilidad y conformidad:** límites en todo y el resto de funciones del estándar.
-4. **Velocidad:** WebAssembly con SIMD, workers y funciones PostScript compiladas.
+4. **Velocidad:** WebAssembly, workers y funciones PostScript compiladas.
 5. **Visor:** interfaz con desplazamiento, zoom, búsqueda, selección de texto y enlaces.
 
 ## Contribuir

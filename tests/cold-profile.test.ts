@@ -112,7 +112,7 @@ describe('reparto del perfil', () => {
   test('suma el tiempo propio de cada función de raster en la fase de página', () => {
     const tree: readonly Frame[] = [
       [1, 'src/render/render-page.ts', [2, 4]],
-      [2, 'src/raster/band.ts', [3], 'processBand'],
+      [2, 'src/raster/kernel-sweep.ts', [3], 'processBand'],
       [3, '', [], 'fill'],
       [4, 'src/raster/composite.ts', [], 'compositePixel'],
     ];
@@ -123,7 +123,7 @@ describe('reparto del perfil', () => {
     ]);
 
     expect(groupProfiles([one, one]).rasterFunctions).toEqual([
-      { file: 'src/raster/band.ts', name: 'processBand', micros: 10 },
+      { file: 'src/raster/kernel-sweep.ts', name: 'processBand', micros: 10 },
       { file: 'src/raster/composite.ts', name: 'compositePixel', micros: 2 },
     ]);
   });

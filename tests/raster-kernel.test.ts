@@ -1,0 +1,203 @@
+import { expect, test } from 'bun:test';
+import { resolve } from 'node:path';
+import { type CoverageSink, rasterizeEdges } from '../src/raster/coverage.ts';
+import type { Edges } from '../src/raster/edge-list.ts';
+import { KERNEL_CODE } from '../src/raster/kernel-code.ts';
+import { assembleKernel } from '../src/raster/kernel-module.ts';
+import { RasterError } from '../src/raster/raster-error.ts';
+import { workLimit } from './work-limit.ts';
+
+type Point = readonly [x: number, y: number];
+
+const WIDTH = 16;
+const HEIGHT = 12;
+const SUBSAMPLES = 32;
+
+let seed = 7;
+function random(): number {
+  seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+  return seed / 2 ** 32;
+}
+
+function polygon(vertices: number): Point[] {
+  return Array.from({ length: vertices }, () => [
+    random() * (WIDTH + 6) - 3,
+    random() * (HEIGHT + 6) - 3,
+  ]);
+}
+
+function edgesOf(polygons: readonly Point[][]): Edges {
+  const sides = polygons.flatMap((points) =>
+    points.map((from, index) => [from, points[(index + 1) % points.length] ?? from] as const),
+  );
+  const slanted = sides.filter(([from, to]) => from[1] !== to[1]);
+  return {
+    x0: Float64Array.from(slanted, ([from, to]) => (from[1] < to[1] ? from[0] : to[0])),
+    y0: Float64Array.from(slanted, ([from, to]) => Math.min(from[1], to[1])),
+    x1: Float64Array.from(slanted, ([from, to]) => (from[1] < to[1] ? to[0] : from[0])),
+    y1: Float64Array.from(slanted, ([from, to]) => Math.max(from[1], to[1])),
+    direction: Int8Array.from(slanted, ([from, to]) => (from[1] < to[1] ? 1 : -1)),
+    count: slanted.length,
+  };
+}
+
+function coverageOf(edges: Edges, evenOdd: boolean): Float64Array {
+  const coverage = new Float64Array(WIDTH * HEIGHT);
+  const sink: CoverageSink = {
+    writeRow(row, rowArea, rowCover, startColumn, endColumn) {
+      let running = 0;
+      for (let column = startColumn; column < endColumn; column++) {
+        running += rowCover[column] ?? 0;
+        const value = running + (rowArea[column] ?? 0);
+        coverage[row * WIDTH + column] = Math.max(0, Math.min(1, value));
+      }
+    },
+  };
+  rasterizeEdges(edges, evenOdd, WIDTH, HEIGHT, sink);
+  return coverage;
+}
+
+function sampledCoverage(polygons: readonly Point[][], evenOdd: boolean): Float64Array {
+  const edges = edgesOf(polygons);
+  const coverage = new Float64Array(WIDTH * HEIGHT);
+  for (let line = 0; line < HEIGHT * SUBSAMPLES; line++) {
+    const y = (line + 0.5) / SUBSAMPLES;
+    const crossings: { x: number; direction: number }[] = [];
+    for (let edge = 0; edge < edges.count; edge++) {
+      const top = edges.y0[edge] ?? 0;
+      const bottom = edges.y1[edge] ?? 0;
+      if (y < top || y >= bottom) continue;
+      const fromX = edges.x0[edge] ?? 0;
+      const x = fromX + (((edges.x1[edge] ?? 0) - fromX) * (y - top)) / (bottom - top);
+      crossings.push({ x, direction: edges.direction[edge] ?? 0 });
+    }
+    crossings.sort((first, second) => first.x - second.x);
+    let next = 0;
+    let winding = 0;
+    for (let sample = 0; sample < WIDTH * SUBSAMPLES; sample++) {
+      const x = (sample + 0.5) / SUBSAMPLES;
+      while (next < crossings.length && (crossings[next]?.x ?? 0) <= x) {
+        winding += evenOdd ? 1 : (crossings[next]?.direction ?? 0);
+        next++;
+      }
+      if (evenOdd ? winding % 2 === 0 : winding === 0) continue;
+      const index = Math.floor(line / SUBSAMPLES) * WIDTH + Math.floor(sample / SUBSAMPLES);
+      coverage[index] = (coverage[index] ?? 0) + 1 / (SUBSAMPLES * SUBSAMPLES);
+    }
+  }
+  return coverage;
+}
+
+function largestDifference(first: Float64Array, second: Float64Array): number {
+  return first.reduce((worst, value, index) => {
+    return Math.max(worst, Math.abs(value - (second[index] ?? 0)));
+  }, 0);
+}
+
+test('la cobertura de figuras al azar coincide con la de un muestreo independiente', () => {
+  for (let round = 0; round < 150; round++) {
+    const polygons = [polygon(3 + (round % 5)), polygon(3)];
+    for (const evenOdd of [false, true]) {
+      const exact = coverageOf(edgesOf(polygons), evenOdd);
+      const sampled = sampledCoverage(polygons, evenOdd);
+      expect(largestDifference(exact, sampled)).toBeLessThan(0.07);
+    }
+  }
+});
+
+test('con más de 64 aristas en una fila la cobertura muestreada sigue a la referencia', () => {
+  const polygons = Array.from({ length: 40 }, (_, index): Point[] => [
+    [index * 0.4, -2],
+    [index * 0.4 + 0.15 + random() * 0.1, -2],
+    [index * 0.4 + random() * 0.3, HEIGHT + 2],
+  ]);
+  expect(edgesOf(polygons).count).toBeGreaterThan(64);
+  for (const evenOdd of [false, true]) {
+    const approximate = coverageOf(edgesOf(polygons), evenOdd);
+    const sampled = sampledCoverage(polygons, evenOdd);
+    expect(largestDifference(approximate, sampled)).toBeLessThan(0.15);
+  }
+});
+
+test('un relleno dentro de otro no altera las filas del de fuera', () => {
+  const outer = edgesOf([polygon(5)]);
+  const inner = edgesOf([polygon(7), polygon(4)]);
+  const rows = (nested: boolean): number[] => {
+    const seen: number[] = [];
+    rasterizeEdges(outer, false, WIDTH, HEIGHT, {
+      writeRow(_row, rowArea, rowCover, startColumn, endColumn) {
+        if (nested) coverageOf(inner, false);
+        seen.push(...rowArea.subarray(startColumn, endColumn));
+        seen.push(...rowCover.subarray(startColumn, endColumn));
+      },
+    });
+    return seen;
+  };
+  expect(rows(true)).toEqual(rows(false));
+});
+
+test('el cobro de trabajo corta un relleno a medias y el siguiente sale entero', () => {
+  const edges = edgesOf([
+    [
+      [1, 1],
+      [15, 1],
+      [8, 11],
+    ],
+  ]);
+  const expected = coverageOf(edges, false);
+  let rows = 0;
+  const sink: CoverageSink = {
+    writeRow() {
+      rows++;
+    },
+  };
+  expect(() =>
+    rasterizeEdges(edges, false, WIDTH, HEIGHT, sink, 0, HEIGHT, workLimit(120)),
+  ).toThrow(RasterError);
+  expect(rows).toBeGreaterThan(0);
+  expect(rows).toBeLessThan(10);
+  expect(coverageOf(edges, false)).toEqual(expected);
+});
+
+test('un relleno que no cabe en el tope de memoria se rechaza sin reservarla', () => {
+  const points = polygon(3);
+  const sink: CoverageSink = { writeRow() {} };
+  expect(() => rasterizeEdges(edgesOf([points]), false, 2 ** 28, 4, sink)).toThrow(RasterError);
+  expect(
+    largestDifference(coverageOf(edgesOf([points]), false), sampledCoverage([points], false)),
+  ).toBeLessThan(0.07);
+});
+
+test('el módulo guardado coincide con su fuente: regenéralo con bun scripts/generate-raster-kernel.ts', () => {
+  expect(KERNEL_CODE).toBe(assembleKernel().toBase64());
+});
+
+test('el módulo generado es WebAssembly válido', () => {
+  expect(WebAssembly.validate(Uint8Array.fromBase64(KERNEL_CODE))).toBe(true);
+});
+
+test('una superficie sin nada que rellenar no compila ningún módulo', async () => {
+  const fill = resolve(import.meta.dir, '../src/raster/fill.ts');
+  const surface = resolve(import.meta.dir, '../src/raster/surface.ts');
+  const script = `
+    let compiled = 0;
+    const Original = WebAssembly.Module;
+    WebAssembly.Module = new Proxy(Original, {
+      construct(target, args) {
+        compiled++;
+        return Reflect.construct(target, args);
+      },
+    });
+    const { fillPath } = await import(${JSON.stringify(fill)});
+    const { createSurface } = await import(${JSON.stringify(surface)});
+    const color = { red: 0, green: 0, blue: 0 };
+    const surface = createSurface(8, 8, color);
+    fillPath(surface, { verbs: new Uint8Array(0), points: new Float64Array(0) }, 'nonzero', color);
+    const before = compiled;
+    const points = Float64Array.of(1, 1, 7, 1, 7, 7);
+    fillPath(surface, { verbs: Uint8Array.of(0, 1, 1, 4), points }, 'nonzero', color);
+    process.stdout.write(before + ' ' + compiled);
+  `;
+  const child = Bun.spawn([process.execPath, '-e', script], { stdout: 'pipe', stderr: 'inherit' });
+  expect(await new Response(child.stdout).text()).toBe('0 1');
+});

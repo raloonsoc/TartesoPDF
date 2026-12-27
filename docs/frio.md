@@ -49,7 +49,7 @@ Un dibujo que agota su presupuesto sale con código 0 pero a medias, así que no
 
 El reparto va por ficheros, no por naturaleza del trabajo: el color por píxel de un degradado o la conversión de las muestras de una imagen cuentan en `content`, es decir, en interpretación. Lo que el compilador JIT inserta dentro de otra función puede atribuirse a quien la llama.
 
-El techo de cada tarea es la parte de la pared que desaparecería si su trabajo costara cero. No incluye compilar WebAssembly ni arrancar workers. El de #31 cuenta solo la cobertura y el barrido (`coverage.ts`, `band.ts`) y la composición y el relleno (`composite.ts`, `blend.ts`, `fill.ts`, `fill-source.ts`, `surface.ts`). El de #32 cuenta todo `raster` y `render`, así que contiene al de #31 por construcción y compararlos no ordena esas dos tareas.
+El techo de cada tarea es la parte de la pared que desaparecería si su trabajo costara cero. No incluye compilar WebAssembly ni arrancar workers. El de #31 cuenta solo la cobertura y el barrido (`coverage.ts` y los `kernel*.ts`; antes de #31, `band.ts`) y la composición y el relleno (`composite.ts`, `blend.ts`, `fill.ts`, `fill-source.ts`, `surface.ts`). El de #32 cuenta todo `raster` y `render`, así que contiene al de #31 por construcción y compararlos no ordena esas dos tareas.
 
 ## Bytecode (2026-12-27, provisional)
 
@@ -161,7 +161,38 @@ El techo es lo que se ahorraría si esa parte costara cero, sin contar compilar 
 #32 contiene a #31 por construcción (raster y render incluyen cobertura y composición): comparar sus dos techos no dice cuál va antes.
 ```
 
-## Orden que sale de esta medición
+## Tras llevar la cobertura a WebAssembly (#31, 2026-12-27)
+
+Comparación de `98566e0` (antes) con `1238286` (#31) en un Apple M4, con binarios compilados con bytecode, 25 procesos en frío por caso alternando los dos (9 en `pesada`) y otro programa ocupando un núcleo. Las cifras son la mediana de la pared, en ms.
+
+A 1000 px, con los documentos de `just frio`:
+
+| Documento | Antes | Después | Δ |
+|---|---|---|---|
+| `texto` | 82,6 | 60,6 | −26,6 % |
+| `vectorial` | 95,1 | 73,3 | −22,9 % |
+| `escaneo` | 229,2 | 228,3 | −0,4 % |
+| `transparencia` | 120,3 | 110,7 | −8,0 % |
+| `degradado` | 60,7 | 61,0 | +0,5 % |
+| `pesada` | 1493,3 | 1116,5 | −25,2 % |
+| `postscript` | 233,0 | 234,4 | +0,6 % |
+
+La mediana de los seis documentos normales baja de 107,7 a 92,0 ms.
+
+Páginas de la arena a 488 px y una del pergamino a 1000 px:
+
+| Página | Antes | Después |
+|---|---|---|
+| `p00` | 25,1 | 21,4 |
+| `p50` | 29,6 | 24,3 |
+| `p106` | 73,3 | 69,6 |
+| `p200` | 275,1 | 237,0 |
+| `p300` | 54,8 | 46,1 |
+| página 500 del pergamino (1000 px) | 101,7 | 72,1 |
+
+Las muestras del módulo WebAssembly aparecen en los perfiles como tiempo de `rasterizeEdges`, en `coverage.ts`.
+
+## Orden que sale de la primera medición
 
 1. **#31, WebAssembly en `raster`.** La cobertura y la composición son el 39 % de la pared en el documento normal mediano y el 81 % en `pesada`, y actúan en todos los documentos. Las funciones con más tiempo propio son el barrido por bandas (`band.ts`) y `rasterizeEdges`; el aplanado y la ordenación de aristas quedan fuera de ese techo y no son despreciables en `texto` y `vectorial`.
 2. **#32, varios núcleos.** Puede repartir más que eso, porque incluye todo `raster` y `render`, pero en páginas que se dibujan en decenas de milisegundos arrancar workers puede costar más de lo que ahorra. Donde más puede ganar es en `pesada`. Que vaya después de #31 es un juicio, no un resultado de la medición.
