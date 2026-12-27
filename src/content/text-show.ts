@@ -28,7 +28,6 @@ export const MAX_GLYPHS_PER_PAGE = 1_000_000;
 const SPACE_CODE = 32;
 const TJ_NUMBER_SCALE = 1000;
 const INVISIBLE_MODE = 3;
-const CLIP_ONLY_MODE = 7;
 
 export function isStringOperand(operand: PdfObject | undefined): operand is PdfString {
   return (
@@ -158,8 +157,7 @@ function emitRun(
 }
 
 function paintsType3(context: InterpreterContext): boolean {
-  const mode = context.graphics.renderMode;
-  return context.drawImages && mode !== INVISIBLE_MODE && mode !== CLIP_ONLY_MODE;
+  return context.drawImages && context.graphics.renderMode !== INVISIBLE_MODE;
 }
 
 function paintType3Run(context: InterpreterContext, program: Type3Program, run: GlyphRun): void {

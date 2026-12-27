@@ -169,3 +169,14 @@ test('un glifo repetido miles de veces se descomprime una sola vez', () => {
   expect(result.completion).toEqual({ kind: 'complete' });
   expect(result.problems).toEqual([]);
 });
+
+test('el modo de texto 7 dibuja los glifos Type 3, que no aportan recorte', () => {
+  const page = type3Page(
+    { A: `1000 0 d0 1 0 0 rg ${SQUARE}` },
+    'BT /T 40 Tf 7 Tr 10 10 Td (A) Tj ET 60 60 20 20 re f',
+  );
+  const { colorAt, problems } = renderSpec(page);
+  expect(colorAt(25, 25)).toEqual([...RED]);
+  expect(colorAt(70, 70)).toEqual([...RED]);
+  expect(problems).toEqual([]);
+});
