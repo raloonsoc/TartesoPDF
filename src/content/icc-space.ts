@@ -33,8 +33,7 @@ type Outcome =
 
 type PageProfiles = {
   limitReported: boolean;
-  readonly used: Set<PdfStream>;
-  readonly reported: Set<PdfStream>;
+  readonly outcomes: Map<PdfStream, Outcome>;
 };
 
 type DocumentProfiles = {
@@ -74,24 +73,21 @@ export function iccColorSpace(
 
 function readOutcome(document: CosDocument, stream: PdfStream, components: number): Outcome {
   const page = pageProfiles(document);
-  if (!page.used.has(stream)) {
-    if (page.used.size >= MAX_PROFILES_PER_PAGE) {
-      if (!page.limitReported) {
-        page.limitReported = true;
-        reportPageProblem(
-          document,
-          `La página supera el tope de ${MAX_PROFILES_PER_PAGE} perfiles ICC: el resto no se aplica`,
-        );
-      }
-      return { kind: 'unused' };
+  const known = page.outcomes.get(stream);
+  if (known !== undefined) return known;
+  if (page.outcomes.size >= MAX_PROFILES_PER_PAGE) {
+    if (!page.limitReported) {
+      page.limitReported = true;
+      reportPageProblem(
+        document,
+        `La página supera el tope de ${MAX_PROFILES_PER_PAGE} perfiles ICC: el resto no se aplica`,
+      );
     }
-    page.used.add(stream);
+    return { kind: 'unused' };
   }
   const outcome = cachedOutcome(document, stream, components);
-  if (outcome.kind === 'failed' && !page.reported.has(stream)) {
-    page.reported.add(stream);
-    reportPageProblem(document, outcome.problem);
-  }
+  page.outcomes.set(stream, outcome);
+  if (outcome.kind === 'failed') reportPageProblem(document, outcome.problem);
   return outcome;
 }
 
@@ -99,7 +95,7 @@ function pageProfiles(document: CosDocument): PageProfiles {
   const scope = pageScope(document);
   let page = pages.get(scope);
   if (page === undefined) {
-    page = { limitReported: false, used: new Set(), reported: new Set() };
+    page = { limitReported: false, outcomes: new Map() };
     pages.set(scope, page);
   }
   return page;

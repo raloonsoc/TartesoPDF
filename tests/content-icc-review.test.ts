@@ -278,6 +278,26 @@ describe('memoria y trabajo de los perfiles', () => {
     expect(colors[1]).toEqual(colors[0] ?? []);
   });
 
+  test('una página lee una sola vez cada perfil aunque la caché del documento se vacíe', () => {
+    const count = 50;
+    const table = Array.from({ length: 65_536 }, (_, index) => index);
+    const profile = rgbProfile(SRGB_PRIMARIES, { kind: 'curv', values: table });
+    const ids = Array.from({ length: count }, (_, index) => index);
+    const aliases = Array.from({ length: count * 3 }, (_, index) => index);
+    const document = openPage({
+      resources: `<< /ColorSpace << ${aliases.map((index) => `/P${index} [/ICCBased ${10 + (index % count)} 0 R]`).join(' ')} >> >>`,
+      content: aliases.map((index) => `/P${index} cs`).join(' '),
+      objects: ids.map((index) => [10 + index, profileStream(profile, 3)] as const),
+    });
+    const read = spyOn(CosDocument.prototype, 'readStream');
+
+    document.renderPage(0, 100);
+    const reads = read.mock.calls.filter(([source]) => source.dictionary.entries.has('N')).length;
+    read.mockRestore();
+
+    expect(reads).toBe(count);
+  });
+
   function rows(maxSample: number, pixels: number) {
     let evaluations = 0;
     let work = 0;
