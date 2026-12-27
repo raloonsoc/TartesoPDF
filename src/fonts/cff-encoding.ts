@@ -72,15 +72,12 @@ function charsetFromPredefined(id: number, glyphCount: number): number[] {
   return sids;
 }
 
-function readCharsetOffset(bytes: Uint8Array, offset: number, glyphCount: number): number[] {
-  const sids = new Array<number>(glyphCount);
-  sids[0] = 0;
-  if (offset === 0 || offset === 1 || offset === 2) {
-    return charsetFromPredefined(offset, glyphCount);
-  }
+function readCustomCharsetValues(bytes: Uint8Array, offset: number, glyphCount: number): number[] {
   if (!Number.isInteger(offset) || offset < 0 || offset >= bytes.length) {
     throw new FontError('El charset CFF apunta fuera del fichero');
   }
+  const values = new Array<number>(glyphCount);
+  values[0] = 0;
   const format = bytes[offset] ?? 0;
   let cursor = offset + 1;
   if (format === CHARSET_FORMAT_0) {
@@ -88,10 +85,10 @@ function readCharsetOffset(bytes: Uint8Array, offset: number, glyphCount: number
       throw new FontError('Charset CFF formato 0 truncado');
     }
     for (let glyph = 1; glyph < glyphCount; glyph++) {
-      sids[glyph] = readU16(bytes, cursor);
+      values[glyph] = readU16(bytes, cursor);
       cursor += 2;
     }
-    return sids;
+    return values;
   }
   if (format === CHARSET_FORMAT_1 || format === CHARSET_FORMAT_2) {
     let glyph = 1;
@@ -112,14 +109,32 @@ function readCharsetOffset(bytes: Uint8Array, offset: number, glyphCount: number
         cursor += 2;
       }
       for (let step = 0; step <= left && glyph < glyphCount; step++) {
-        sids[glyph] = first + step;
+        values[glyph] = first + step;
         glyph++;
       }
       if (first + left > MAX_SID) throw new FontError('Charset CFF con SID fuera de rango');
     }
-    return sids;
+    return values;
   }
   throw new FontError(`Formato de charset CFF desconocido: ${format}`);
+}
+
+function readCharsetOffset(bytes: Uint8Array, offset: number, glyphCount: number): number[] {
+  if (offset === 0 || offset === 1 || offset === 2) {
+    return charsetFromPredefined(offset, glyphCount);
+  }
+  return readCustomCharsetValues(bytes, offset, glyphCount);
+}
+
+export function readCffCidCharset(
+  bytes: Uint8Array,
+  offset: number,
+  glyphCount: number,
+): readonly number[] {
+  if (offset === 0 || offset === 1 || offset === 2) {
+    throw new FontError('Un charset CID-keyed no puede ser predefinido');
+  }
+  return readCustomCharsetValues(bytes, offset, glyphCount);
 }
 
 function buildCharsetNames(

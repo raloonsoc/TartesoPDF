@@ -2,6 +2,7 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfObject } from '../cos/objects.ts';
 import { asDictionary } from '../cos/page-attributes.ts';
 import { PdfError } from '../cos/pdf-error.ts';
+import { createCompositeFont } from './composite-font.ts';
 import { parseFontEncoding } from './font-encoding.ts';
 import { parseFontWidths } from './font-widths.ts';
 import type { ProblemRecorder } from './problem-report.ts';
@@ -23,8 +24,16 @@ const FONTFILE_KEY = 'FontFile';
 const FONTFILE3_KEY = 'FontFile3';
 
 const stubFont: PdfFont = {
-  bytesPerCode: 1,
+  composite: false,
+  vertical: false,
+  usable: false,
+  decode: () => false,
   advance: () => 0,
+  verticalMetrics(_code, _length, out) {
+    out.displacement = 0;
+    out.originX = 0;
+    out.originY = 0;
+  },
   outline: () => undefined,
   unicode: () => undefined,
 };
@@ -90,10 +99,16 @@ export class FontCache {
       if (name !== undefined && name.length > 0) baseName = name;
       const subtype = readName(this.document, dictionary.entries.get('Subtype'));
       if (subtype === TYPE0_SUBTYPE) {
-        return {
-          loaded: { font: stubFont, composite: true },
+        const result = createCompositeFont({
+          document: this.document,
+          dictionary,
+          name: baseName,
           reporter,
-          staticIssues: [`La fuente /${baseName} es Type0 y no está admitida`],
+        });
+        return {
+          loaded: { font: result.font, composite: true },
+          reporter,
+          staticIssues: result.issues,
         };
       }
       const descriptor = readDescriptor(this.document, dictionary);

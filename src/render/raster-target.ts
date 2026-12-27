@@ -15,12 +15,15 @@ export function createRasterTarget(surface: Surface): DrawTarget {
     },
     showGlyphs(run) {
       if (run.fill === undefined && run.stroke === undefined) return;
-      const { font, codes, offsets, fontSize, horizontalScale, rise, textMatrix, matrix } = run;
+      const { font, codes, codeLengths, offsets, yOffsets, fontSize, horizontalScale, rise } = run;
+      const { textMatrix, matrix } = run;
       for (let index = 0; index < codes.length; index++) {
         const code = codes[index];
         if (code === undefined) continue;
+        const length = codeLengths[index] ?? 1;
         const offset = offsets[index] ?? 0;
-        const outline = font.outline(code);
+        const yOffset = yOffsets[index] ?? 0;
+        const outline = font.outline(code, length);
         if (outline === undefined || outline.verbs.length === 0) continue;
         const local: Matrix = {
           a: fontSize * horizontalScale,
@@ -28,7 +31,7 @@ export function createRasterTarget(surface: Surface): DrawTarget {
           c: 0,
           d: fontSize,
           e: offset,
-          f: rise,
+          f: rise + yOffset,
         };
         const glyphMatrix = multiply(local, textMatrix);
         if (run.fill !== undefined) {

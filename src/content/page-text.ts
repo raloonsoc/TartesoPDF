@@ -26,24 +26,27 @@ export function readPageText(document: CosDocument, page: Page, fonts: FontCache
 }
 
 function collectRun(run: GlyphRun, glyphs: PageTextGlyph[]): void {
-  const { font, codes, offsets, fontSize, horizontalScale, rise, textMatrix, matrix } = run;
+  const { font, codes, codeLengths, offsets, yOffsets, fontSize, horizontalScale, rise } = run;
+  const { textMatrix, matrix } = run;
   for (let index = 0; index < codes.length; index++) {
     const code = codes[index];
     if (code === undefined) continue;
+    const length = codeLengths[index] ?? 1;
     const offset = offsets[index] ?? 0;
+    const yOffset = yOffsets[index] ?? 0;
     const local: Matrix = {
       a: fontSize * horizontalScale,
       b: 0,
       c: 0,
       d: fontSize,
       e: offset,
-      f: rise,
+      f: rise + yOffset,
     };
     const glyphMatrix = multiply(local, textMatrix);
     const total = multiply(glyphMatrix, matrix);
-    const advance = font.advance(code);
+    const advance = font.advance(code, length);
     glyphs.push({
-      text: font.unicode(code),
+      text: font.unicode(code, length),
       x: total.e,
       y: total.f,
       width: Math.hypot(total.a * advance, total.b * advance),

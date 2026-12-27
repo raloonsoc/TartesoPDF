@@ -4,7 +4,7 @@ import { strokeStyleFromState } from './graphics-state.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
 import { type Matrix, multiply } from './matrix.ts';
 import { addProblem } from './problem-report.ts';
-import type { PdfFont } from './simple-font.ts';
+import type { DecodedCode, PdfFont, VerticalMetrics } from './simple-font.ts';
 import { renderModePaintsFill, renderModePaintsStroke, translationMatrix } from './text-state.ts';
 
 export const MAX_GLYPHS_PER_PAGE = 1_000_000;
@@ -33,8 +33,11 @@ function reportGlyphLimit(context: InterpreterContext): void {
 function emitRun(
   context: InterpreterContext,
   font: PdfFont,
-  codes: Uint8Array,
+  codes: Uint32Array,
+  codeLengths: Uint8Array,
   offsets: Float64Array,
+  yOffsets: Float64Array,
+  vertical: boolean,
   textMatrix: Matrix,
   fontSize: number,
   horizontalScale: number,
@@ -52,7 +55,10 @@ function emitRun(
   const run: GlyphRun = {
     font,
     codes,
+    codeLengths,
     offsets,
+    yOffsets,
+    vertical,
     fontSize,
     horizontalScale,
     rise,
@@ -64,10 +70,53 @@ function emitRun(
   context.target.showGlyphs(run);
 }
 
+type GlyphAccumulator = {
+  readonly codes: Uint32Array;
+  readonly codeLengths: Uint8Array;
+  readonly offsets: Float64Array;
+  readonly yOffsets: Float64Array;
+  count: number;
+  tx: number;
+  ty: number;
+};
+
+function appendGlyph(
+  accumulator: GlyphAccumulator,
+  font: PdfFont,
+  vertical: boolean,
+  code: number,
+  length: number,
+  fontSize: number,
+  horizontalScale: number,
+  charSpacing: number,
+  wordSpacing: number,
+  metrics: VerticalMetrics,
+): void {
+  const index = accumulator.count;
+  const isSpace = length === 1 && code === SPACE_CODE;
+  accumulator.codes[index] = code;
+  accumulator.codeLengths[index] = length;
+  if (vertical) {
+    font.verticalMetrics(code, length, metrics);
+    accumulator.offsets[index] = accumulator.tx + metrics.originX * fontSize * horizontalScale;
+    accumulator.yOffsets[index] = accumulator.ty + metrics.originY * fontSize;
+    accumulator.count = index + 1;
+    accumulator.ty += metrics.displacement * fontSize + charSpacing + (isSpace ? wordSpacing : 0);
+    return;
+  }
+  const advance = font.advance(code, length);
+  accumulator.offsets[index] = accumulator.tx;
+  accumulator.yOffsets[index] = 0;
+  accumulator.count = index + 1;
+  accumulator.tx +=
+    (advance * fontSize + charSpacing + (isSpace ? wordSpacing : 0)) * horizontalScale;
+}
+
 export function showItems(context: InterpreterContext, items: readonly PdfObject[]): void {
   const loaded = context.graphics.font;
-  if (loaded === undefined || loaded.composite) return;
+  if (loaded === undefined) return;
   const font = loaded.font;
+  if (!font.usable) return;
   const graphics = context.graphics;
   const fontSize = graphics.fontSize;
   const horizontalScale = graphics.horizontalScale;
@@ -75,6 +124,8 @@ export function showItems(context: InterpreterContext, items: readonly PdfObject
   const charSpacing = graphics.charSpacing;
   const wordSpacing = graphics.wordSpacing;
   const textObject = context.textObject;
+  const composite = font.composite;
+  const vertical = font.vertical;
   let totalLength = 0;
   for (const item of items) {
     if (isStringOperand(item)) totalLength += item.bytes.length;
@@ -86,46 +137,90 @@ export function showItems(context: InterpreterContext, items: readonly PdfObject
   }
   const startMatrix = textObject.matrix;
   const capacity = Math.min(totalLength, remaining);
-  const codes = new Uint8Array(capacity);
-  const offsets = new Float64Array(capacity);
-  let count = 0;
-  let tx = 0;
+  const accumulator: GlyphAccumulator = {
+    codes: new Uint32Array(capacity),
+    codeLengths: new Uint8Array(capacity),
+    offsets: new Float64Array(capacity),
+    yOffsets: new Float64Array(capacity),
+    count: 0,
+    tx: 0,
+    ty: 0,
+  };
   let limited = false;
+  const decoded: DecodedCode = { code: 0, length: 0 };
+  const metrics: VerticalMetrics = { displacement: 0, originX: 0, originY: 0 };
   for (const item of items) {
     if (limited) break;
     if (typeof item === 'number') {
-      tx += (-item / TJ_NUMBER_SCALE) * fontSize * horizontalScale;
+      if (vertical) accumulator.ty += (-item / TJ_NUMBER_SCALE) * fontSize;
+      else accumulator.tx += (-item / TJ_NUMBER_SCALE) * fontSize * horizontalScale;
       continue;
     }
     if (!isStringOperand(item)) continue;
-    for (const code of item.bytes) {
-      if (count >= remaining) {
+    const bytes = item.bytes;
+    if (!composite) {
+      for (let index = 0; index < bytes.length; index++) {
+        if (accumulator.count >= remaining) {
+          limited = true;
+          break;
+        }
+        appendGlyph(
+          accumulator,
+          font,
+          vertical,
+          bytes[index] ?? 0,
+          1,
+          fontSize,
+          horizontalScale,
+          charSpacing,
+          wordSpacing,
+          metrics,
+        );
+      }
+      continue;
+    }
+    let offset = 0;
+    while (offset < bytes.length) {
+      if (accumulator.count >= remaining) {
         limited = true;
         break;
       }
-      const advance = font.advance(code);
-      const displacement =
-        (advance * fontSize + charSpacing + (code === SPACE_CODE ? wordSpacing : 0)) *
-        horizontalScale;
-      codes[count] = code;
-      offsets[count] = tx;
-      count += 1;
-      textObject.glyphCount += 1;
-      tx += displacement;
+      if (!font.decode(bytes, offset, bytes.length, decoded)) break;
+      if (decoded.length <= 0) break;
+      appendGlyph(
+        accumulator,
+        font,
+        vertical,
+        decoded.code,
+        decoded.length,
+        fontSize,
+        horizontalScale,
+        charSpacing,
+        wordSpacing,
+        metrics,
+      );
+      offset += decoded.length;
     }
   }
   if (limited) reportGlyphLimit(context);
+  const count = accumulator.count;
+  textObject.glyphCount += count;
   if (count > 0) {
     emitRun(
       context,
       font,
-      capacity === count ? codes : codes.slice(0, count),
-      capacity === count ? offsets : offsets.slice(0, count),
+      capacity === count ? accumulator.codes : accumulator.codes.slice(0, count),
+      capacity === count ? accumulator.codeLengths : accumulator.codeLengths.slice(0, count),
+      capacity === count ? accumulator.offsets : accumulator.offsets.slice(0, count),
+      capacity === count ? accumulator.yOffsets : accumulator.yOffsets.slice(0, count),
+      vertical,
       startMatrix,
       fontSize,
       horizontalScale,
       rise,
     );
   }
-  if (tx !== 0) textObject.matrix = multiply(translationMatrix(tx, 0), startMatrix);
+  if (accumulator.tx !== 0 || accumulator.ty !== 0) {
+    textObject.matrix = multiply(translationMatrix(accumulator.tx, accumulator.ty), startMatrix);
+  }
 }
