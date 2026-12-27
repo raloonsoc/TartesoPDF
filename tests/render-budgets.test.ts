@@ -1,5 +1,5 @@
 import { afterAll, expect, spyOn, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
@@ -14,7 +14,7 @@ import { buildTextPdf, type EmbeddedFontSpec, EMPTY_GLYPH, SQUARE_GLYPH } from '
 const MAIN = join(import.meta.dir, '../src/cli/main.ts');
 const MAX_SECONDS = 10;
 const MAX_RESIDENT_BYTES = 256 * 1024 * 1024;
-const RSS_UNIT_BYTES = process.platform === 'linux' ? 1024 : 1;
+const PROBE = join(import.meta.dir, 'peak-memory-probe.ts');
 const MAX_ACCUMULATED_BYTES = 384 * 1024 * 1024;
 const BOMB_BYTES = 512 * 1024 * 1024;
 const LONG_SIDE = 100;
@@ -88,14 +88,21 @@ function expectFirstSquare(result: RenderPageResult): void {
 function runEngine(name: string, bytes: Uint8Array) {
   const file = join(directory, `${name}.pdf`);
   writeFileSync(file, bytes);
+  const peakFile = join(directory, `${name}.peak`);
+  const output = join(directory, name);
   const child = Bun.spawnSync({
-    cmd: [process.execPath, MAIN, file, String(LONG_SIDE), join(directory, name), '1'],
+    cmd: [process.execPath, '--preload', PROBE, MAIN, file, String(LONG_SIDE), output, '1'],
+    env: { ...process.env, PEAK_MEMORY_FILE: peakFile },
     timeout: MAX_SECONDS * 1000,
   });
+  const residentBytes =
+    process.platform === 'linux'
+      ? Number.parseInt(readFileSync(peakFile, 'latin1'), 10) * 1024
+      : (child.resourceUsage?.maxRSS ?? Number.POSITIVE_INFINITY);
   return {
     exitCode: child.exitCode,
     stderr: child.stderr.toString(),
-    residentBytes: (child.resourceUsage?.maxRSS ?? Number.POSITIVE_INFINITY) * RSS_UNIT_BYTES,
+    residentBytes,
   };
 }
 
