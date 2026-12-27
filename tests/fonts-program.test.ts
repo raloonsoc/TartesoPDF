@@ -2,7 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { parseDict, parseIndex } from '../src/fonts/cff-index.ts';
 import { FontError } from '../src/fonts/font-error.ts';
 import { type FontProgram, parseFontProgram } from '../src/fonts/font-program.ts';
-import { buildCff, cffOp, cffProgram, wrapOtto } from './cff-builder.ts';
+import { glyphForOutlineCode } from '../src/fonts/simple-outline.ts';
+import { buildCff, buildCidCff, cffOp, cffProgram, wrapOtto } from './cff-builder.ts';
 import { EMPTY_GLYPH, SQUARE_GLYPH, TRIANGLE_GLYPH } from './text-fixtures.ts';
 import { buildTrueTypeFont, type BuildTrueTypeOptions } from './truetype-builder.ts';
 import { buildType1, type1Op, type1Program } from './type1-builder.ts';
@@ -15,6 +16,13 @@ const CFF = buildCff({
     { name: 'A', charstring: SQUARE },
   ],
 });
+
+const TRIANGLE = cffProgram([600, 0, 0, cffOp(21), 500, 0, cffOp(5), 0, 500, cffOp(5), cffOp(14)]);
+
+function charsetOperand(bytes: Uint8Array): number[] {
+  const start = bytes.findIndex((byte, index) => byte === 29 && bytes[index + 5] === 15);
+  return [...bytes.subarray(start + 1, start + 5)];
+}
 
 function trueType(options: Partial<BuildTrueTypeOptions> = {}): Uint8Array {
   return buildTrueTypeFont({ glyphs: [SQUARE_GLYPH, TRIANGLE_GLYPH], ...options });
@@ -165,28 +173,92 @@ describe('CFF dañado', () => {
     expect(damaged(bytes).glyphForEncodingCode(65)).toBe(1);
   });
 
-  test('un desplazamiento incoherente de un INDEX cuesta solo esa entrada', () => {
+  const distinct = buildCff({
+    glyphs: [
+      { name: '.notdef', charstring: EMPTY },
+      { name: 'A', charstring: SQUARE },
+      { name: 'B', charstring: TRIANGLE },
+      { name: 'C', charstring: SQUARE },
+    ],
+  });
+  const offsets = [
+    1,
+    1 + EMPTY.length,
+    1 + EMPTY.length + SQUARE.length,
+    1 + EMPTY.length + SQUARE.length + TRIANGLE.length,
+    1 + EMPTY.length + 2 * SQUARE.length + TRIANGLE.length,
+  ];
+
+  test('un desplazamiento disparado cuesta una sola entrada', () => {
+    const broken = offsets.map((offset, index) => (index === 2 ? 250 : offset));
+    const font = damaged(patch(distinct, offsets, broken));
+    expect(font.outline(1).points).toHaveLength(6);
+    expect(() => font.outline(2)).toThrow(FontError);
+    expect(font.outline(3).points).toHaveLength(6);
+  });
+
+  test('un desplazamiento hundido no dibuja el glifo de otra entrada', () => {
+    const broken = offsets.map((offset, index) => (index === 2 ? 1 : offset));
+    const font = damaged(patch(distinct, offsets, broken));
+    expect(() => font.outline(2)).toThrow(FontError);
+    expect(font.outline(3).points).toHaveLength(6);
+  });
+
+  test('un primer desplazamiento corrupto se repone', () => {
+    const broken = offsets.map((offset, index) => (index === 0 ? 0 : offset));
+    const font = damaged(patch(distinct, offsets, broken));
+    expect(font.outline(1).points).toHaveLength(6);
+  });
+
+  test('lee una sola vez el Private que comparten varios Font DICT', () => {
+    const count = 8;
+    const bytes = buildCidCff({
+      glyphs: [EMPTY, SQUARE],
+      cids: [0, 1],
+      fdSelect: [0, 0],
+      fontDicts: Array.from({ length: count }, () => ({ defaultWidthX: 500 })),
+    });
+    const entries: number[] = [];
+    for (let index = 0; index < bytes.length - 11; index++) {
+      if (bytes[index] === 29 && bytes[index + 5] === 29 && bytes[index + 10] === 18) {
+        entries.push(index);
+      }
+    }
+    expect(entries).toHaveLength(count);
+    const first = bytes.slice(entries[0], (entries[0] ?? 0) + 11);
+    for (const entry of entries) bytes.set(first, entry);
+    const privateOffset = new DataView(first.buffer).getUint32(6);
+    bytes.set([30, 0xff, 139, 139, 139], privateOffset);
+    expect(damaged(bytes).damage).toHaveLength(1);
+  });
+
+  test('sin cmap, la codificación propia manda sobre los nombres inventados', () => {
+    const glyphs = Array.from({ length: 36 }, (_, glyph) => ({
+      name: glyph === 0 ? '.notdef' : `glyph${String(glyph).padStart(5, '0')}`,
+      charstring: glyph === 1 ? SQUARE : EMPTY,
+    }));
+    const bytes = buildCff({ glyphs, encoding: { kind: 'format0', codes: [66] } });
+    const font = damaged(patch(bytes, [29, ...charsetOperand(bytes), 15], [29, 0, 1, 0, 0, 15]));
+    const names = Array.from({ length: 256 }, (_, code) => (code === 66 ? 'B' : undefined));
+    const encoding = { symbolic: false, names };
+    expect(glyphForOutlineCode(font, [], encoding, true, 66)).toBe(1);
+    expect(font.encodingNameForCode(66)).toBeUndefined();
+  });
+
+  test('rechaza la CFF a la que no le queda ningún contorno', () => {
+    const lost = { name: '.notdef', charstring: new Uint8Array(0) };
+    expect(() => damaged(buildCff({ glyphs: [lost, { ...lost, name: 'A' }] }))).toThrow(FontError);
+  });
+
+  test('no compone un seac con nombres inventados', () => {
     const bytes = buildCff({
       glyphs: [
         { name: '.notdef', charstring: EMPTY },
-        { name: 'A', charstring: SQUARE },
-        { name: 'B', charstring: SQUARE },
-        { name: 'C', charstring: SQUARE },
+        { name: 'A', charstring: cffProgram([0, 0, 65, 65, cffOp(14)]) },
       ],
     });
-    const second = 1 + EMPTY.length + SQUARE.length;
-    const third = second + SQUARE.length;
-    const fourth = third + SQUARE.length;
-    const font = damaged(
-      patch(
-        bytes,
-        [1, 1 + EMPTY.length, second, third, fourth],
-        [1, 1 + EMPTY.length, 250, third, fourth],
-      ),
-    );
+    const font = damaged(patch(bytes, [29, ...charsetOperand(bytes), 15], [29, 0, 1, 0, 0, 15]));
     expect(() => font.outline(1)).toThrow(FontError);
-    expect(() => font.outline(2)).toThrow(FontError);
-    expect(font.outline(3).verbs.length).toBeGreaterThan(0);
   });
 
   test('tolera que la longitud de la tabla CFF se pase del fichero', () => {

@@ -30,6 +30,8 @@ const SQUARE = cffProgram([
   cffOp(14),
 ]);
 const BROKEN = cffProgram([500, 0, 0, cffOp(21), 500, 0, cffOp(5)]);
+const UNREADABLE = cffProgram([cffOp(2)]);
+const TRIANGLE = cffProgram([500, 0, 0, cffOp(21), 500, 0, cffOp(5), 0, 500, cffOp(5), cffOp(14)]);
 const TO_UNICODE = `
 1 begincodespacerange <00> <FF> endcodespacerange
 3 beginbfchar
@@ -142,6 +144,7 @@ describe('programas de fuente mal declarados', () => {
     const shown = showSimple({ programBytes: program, encoding: '/WinAnsiEncoding' }, text('(A)'));
     expect(shown.drawn).toEqual([true]);
     expect(shown.problems).toEqual([]);
+    expect(showSimple({ programBytes: program }, text('(A)')).text).toBe('A');
   });
 
   test('dibuja un OpenType CFF en una CIDFontType2 según su /CIDToGIDMap', () => {
@@ -232,6 +235,141 @@ describe('glifos rotos', () => {
       text('<0001000200030001>'),
     );
     expect(shown.drawn).toEqual([false, false, true, false]);
+    expect(shown.problems).toHaveLength(1);
+  });
+});
+
+function namedCff(middle: Uint8Array): Uint8Array {
+  return buildCff({
+    glyphs: [
+      { name: '.notdef', charstring: EMPTY },
+      { name: 'A', charstring: SQUARE },
+      { name: 'B', charstring: middle },
+      { name: 'C', charstring: SQUARE },
+    ],
+  });
+}
+
+function withoutWidths(program: Uint8Array): EmbeddedFontSpec {
+  return {
+    subtype: 'Type1',
+    programEntry: 'FontFile3',
+    programBytes: program,
+    encoding: '/WinAnsiEncoding',
+    omitWidths: true,
+    missingWidth: 650,
+  };
+}
+
+function breakCharsetOffset(cffBytes: Uint8Array): Uint8Array {
+  const output = cffBytes.slice();
+  const start = output.findIndex((byte, index) => byte === 29 && output[index + 5] === 15);
+  output.set([29, 0, 1, 0, 0, 15], start);
+  return output;
+}
+
+describe('avance de un glifo ilegible', () => {
+  test('usa el ancho del charstring cuando llegó a leerse', () => {
+    const shown = showSimple(withoutWidths(namedCff(BROKEN)), text('(ABC)'));
+    expect(shown.drawn).toEqual([true, false, true]);
+    expect(shown.offsets).toEqual([0, 5, 10]);
+  });
+
+  test('usa /MissingWidth cuando no hay ningún ancho', () => {
+    const shown = showSimple(withoutWidths(namedCff(UNREADABLE)), text('(ABC)'));
+    expect(shown.offsets).toEqual([0, 5, 11.5]);
+  });
+
+  test('usa hmtx en un OpenType CFF', () => {
+    const program = buildTrueTypeFont({
+      glyphs: [EMPTY_GLYPH, SQUARE_GLYPH, SQUARE_GLYPH, SQUARE_GLYPH],
+      advances: [500, 500, 700, 500],
+      container: 'otto',
+      omitTables: ['glyf', 'loca'],
+      tableOverrides: { 'CFF ': namedCff(UNREADABLE) },
+    });
+    const shown = showSimple(withoutWidths(program), text('(ABC)'));
+    expect(shown.offsets).toEqual([0, 5, 12]);
+  });
+});
+
+describe('loca sin contornos accesibles', () => {
+  test.each([0, 4])('una loca de %i bytes usa la sustitución y avisa', (length) => {
+    const program = buildTrueTypeFont({
+      glyphs: [EMPTY_GLYPH, SQUARE_GLYPH, SQUARE_GLYPH],
+      tableOverrides: { loca: new Uint8Array(length) },
+    });
+    const shown = showSimple(
+      { name: 'Arial', programBytes: program, encoding: '/WinAnsiEncoding' },
+      text('(AC)'),
+    );
+    expect(shown.drawn).toEqual([true, true]);
+    expect(shown.problems).toHaveLength(1);
+    expect(shown.problems[0]).toContain('sustituta');
+  });
+
+  test('un glifo usado sin entrada en loca es ilegible y avisa', () => {
+    const whole = buildTrueTypeFont({ glyphs: [EMPTY_GLYPH, SQUARE_GLYPH] });
+    const program = buildTrueTypeFont({
+      glyphs: [EMPTY_GLYPH, SQUARE_GLYPH, SQUARE_GLYPH, SQUARE_GLYPH],
+      cmaps: [
+        {
+          platform: 3,
+          encoding: 1,
+          format: 4,
+          mappings: [
+            [0x41, 1],
+            [0x43, 3],
+          ],
+        },
+      ],
+      locaOffsets: [0, 0, 24, 48, 72],
+      maxpNumGlyphs: 4,
+      tableLengthOverrides: { loca: 6 },
+    });
+    expect(whole.length).toBeGreaterThan(0);
+    const shown = showSimple({ programBytes: program, encoding: '/WinAnsiEncoding' }, text('(AC)'));
+    expect(shown.drawn).toEqual([true, false]);
+    expect(shown.problems).toHaveLength(1);
+    expect(shown.problems[0]).toContain('glifos ilegibles');
+  });
+});
+
+describe('charset recuperado', () => {
+  const glyphs = Array.from({ length: 36 }, (_, glyph) => ({
+    name: glyph === 0 ? '.notdef' : `glyph${String(glyph).padStart(5, '0')}`,
+    charstring: glyph === 1 ? SQUARE : glyph === 34 ? TRIANGLE : EMPTY,
+  }));
+
+  test('el cmap manda sobre los nombres inventados', () => {
+    const program = buildTrueTypeFont({
+      glyphs: [EMPTY_GLYPH, SQUARE_GLYPH],
+      cmaps: [{ platform: 3, encoding: 1, format: 4, mappings: [[0x41, 1]] }],
+      container: 'otto',
+      omitTables: ['glyf', 'loca'],
+      tableOverrides: { 'CFF ': breakCharsetOffset(buildCff({ glyphs })) },
+    });
+    const recording = createRecordingTarget();
+    const bytes = buildTextPdf({ fonts: [{ programBytes: program }], content: text('(A)') });
+    interpretTextPdf(bytes, recording.target);
+    const run = recording.runs[0];
+    expect(run?.font.outline(65, 1)?.points).toHaveLength(8);
+    expect(run?.font.unicode(65, 1)).toBe('A');
+  });
+});
+
+describe('un aviso por fuente', () => {
+  test('el daño de un INDEX y sus glifos ilegibles dan un solo aviso', () => {
+    const bytes = namedCff(SQUARE);
+    const entry = 1 + EMPTY.length;
+    const start = bytes.findIndex(
+      (byte, index) =>
+        byte === 1 && bytes[index + 1] === entry && bytes[index + 2] === entry + SQUARE.length,
+    );
+    bytes[start + 2] = 250;
+    bytes[start + 3] = 251;
+    const shown = showSimple(withoutWidths(bytes), text('(ABC)'));
+    expect(shown.drawn).toContain(false);
     expect(shown.problems).toHaveLength(1);
   });
 });

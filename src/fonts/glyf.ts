@@ -194,6 +194,16 @@ export class GlyphOutlineReader {
     return this.loca.u16At(glyph * LOCA_SHORT_ENTRY_SIZE) * LOCA_SHORT_SCALE;
   }
 
+  hasDataFrom(first: number): boolean {
+    for (let glyph = first; glyph < this.glyphCount; glyph++) {
+      if (!this.hasLocaEntry(glyph)) return false;
+      const start = this.locaOffset(glyph);
+      const end = this.hasLocaEntry(glyph + 1) ? this.locaOffset(glyph + 1) : this.glyf.length;
+      if (start !== end && start < this.glyf.length) return true;
+    }
+    return false;
+  }
+
   outline(glyph: number): Outline {
     if (!Number.isInteger(glyph) || glyph < 0 || glyph >= this.glyphCount) {
       return EMPTY_OUTLINE;

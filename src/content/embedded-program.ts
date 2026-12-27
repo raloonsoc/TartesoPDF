@@ -48,8 +48,8 @@ export class EmbeddedProgram<Substitute> {
   }
 
   reportProblems(): void {
-    if (this.programIssue !== undefined) this.options.reporter.report(this.programIssue);
-    if (this.glyphIssue !== undefined) this.options.reporter.report(this.glyphIssue);
+    const issue = this.programIssue ?? this.glyphIssue;
+    if (issue !== undefined) this.options.reporter.report(issue);
   }
 
   outline(program: FontProgram, glyph: number): Path | undefined {
@@ -79,7 +79,7 @@ export class EmbeddedProgram<Substitute> {
       if (!(error instanceof FontError)) throw error;
       this.brokenGlyphs.add(glyph);
       this.glyphIssue ??= `La fuente /${this.options.name} tiene glifos ilegibles que se omiten (el primero, el ${glyph}: ${error.message})`;
-      this.options.reporter.report(this.glyphIssue);
+      this.reportProblems();
       return undefined;
     }
   }

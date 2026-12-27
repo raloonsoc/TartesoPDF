@@ -8,6 +8,7 @@ export type SimpleEncoding = {
 };
 
 const MAX_CODE = 255;
+const FIRST_PRINTABLE_CODE = 32;
 const PLATFORM_WINDOWS = 3;
 const PLATFORM_MACINTOSH = 1;
 const SYMBOL_ENCODING = 0;
@@ -128,7 +129,7 @@ function hasUsableCmap(font: CmapGlyphSource, encoding: SimpleEncoding): boolean
 
 export type CmapGlyphSource = Pick<TrueTypeFont, 'cmaps' | 'glyphCount' | 'glyphForName'>;
 
-export function glyphForCode(
+export function glyphThroughCmap(
   font: CmapGlyphSource,
   encoding: SimpleEncoding,
   code: number,
@@ -138,12 +139,37 @@ export function glyphForCode(
   const primary = namesPrimary
     ? glyphByName(font, encoding, code)
     : glyphBySymbolCmap(font, encoding.symbolic, code);
-  const glyph =
-    primary !== 0
-      ? primary
-      : namesPrimary
-        ? glyphBySymbolCmap(font, encoding.symbolic, code)
-        : glyphByName(font, encoding, code);
+  if (primary !== 0) return primary;
+  return namesPrimary
+    ? glyphBySymbolCmap(font, encoding.symbolic, code)
+    : glyphByName(font, encoding, code);
+}
+
+export function unicodeThroughCmap(
+  font: CmapGlyphSource,
+  encoding: SimpleEncoding,
+  code: number,
+  glyph: number,
+): string | undefined {
+  if (glyph === 0) return undefined;
+  const name = nameForCode(encoding, code);
+  const named = name === undefined ? undefined : unicodeForGlyphName(name)?.codePointAt(0);
+  for (const codePoint of [named, code]) {
+    if (codePoint === undefined || codePoint < FIRST_PRINTABLE_CODE) continue;
+    if (glyphForUnicodeCodePoint(font, codePoint) === glyph) {
+      return String.fromCodePoint(codePoint);
+    }
+  }
+  return undefined;
+}
+
+export function glyphForCode(
+  font: CmapGlyphSource,
+  encoding: SimpleEncoding,
+  code: number,
+): number {
+  if (!Number.isInteger(code) || code < 0 || code > MAX_CODE) return 0;
+  const glyph = glyphThroughCmap(font, encoding, code);
   if (glyph !== 0) return glyph;
   if (!hasUsableCmap(font, encoding)) {
     const fromPost = glyphFromPost(font, encoding, code);

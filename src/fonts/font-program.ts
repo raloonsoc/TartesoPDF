@@ -1,6 +1,7 @@
 import { parseCff } from './cff.ts';
 import { type CmapTable, parseCmap } from './cmap.ts';
 import { FontError } from './font-error.ts';
+import { type AdvanceWidths, parseHorizontalMetrics } from './hmtx.ts';
 import type { OutlineFont } from './outline-font.ts';
 import { hasSfntSignature, readSfntTables } from './sfnt.ts';
 import { parseTrueTypeTables, type TrueTypeFont } from './truetype.ts';
@@ -30,13 +31,31 @@ function hasType1Signature(bytes: Uint8Array): boolean {
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).includes('eexec');
 }
 
+function withFallbackAdvances(font: OutlineFont, metrics: AdvanceWidths): OutlineFont {
+  return {
+    ...font,
+    advanceWidth(glyph: number): number {
+      try {
+        font.outline(glyph);
+      } catch (error) {
+        if (!(error instanceof FontError)) throw error;
+        const advance = metrics(glyph);
+        if (advance > 0) return advance;
+      }
+      return font.advanceWidth(glyph);
+    },
+  };
+}
+
 function parseSfntProgram(bytes: Uint8Array): FontProgram {
   const tables = readSfntTables(bytes);
   const cff = tables.get('CFF ');
   if (cff === undefined || (tables.has('glyf') && tables.has('loca'))) {
     return { kind: 'truetype', font: parseTrueTypeTables(tables) };
   }
-  const font = parseCff(cff);
+  const parsed = parseCff(cff);
+  const metrics = parseHorizontalMetrics(tables.get('hhea'), tables.get('hmtx'), parsed.glyphCount);
+  const font = metrics === undefined ? parsed : withFallbackAdvances(parsed, metrics);
   const cmap = tables.get('cmap');
   const cmaps = cmap === undefined ? [] : parseCmap(cmap, font.glyphCount);
   return { kind: 'outline', font, cmaps };

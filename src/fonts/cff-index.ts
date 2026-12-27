@@ -24,7 +24,6 @@ const REAL_NIBBLE_EXPONENT = 0xb;
 const REAL_NIBBLE_EXPONENT_NEGATIVE = 0xc;
 const REAL_NIBBLE_MINUS = 0xe;
 const MAX_REAL_TEXT_LENGTH = 64;
-const MAX_ENTRY_BYTES_PER_DATA_BYTE = 2;
 const MAX_BROKEN_OPERANDS = 64;
 const MAX_DAMAGE_NOTES = 16;
 
@@ -60,7 +59,12 @@ function noteDamage(damage: string[] | undefined, note: string): void {
   if (damage !== undefined && damage.length < MAX_DAMAGE_NOTES) damage.push(note);
 }
 
-export function parseIndex(data: Uint8Array, start: number, damage?: string[]): CffIndex {
+export function parseIndex(
+  data: Uint8Array,
+  start: number,
+  damage?: string[],
+  selfDelimiting = false,
+): CffIndex {
   if (!Number.isInteger(start) || start < 0 || start + INDEX_COUNT_SIZE > data.length) {
     throw new FontError(`Índice CFF fuera de los límites en el desplazamiento ${start}`);
   }
@@ -85,30 +89,56 @@ export function parseIndex(data: Uint8Array, start: number, damage?: string[]): 
   const base = dataStart - 1;
   const limit = data.length - base;
   const offsets = new Uint32Array(count + 1);
-  let highest = 1;
   for (let index = 0; index <= count; index++) {
-    const offset = readOffset(data, offsetsStart + index * offSize, offSize);
-    offsets[index] = offset;
-    if (offset > highest && offset <= limit) highest = offset;
+    offsets[index] = readOffset(data, offsetsStart + index * offSize, offSize);
   }
+  const declaredEnd = offsets[count] ?? 0;
+  const { reliable, highest } = checkOffsets(offsets, limit);
   const entries: Uint8Array[] = [];
+  let following = 0;
   let lost = 0;
-  let budget = limit * MAX_ENTRY_BYTES_PER_DATA_BYTE;
   for (let index = 0; index < count; index++) {
     const begin = offsets[index] ?? 0;
-    const end = offsets[index + 1] ?? 0;
-    if (begin < 1 || end < begin || end > limit || end - begin > budget) {
+    following = Math.max(following, index + 1);
+    while (following <= count && reliable[following] !== 1) following++;
+    const bounded = following === index + 1;
+    if (reliable[index] !== 1 || (!bounded && !selfDelimiting)) {
       entries.push(data.subarray(dataStart, dataStart));
       lost++;
       continue;
     }
-    budget -= end - begin;
+    const end = following <= count ? (offsets[following] ?? limit) : limit;
     entries.push(data.subarray(base + begin, base + end));
+    if (!bounded) noteDamage(damage, 'Una entrada de un INDEX no tiene un final fiable');
   }
   if (lost > 0) noteDamage(damage, `${lost} entradas perdidas en un INDEX`);
-  const declaredEnd = offsets[count] ?? 0;
-  const endOffset = declaredEnd >= 1 && declaredEnd <= limit ? declaredEnd : highest;
-  return { entries, next: base + endOffset };
+  const usableEnd = declaredEnd >= 1 && declaredEnd <= limit ? declaredEnd : highest;
+  return { entries, next: base + Math.max(usableEnd, highest) };
+}
+
+function checkOffsets(
+  offsets: Uint32Array,
+  limit: number,
+): { reliable: Uint8Array; highest: number } {
+  const reliable = new Uint8Array(offsets.length);
+  let highest = 1;
+  for (let index = 0; index < offsets.length; index++) {
+    const offset = offsets[index] ?? 0;
+    if (offset < highest || offset > limit) continue;
+    const next = offsets[index + 1];
+    if (next !== undefined && next >= highest && offset > next) {
+      const afterNext = offsets[index + 2];
+      if (afterNext === undefined || offset <= afterNext) index++;
+      continue;
+    }
+    reliable[index] = 1;
+    highest = offset;
+  }
+  if (reliable[0] !== 1) {
+    offsets[0] = 1;
+    reliable[0] = 1;
+  }
+  return { reliable, highest };
 }
 
 function readReal(data: Uint8Array, start: number): { value: number; next: number } {
@@ -261,4 +291,22 @@ export function dictNumber(dict: CffDict, key: number): number | undefined {
 
 export function dictOperands(dict: CffDict, key: number): readonly number[] | undefined {
   return dict.get(key);
+}
+
+export function tolerate<Value>(damage: string[], read: () => Value, fallback: () => Value): Value {
+  try {
+    return read();
+  } catch (error) {
+    if (!(error instanceof FontError)) throw error;
+    noteDamage(damage, error.message);
+    return fallback();
+  }
+}
+
+export function requireOffset(dict: CffDict, key: number, label: string): number {
+  const value = dictNumber(dict, key);
+  if (value === undefined || !Number.isInteger(value) || value < 0) {
+    throw new FontError(`La fuente CFF no declara un ${label} válido`);
+  }
+  return value;
 }

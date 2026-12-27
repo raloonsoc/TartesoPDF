@@ -14,6 +14,7 @@ export type TrueTypeFont = {
   readonly unitsPerEm: number;
   readonly glyphCount: number;
   readonly cmaps: readonly CmapTable[];
+  readonly hasMetrics: boolean;
   glyphForName(name: string): number | undefined;
   advanceWidth(glyph: number): number;
   outline(glyph: number): Outline;
@@ -111,28 +112,38 @@ export function parseTrueTypeTables(tables: SfntTables): TrueTypeFont {
   const declaredGlyphs = parseMaxpGlyphs(tables.get('maxp'));
   const locaFormat = declaredFormat ?? deduceLocaFormat(loca, glyf.length, declaredGlyphs);
   const locaEntries = Math.floor(loca.length / locaEntrySize(locaFormat));
-  const glyphCount = countGlyphs(locaEntries, declaredGlyphs);
+  const readableGlyphs = countGlyphs(locaEntries, declaredGlyphs);
+  const glyphCount = declaredGlyphs ?? readableGlyphs;
   const cmapBytes = tables.get('cmap');
   const cmaps: readonly CmapTable[] =
     cmapBytes === undefined ? [] : parseCmap(cmapBytes, glyphCount);
   const postBytes = tables.get('post');
   let names: ReadonlyMap<string, number> | undefined;
   const advanceWidths = parseHorizontalMetrics(tables.get('hhea'), tables.get('hmtx'), glyphCount);
-  const glyphs = new GlyphOutlineReader(loca, glyf, locaFormat, glyphCount);
+  const glyphs = new GlyphOutlineReader(loca, glyf, locaFormat, readableGlyphs);
+  const truncated = readableGlyphs < glyphCount;
+  if (
+    readableGlyphs === 0 ||
+    (truncated && !glyphs.hasDataFrom(1)) ||
+    (glyf.length > 0 && !glyphs.hasDataFrom(0))
+  ) {
+    throw new FontError('La tabla loca no da acceso a ningún contorno');
+  }
   return {
     unitsPerEm,
     glyphCount,
     cmaps,
+    hasMetrics: advanceWidths !== undefined,
     glyphForName(name: string): number | undefined {
       if (postBytes === undefined) return undefined;
       names ??= parsePost(postBytes, glyphCount);
       return names.get(name);
     },
     advanceWidth(glyph: number): number {
-      return advanceWidths(glyph);
+      return advanceWidths?.(glyph) ?? 0;
     },
     outline(glyph: number): Outline {
-      if (glyph >= glyphCount && glyph < (declaredGlyphs ?? glyphCount)) {
+      if (glyph >= readableGlyphs && glyph < glyphCount) {
         throw new FontError(`El glifo ${glyph} no tiene entrada en la tabla loca`);
       }
       return glyphs.outline(glyph);

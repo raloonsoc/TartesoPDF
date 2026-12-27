@@ -102,13 +102,17 @@ describe('Directorio sfnt', () => {
     expect(() => parseTrueType(bytes)).toThrow(FontError);
   });
 
-  test('el menor entre maxp.numGlyphs y las entradas de loca manda', () => {
-    expect(parseFont([triangle(), triangle()], { maxpNumGlyphs: 10 }).glyphCount).toBe(2);
+  test('maxp fija los glifos declarados y los que no tienen loca son ilegibles', () => {
+    const excess = parseFont([triangle(), triangle()], { maxpNumGlyphs: 10 });
+    expect(excess.glyphCount).toBe(10);
+    expect(() => excess.outline(5)).toThrow(FontError);
     expect(parseFont([triangle(), triangle()], { maxpNumGlyphs: 1 }).glyphCount).toBe(1);
-    const loca = Uint8Array.of(0, 0, 0, 10);
-    expect(
-      parseFont([triangle(), triangle(), triangle()], { tableOverrides: { loca } }).glyphCount,
-    ).toBe(1);
+    const loca = Uint8Array.of(0, 0, 0, 0, 0, 10);
+    const short = parseFont([triangle(), triangle(), triangle(), triangle()], {
+      tableOverrides: { loca },
+    });
+    expect(short.glyphCount).toBe(4);
+    expect(() => short.outline(2)).toThrow(FontError);
   });
 
   test('loca corta y loca larga producen el mismo contorno', () => {

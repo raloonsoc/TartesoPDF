@@ -5,8 +5,8 @@ import { baseEncoding } from '../fonts/encodings.ts';
 import { FontError } from '../fonts/font-error.ts';
 import type { FontProgram } from '../fonts/font-program.ts';
 import { unicodeForGlyphName } from '../fonts/glyph-names.ts';
-import { glyphForOutlineCode } from '../fonts/simple-outline.ts';
-import { glyphForCode, type SimpleEncoding } from '../fonts/simple-truetype.ts';
+import { cmapSource, glyphForOutlineCode } from '../fonts/simple-outline.ts';
+import { glyphForCode, type SimpleEncoding, unicodeThroughCmap } from '../fonts/simple-truetype.ts';
 import type { StandardFallbackFont } from '../fonts/standard-fonts.ts';
 import { type ToUnicodeMap, parseToUnicodeMap } from '../fonts/to-unicode-map.ts';
 import { EmbeddedProgram, scaleOutline } from './embedded-program.ts';
@@ -132,11 +132,13 @@ class SimpleFont implements PdfFont {
     }
     if (code >= SIMPLE_CODE_COUNT) return 0;
     const program = this.embedded.load();
-    if (program === undefined) return 0;
+    const missingWidth = this.options.widths.missingWidth;
+    if (program === undefined) return missingWidth;
     if (program.kind === 'substitute') return this.fallbackAdvance(code, program.substitute);
     const glyph = this.glyphFor(program, code);
     if (glyph === 0) return 0;
-    return this.embedded.advance(program, glyph) ?? 0;
+    if (program.kind === 'truetype' && !program.font.hasMetrics) return missingWidth;
+    return this.embedded.advance(program, glyph) ?? missingWidth;
   }
 
   outline(code: number, _length: number): Path | undefined {
@@ -247,8 +249,17 @@ class SimpleFont implements PdfFont {
         name = baseEncoding('StandardEncoding')[code];
       }
     }
-    if (name === undefined || name.length === 0) return undefined;
-    return unicodeForGlyphName(name);
+    const named = name === undefined || name.length === 0 ? undefined : unicodeForGlyphName(name);
+    return named ?? this.unicodeFromCmap(code);
+  }
+
+  private unicodeFromCmap(code: number): string | undefined {
+    const program = this.embedded?.load();
+    if (program === undefined || program.kind === 'substitute') return undefined;
+    const source =
+      program.kind === 'truetype' ? program.font : cmapSource(program.font, program.cmaps);
+    const glyph = this.glyphFor(program, code);
+    return unicodeThroughCmap(source, this.options.encoding, code, glyph);
   }
 
   private ensureToUnicode(): void {
