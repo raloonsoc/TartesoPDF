@@ -37,6 +37,12 @@ export type ResolvedObject = {
 
 const MISSING_OBJECT: ResolvedObject = { value: null, objectNumber: undefined };
 
+export type PacedStream = {
+  readonly data: Uint8Array;
+  readonly pace: (units: number) => void;
+  readonly reportDamage: ((message: string) => void) | undefined;
+};
+
 type StreamContext = {
   readonly objectNumber: number;
   readonly generation: number;
@@ -235,6 +241,14 @@ export class CosDocument {
       throw error;
     }
     return { ...withGlobals(this, decoded), damaged };
+  }
+
+  readPacedStream(stream: PdfStream): PacedStream {
+    return {
+      data: this.readEncodedStream(stream),
+      pace: (units) => paceForPage(this.pageBudget, units),
+      reportDamage: this.damageHandler(),
+    };
   }
 
   private damageHandler(): ((message: string) => void) | undefined {
