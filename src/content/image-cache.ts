@@ -111,6 +111,7 @@ function materializeImage(source: DrawImage): DrawImage {
     width: source.width,
     height: source.height,
     format: source.format,
+    problem: source.problem,
     rows() {
       let row = 0;
       return {

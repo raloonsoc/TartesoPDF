@@ -88,6 +88,7 @@ export function createImageXObjectSource(
       width,
       height,
       format: 'rgb',
+      problem: baseRows.problem,
       rows: () => createRgbRows(width, components, colorSpace.space, baseRows.rows()),
     };
   }
@@ -95,6 +96,7 @@ export function createImageXObjectSource(
     width,
     height,
     format: 'rgba-premultiplied',
+    problem: baseRows.problem,
     rows: () => createMaskedRows(width, components, colorSpace.space, baseRows, masks),
   };
 }

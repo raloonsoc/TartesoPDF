@@ -64,6 +64,7 @@ function paintImage(context: InterpreterContext, image: DrawImage, ownSoftMask: 
     e: 0,
     f: 1,
   };
+  if (image.problem !== undefined) addProblem(context.recorder, image.problem);
   const paint = fillPaintFromState(context.graphics);
   context.target.drawImage(
     image,

@@ -26,6 +26,14 @@ type StreamContext = {
   readonly decrypt: boolean;
 };
 
+type ImageStream =
+  | Exclude<DecodedImageStream, { readonly kind: 'jbig2' }>
+  | {
+      readonly kind: 'jbig2';
+      readonly data: Uint8Array;
+      readonly globals: Uint8Array | undefined;
+    };
+
 export class CosDocument {
   private readonly objects = new Map<number, PdfObject>();
   private readonly loading = new Set<number>();
@@ -111,15 +119,26 @@ export class CosDocument {
     return stream;
   }
 
-  readImageStream(stream: PdfStream): DecodedImageStream {
+  readImageStream(stream: PdfStream): ImageStream {
     const data = this.readEncodedStream(stream);
-    return decodeStreamForImage(
+    const decoded = decodeStreamForImage(
       data,
       stream.dictionary,
       (object) => this.resolve(object),
       MAX_DECODED_STREAM_BYTES,
       this.encryption !== undefined,
     );
+    if (decoded.kind !== 'jbig2') return decoded;
+    return { ...decoded, globals: this.readGlobals(decoded.globals) };
+  }
+
+  private readGlobals(reference: PdfObject): Uint8Array | undefined {
+    const value = this.resolve(reference);
+    if (value === null) return undefined;
+    if (typeof value !== 'object' || value.kind !== 'stream') {
+      throw new PdfError('/JBIG2Globals no es un stream');
+    }
+    return this.readStream(value);
   }
 
   private readRawStream(stream: PdfStream): Uint8Array {

@@ -3,11 +3,13 @@ import type { PdfStream } from '../cos/objects.ts';
 import { ImageError } from '../images/image-error.ts';
 import { decodeJpeg } from '../images/jpeg.ts';
 import { unpackSamples } from '../images/samples.ts';
+import { readImageData } from './image-samples.ts';
 
 const MAX_COMPONENT_VALUE = 255;
 
 export type ComponentRows = {
   rows(): Iterator<Uint8Array>;
+  readonly problem?: string | undefined;
 };
 
 export type ComponentRowsOptions = {
@@ -23,7 +25,7 @@ export function createComponentRows(
   stream: PdfStream,
   options: ComponentRowsOptions,
 ): ComponentRows {
-  const streamData = document.readImageStream(stream);
+  const streamData = readImageData(document, stream, options.width, options.height);
   if (streamData.kind === 'dct') {
     const jpeg = decodeJpeg(streamData.data, streamData.colorTransform);
     if (jpeg.width !== options.width || jpeg.height !== options.height) {
@@ -47,7 +49,7 @@ export function createComponentRows(
     components: options.components,
     decode: options.decode,
   });
-  return { rows: () => samples.rows() };
+  return { rows: () => samples.rows(), problem: streamData.problem };
 }
 
 function applyDecodeToRows(

@@ -4,6 +4,7 @@ import { PdfError } from '../cos/pdf-error.ts';
 import { unpackSamples } from '../images/samples.ts';
 import { resolveImageColorSpace } from './color-space.ts';
 import { createComponentRows, type ComponentRows } from './image-component-rows.ts';
+import { readImageData } from './image-samples.ts';
 import { readBitsPerComponent, readDecodeArray, readImageDimensions } from './image-fields.ts';
 
 const MAX_CHANNEL = 255;
@@ -110,7 +111,7 @@ function readStencilMask(
     }
   }
   const decode = readStencilDecode(document, dictionary);
-  const streamData = document.readImageStream(stream);
+  const streamData = readImageData(document, stream, width, height);
   if (streamData.kind === 'dct') {
     throw new PdfError('/Mask de imagen con DCTDecode no está admitida');
   }

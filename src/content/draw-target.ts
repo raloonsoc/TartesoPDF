@@ -114,6 +114,7 @@ export type DrawImage = {
   readonly width: number;
   readonly height: number;
   readonly format: ImageFormat;
+  readonly problem?: string | undefined;
   rows(): Iterator<Uint8Array>;
 };
 
