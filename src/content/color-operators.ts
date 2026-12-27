@@ -75,7 +75,7 @@ function resolveColorSpaceSafely(
   stroke: boolean,
 ): ColorSpaceResolution | undefined {
   try {
-    return resolveColorSpace(context.document, context.page.resources, name);
+    return resolveColorSpace(context.document, context.resources, name);
   } catch (error) {
     if (!(error instanceof PdfError)) throw error;
     addProblem(context.recorder, error.message);

@@ -92,13 +92,15 @@ export class CosDocument {
     });
   }
 
-  readStream(stream: PdfStream): Uint8Array {
+  readStream(stream: PdfStream, maxBytes = MAX_DECODED_STREAM_BYTES): Uint8Array {
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 0)
+      throw new PdfError('Límite de stream inválido');
     const data = this.readEncodedStream(stream);
     return decodeStream(
       data,
       stream.dictionary,
       (object) => this.resolve(object),
-      MAX_DECODED_STREAM_BYTES,
+      Math.min(maxBytes, MAX_DECODED_STREAM_BYTES),
       this.encryption !== undefined,
     );
   }

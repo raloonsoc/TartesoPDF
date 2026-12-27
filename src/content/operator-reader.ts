@@ -17,6 +17,16 @@ const SPACE_BYTE = 0x20;
 
 export type OperatorConsumer = (operator: string, operands: readonly Operand[]) => void;
 
+export type OperatorBudget = {
+  readonly limit: number;
+  remaining: number;
+  reported: boolean;
+};
+
+export function createOperatorBudget(limit = MAX_OPERATORS): OperatorBudget {
+  return { limit, remaining: limit, reported: false };
+}
+
 type OperandRing = {
   readonly items: Operand[];
   start: number;
@@ -28,6 +38,7 @@ export function readContentOperators(
   bytes: Uint8Array,
   recorder: ProblemRecorder,
   consume: OperatorConsumer,
+  budget = createOperatorBudget(),
 ): void {
   const tokenizer = createContentTokenizer(bytes);
   const ring: OperandRing = {
@@ -37,7 +48,6 @@ export function readContentOperators(
     overflowReported: false,
   };
   const operands: Operand[] = [];
-  let operatorCount = 0;
 
   for (;;) {
     const kind = nextContentToken(tokenizer);
@@ -45,14 +55,17 @@ export function readContentOperators(
       case 'end':
         return;
       case 'operator': {
-        if (operatorCount >= MAX_OPERATORS) {
-          addProblem(
-            recorder,
-            `Se superó el tope de ${MAX_OPERATORS} operadores en el content stream`,
-          );
+        if (budget.remaining <= 0) {
+          if (!budget.reported) {
+            budget.reported = true;
+            addProblem(
+              recorder,
+              `Se superó el tope de ${budget.limit} operadores en el content stream`,
+            );
+          }
           return;
         }
-        operatorCount += 1;
+        budget.remaining -= 1;
         const operator = tokenizer.token.text;
         if (operator === 'BI') {
           clearRing(ring);

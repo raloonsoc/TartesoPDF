@@ -60,7 +60,7 @@ function opSelectFont(
     return;
   }
   context.graphics.font = context.fonts.lookupResource(
-    context.page.resources,
+    context.resources,
     name.value,
     context.recorder,
   );

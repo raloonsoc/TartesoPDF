@@ -228,7 +228,7 @@ function opExtGState(
   }
   applyExtGState(
     context.document,
-    context.page.resources,
+    context.resources,
     name,
     context.graphics,
     context.recorder,
