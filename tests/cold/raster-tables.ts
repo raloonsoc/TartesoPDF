@@ -20,6 +20,7 @@ const AREAS = {
     'image-draw-types',
     'image-fit',
     'image-grid',
+    'oversampled-image',
     'reduce-plane',
   ],
   transparencia: ['transparency', 'object-backdrop'],

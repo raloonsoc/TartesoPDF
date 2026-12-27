@@ -5,13 +5,17 @@ import { drawCovered } from './draw-image-covered.ts';
 import { drawAligned } from './draw-image-aligned.ts';
 import { drawGeneral } from './draw-image-general.ts';
 import type { StencilInk } from './image-draw-pixels.ts';
-import type { RasterImage, RasterMatrix } from './image-draw-types.ts';
+import {
+  matrixOrientation,
+  type Orientation,
+  type RasterImage,
+  type RasterMatrix,
+} from './image-draw-types.ts';
+import { reduceOversampled } from './oversampled-image.ts';
 import { RasterError } from './raster-error.ts';
 import type { Surface } from './surface.ts';
 
 export type { RasterImage, RasterMatrix } from './image-draw-types.ts';
-
-const AXIS_TOLERANCE = 1e-9;
 
 export function drawImage(
   surface: Surface,
@@ -46,20 +50,25 @@ export function drawImage(
   const determinant = matrix.a * matrix.d - matrix.b * matrix.c;
   if (!Number.isFinite(determinant)) throw new RasterError('Determinante de imagen no finito');
   if (determinant === 0) throw new RasterError('La matriz de imagen es singular');
-  const scale = Math.max(
-    Math.abs(matrix.a),
-    Math.abs(matrix.b),
-    Math.abs(matrix.c),
-    Math.abs(matrix.d),
-    1,
-  );
-  const tolerance = scale * AXIS_TOLERANCE;
-  const noSwap = Math.abs(matrix.b) <= tolerance && Math.abs(matrix.c) <= tolerance;
-  const swapped =
-    Math.abs(matrix.a) <= tolerance &&
-    Math.abs(matrix.d) <= tolerance &&
-    Math.abs(matrix.b) > tolerance &&
-    Math.abs(matrix.c) > tolerance;
+  const orientation = matrixOrientation(matrix);
+  if (orientation === 'oblique') {
+    const fitted = reduceOversampled(image, matrix, charge);
+    drawOriented(surface, fitted.image, fitted.matrix, orientation, charge, clip, paint, ink);
+    return;
+  }
+  drawOriented(surface, image, matrix, orientation, charge, clip, paint, ink);
+}
+
+function drawOriented(
+  surface: Surface,
+  image: RasterImage,
+  matrix: RasterMatrix,
+  orientation: Orientation,
+  charge: WorkCharge | undefined,
+  clip: Clip | undefined,
+  paint: PaintOptions | undefined,
+  ink: StencilInk | undefined,
+): void {
   const { coverage } = image;
   if (coverage !== undefined) {
     if (
@@ -70,16 +79,11 @@ export function drawImage(
     ) {
       throw new RasterError('La máscara de la imagen tiene dimensiones no válidas');
     }
-    const orientation = noSwap ? 'straight' : swapped ? 'swapped' : 'oblique';
     drawCovered(surface, image, coverage, matrix, orientation, charge, clip, paint, ink);
     return;
   }
-  if (noSwap) {
-    drawAligned(surface, image, matrix, false, charge, clip, paint, ink);
-    return;
-  }
-  if (swapped) {
-    drawAligned(surface, image, matrix, true, charge, clip, paint, ink);
+  if (orientation !== 'oblique') {
+    drawAligned(surface, image, matrix, orientation === 'swapped', charge, clip, paint, ink);
     return;
   }
   drawGeneral(surface, image, matrix, charge, clip, paint, ink);

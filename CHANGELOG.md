@@ -34,6 +34,7 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 - Abre documentos con cientos de miles o un millón de páginas con mucha menos memoria: la xref y el árbol de páginas se guardan de forma compacta y los atributos de una página se leen al pedirla. La página pedida es la correcta aunque algún `/Count` mienta.
 - Dibuja imágenes Flate o sin comprimir de varios gigabytes, también de más de 2^31 píxeles, descomprimiéndolas por filas y reduciéndolas al tamaño del dibujo, sin guardarlas enteras en memoria: un plano A0 en gris a 600 ppp, o un A0 de un bit a 600 ppp dibujado a 8000 px. Las muestras de 16 bits también van por filas, y un fallo al descomprimirlas cuesta solo la imagen.
 - Cada página tarda menos en empezar a dibujarse: el ejecutable se compila con el bytecode de Bun y ya no analiza el JavaScript al arrancar. A cambio, ocupa unos 3 MB más.
+- Los escaneos y fotografías mucho mayores que su tamaño en la página se dibujan mucho antes cuando están girados o sesgados: se promedian primero hasta entre cuatro y ocho muestras por píxel. Uno de 8696 × 9136 girado pasa de 15 s a unos 2 s.
 
 ### Corregido
 

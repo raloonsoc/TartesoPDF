@@ -34,6 +34,18 @@ export type RasterMatrix = {
 
 export const MAX_IMAGE_DRAW_WORK = 1 << 30;
 
+export type Orientation = 'straight' | 'swapped' | 'oblique';
+
+const AXIS_TOLERANCE = 1e-9;
+
+export function matrixOrientation({ a, b, c, d }: RasterMatrix): Orientation {
+  const tolerance =
+    Math.max(Math.abs(a), Math.abs(b), Math.abs(c), Math.abs(d), 1) * AXIS_TOLERANCE;
+  if (Math.abs(b) <= tolerance && Math.abs(c) <= tolerance) return 'straight';
+  if (Math.abs(a) > tolerance || Math.abs(d) > tolerance) return 'oblique';
+  return Math.abs(b) > tolerance && Math.abs(c) > tolerance ? 'swapped' : 'oblique';
+}
+
 export function checkImageWork(work: number): void {
   if (!Number.isSafeInteger(work) || work < 0 || work > MAX_IMAGE_DRAW_WORK) {
     throw new RasterError('Trabajo de dibujo de imagen excesivo');

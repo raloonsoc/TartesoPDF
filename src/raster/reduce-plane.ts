@@ -12,7 +12,7 @@ const MIN_REDUCED_PIXELS = 1 << 20;
 const SAMPLES_PER_DEVICE_PIXEL = 16;
 const SAMPLES_PER_IMAGE_PIXEL = 16;
 
-const reductions = new WeakMap<ImagePlane, ImagePlane>();
+const planeReductions = new WeakMap<ImagePlane, ImagePlane>();
 
 export function reducePlane(
   plane: ImagePlane,
@@ -26,13 +26,13 @@ export function reducePlane(
   const height = reducedSize(plane.height, image.height, deviceHeight);
   if (width === plane.width && height === plane.height) return plane;
   if (width * height > MAX_BUFFERED_SOURCE_BYTES) return plane;
-  const known = reductions.get(plane);
+  const known = planeReductions.get(plane);
   if (known?.width === width && known.height === height) return known;
   const work = plane.width * plane.height;
   checkImageWork(work);
   charge?.(work);
   const reduced = averagePlane(plane, width, height);
-  reductions.set(plane, reduced);
+  planeReductions.set(plane, reduced);
   return reduced;
 }
 
@@ -59,17 +59,19 @@ export type Reduction = {
   readonly validRows: number;
 };
 
-const imageReductions = new WeakMap<RasterImage, Reduction>();
+const imageReductions = new WeakMap<RasterImage, Map<string, Reduction>>();
 
 export function reduceImage(
   image: RasterImage,
   width: number,
   height: number,
   charge?: WorkCharge,
+  channels = imageChannels(image),
 ): Reduction {
-  const known = imageReductions.get(image);
-  if (known?.image.width === width && known.image.height === height) return known;
-  const channels = imageChannels(image);
+  const bySize = imageReductions.get(image) ?? new Map<string, Reduction>();
+  const key = `${width}x${height}`;
+  const known = bySize.get(key);
+  if (known !== undefined) return known;
   const { data, sourceRows } = averageRows(image, width, height, channels, charge);
   const rowBytes = width * channels;
   const reduction: Reduction = {
@@ -81,8 +83,23 @@ export function reduceImage(
     },
     validRows: (sourceRows * height) / image.height,
   };
-  imageReductions.set(image, reduction);
+  remember(bySize, key, reduction, data.length);
+  imageReductions.set(image, bySize);
   return reduction;
+}
+
+function remember(
+  bySize: Map<string, Reduction>,
+  key: string,
+  reduction: Reduction,
+  bytes: number,
+): void {
+  let kept = bytes;
+  for (const { image } of bySize.values()) {
+    kept += image.width * image.height * imageChannels(image);
+  }
+  if (kept > MAX_BUFFERED_SOURCE_BYTES) bySize.clear();
+  bySize.set(key, reduction);
 }
 
 function averageRows(

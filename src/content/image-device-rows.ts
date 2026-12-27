@@ -22,6 +22,9 @@ export function createRgbRows(
       if (row.length < width * components) {
         throw new ImageError('Una fila de imagen tiene menos componentes de los declarados');
       }
+      if (space === 'rgb' && components === CHANNELS) {
+        return { done: false, value: row.subarray(0, width * CHANNELS) };
+      }
       const output = new Uint8Array(width * CHANNELS);
       for (let x = 0; x < width; x++) {
         const source = x * components;

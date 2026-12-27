@@ -136,6 +136,7 @@ function applyDecodeToRows(
   options: ComponentRowsOptions,
 ): Iterator<Uint8Array> {
   const { width, components, decode } = options;
+  if (decode.every((value, index) => value === index % 2)) return rows;
   return {
     next(): IteratorResult<Uint8Array> {
       const next = rows.next();

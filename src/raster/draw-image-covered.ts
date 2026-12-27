@@ -12,6 +12,7 @@ import {
   imageExtent,
   MAX_BUFFERED_SOURCE_BYTES,
   MAX_IMAGE_DRAW_WORK,
+  type Orientation,
   type RasterImage,
   type RasterMatrix,
 } from './image-draw-types.ts';
@@ -29,8 +30,6 @@ import type { Surface } from './surface.ts';
 const MAX_CHANNEL = 255;
 const FULL_COVERAGE = 1 - 1e-9;
 const SPAN_EPSILON = 1e-12;
-
-export type Orientation = 'straight' | 'swapped' | 'oblique';
 
 type Sampler = {
   readonly columns: MergedAxis;
