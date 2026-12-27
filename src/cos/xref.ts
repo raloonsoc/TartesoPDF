@@ -28,7 +28,9 @@ export function readXref(
     visited.add(offset);
     const lexer = new Lexer(bytes, offset);
     const isTable = lexer.consumeKeywordAtPosition('xref');
-    const section = isTable ? readXrefTable(lexer, budget) : readXrefStream(bytes, lexer, budget);
+    const section = isTable
+      ? readXrefTable(bytes, lexer, budget)
+      : readXrefStream(bytes, lexer, budget);
     trailer ??= section.trailer;
     const supplemental = isTable ? section.trailer.entries.get('XRefStm') : undefined;
     if (supplemental === undefined && entries === undefined) {

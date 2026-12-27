@@ -1,21 +1,32 @@
-import type { Lexer } from './lexer.ts';
+import { Lexer } from './lexer.ts';
 import { ObjectParser } from './object-parser.ts';
 import type { PdfDictionary } from './objects.ts';
 import { PdfError } from './pdf-error.ts';
 import { XrefEntries } from './xref-entries.ts';
 import type { XrefEntryBudget } from './xref-section.ts';
 
+const MAX_OBJECT_HEADER_BYTES = 64;
+const MAX_PROBED_ROWS = 16;
+
 export type XrefSection = {
   entries: XrefEntries;
   trailer: PdfDictionary;
 };
 
-export function readXrefTable(lexer: Lexer, budget: XrefEntryBudget): XrefSection {
+export function readXrefTable(
+  bytes: Uint8Array,
+  lexer: Lexer,
+  budget: XrefEntryBudget,
+): XrefSection {
   const entries = new XrefEntries();
+  let isFirst = true;
   while (!lexer.consumeKeyword('trailer')) {
-    const start = readInteger(lexer);
+    const declared = readInteger(lexer);
     const count = readInteger(lexer);
-    budget.reserve(start, count);
+    budget.reserve(declared, count);
+    const misnumbered = isFirst && declared === 1 && isOneTooHigh(bytes, lexer, declared, count);
+    const start = misnumbered ? declared - 1 : declared;
+    isFirst = false;
     for (let number = start; number < start + count; number += 1) {
       budget.visit(number);
       const offset = readInteger(lexer);
@@ -31,6 +42,30 @@ export function readXrefTable(lexer: Lexer, budget: XrefEntryBudget): XrefSectio
     throw new PdfError('Se esperaba el diccionario del tráiler', lexer.position);
   }
   return { entries, trailer };
+}
+
+function isOneTooHigh(bytes: Uint8Array, lexer: Lexer, declared: number, count: number): boolean {
+  const { position } = lexer;
+  let found = false;
+  for (let row = 0; row < Math.min(count, MAX_PROBED_ROWS); row += 1) {
+    const offset = lexer.tryReadUnsignedInteger();
+    const generation = lexer.tryReadUnsignedInteger();
+    if (offset === undefined || generation === undefined) break;
+    if (lexer.consumeKeyword('f')) continue;
+    if (!lexer.consumeKeyword('n')) break;
+    found = writtenNumber(bytes, offset) === declared + row - 1;
+    if (!found) break;
+  }
+  lexer.position = position;
+  return found;
+}
+
+function writtenNumber(bytes: Uint8Array, offset: number): number | undefined {
+  if (offset >= bytes.length) return undefined;
+  const header = new Lexer(bytes.subarray(offset, offset + MAX_OBJECT_HEADER_BYTES));
+  const number = header.tryReadUnsignedInteger();
+  const generation = header.tryReadUnsignedInteger();
+  return generation !== undefined && header.consumeKeyword('obj') ? number : undefined;
 }
 
 function readInteger(lexer: Lexer): number {

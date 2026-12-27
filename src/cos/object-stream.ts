@@ -79,7 +79,9 @@ export function readCompressedObject(
   const end = stream.starts[index + 1] ?? stream.bytes.length;
   const lexer = new Lexer(stream.bytes.subarray(start, end));
   const object = new ObjectParser(lexer).parseObject();
-  if (lexer.nextToken().kind !== 'end') {
+  let rest = lexer.nextToken();
+  if (rest.kind === 'keyword' && rest.value === 'endobj') rest = lexer.nextToken();
+  if (rest.kind !== 'end') {
     throw new PdfError(`Contenido inválido en el objeto comprimido ${number}`);
   }
   return object;

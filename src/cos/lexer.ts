@@ -13,6 +13,16 @@ export type Token =
 
 const CHUNK_SIZE = 4096;
 const NUMBER_PATTERN = /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/;
+const END_OF_OBJECT = 'endobj';
+const MAX_LINE_ENDING_BYTES_BEFORE_OBJECT = 4;
+const MAX_WHITESPACE_BEFORE_OBJECT = 64;
+const MAX_HEADER_BYTES = 1024;
+const MAX_BINARY_MARKER_END = 160;
+const PERCENT = 0x25;
+const FIRST_NON_ASCII_BYTE = 0x80;
+const PLUS = 0x2b;
+const MINUS = 0x2d;
+const DOT = 0x2e;
 const LINE_FEED = 0x0a;
 const CARRIAGE_RETURN = 0x0d;
 const OPEN_PARENTHESIS = 0x28;
@@ -80,6 +90,14 @@ function isDigit(byte: number | undefined): boolean {
   return byte !== undefined && byte >= 0x30 && byte <= 0x39;
 }
 
+function isLineEnding(byte: number | undefined): boolean {
+  return byte === LINE_FEED || byte === CARRIAGE_RETURN;
+}
+
+function isNumberByte(byte: number | undefined): boolean {
+  return isDigit(byte) || byte === PLUS || byte === MINUS || byte === DOT;
+}
+
 function isTokenBoundary(byte: number | undefined): boolean {
   return byte === undefined || isWhitespace(byte) || isDelimiter(byte);
 }
@@ -131,8 +149,44 @@ export class Lexer {
     return isDigit(this.bytes[this.start]);
   }
 
-  atUnsignedIntegerStart(): boolean {
-    return isTokenBoundary(this.bytes[this.position - 1]) && isDigit(this.bytes[this.position]);
+  seekUnsignedIntegerStart(): boolean {
+    const origin = this.position;
+    const limit = origin + MAX_LINE_ENDING_BYTES_BEFORE_OBJECT;
+    while (this.position < limit && isLineEnding(this.bytes[this.position])) this.position += 1;
+    if (!isDigit(this.bytes[this.position])) return false;
+    if (this.position > origin) return this.followsEndOfObject() || this.followsFileHeader();
+    const previous = this.bytes[this.position - 1];
+    return isTokenBoundary(previous) || (!isNumberByte(previous) && this.isOnBinaryMarkerLine());
+  }
+
+  private followsEndOfObject(): boolean {
+    const limit = Math.max(0, this.position - MAX_WHITESPACE_BEFORE_OBJECT);
+    let end = this.position;
+    while (end > limit && isWhitespace(this.bytes[end - 1] ?? 0)) end -= 1;
+    const start = end - END_OF_OBJECT.length;
+    return start >= 0 && latin1(this.bytes, start, end) === END_OF_OBJECT;
+  }
+
+  private followsFileHeader(): boolean {
+    if (this.position > MAX_HEADER_BYTES || this.bytes[0] !== PERCENT) return false;
+    return this.bytes
+      .subarray(0, this.position)
+      .every(
+        (byte, index, header) =>
+          (index > 0 && !isLineEnding(header[index - 1])) || byte === PERCENT || isLineEnding(byte),
+      );
+  }
+
+  private isOnBinaryMarkerLine(): boolean {
+    if (this.position > MAX_BINARY_MARKER_END || this.bytes[0] !== PERCENT) return false;
+    const header = this.bytes.subarray(0, this.position);
+    const headerEnd = header.findIndex(isLineEnding);
+    if (headerEnd < 0) return false;
+    let start = headerEnd;
+    while (isLineEnding(header[start])) start += 1;
+    const line = header.subarray(start);
+    if (line.some(isLineEnding)) return false;
+    return line[0] === PERCENT || line.every((byte) => byte >= FIRST_NON_ASCII_BYTE);
   }
 
   tryReadUnsignedInteger(): number | undefined {
@@ -237,8 +291,13 @@ export class Lexer {
 
   private readRegularToken(): Token {
     this.scanWord();
-    const value = latin1(this.bytes, this.start, this.position);
-    if (!NUMBER_PATTERN.test(value)) return { kind: 'keyword', value };
+    let value = latin1(this.bytes, this.start, this.position);
+    if (!NUMBER_PATTERN.test(value)) {
+      const glued = value.endsWith(END_OF_OBJECT) ? value.slice(0, -END_OF_OBJECT.length) : '';
+      if (!NUMBER_PATTERN.test(glued)) return { kind: 'keyword', value };
+      this.position -= END_OF_OBJECT.length;
+      value = glued;
+    }
     const number = Number(value);
     if (!Number.isFinite(number)) throw new PdfError('Número fuera de rango', this.start);
     return { kind: 'number', value: number, isInteger: !value.includes('.') };

@@ -103,19 +103,17 @@ function parseArray(
     }
     if (kind === 'malformed') {
       addProblem(recorder, tokenizer.token.text);
-      skipCollection(tokenizer, 'array');
-      return FAILED;
+      continue;
+    }
+    if (kind === 'operator') {
+      addProblem(recorder, 'Se esperaba un objeto dentro de un array del content stream');
+      continue;
     }
     if (items.length >= MAX_COLLECTION_ITEMS) {
       addProblem(
         recorder,
         `Un array del content stream supera el tope de ${MAX_COLLECTION_ITEMS} elementos`,
       );
-      skipCollection(tokenizer, 'array');
-      return FAILED;
-    }
-    if (!isOperandToken(kind)) {
-      addProblem(recorder, 'Se esperaba un objeto dentro de un array del content stream');
       skipCollection(tokenizer, 'array');
       return FAILED;
     }

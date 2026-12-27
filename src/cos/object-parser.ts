@@ -3,6 +3,7 @@ import type { PdfArray, PdfDictionary, PdfObject } from './objects.ts';
 import { PdfError, PdfOffsetError, PdfUnrecoverableError } from './pdf-error.ts';
 
 const MAX_NESTING_DEPTH = 256;
+const KEYWORDS_AFTER_BODY: ReadonlySet<string> = new Set(['xref', 'trailer', 'startxref']);
 
 export class ObjectParser {
   constructor(private readonly lexer: Lexer) {}
@@ -20,7 +21,7 @@ export class ObjectParser {
     generation: number;
     value: PdfObject;
   } {
-    if (mode === 'at-offset' && !this.lexer.atUnsignedIntegerStart()) {
+    if (mode === 'at-offset' && !this.lexer.seekUnsignedIntegerStart()) {
       throw new PdfOffsetError(
         'El desplazamiento no apunta al inicio de un objeto indirecto',
         this.position,
@@ -38,6 +39,7 @@ export class ObjectParser {
     if (closer.kind === 'keyword' && closer.value === 'endobj') {
       return { objectNumber, generation, value };
     }
+    if (this.closedWithoutEndobj(closer)) return { objectNumber, generation, value };
     if (closer.kind !== 'keyword' || closer.value !== 'stream') {
       throw new PdfError('Se esperaba endobj o stream', this.lexer.tokenStart);
     }
@@ -52,6 +54,20 @@ export class ObjectParser {
       generation,
       value: { kind: 'stream', dictionary: value, dataStart: this.position },
     };
+  }
+
+  private closedWithoutEndobj(next: Token): boolean {
+    const start = this.lexer.tokenStart;
+    const found =
+      next.kind === 'keyword'
+        ? KEYWORDS_AFTER_BODY.has(next.value)
+        : next.kind === 'number' &&
+          next.isInteger &&
+          this.lexer.tokenStartsWithDigit &&
+          this.lexer.tryReadUnsignedInteger() !== undefined &&
+          this.lexer.consumeKeyword('obj');
+    if (found) this.lexer.position = start;
+    return found;
   }
 
   private readIndirectInteger(message: string): number {
