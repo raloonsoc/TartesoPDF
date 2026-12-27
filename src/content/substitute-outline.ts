@@ -5,7 +5,7 @@ import type { Path } from './path.ts';
 
 const MIN_GLYPH_STRETCH = 0.5;
 const STRETCH_TOLERANCE = 0.01;
-const DENSE_PERIMETER_EM = 10;
+export const DENSE_PERIMETER_EM = 10;
 
 function stretchFor(found: FallbackGlyph, pdfAdvance: number | undefined): number {
   if (pdfAdvance === undefined || pdfAdvance <= 0) return 1;

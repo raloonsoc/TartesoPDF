@@ -76,7 +76,7 @@ Una Type0 sin programa con ordenación `Identity`, o con otra fuera de esas cuat
 
 1. Por el nombre: SimSun, NSimSun, SimHei, FangSong, KaiTi, DengXian, Microsoft YaHei o las ST chinas piden SC; MingLiU, PMingLiU, DFKai-SB, Microsoft JhengHei, MSung o MHei piden TC; MS Mincho, MS Gothic, Meiryo, Yu Mincho, Yu Gothic, Heisei, Kozuka, Hiragino, Ryumin o GothicBBB piden JP; Batang, Gulim, Dotum, Gungsuh, Malgun Gothic, HY o Nanum piden KR. También se reconocen los nombres de Noto Sans CJK y Source Han Sans.
 2. Si el nombre no la identifica, o su fuente no tiene el carácter, por los caracteres que `/ToUnicode` asigna en toda la fuente: con kana, JP; con hangul, KR; con bopomofo y sin lo anterior, TC.
-3. Los ideogramas de una fuente sin nada de eso van a SC, la de repertorio más amplio. Así todos los ideogramas de una misma fuente salen de la misma región.
+3. Los ideogramas de una fuente sin nada de eso van a SC, la de repertorio más amplio. Así los ideogramas de una misma fuente salen de la misma región, salvo los que esa región no tiene.
 
 El camino en las cuatro colecciones es código → CID (con el CMap de [`cmaps.md`](cmaps.md)) → Unicode → glifo. El Unicode es el de `/ToUnicode`; si falta, el propio código en los CMaps `Uni*-UCS2` y `Uni*-UTF16`, y en los demás la tabla CID → Unicode de la colección. Esa tabla también da el texto a las fuentes con programa incrustado que no traen `/ToUnicode`.
 

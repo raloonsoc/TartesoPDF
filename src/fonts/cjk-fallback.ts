@@ -7,7 +7,7 @@ import { parseVerticalSubstitutions } from './gsub-vertical.ts';
 import { readSfntTables } from './sfnt.ts';
 import { cmapSource } from './simple-outline.ts';
 import { glyphForUnicodeCodePoint } from './simple-truetype.ts';
-import type { UnicodeFallbackFont } from './standard-fonts.ts';
+import type { FallbackGlyph, UnicodeFallbackFont } from './standard-fonts.ts';
 
 const ASSETS: Readonly<Record<CidCollection, FallbackAssetId>> = {
   Japan1: 'NotoSansJP-Regular',
@@ -67,17 +67,45 @@ function loadVertical(collection: CidCollection): UnicodeFallbackFont {
   return font;
 }
 
+type RegionLookup = (region: CidCollection, text: string) => FallbackGlyph | undefined;
+
+function regionLookup(vertical: boolean, emboldening: number): RegionLookup {
+  return (region, text) => {
+    const font = vertical ? loadVertical(region) : loadProgram(region).horizontal;
+    const found = font.glyphForUnicode(text);
+    return found === undefined || emboldening === 0 ? found : { ...found, emboldening };
+  };
+}
+
+function inOtherRegion(
+  lookup: RegionLookup,
+  preferred: CidCollection,
+  text: string,
+): FallbackGlyph | undefined {
+  for (const region of REGION_ORDER) {
+    const found = region === preferred ? undefined : lookup(region, text);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+function reportsMissing(text: string): boolean {
+  return isCjkText(text) && [...text].length === 1;
+}
+
 export function resolveCjkFallback(
   collection: CidCollection,
   vertical: boolean,
   emboldening: number,
 ): UnicodeFallbackFont {
+  const lookup = regionLookup(vertical, emboldening);
   return {
     glyphForUnicode(text) {
-      const font = vertical ? loadVertical(collection) : loadProgram(collection).horizontal;
-      const found = font.glyphForUnicode(text);
-      return found === undefined || emboldening === 0 ? found : { ...found, emboldening };
+      const found = lookup(collection, text);
+      if (found !== undefined || !isCjkText(text)) return found;
+      return inOtherRegion(lookup, collection, text);
     },
+    reportsMissing,
   };
 }
 
@@ -91,26 +119,17 @@ export type ExtendedFallbackOptions = {
 
 export function extendWithCjk(options: ExtendedFallbackOptions): UnicodeFallbackFont {
   const named = regionFromName(options.names);
+  const lookup = regionLookup(options.vertical, options.emboldening);
   let fromTexts: CidCollection | undefined;
-  function inRegion(region: CidCollection, text: string) {
-    return resolveCjkFallback(region, options.vertical, options.emboldening).glyphForUnicode(text);
-  }
-  function inAnyRegion(text: string) {
-    const preferred = named === undefined ? undefined : inRegion(named, text);
-    if (preferred !== undefined) return preferred;
-    fromTexts ??= regionFromTexts(options.texts());
-    for (const region of new Set([fromTexts, ...REGION_ORDER])) {
-      const found = inRegion(region, text);
-      if (found !== undefined) return found;
-    }
-    return undefined;
-  }
   return {
     glyphForUnicode(text) {
       const latin = options.latin?.glyphForUnicode(text);
       if (latin !== undefined || !isCjkText(text)) return latin;
-      return inAnyRegion(text);
+      const preferred = named === undefined ? undefined : lookup(named, text);
+      if (preferred !== undefined) return preferred;
+      fromTexts ??= regionFromTexts(options.texts());
+      return lookup(fromTexts, text) ?? inOtherRegion(lookup, fromTexts, text);
     },
-    reportsMissing: (text) => isCjkText(text) && [...text].length === 1,
+    reportsMissing,
   };
 }

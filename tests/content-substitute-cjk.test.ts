@@ -139,6 +139,15 @@ describe('Caracteres que la región preferida no tiene', () => {
     });
   }
 
+  for (const vertical of [false, true]) {
+    test(`también en las colecciones de Adobe (vertical: ${vertical})`, () => {
+      const result = draw({ ordering: 'Korea1', text: '隙', vertical });
+      expect(result.pixels).toEqual(draw({ ordering: 'GB1', text: '隙', vertical }).pixels);
+      expect(result.ink).toBeGreaterThan(0);
+      expect(result.problems).toBe(0);
+    });
+  }
+
   test('la región de la fuente no depende del orden de los caracteres', () => {
     const first = render(identityFont({ text: 'か한海' }), 3);
     const second = render(identityFont({ text: '한か海' }), 3);
@@ -146,12 +155,15 @@ describe('Caracteres que la región preferida no tiene', () => {
     expect(first.pixels).toEqual(draw({ ordering: 'Japan1', text: '海' }).pixels);
   });
 
-  test('un carácter CJK que ninguna región tiene avisa', () => {
-    const result = draw({ text: '\u{2ebf0}' });
-    expect(result.ink).toBe(0);
-    expect(result.problems).toBe(1);
-    expect(result.text).toBe('\u{2ebf0}');
-  });
+  test.each(['Identity', 'Korea1'])(
+    'un carácter CJK que ninguna región tiene avisa en %s',
+    (ordering) => {
+      const result = draw({ ordering, text: '\u{2ebf0}' });
+      expect(result.ink).toBe(0);
+      expect(result.problems).toBe(1);
+      expect(result.text).toBe('\u{2ebf0}');
+    },
+  );
 });
 
 describe('Grosor de la sustituta CJK', () => {

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { DENSE_PERIMETER_EM } from '../src/content/substitute-outline.ts';
 import { resolveCjkFallback } from '../src/fonts/cjk-fallback.ts';
 import type { CidCollection } from '../src/fonts/cid-unicode.ts';
 import { emboldenOutline } from '../src/fonts/embolden.ts';
@@ -8,6 +9,7 @@ const DENSE = '龘龍龜鬱靐齉龖爨鑿鸞灩纛麤齾驫鱻朤鼺齼龗讟�
 const SAMPLE_STEP = 61;
 const CURVE_STEPS = 16;
 const STROKES = [0.045, 0.0225, -0.025];
+const BUDGETS = [DENSE_PERIMETER_EM, Number.POSITIVE_INFINITY];
 const REGIONS: readonly CidCollection[] = ['Japan1', 'GB1', 'CNS1', 'Korea1'];
 
 function sample(): string[] {
@@ -82,8 +84,10 @@ describe('Engrosado de ideogramas densos', () => {
           points: raw.points.map((value) => value / found.font.unitsPerEm),
         };
         const before = contourAreas(outline);
-        for (const stroke of STROKES) {
-          const after = contourAreas(emboldenOutline(outline, stroke));
+        for (const [stroke, budget] of STROKES.flatMap((stroke) =>
+          BUDGETS.map((budget) => [stroke, budget] as const),
+        )) {
+          const after = contourAreas(emboldenOutline(outline, stroke, budget));
           for (const [index, area] of before.entries()) {
             checked++;
             if (area !== 0 && !((after[index] ?? 0) / area > 0.1)) {
