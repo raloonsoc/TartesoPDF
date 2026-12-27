@@ -10,9 +10,13 @@ export type ProcessResult = {
   readonly wallSeconds: number;
 };
 
-export async function runProcess(args: readonly string[], limitMs: number): Promise<ProcessResult> {
+export async function runProcess(
+  args: readonly string[],
+  limitMs: number,
+  environment: Record<string, string | undefined> = process.env,
+): Promise<ProcessResult> {
   const start = performance.now();
-  const child = Bun.spawn([...args], { stdout: 'pipe', stderr: 'pipe' });
+  const child = Bun.spawn([...args], { env: environment, stdout: 'pipe', stderr: 'pipe' });
   const stdoutPromise = new Response(child.stdout).text();
   const stderrPromise = new Response(child.stderr).text();
   let timedOut = false;
