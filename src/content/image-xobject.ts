@@ -10,7 +10,12 @@ import type { DrawImage } from './draw-target.ts';
 import { findColorKey, readColorKey } from './image-color-key.ts';
 import { isJpxStream, readJpxSource } from './image-jpx.ts';
 import { createConvertedRows } from './image-color-rows.ts';
-import { createComponentRows, createSampleRows } from './image-component-rows.ts';
+import {
+  type ComponentRows,
+  createComponentRows,
+  createSampleRows,
+  type SampleRows,
+} from './image-component-rows.ts';
 import { createMaskedRows, createRgbRows, type DeviceKind } from './image-device-rows.ts';
 import {
   type ImageDimensions,
@@ -21,6 +26,10 @@ import {
 import { hasMatte, readImageMasks } from './image-mask.ts';
 import { isStencilImage, readStencil } from './image-stencil.ts';
 import { hideMissingRows } from './missing-rows.ts';
+
+type Pixels =
+  | { readonly kind: 'samples'; readonly rows: SampleRows }
+  | { readonly kind: 'device'; readonly device: DeviceKind; readonly rows: ComponentRows };
 
 export type ImageHeader = {
   readonly width: number;
@@ -85,12 +94,12 @@ export function createImageXObjectSource(
     ? declaredSpace(document, dictionary, resources)
     : requireSpace(document, dictionary, resources);
   const colorKeyArray = findColorKey(document, dictionary);
-  const needsAllSamples =
-    colorKeyArray !== undefined || declared?.kind === 'indexed' || hasMatte(document, dictionary);
-  const maskTarget = hasMatte(document, dictionary) ? undefined : target;
+  const matted = hasMatte(document, dictionary);
+  const needsAllSamples = matted || colorKeyArray !== undefined || declared?.kind === 'indexed';
   const ownTarget = needsAllSamples ? undefined : target;
   const jpx = isJpx ? readJpxSource(document, stream, declared, budget, ownTarget) : undefined;
-  const space = jpx?.space ?? requireSpace(document, dictionary, resources);
+  const space = jpx?.space ?? declared;
+  if (space === undefined) throw new PdfError('La imagen no tiene /ColorSpace');
   const components = space.components;
   const bitsPerComponent = jpx?.bitsPerComponent ?? readBitsPerComponent(document, dictionary);
   const standard = defaultDecode(space, bitsPerComponent);
@@ -98,17 +107,20 @@ export function createImageXObjectSource(
     isJpx && declared === undefined ? standard : readDecodeArray(document, dictionary, standard);
   const layout = { ...base, components, bitsPerComponent };
   const device = colorKeyArray === undefined ? deviceKind(space) : undefined;
-  const direct =
+  const pixels: Pixels =
     device === undefined
-      ? undefined
-      : (jpx?.components(decode) ??
-        createComponentRows(document, stream, { ...layout, decode }, ownTarget));
-  const samples =
-    direct === undefined
-      ? (jpx?.samples ?? createSampleRows(document, stream, layout, ownTarget))
-      : undefined;
-  const decoded = direct ?? samples ?? jpx;
-  const size = { width: decoded?.width ?? base.width, height: decoded?.height ?? base.height };
+      ? {
+          kind: 'samples',
+          rows: jpx?.samples ?? createSampleRows(document, stream, layout, ownTarget),
+        }
+      : {
+          kind: 'device',
+          device,
+          rows:
+            jpx?.components(decode) ??
+            createComponentRows(document, stream, { ...layout, decode }, ownTarget),
+        };
+  const size = { width: pixels.rows.width, height: pixels.rows.height };
   const sourceSize =
     jpx === undefined ? base : { width: jpx.sourceWidth, height: jpx.sourceHeight };
   const reduced = size.width !== sourceSize.width || size.height !== sourceSize.height;
@@ -118,7 +130,7 @@ export function createImageXObjectSource(
   const mask =
     inBand ??
     readImageMasks(document, stream, dictionary, matteComponents, resources, budget, {
-      target: maskTarget,
+      target: matted ? undefined : target,
       fullGrid: reduced ? undefined : sourceSize,
     });
   const sameGrid = mask?.width === size.width && mask.height === size.height;
@@ -126,7 +138,8 @@ export function createImageXObjectSource(
   const coverage = sameGrid ? undefined : mask;
   const reducedTo = smallestOf(reduced ? size : undefined, mask?.reducedTo);
   const colorKey = inBand === undefined ? colorKeyArray : undefined;
-  if (samples !== undefined) {
+  if (pixels.kind === 'samples') {
+    const samples = pixels.rows;
     const bounds =
       colorKey === undefined
         ? undefined
@@ -150,9 +163,7 @@ export function createImageXObjectSource(
         ),
     });
   }
-  if (direct === undefined || device === undefined) {
-    throw new PdfError(`La imagen /${name} no tiene muestras`);
-  }
+  const { device: kind, rows: direct } = pixels;
   if (masks === undefined) {
     return hideMissingRows(direct.validRows, {
       ...size,
@@ -160,7 +171,7 @@ export function createImageXObjectSource(
       reducedTo,
       format: 'rgb',
       problem: direct.problem ?? mask?.problem,
-      rows: () => createRgbRows(size.width, components, device, direct.rows()),
+      rows: () => createRgbRows(size.width, components, kind, direct.rows()),
     });
   }
   return hideMissingRows(direct.validRows, {
@@ -168,7 +179,7 @@ export function createImageXObjectSource(
     reducedTo,
     format: 'rgba-premultiplied',
     problem: direct.problem ?? mask?.problem,
-    rows: () => createMaskedRows(size.width, components, device, direct, masks),
+    rows: () => createMaskedRows(size.width, components, kind, direct, masks),
   });
 }
 

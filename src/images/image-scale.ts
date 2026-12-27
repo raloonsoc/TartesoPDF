@@ -12,11 +12,13 @@ export function halvingsFor(
   request: ScaleRequest,
   limit: number,
 ): number {
+  const drawnWidth = Math.max(1, request.width);
+  const drawnHeight = Math.max(1, request.height);
   let halvings = 0;
   while (
     halvings < limit &&
-    width >= request.width * 2 ** (halvings + 1) &&
-    height >= request.height * 2 ** (halvings + 1)
+    width >= drawnWidth * 2 ** (halvings + 1) &&
+    height >= drawnHeight * 2 ** (halvings + 1)
   ) {
     halvings += 1;
   }

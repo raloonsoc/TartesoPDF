@@ -120,6 +120,21 @@ describe('decodificación de JPEG progresivo a escala', () => {
     expect(scaled(data, 20, 20).width).toBe(20);
     expect(scaled(data, 3, 11).width).toBe(SIDE / 2);
     expect(scaled(data, 1, 1).width).toBe(SIDE / 8);
+    expect(scaled(data, 0, 0).width).toBe(SIDE / 8);
+  });
+
+  test('no reserva coeficientes para un fichero pequeño que declara una imagen enorme', () => {
+    const forged = buildProgressiveJpeg({
+      width: 8,
+      height: 8,
+      planes: [plane(0), plane(1), plane(2)],
+    });
+    const frame = forged.findIndex((byte, index) => byte === 0xff && forged[index + 1] === 0xc2);
+    forged.set([0x9c, 0x40, 0x9c, 0x40], frame + 5);
+
+    const image = scaled(forged, 1, 1);
+
+    expect(() => image.rows().next()).toThrow('límite de coeficientes');
   });
 
   test('a tamaño natural o ampliada entrega los mismos píxeles', () => {

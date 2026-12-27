@@ -141,6 +141,14 @@ describe('decodificación de JPEG 2000 a escala', () => {
     );
   });
 
+  test('nunca reduce una imagen hasta dejarla sin píxeles', () => {
+    const image = decodeJpx(fromBase64(RAMP_LAYERS), undefined, {
+      target: { width: 0, height: 0, reduceFrom: 0 },
+    });
+
+    expect([image.width, image.height]).toEqual([WIDTH / 8, HEIGHT / 8]);
+  });
+
   test('a tamaño natural y en imágenes corrientes entrega los mismos píxeles', () => {
     const full = decodeJpx(fromBase64(RAMP_LAYERS));
     const natural = decodeJpx(fromBase64(RAMP_LAYERS), undefined, {

@@ -25,6 +25,7 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 - Dibuja las fuentes Type 3, oculta las capas de contenido opcional apagadas y dibuja la apariencia de las anotaciones: sellos, firmas y campos de formulario.
 - Dibuja las imágenes escaneadas en blanco y negro comprimidas con CCITTFaxDecode (Grupo 3 y Grupo 4) y JBIG2Decode, incluidos los segmentos compartidos de /JBIG2Globals.
 - TartesoPDF estrena logo, icono y guía de marca, con una cara tallada en piedra inspirada en la civilización tartésica.
+- Dibuja los JPEG progresivos y las imágenes JPEG 2000 grandes a la resolución que se ven, en lugar de dejarlas en blanco por falta de memoria: un A4 en color a 600 ppp o un escaneo de 12608 × 16806. En las imágenes de más de 8 megapíxeles que se dibujan a la mitad de su tamaño o menos, tarda menos y gasta menos memoria.
 
 ### Corregido
 
