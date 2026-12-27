@@ -14,19 +14,17 @@ import type { ProblemRecorder } from './problem-report.ts';
 import { type Shading, resolveShading } from './shading.ts';
 
 export const MAX_PATTERN_DEPTH = 16;
-export const MAX_PATTERN_INVOCATIONS = 4096;
 export const MAX_PATTERN_STREAM_BYTES = 16 * 1024 * 1024;
 export const MAX_PATTERN_TOTAL_BYTES = 64 * 1024 * 1024;
 
 export type PatternState = {
   readonly active: Set<object>;
-  invocations: number;
   bytes: number;
   readonly streamBytes: Map<PdfStream, Uint8Array>;
 };
 
 export function createPatternState(): PatternState {
-  return { active: new Set(), invocations: 0, bytes: 0, streamBytes: new Map() };
+  return { active: new Set(), bytes: 0, streamBytes: new Map() };
 }
 
 export type PatternRuntime = {

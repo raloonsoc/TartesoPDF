@@ -11,5 +11,9 @@ export class PdfOffsetError extends PdfError {
 }
 
 export class PdfUnrecoverableError extends PdfError {
-  override readonly name = 'PdfUnrecoverableError';
+  override readonly name: string = 'PdfUnrecoverableError';
+}
+
+export class PdfStreamLimitError extends PdfUnrecoverableError {
+  override readonly name = 'PdfStreamLimitError';
 }

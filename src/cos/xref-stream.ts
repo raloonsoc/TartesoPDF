@@ -50,7 +50,9 @@ export function readXrefStream(
   if (ranges.length % 2 !== 0) throw new PdfError('/Index debe contener pares de enteros', offset);
 
   const encoded = readStreamData(bytes, value, trailer.entries.get('Length'));
-  const data = decodeStream(encoded, trailer, requireDirect, MAX_DECODED_STREAM_BYTES);
+  const limit = Math.min(MAX_DECODED_STREAM_BYTES, budget.remainingDecodedBytes);
+  const data = decodeStream(encoded, trailer, requireDirect, limit);
+  budget.chargeDecodedBytes(data.length);
   let rows = 0;
   for (let range = 0; range < ranges.length; range += 2) {
     const start = readInteger(ranges[range], '/Index', MAX_OBJECT_NUMBER);

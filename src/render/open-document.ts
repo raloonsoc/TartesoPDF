@@ -1,6 +1,7 @@
 import { createFontCache, type FontCache } from '../content/font-cache.ts';
 import { type PageTextGlyph, readPageText } from '../content/page-text.ts';
-import { CosDocument } from '../cos/document.ts';
+import type { PageLimits } from '../cos/budget.ts';
+import { CosDocument, type DocumentLimits } from '../cos/document.ts';
 import type { BrokenPage, Page } from '../cos/page-tree.ts';
 import { readPages } from '../cos/page-tree.ts';
 import { PdfError, PdfOffsetError } from '../cos/pdf-error.ts';
@@ -13,6 +14,10 @@ export type OpenedDocument = {
   pageText(index: number): PageTextGlyph[];
 };
 
+export type OpenOptions = DocumentLimits & {
+  readonly page?: PageLimits;
+};
+
 export class DocumentError extends Error {
   override readonly name = 'DocumentError';
 }
@@ -21,16 +26,16 @@ export class PageError extends Error {
   override readonly name = 'PageError';
 }
 
-export function openDocument(bytes: Uint8Array): OpenedDocument {
+export function openDocument(bytes: Uint8Array, options: OpenOptions = {}): OpenedDocument {
   let document: CosDocument;
   let pages: readonly (Page | BrokenPage)[];
   try {
-    document = CosDocument.open(bytes);
+    document = CosDocument.open(bytes, options);
     try {
       pages = readPages(document);
     } catch (error) {
       if (!(error instanceof PdfOffsetError)) throw error;
-      const rebuilt = CosDocument.openRebuilt(bytes);
+      const rebuilt = CosDocument.openRebuilt(bytes, options);
       if (rebuilt === undefined) throw error;
       document = rebuilt;
       pages = readPages(document);
@@ -43,10 +48,10 @@ export function openDocument(bytes: Uint8Array): OpenedDocument {
   return {
     pageCount: pages.length,
     renderPage(index: number, longSidePixels: number): RenderPageResult {
-      return renderIndexedPage(document, pages, index, longSidePixels, fonts);
+      return renderIndexedPage(document, pages, index, longSidePixels, fonts, options.page);
     },
     pageText(index: number): PageTextGlyph[] {
-      return readIndexedPageText(document, pages, index, fonts);
+      return readIndexedPageText(document, pages, index, fonts, options.page);
     },
   };
 }
@@ -68,10 +73,11 @@ function renderIndexedPage(
   index: number,
   longSidePixels: number,
   fonts: FontCache,
+  limits: PageLimits | undefined,
 ): RenderPageResult {
   const page = pageForIndex(pages, index);
   try {
-    return renderPage(document, page, longSidePixels, fonts);
+    return renderPage(document, page, longSidePixels, fonts, limits);
   } catch (error) {
     if (error instanceof PdfError || error instanceof RasterError) {
       throw new PageError(error.message, { cause: error });
@@ -85,10 +91,11 @@ function readIndexedPageText(
   pages: readonly (Page | BrokenPage)[],
   index: number,
   fonts: FontCache,
+  limits: PageLimits | undefined,
 ): PageTextGlyph[] {
   const page = pageForIndex(pages, index);
   try {
-    return readPageText(document, page, fonts);
+    return readPageText(document, page, fonts, limits);
   } catch (error) {
     if (error instanceof PdfError || error instanceof RasterError) {
       throw new PageError(error.message, { cause: error });

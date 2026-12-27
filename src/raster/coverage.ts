@@ -14,6 +14,7 @@ import type { Color, Surface } from './surface.ts';
 const MINIMUM_SCRATCH_CAPACITY = 16;
 const MAX_ROW_WORK = 4096;
 const MAX_CHANNEL = 255;
+const ROW_EDGE_WORK = 16;
 
 type Bounds = {
   readonly minRow: number;
@@ -21,6 +22,8 @@ type Bounds = {
   readonly minColumn: number;
   readonly maxColumn: number;
 };
+
+export type WorkCharge = (units: number) => void;
 
 export type CoverageSink = {
   writeRow(
@@ -39,6 +42,7 @@ export function fillEdges(
   color: Color,
   clip?: Clip,
   paint?: PaintOptions,
+  charge?: WorkCharge,
 ): void {
   if (edges.count === 0) return;
   const sink: CoverageSink = {
@@ -54,6 +58,7 @@ export function fillEdges(
     sink,
     clip?.top ?? 0,
     clip?.bottom ?? surface.height,
+    charge,
   );
 }
 
@@ -65,6 +70,7 @@ export function rasterizeEdges(
   sink: CoverageSink,
   rowStart = 0,
   rowEnd = height,
+  charge?: WorkCharge,
 ): void {
   if (edges.count === 0) return;
   const bounds = computeBounds(edges, width, height);
@@ -158,6 +164,7 @@ export function rasterizeEdges(
     }
 
     if (rowCount > 0) {
+      charge?.(rowCount * ROW_EDGE_WORK + maxColumn - minColumn);
       if (rowCount > capacity) {
         while (capacity < rowCount) capacity *= 2;
         sweepActive = new Int32Array(capacity);

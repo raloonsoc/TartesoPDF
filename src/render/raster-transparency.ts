@@ -11,6 +11,7 @@ import { type ClipBudget, createClipBudget } from '../raster/clip.ts';
 import { type Clip, emptyClip } from '../raster/clip-region.ts';
 import type { KnockoutBackdrop, PaintOptions, RasterSoftMask } from '../raster/composite.ts';
 import { RasterError } from '../raster/raster-error.ts';
+import type { WorkCharge } from '../raster/coverage.ts';
 import type { Surface } from '../raster/surface.ts';
 import {
   allocateShapeMask,
@@ -56,7 +57,7 @@ export type SharedRenderState = {
   readonly transparencyBudget: TransparencyBudget;
   readonly masks: WeakMap<SoftMaskHandle, RasterSoftMask>;
   readonly paintSources: PaintSourceCache;
-  clipOperations: number;
+  readonly charge: WorkCharge;
 };
 
 export type TargetState = {
@@ -64,14 +65,16 @@ export type TargetState = {
   readonly frames: Frame[];
 };
 
-export function createSharedRenderState(): SharedRenderState {
+const LAYER_PIXEL_WORK = 4;
+
+export function createSharedRenderState(charge: WorkCharge): SharedRenderState {
   return {
     imageBudget: { remaining: MAX_IMAGE_DRAW_WORK },
-    clipBudget: createClipBudget(),
+    clipBudget: createClipBudget(charge),
     transparencyBudget: createTransparencyBudget(),
     masks: new WeakMap(),
     paintSources: createPaintSourceCache(),
-    clipOperations: 0,
+    charge,
   };
 }
 
@@ -180,6 +183,7 @@ export function beginTransparencyGroup(
   let knockoutBackdrop: Surface | undefined;
   let knockoutEnabled = false;
   const needsCoverage = parent.knockout !== undefined || parent.coverage !== undefined;
+  chargeLayerWork(state, width, height);
   try {
     validateTransparencyLayer(width, height);
     if (request.isolated) {
@@ -271,6 +275,10 @@ export function endTransparencyGroup(frames: Frame[], state: SharedRenderState):
   } catch (error) {
     throw rasterFailure(error, 'No se pudo componer el grupo de transparencia');
   }
+}
+
+export function chargeLayerWork(state: SharedRenderState, width: number, height: number): void {
+  state.charge(width * height * LAYER_PIXEL_WORK);
 }
 
 export function translateMatrix(matrix: Matrix, originX: number, originY: number): Matrix {

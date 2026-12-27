@@ -11,6 +11,7 @@ export const MAX_OPERANDS = 64;
 export const MAX_OPERATORS = 8_000_000;
 
 const MAX_INLINE_IMAGE_TOKENS = 64;
+const OPERATOR_WORK = 64;
 const E_BYTE = 0x45;
 const I_BYTE = 0x49;
 const SPACE_BYTE = 0x20;
@@ -21,10 +22,14 @@ export type OperatorBudget = {
   readonly limit: number;
   remaining: number;
   reported: boolean;
+  readonly charge: ((units: number) => void) | undefined;
 };
 
-export function createOperatorBudget(limit = MAX_OPERATORS): OperatorBudget {
-  return { limit, remaining: limit, reported: false };
+export function createOperatorBudget(
+  limit = MAX_OPERATORS,
+  charge?: (units: number) => void,
+): OperatorBudget {
+  return { limit, remaining: limit, reported: false, charge };
 }
 
 type OperandRing = {
@@ -66,6 +71,7 @@ export function readContentOperators(
           return;
         }
         budget.remaining -= 1;
+        budget.charge?.(OPERATOR_WORK);
         const operator = tokenizer.token.text;
         if (operator === 'BI') {
           clearRing(ring);

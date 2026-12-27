@@ -306,6 +306,7 @@ class CompositeFont implements PdfFont {
           if (error instanceof FontError || error instanceof PdfError) {
             this.programIssue = `No se pudo leer el programa de la fuente /${this.name}: ${error.message}`;
           } else {
+            this.programChecked = false;
             throw error;
           }
         }
@@ -330,7 +331,7 @@ class CompositeFont implements PdfFont {
       if (value === null || typeof value !== 'object' || value.kind !== 'stream') {
         throw new FontError('El /ToUnicode no es un stream');
       }
-      const bytes = this.document.readStream(value);
+      const bytes = this.document.readRetainedStream(value);
       const result = parseToUnicodeMap(bytes);
       this.toUnicodeMap = result.map;
       if (result.error !== undefined) {
@@ -344,6 +345,7 @@ class CompositeFont implements PdfFont {
           `No se pudo leer /ToUnicode de la fuente /${this.name}: ${error.message}`,
         );
       } else {
+        this.toUnicodeChecked = false;
         throw error;
       }
     }
@@ -354,7 +356,7 @@ class CompositeFont implements PdfFont {
     if (stream === null || typeof stream !== 'object' || stream.kind !== 'stream') {
       throw new FontError('El programa de fuente incrustado no es un stream');
     }
-    return this.document.readStream(stream);
+    return this.document.readRetainedStream(stream);
   }
 }
 

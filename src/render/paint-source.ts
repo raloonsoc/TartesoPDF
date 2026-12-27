@@ -3,12 +3,24 @@ import type { Color, DrawTarget, PaintSource, TilingPaintSource } from '../conte
 import { interpretTilingPattern } from '../content/interpreter.ts';
 import { invert, type Matrix } from '../content/matrix.ts';
 import { sampleShading } from '../content/shading.ts';
+import type { WorkCharge } from '../raster/coverage.ts';
 import type { PixelSource } from '../raster/paint-source.ts';
 import { createTransparentSurface, type Surface } from '../raster/surface.ts';
 
 const MAX_PATTERN_TILE_DIMENSION = 2048;
 const MAX_PATTERN_TILE_PIXELS = 1 << 20;
 const MAX_PATTERN_CACHE_PIXELS = 4 * 1024 * 1024;
+const PATTERN_CELL_WORK = 1024;
+const WINDOW_PIXEL_WORK = 4;
+const CHANNELS = 4;
+const MAX_CHANNEL = 255;
+
+export type Region = {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+};
 
 export type PaintSourceCache = {
   readonly tiles: WeakMap<object, Map<string, Surface>>;
@@ -27,12 +39,14 @@ export function createPixelSource(
   originY: number,
   cache: PaintSourceCache,
   createTileTarget: (surface: Surface) => DrawTarget,
+  region: () => Region,
+  charge: WorkCharge,
 ): PixelSource {
   const localMatrix = translateSourceMatrix(source.matrix, originX, originY);
   if (source.kind === 'shading') {
     return createShadingPixelSource(source.shading, source.allowBackground, localMatrix);
   }
-  return createTilingPixelSource(source, localMatrix, cache, createTileTarget);
+  return createTilingPixelSource(source, localMatrix, cache, createTileTarget, region, charge);
 }
 
 function createShadingPixelSource(
@@ -58,6 +72,8 @@ function createTilingPixelSource(
   localMatrix: Matrix,
   cache: PaintSourceCache,
   createTileTarget: (surface: Surface) => DrawTarget,
+  region: () => Region,
+  charge: WorkCharge,
 ): PixelSource {
   const pattern = source.pattern;
   const inverse = invert(localMatrix);
@@ -71,26 +87,24 @@ function createTilingPixelSource(
   }
   const width = tileDimension(pattern.xStep * scaleX);
   const height = tileDimension(pattern.yStep * scaleY);
-  if (width > MAX_PATTERN_TILE_DIMENSION || height > MAX_PATTERN_TILE_DIMENSION) {
-    throw new PdfError(
-      `El mosaico del patrón supera la dimensión máxima de ${MAX_PATTERN_TILE_DIMENSION}`,
-    );
-  }
   const pixels = width * height;
-  if (pixels > MAX_PATTERN_TILE_PIXELS) {
-    throw new PdfError(
-      `El mosaico del patrón supera el límite de ${MAX_PATTERN_TILE_PIXELS} píxeles`,
-    );
-  }
   const resources = pattern.resources ?? pattern.runtime.fallbackResources;
   const resourceKey = resources === undefined ? 0 : resourceId(cache, resources);
   const key = tileKey(width, height, source.baseColor, resourceKey);
   let tiles = cache.tiles.get(pattern.object);
   let surface = tiles?.get(key);
+  const fitsTile =
+    width <= MAX_PATTERN_TILE_DIMENSION &&
+    height <= MAX_PATTERN_TILE_DIMENSION &&
+    pixels <= MAX_PATTERN_TILE_PIXELS;
+  if (
+    surface === undefined &&
+    !(fitsTile && cache.cachedPixels + pixels <= MAX_PATTERN_CACHE_PIXELS)
+  ) {
+    const window = region();
+    return createWindowPixelSource(source, localMatrix, inverse, window, createTileTarget, charge);
+  }
   if (surface === undefined) {
-    if (cache.cachedPixels + pixels > MAX_PATTERN_CACHE_PIXELS) {
-      throw new PdfError('Se superó el presupuesto de la caché de mosaicos de la página');
-    }
     surface = createTransparentSurface(width, height);
     cache.cachedPixels += pixels;
     const originU = pattern.bbox.left;
@@ -143,14 +157,93 @@ function createTilingPixelSource(
   };
 }
 
+function createWindowPixelSource(
+  source: TilingPaintSource,
+  localMatrix: Matrix,
+  inverse: Matrix,
+  window: Region,
+  createTileTarget: (surface: Surface) => DrawTarget,
+  charge: WorkCharge,
+): PixelSource {
+  const width = window.right - window.left;
+  const height = window.bottom - window.top;
+  if (!(width > 0) || !(height > 0)) {
+    return {
+      sample(_x, _y, out) {
+        out.fill(0);
+      },
+    };
+  }
+  charge(width * height * WINDOW_PIXEL_WORK);
+  const surface = createTransparentSurface(width, height);
+  paintPatternCells(source, localMatrix, inverse, window, createTileTarget(surface), charge);
+  const pixels = surface.pixels;
+  return {
+    sample(x, y, out) {
+      const column = Math.floor(x) - window.left;
+      const row = Math.floor(y) - window.top;
+      if (column < 0 || row < 0 || column >= width || row >= height) {
+        out.fill(0);
+        return;
+      }
+      const offset = (row * width + column) * CHANNELS;
+      out[0] = (pixels[offset] ?? 0) / MAX_CHANNEL;
+      out[1] = (pixels[offset + 1] ?? 0) / MAX_CHANNEL;
+      out[2] = (pixels[offset + 2] ?? 0) / MAX_CHANNEL;
+      out[3] = (pixels[offset + 3] ?? 0) / MAX_CHANNEL;
+    },
+  };
+}
+
+function paintPatternCells(
+  source: TilingPaintSource,
+  localMatrix: Matrix,
+  inverse: Matrix,
+  window: Region,
+  target: DrawTarget,
+  charge: WorkCharge,
+): void {
+  const { pattern, baseColor } = source;
+  const { bbox, xStep, yStep } = pattern;
+  let minU = Number.POSITIVE_INFINITY;
+  let minV = Number.POSITIVE_INFINITY;
+  let maxU = Number.NEGATIVE_INFINITY;
+  let maxV = Number.NEGATIVE_INFINITY;
+  for (const x of [window.left, window.right]) {
+    for (const y of [window.top, window.bottom]) {
+      const u = inverse.a * x + inverse.c * y + inverse.e;
+      const v = inverse.b * x + inverse.d * y + inverse.f;
+      minU = Math.min(minU, u);
+      minV = Math.min(minV, v);
+      maxU = Math.max(maxU, u);
+      maxV = Math.max(maxV, v);
+    }
+  }
+  const firstColumn = Math.floor((minU - bbox.right) / xStep) + 1;
+  const lastColumn = Math.ceil((maxU - bbox.left) / xStep) - 1;
+  const firstRow = Math.floor((minV - bbox.top) / yStep) + 1;
+  const lastRow = Math.ceil((maxV - bbox.bottom) / yStep) - 1;
+  for (let row = firstRow; row <= lastRow; row++) {
+    for (let column = firstColumn; column <= lastColumn; column++) {
+      charge(PATTERN_CELL_WORK);
+      const u = column * xStep;
+      const v = row * yStep;
+      const cellMatrix: Matrix = {
+        a: localMatrix.a,
+        b: localMatrix.b,
+        c: localMatrix.c,
+        d: localMatrix.d,
+        e: localMatrix.a * u + localMatrix.c * v + localMatrix.e - window.left,
+        f: localMatrix.b * u + localMatrix.d * v + localMatrix.f - window.top,
+      };
+      interpretTilingPattern(pattern, target, cellMatrix, baseColor);
+    }
+  }
+}
+
 function tileDimension(extent: number): number {
   if (!Number.isFinite(extent) || !(extent > 0)) {
     throw new PdfError('El tamaño del mosaico de un patrón no es válido');
-  }
-  if (extent > MAX_PATTERN_TILE_DIMENSION) {
-    throw new PdfError(
-      `El mosaico del patrón supera la dimensión máxima de ${MAX_PATTERN_TILE_DIMENSION}`,
-    );
   }
   return Math.max(1, Math.ceil(extent - 1e-9));
 }

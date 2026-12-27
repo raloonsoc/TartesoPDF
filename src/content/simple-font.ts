@@ -266,6 +266,7 @@ class SimpleFont implements PdfFont {
         if (error instanceof FontError || error instanceof PdfError) {
           this.programIssue = `No se pudo leer el programa de la fuente /${this.options.name}: ${error.message}`;
         } else {
+          this.programChecked = false;
           throw error;
         }
       }
@@ -279,7 +280,7 @@ class SimpleFont implements PdfFont {
     if (stream === null || typeof stream !== 'object' || stream.kind !== 'stream') {
       throw new FontError('El programa de fuente incrustado no es un stream');
     }
-    return this.options.document.readStream(stream);
+    return this.options.document.readRetainedStream(stream);
   }
 
   private computeUnicode(code: number): string | undefined {
@@ -317,7 +318,7 @@ class SimpleFont implements PdfFont {
       if (value === null || typeof value !== 'object' || value.kind !== 'stream') {
         throw new FontError('El /ToUnicode no es un stream');
       }
-      const bytes = this.options.document.readStream(value);
+      const bytes = this.options.document.readRetainedStream(value);
       const result = parseToUnicodeMap(bytes);
       this.toUnicodeMap = result.map;
       if (result.error !== undefined) {
@@ -331,6 +332,7 @@ class SimpleFont implements PdfFont {
           `No se pudo leer /ToUnicode de la fuente /${this.options.name}: ${error.message}`,
         );
       } else {
+        this.toUnicodeChecked = false;
         throw error;
       }
     }

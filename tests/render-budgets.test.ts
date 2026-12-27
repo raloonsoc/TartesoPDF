@@ -1,0 +1,362 @@
+import { afterAll, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { deflateSync } from 'node:zlib';
+import type { PageLimits } from '../src/cos/budget.ts';
+import { openDocument } from '../src/render/open-document.ts';
+import type { RenderPageResult } from '../src/render/render-page.ts';
+import { buildClassicPdf, type PdfFixture } from './pdf-builder.ts';
+import { buildTextPdf, type EmbeddedFontSpec, EMPTY_GLYPH, SQUARE_GLYPH } from './text-fixtures.ts';
+
+const MAIN = join(import.meta.dir, '../src/cli/main.ts');
+const MAX_SECONDS = 10;
+const MAX_RESIDENT_BYTES = 256 * 1024 * 1024;
+const RSS_UNIT_BYTES = process.platform === 'linux' ? 1024 : 1;
+const BOMB_BYTES = 512 * 1024 * 1024;
+const LONG_SIDE = 100;
+const FIRST_SQUARE = '1 0 0 rg 0 90 10 10 re f ';
+
+const encoder = new TextEncoder();
+
+const TEXT_FONT: EmbeddedFontSpec = {
+  name: 'BudgetFont',
+  glyphs: [EMPTY_GLYPH, SQUARE_GLYPH],
+  advances: [500, 900],
+  cmaps: [{ platform: 3, encoding: 1, format: 4, mappings: [[0x41, 1]] }],
+  encoding: '/WinAnsiEncoding',
+  firstChar: 0,
+  lastChar: 255,
+  defaultWidth: 500,
+  widths: { 65: 500 },
+};
+const directory = mkdtempSync(join(tmpdir(), 'tartesopdf-budget-'));
+
+afterAll(() => {
+  rmSync(directory, { recursive: true, force: true });
+});
+
+function stream(content: string, dictionary = ''): PdfFixture {
+  return { dictionary, data: encoder.encode(content) };
+}
+
+function form(content: string, resources = '<< >>', extra = ''): PdfFixture {
+  return stream(
+    content,
+    `/Type /XObject /Subtype /Form /BBox [0 0 100 100] /Resources ${resources} ${extra}`,
+  );
+}
+
+function buildPages(
+  contents: readonly string[],
+  resources = '<< >>',
+  extraObjects: readonly (readonly [number, PdfFixture])[] = [],
+): Uint8Array {
+  const kids = contents.map((_content, index) => `${100 + index} 0 R`).join(' ');
+  const objects = new Map<number, PdfFixture>([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, `<< /Type /Pages /Kids [${kids}] /Count ${contents.length} >>`],
+    ...extraObjects,
+  ]);
+  contents.forEach((content, index) => {
+    objects.set(
+      100 + index,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources ${resources} /Contents ${200 + index} 0 R >>`,
+    );
+    objects.set(200 + index, stream(content));
+  });
+  return buildClassicPdf(objects, '/Root 1 0 R');
+}
+
+function renderFirst(bytes: Uint8Array, page: PageLimits): RenderPageResult {
+  return openDocument(bytes, { page }).renderPage(0, LONG_SIDE);
+}
+
+function redAt(result: RenderPageResult, x: number, y: number): number[] {
+  const offset = (y * result.surface.width + x) * 4;
+  return [...result.surface.pixels.subarray(offset, offset + 3)];
+}
+
+function expectFirstSquare(result: RenderPageResult): void {
+  expect(redAt(result, 5, 5)).toEqual([255, 0, 0]);
+}
+
+function runEngine(name: string, bytes: Uint8Array) {
+  const file = join(directory, `${name}.pdf`);
+  writeFileSync(file, bytes);
+  const child = Bun.spawnSync({
+    cmd: [process.execPath, MAIN, file, String(LONG_SIDE), join(directory, name), '1'],
+    timeout: MAX_SECONDS * 1000,
+  });
+  return {
+    exitCode: child.exitCode,
+    stderr: child.stderr.toString(),
+    residentBytes: (child.resourceUsage?.maxRSS ?? Number.POSITIVE_INFINITY) * RSS_UNIT_BYTES,
+  };
+}
+
+test('una bomba Flate acaba en un error dentro del tiempo y la memoria fijados', () => {
+  const bomb: PdfFixture = {
+    dictionary: '/Filter /FlateDecode',
+    data: deflateSync(new Uint8Array(BOMB_BYTES)),
+  };
+  const bytes = buildClassicPdf(
+    new Map<number, PdfFixture>([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R >>'],
+      [4, bomb],
+    ]),
+    '/Root 1 0 R',
+  );
+
+  const run = runEngine('bomba', bytes);
+
+  expect(run.stderr).toContain('tope');
+  expect(run.exitCode).toBe(0);
+  expect(run.residentBytes).toBeLessThan(MAX_RESIDENT_BYTES);
+}, 30_000);
+
+test('una imagen de dimensiones imposibles acaba en un error sin reservarla', () => {
+  const image = stream(
+    'x',
+    '/Type /XObject /Subtype /Image /Width 1000000000 /Height 1000000000 /ColorSpace /DeviceRGB /BitsPerComponent 8',
+  );
+  const bytes = buildPages(['/Im Do'], '<< /XObject << /Im 4 0 R >> >>', [[4, image]]);
+
+  const run = runEngine('imagen', bytes);
+
+  expect(run.stderr).toContain('1 problemas');
+  expect(run.residentBytes).toBeLessThan(MAX_RESIDENT_BYTES);
+}, 30_000);
+
+test('un form recursivo en abanico acaba en un error dentro del tiempo fijado', () => {
+  const resources = '<< /XObject << /A 4 0 R /B 5 0 R >> >>';
+  const bytes = buildPages(['/A Do'], resources, [
+    [4, form('/A Do /B Do /B Do', resources)],
+    [5, form('/A Do /A Do', resources)],
+  ]);
+
+  const run = runEngine('abanico', bytes);
+
+  expect(run.stderr).toContain('Ciclo');
+  expect(run.exitCode).toBe(0);
+  expect(run.residentBytes).toBeLessThan(MAX_RESIDENT_BYTES);
+}, 30_000);
+
+test('agotar el trabajo de una página conserva lo dibujado y no afecta a la siguiente', () => {
+  const heavy = `${FIRST_SQUARE}${'0 g 0 0 100 50 re f '.repeat(200)}`;
+  const document = openDocument(buildPages([heavy, FIRST_SQUARE]), {
+    page: { maxWork: 100_000 },
+  });
+
+  const first = document.renderPage(0, LONG_SIDE);
+  const second = document.renderPage(1, LONG_SIDE);
+
+  expect(first.completion).toEqual({ kind: 'partial', exhausted: 'work' });
+  expect(first.problems.at(-1)).toContain('presupuesto');
+  expectFirstSquare(first);
+  expect(second.completion).toEqual({ kind: 'complete' });
+  expectFirstSquare(second);
+});
+
+test('agotar el plazo conserva lo dibujado', () => {
+  let time = 0;
+  const content = `${FIRST_SQUARE}${'0 g 0 0 100 50 re f '.repeat(2000)}`;
+
+  const result = renderFirst(buildPages([content]), {
+    maxMilliseconds: 5,
+    now: () => {
+      time += 1;
+      return time;
+    },
+  });
+
+  expect(result.completion).toEqual({ kind: 'partial', exhausted: 'time' });
+  expectFirstSquare(result);
+});
+
+test('alternar re y cm sin pintar no cuesta un trabajo cuadrático sin límite', () => {
+  const content = `${FIRST_SQUARE}${'0 0 1 1 re 1 0 0 1 0 0 cm '.repeat(5000)}`;
+
+  const result = renderFirst(buildPages([content]), { maxWork: 5_000_000 });
+
+  expect(result.completion).toEqual({ kind: 'partial', exhausted: 'work' });
+  expectFirstSquare(result);
+});
+
+test('un trazo con guiones más finos que un píxel carga su trabajo al presupuesto', () => {
+  const content = `${FIRST_SQUARE}0 0 100 50 re W n 300 w 0 J [0.3 0.3] 0 d 0 20 m 100 20 l S`;
+
+  const result = renderFirst(buildPages([content]), { maxWork: 200_000 });
+
+  expect(result.completion).toEqual({ kind: 'partial', exhausted: 'work' });
+  expectFirstSquare(result);
+});
+
+test('los forms cargan sus bytes descomprimidos al presupuesto de la página', () => {
+  const big = form(`0 0 1 rg 50 0 10 10 re f${' '.repeat(100_000)}`);
+  const bytes = buildPages(
+    [`${FIRST_SQUARE}/A Do /B Do`],
+    '<< /XObject << /A 4 0 R /B 5 0 R >> >>',
+    [
+      [4, big],
+      [5, big],
+    ],
+  );
+
+  const result = renderFirst(bytes, { maxDecodedBytes: 150_000 });
+
+  expect(result.completion).toEqual({ kind: 'partial', exhausted: 'decoded-bytes' });
+  expectFirstSquare(result);
+  expect(redAt(result, 55, 95)).toEqual([0, 0, 255]);
+});
+
+test('las imágenes repetidas cargan los píxeles que dibujan', () => {
+  const image = stream(
+    '\u0000',
+    '/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8',
+  );
+  const content = `${FIRST_SQUARE}${'q 100 0 0 50 0 0 cm /Im Do Q '.repeat(100)}`;
+  const bytes = buildPages([content], '<< /XObject << /Im 4 0 R >> >>', [[4, image]]);
+
+  const result = renderFirst(bytes, { maxWork: 100_000 });
+
+  expect(result.completion).toEqual({ kind: 'partial', exhausted: 'work' });
+  expectFirstSquare(result);
+});
+
+test('los grupos de transparencia y las máscaras suaves cargan sus píxeles', () => {
+  const group = '/Group << /S /Transparency /CS /DeviceGray >>';
+  const resources =
+    '<< /XObject << /G 4 0 R >> /ExtGState << /M << /SMask << /S /Luminosity /G 4 0 R >> >> >> >>';
+  const extra: readonly (readonly [number, PdfFixture])[] = [[4, form('', '<< >>', group)]];
+
+  for (const repeated of ['/G Do ', '/M gs ']) {
+    const bytes = buildPages([`${FIRST_SQUARE}${repeated.repeat(100)}`], resources, extra);
+    const result = renderFirst(bytes, { maxWork: 100_000 });
+
+    expect(result.completion).toEqual({ kind: 'partial', exhausted: 'work' });
+    expectFirstSquare(result);
+  }
+});
+
+test('un patrón de mosaico y un sombreado repetidos cargan sus píxeles', () => {
+  const pattern = stream(
+    '0 g 0 0 5 5 re f',
+    '/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << >>',
+  );
+  const shading =
+    '<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 100 0] /Function << /FunctionType 2 /Domain [0 1] /N 1 >> >>';
+  const resources = `<< /Pattern << /P 4 0 R >> /Shading << /S ${shading} >> >>`;
+
+  for (const repeated of ['/Pattern cs /P scn 0 0 100 50 re f ', '/S sh ']) {
+    const bytes = buildPages(
+      [`${FIRST_SQUARE}0 0 100 50 re W n ${repeated.repeat(100)}`],
+      resources,
+      [[4, pattern]],
+    );
+    const result = renderFirst(bytes, { maxWork: 100_000 });
+
+    expect(result.completion).toEqual({ kind: 'partial', exhausted: 'work' });
+    expectFirstSquare(result);
+  }
+});
+
+test('más de diez mil forms pequeños con su /BBox se dibujan todos', () => {
+  const small = stream(
+    '1 0 0 rg 0 0 100 100 re f',
+    '/Type /XObject /Subtype /Form /BBox [0.5 0.5 9.5 9.5] /Resources << >>',
+  );
+  const content = `${'/A Do '.repeat(20_000)}q 1 0 0 1 90 0 cm /A Do Q`;
+  const bytes = buildPages([content], '<< /XObject << /A 4 0 R >> >>', [[4, small]]);
+
+  const result = openDocument(bytes).renderPage(0, LONG_SIDE);
+
+  expect(result.completion).toEqual({ kind: 'complete' });
+  expect(result.problemCount).toBe(0);
+  expect(redAt(result, 95, 95)).toEqual([255, 0, 0]);
+});
+
+function tilingPattern(box: string, xStep: number, yStep: number, content: string): PdfFixture {
+  return stream(
+    content,
+    `/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox ${box} /XStep ${xStep} /YStep ${yStep} /Resources << /Pattern << /Inner 5 0 R >> >>`,
+  );
+}
+
+test('una celda de patrón mayor que el mosaico intermedio dibuja su parte visible', () => {
+  const stripes = tilingPattern('[0 0 40 3000]', 40, 3000, '1 0 0 rg 0 0 20 3000 re f');
+  const bytes = buildPages(
+    ['/Pattern cs /P scn 0 0 100 100 re f'],
+    '<< /Pattern << /P 4 0 R >> >>',
+    [[4, stripes]],
+  );
+
+  const result = openDocument(bytes).renderPage(0, LONG_SIDE);
+
+  expect(result.problemCount).toBe(0);
+  for (const x of [10, 50, 90]) expect(redAt(result, x, 50)).toEqual([255, 0, 0]);
+  for (const x of [30, 70]) expect(redAt(result, x, 50)).toEqual([255, 255, 255]);
+});
+
+test('un patrón anidado con celdas enormes se pinta', () => {
+  const outer = tilingPattern(
+    '[0 0 5000 5000]',
+    5000,
+    5000,
+    '/Pattern cs /Inner scn 0 0 50 100 re f',
+  );
+  const inner = tilingPattern('[0 0 6000 6000]', 6000, 6000, '1 0 0 rg 0 0 6000 6000 re f');
+  const bytes = buildPages(
+    ['/Pattern cs /P scn 0 0 100 100 re f'],
+    '<< /Pattern << /P 4 0 R >> >>',
+    [
+      [4, outer],
+      [5, inner],
+    ],
+  );
+
+  const result = openDocument(bytes).renderPage(0, LONG_SIDE);
+
+  expect(result.problemCount).toBe(0);
+  expect(redAt(result, 25, 50)).toEqual([255, 0, 0]);
+  expect(redAt(result, 75, 50)).toEqual([255, 255, 255]);
+});
+
+test('las celdas visibles de un patrón enorme y muy estrecho se cargan al presupuesto', () => {
+  const thin = tilingPattern('[0 0 0.001 3000]', 0.001, 3000, '0 g 0 0 1 1 re f');
+  const bytes = buildPages(
+    [`${FIRST_SQUARE}/Pattern cs /P scn 0 0 100 50 re f`],
+    '<< /Pattern << /P 4 0 R >> >>',
+    [[4, thin]],
+  );
+
+  const result = renderFirst(bytes, { maxWork: 5_000_000 });
+
+  expect(result.completion).toEqual({ kind: 'partial', exhausted: 'work' });
+  expectFirstSquare(result);
+});
+
+test('una fuente cuya lectura se corta por el plazo se vuelve a leer en otra página', () => {
+  let readings = 0;
+  const content = 'BT /F1 50 Tf 10 10 Td (A) Tj ET';
+  const pdf = buildTextPdf({ content, fonts: [TEXT_FONT] });
+  const document = openDocument(pdf, {
+    page: {
+      maxMilliseconds: 10,
+      now: () => {
+        readings += 1;
+        return readings === 3 ? 1000 : 0;
+      },
+    },
+  });
+
+  const first = document.renderPage(0, LONG_SIDE);
+  const second = document.renderPage(0, LONG_SIDE);
+
+  expect(first.completion).toEqual({ kind: 'partial', exhausted: 'time' });
+  expect(second.completion).toEqual({ kind: 'complete' });
+  expect(second.problemCount).toBe(0);
+  expect(second.surface.pixels).not.toEqual(first.surface.pixels);
+});

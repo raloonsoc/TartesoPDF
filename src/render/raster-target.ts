@@ -1,9 +1,16 @@
-import type { Color, DrawTarget, SoftMaskHandle, SoftMaskOptions } from '../content/draw-target.ts';
+import type {
+  Color,
+  DrawTarget,
+  PaintSource,
+  SoftMaskHandle,
+  SoftMaskOptions,
+} from '../content/draw-target.ts';
 import { type Matrix, multiply } from '../content/matrix.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { ImageError } from '../images/image-error.ts';
-import { MAX_CLIP_OPERATIONS, intersectPathClip } from '../raster/clip.ts';
+import { intersectPathClip } from '../raster/clip.ts';
 import { clipCoverageAt, emptyClip, isEmptyClip } from '../raster/clip-region.ts';
+import type { WorkCharge } from '../raster/coverage.ts';
 import { drawImage as drawRasterImage } from '../raster/draw-image.ts';
 import { fillPath as fillRasterPath } from '../raster/fill.ts';
 import { fillPathWithSource } from '../raster/fill-source.ts';
@@ -12,7 +19,7 @@ import { transformPath } from '../raster/path.ts';
 import { RasterError } from '../raster/raster-error.ts';
 import { createSurface, createTransparentSurface, type Surface } from '../raster/surface.ts';
 import { strokePath as strokeRasterPath } from '../raster/stroke.ts';
-import { createPixelSource } from './paint-source.ts';
+import { createPixelSource, type Region } from './paint-source.ts';
 import {
   chargeTransparencyBudget,
   type TransparencyBudget,
@@ -20,11 +27,13 @@ import {
 } from '../raster/transparency.ts';
 import {
   beginTransparencyGroup,
+  chargeLayerWork,
   clampUnit,
   createRootFrame,
   createSharedRenderState,
   currentFrame,
   endTransparencyGroup,
+  type Frame,
   rasterFailure,
   resolvePaintOptions,
   type SharedRenderState,
@@ -38,9 +47,14 @@ const LUMINANCE_RED = 0.3;
 const LUMINANCE_GREEN = 0.59;
 const LUMINANCE_BLUE = 0.11;
 const FALLBACK_COLOR: Color = { red: 0, green: 0, blue: 0 };
+const PATH_VERB_WORK = 16;
+const CLIP_WORK = 256;
+const IMAGE_PIXEL_WORK = 4;
+const SHADING_PIXEL_WORK = 16;
+const NO_CHARGE: WorkCharge = () => {};
 
-export function createRasterTarget(surface: Surface): DrawTarget {
-  return createTargetState(surface, 0, 0, createSharedRenderState()).target;
+export function createRasterTarget(surface: Surface, charge = NO_CHARGE): DrawTarget {
+  return createTargetState(surface, 0, 0, createSharedRenderState(charge)).target;
 }
 
 function createTargetState(
@@ -59,6 +73,7 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
     fillPath(path, rule, matrix, color, paint, source) {
       const frame = currentFrame(frames);
       if (frame.surface === undefined || isEmptyClip(frame.clip)) return;
+      state.charge(path.verbs.length * PATH_VERB_WORK);
       const localMatrix = translateMatrix(matrix, frame.originX, frame.originY);
       const options = resolvePaintOptions(
         state,
@@ -68,6 +83,7 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
         paint?.softMask,
       );
       try {
+        const devicePath = transformPath(path, localMatrix);
         if (source !== undefined) {
           const pixelSource = createPixelSource(
             source,
@@ -75,25 +91,21 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
             frame.originY,
             state.paintSources,
             tileTargetFactory(state),
+            () => pathRegion(visibleRegion(frame.surface, frame.clip), devicePath.points),
+            state.charge,
           );
           fillPathWithSource(
             frame.surface,
-            transformPath(path, localMatrix),
+            devicePath,
             rule,
             pixelSource,
             frame.clip,
             options,
+            state.charge,
           );
           return;
         }
-        fillRasterPath(
-          frame.surface,
-          transformPath(path, localMatrix),
-          rule,
-          color,
-          frame.clip,
-          options,
-        );
+        fillRasterPath(frame.surface, devicePath, rule, color, frame.clip, options, state.charge);
       } catch (error) {
         throw rasterFailure(error, 'No se pudo rellenar el trazado');
       }
@@ -101,6 +113,7 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
     strokePath(path, style, matrix, color, paint, source) {
       const frame = currentFrame(frames);
       if (frame.surface === undefined || isEmptyClip(frame.clip)) return;
+      state.charge(path.verbs.length * PATH_VERB_WORK);
       const localMatrix = translateMatrix(matrix, frame.originX, frame.originY);
       const options = resolvePaintOptions(
         state,
@@ -111,15 +124,7 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
       );
       try {
         const pixelSource =
-          source === undefined
-            ? undefined
-            : createPixelSource(
-                source,
-                frame.originX,
-                frame.originY,
-                state.paintSources,
-                tileTargetFactory(state),
-              );
+          source === undefined ? undefined : framePixelSource(state, frame, source);
         strokeRasterPath(
           frame.surface,
           path,
@@ -129,6 +134,7 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
           frame.clip,
           options,
           pixelSource,
+          state.charge,
         );
       } catch (error) {
         throw rasterFailure(error, 'No se pudo trazar el contorno');
@@ -163,25 +169,11 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
         run.softMask,
       );
       const fillSource =
-        run.fillSource === undefined
-          ? undefined
-          : createPixelSource(
-              run.fillSource,
-              frame.originX,
-              frame.originY,
-              state.paintSources,
-              tileTargetFactory(state),
-            );
+        run.fillSource === undefined ? undefined : framePixelSource(state, frame, run.fillSource);
       const strokeSource =
         run.strokeSource === undefined
           ? undefined
-          : createPixelSource(
-              run.strokeSource,
-              frame.originX,
-              frame.originY,
-              state.paintSources,
-              tileTargetFactory(state),
-            );
+          : framePixelSource(state, frame, run.strokeSource);
       const fillColor = run.fill ?? FALLBACK_COLOR;
       for (let index = 0; index < codes.length; index++) {
         const code = codes[index];
@@ -191,6 +183,7 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
         const yOffset = yOffsets[index] ?? 0;
         const outline = font.outline(code, length);
         if (outline === undefined || outline.verbs.length === 0) continue;
+        state.charge(outline.verbs.length * PATH_VERB_WORK);
         const local: Matrix = {
           a: fontSize * horizontalScale,
           b: 0,
@@ -212,6 +205,7 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
                 fillSource,
                 frame.clip,
                 fillPaint,
+                state.charge,
               );
             } else {
               fillRasterPath(
@@ -221,6 +215,7 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
                 fillColor,
                 frame.clip,
                 fillPaint,
+                state.charge,
               );
             }
           } catch (error) {
@@ -239,6 +234,7 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
               frame.clip,
               strokePaint,
               strokeSource,
+              state.charge,
             );
           } catch (error) {
             throw rasterFailure(error, 'No se pudo trazar un glifo');
@@ -250,6 +246,8 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
       const frame = currentFrame(frames);
       if (frame.surface === undefined || isEmptyClip(frame.clip)) return;
       const localMatrix = translateMatrix(matrix, frame.originX, frame.originY);
+      const covered = imageRegion(visibleRegion(frame.surface, frame.clip), image, localMatrix);
+      state.charge(regionArea(covered) * IMAGE_PIXEL_WORK + image.width * image.height);
       const options = resolvePaintOptions(
         state,
         frame,
@@ -273,11 +271,9 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
       if (frame.surface === undefined || isEmptyClip(frame.clip)) return;
       const surface = frame.surface;
       const clip = frame.clip;
-      const left = Math.max(0, clip?.left ?? 0);
-      const top = Math.max(0, clip?.top ?? 0);
-      const right = Math.min(surface.width, clip?.right ?? surface.width);
-      const bottom = Math.min(surface.height, clip?.bottom ?? surface.height);
-      if (left >= right || top >= bottom) return;
+      const region = visibleRegion(surface, clip);
+      const { left, top, right, bottom } = region;
+      if (regionArea(region) === 0) return;
       const options = resolvePaintOptions(
         state,
         frame,
@@ -286,15 +282,10 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
         paint?.softMask,
       );
       try {
-        const pixelSource = createPixelSource(
-          source,
-          frame.originX,
-          frame.originY,
-          state.paintSources,
-          tileTargetFactory(state),
-        );
+        const pixelSource = framePixelSource(state, frame, source);
         const sample = new Float64Array(4);
         for (let row = top; row < bottom; row++) {
+          state.charge((right - left) * SHADING_PIXEL_WORK);
           for (let column = left; column < right; column++) {
             let coverage = 1;
             if (clip?.mask !== undefined) {
@@ -323,11 +314,7 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
     clipPath(path, rule, matrix) {
       const frame = currentFrame(frames);
       if (frame.surface === undefined) return;
-      state.clipOperations += 1;
-      if (state.clipOperations > MAX_CLIP_OPERATIONS) {
-        frame.clip = emptyClip();
-        throw new PdfError(`La página supera el tope de ${MAX_CLIP_OPERATIONS} recortes`);
-      }
+      state.charge(CLIP_WORK);
       if (isEmptyClip(frame.clip)) return;
       const localMatrix = translateMatrix(matrix, frame.originX, frame.originY);
       try {
@@ -401,6 +388,7 @@ function createSoftMask(
   if (right <= left || bottom <= top) return storeEmptyMask(state);
   const width = right - left;
   const height = bottom - top;
+  chargeLayerWork(state, width, height);
   let maskSurface: Surface;
   try {
     const pixels = validateTransparencyLayer(width, height);
@@ -462,6 +450,73 @@ function storeEmptyMask(state: SharedRenderState): SoftMaskHandle {
     values: new Float32Array(0),
   });
   return handle;
+}
+
+function framePixelSource(state: SharedRenderState, frame: Frame, source: PaintSource) {
+  return createPixelSource(
+    source,
+    frame.originX,
+    frame.originY,
+    state.paintSources,
+    tileTargetFactory(state),
+    () => visibleRegion(frame.surface, frame.clip),
+    state.charge,
+  );
+}
+
+function visibleRegion(surface: Surface | undefined, clip: Frame['clip']): Region {
+  return {
+    left: Math.max(0, clip?.left ?? 0),
+    top: Math.max(0, clip?.top ?? 0),
+    right: Math.min(surface?.width ?? 0, clip?.right ?? Number.POSITIVE_INFINITY),
+    bottom: Math.min(surface?.height ?? 0, clip?.bottom ?? Number.POSITIVE_INFINITY),
+  };
+}
+
+function pathRegion(visible: Region, points: ArrayLike<number>): Region {
+  let left = Number.POSITIVE_INFINITY;
+  let top = Number.POSITIVE_INFINITY;
+  let right = Number.NEGATIVE_INFINITY;
+  let bottom = Number.NEGATIVE_INFINITY;
+  for (let index = 0; index + 1 < points.length; index += 2) {
+    const x = points[index] ?? 0;
+    const y = points[index + 1] ?? 0;
+    left = Math.min(left, x);
+    top = Math.min(top, y);
+    right = Math.max(right, x);
+    bottom = Math.max(bottom, y);
+  }
+  return {
+    left: Math.max(visible.left, Math.floor(left)),
+    top: Math.max(visible.top, Math.floor(top)),
+    right: Math.min(visible.right, Math.ceil(right)),
+    bottom: Math.min(visible.bottom, Math.ceil(bottom)),
+  };
+}
+
+function imageRegion(
+  visible: Region,
+  image: { readonly width: number; readonly height: number },
+  matrix: Matrix,
+): Region {
+  const { width, height } = image;
+  const { a, b, c, d, e, f } = matrix;
+  return pathRegion(visible, [
+    e,
+    f,
+    a * width + e,
+    b * width + f,
+    c * height + e,
+    d * height + f,
+    a * width + c * height + e,
+    b * width + d * height + f,
+  ]);
+}
+
+function regionArea(region: Region): number {
+  const width = region.right - region.left;
+  const height = region.bottom - region.top;
+  return width > 0 && height > 0 ? width * height : 0;
 }
 
 function isIdentityMatrix(matrix: Matrix): boolean {

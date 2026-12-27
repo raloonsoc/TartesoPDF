@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test';
 import { deflateSync } from 'node:zlib';
-import { MAX_CONTENT_STREAMS } from '../src/content/content-stream.ts';
 import { MAX_OPERAND_DEPTH } from '../src/content/operand-parser.ts';
 import { MAX_OPERANDS, MAX_OPERATORS } from '../src/content/operator-reader.ts';
 import { MAX_REPORTED_PROBLEMS } from '../src/content/problem-report.ts';
@@ -28,7 +27,7 @@ test('sin /Contents la página queda en blanco y sin problemas', () => {
   const { recording, report } = interpretContent({});
 
   expect(recording.calls).toEqual([]);
-  expect(report).toEqual({ problems: [], problemCount: 0 });
+  expect(report).toEqual({ problems: [], problemCount: 0, completion: { kind: 'complete' } });
 });
 
 test('un array de /Contents vacío deja la página en blanco', () => {
@@ -277,13 +276,13 @@ test('limita la cantidad de problemas guardados pero cuenta todos', () => {
   expect(report.problemCount).toBe(MAX_REPORTED_PROBLEMS + 5);
 });
 
-test('limita el número de content streams de un array', () => {
-  const contents = new Array(MAX_CONTENT_STREAMS).fill('');
+test('lee un array con miles de content streams', () => {
+  const contents = new Array(20_000).fill('');
   contents.push('0 0 10 10 re f');
   const { recording, report } = interpretContent({ contents });
 
-  expect(report.problemCount).toBe(1);
-  expect(recording.calls).toEqual([]);
+  expect(report.problemCount).toBe(0);
+  expect(recording.fills).toHaveLength(1);
 });
 
 test('usa la matriz inicial como CTM', () => {

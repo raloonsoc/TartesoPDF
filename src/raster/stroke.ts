@@ -1,5 +1,6 @@
 import type { Clip } from './clip-region.ts';
 import type { PaintOptions } from './composite.ts';
+import type { WorkCharge } from './coverage.ts';
 import { dashSubpaths } from './dash.ts';
 import { fillPath } from './fill.ts';
 import { fillPathWithSource } from './fill-source.ts';
@@ -24,6 +25,7 @@ export type StrokeStyle = {
 
 const HAIRLINE_HALF_WIDTH = 0.5;
 const SIMPLIFY_TOLERANCE_PX = 0.025;
+const OUTLINE_VERB_WORK = 16;
 
 export function strokePath(
   surface: Surface,
@@ -34,6 +36,7 @@ export function strokePath(
   clip?: Clip,
   paint?: PaintOptions,
   paintSource?: PixelSource,
+  charge?: WorkCharge,
 ): void {
   if (paintSource === undefined) validateColor(color);
   if (style.cap !== 'butt' && style.cap !== 'round' && style.cap !== 'square') {
@@ -60,6 +63,7 @@ export function strokePath(
   const source = hairline ? transformSubpaths(subpaths, matrix) : subpaths;
   const outline = buildOutline(source, halfWidth, style, radiusPx);
   if (outline.verbs.length === 0) return;
+  charge?.(outline.verbs.length * OUTLINE_VERB_WORK);
 
   const outlinePath: Path = {
     verbs: Uint8Array.from(outline.verbs),
@@ -67,10 +71,10 @@ export function strokePath(
   };
   const devicePath = hairline ? outlinePath : transformPath(outlinePath, matrix);
   if (paintSource !== undefined) {
-    fillPathWithSource(surface, devicePath, 'nonzero', paintSource, clip, paint);
+    fillPathWithSource(surface, devicePath, 'nonzero', paintSource, clip, paint, charge);
     return;
   }
-  fillPath(surface, devicePath, 'nonzero', color, clip, paint);
+  fillPath(surface, devicePath, 'nonzero', color, clip, paint, charge);
 }
 
 function matrixMaxScale(matrix: Matrix): number {

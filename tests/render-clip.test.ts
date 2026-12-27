@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import type { Surface } from '../src/raster/surface.ts';
-import { MAX_CLIP_OPERATIONS } from '../src/raster/clip.ts';
 import { openDocument } from '../src/render/open-document.ts';
 import { buildClassicPdf, type PdfFixture } from './pdf-builder.ts';
 import {
@@ -272,23 +271,26 @@ describe('Recortes con W, W* y Q', () => {
     expectPdfRgb(result.surface, 512, 512, BLACK);
   });
 
-  test('un recorte que excede el presupuesto impide pintar fuera de él hasta Q', () => {
-    const previous = '0 0 100 100 re W n '.repeat(MAX_CLIP_OPERATIONS);
-    const content = `${previous}q 0 0 5 5 re W n 0 0 100 100 re f Q 1 0 0 rg 60 60 20 20 re f`;
-    const result = openDocument(buildContentPdf(content)).renderPage(0, 100);
-    expect(result.problemCount).toBe(1);
-    expectPdfRgb(result.surface, 40, 40, WHITE);
-    expectPdfRgb(result.surface, 70, 70, RED);
-  });
-
-  test('el recorte se corta por el tope de operaciones y anota problemas', () => {
-    const content = '0 0 10 10 re W n '.repeat(MAX_CLIP_OPERATIONS + 3);
+  test('decenas de miles de recortes alineados con q y Q no cortan la página', () => {
+    const clips = 'q 0.5 0.5 9 9 re W n Q '.repeat(20_000);
+    const content = `${clips}1 0 0 rg 0 0 40 40 re f`;
     const result = openDocument(buildContentPdf(content, { width: 40, height: 40 })).renderPage(
       0,
       40,
     );
-    expect(result.problemCount).toBe(3);
-    expect(result.problems[0]).toContain('tope');
+    expect(result.problemCount).toBe(0);
+    expectRgb(result.surface, 20, 20, RED);
+  });
+
+  test('un recorte fraccionario que cubre lo visible no reserva máscara', () => {
+    const clips = 'q -0.5 -0.5 1100 1100 re W n Q '.repeat(5_000);
+    const content = `${clips}0 0 1024 1024 re f`;
+    const result = openDocument(buildContentPdf(content, { width: 1024, height: 1024 })).renderPage(
+      0,
+      1024,
+    );
+    expect(result.problemCount).toBe(0);
+    expectPdfRgb(result.surface, 512, 512, BLACK);
   });
 
   test('los q/Q en exceso no desincronizan el recorte y Q lo elimina', () => {

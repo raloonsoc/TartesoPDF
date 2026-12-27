@@ -27,7 +27,7 @@ function loadEmbeddedCmap(
   if (depth > MAX_USECMAP_DEPTH) {
     throw new FontError(`La cadena usecmap supera el tope de ${MAX_USECMAP_DEPTH}`);
   }
-  const bytes = document.readStream(stream);
+  const bytes = document.readRetainedStream(stream);
   const definition = parseCharacterMapSource(bytes);
   if (definition.error !== undefined) {
     issues.push(embeddedIssuesMessage(name, definition.error));

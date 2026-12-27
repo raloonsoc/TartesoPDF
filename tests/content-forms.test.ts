@@ -3,11 +3,7 @@ import { deflateSync } from 'node:zlib';
 import { interpretPage } from '../src/content/interpreter.ts';
 import { IDENTITY } from '../src/content/matrix.ts';
 import { MAX_GLYPHS_PER_PAGE } from '../src/content/text-show.ts';
-import {
-  MAX_FORM_BYTES,
-  MAX_FORM_DEPTH,
-  MAX_FORM_INVOCATIONS,
-} from '../src/content/form-xobject.ts';
+import { MAX_FORM_BYTES, MAX_FORM_DEPTH } from '../src/content/form-xobject.ts';
 import { createOperatorBudget, readContentOperators } from '../src/content/operator-reader.ts';
 import { createProblemRecorder } from '../src/content/problem-report.ts';
 import type { PdfFixture } from './pdf-builder.ts';
@@ -30,6 +26,7 @@ import {
 import { openDocument } from '../src/render/open-document.ts';
 
 const encoder = new TextEncoder();
+const MAX_CONTENT_BYTES = 64 * 1024 * 1024;
 
 const TEXT_FONT: EmbeddedFontSpec = {
   name: 'FormTextFont',
@@ -359,16 +356,20 @@ test('el texto anterior y posterior a un form comparte su presupuesto de glifos'
   expect(report.problems[0]).toContain('glifos');
 });
 
-test('limita las invocaciones de form de la página', () => {
-  const { recording, report } = interpretContent({
-    contents: `${'/Fm Do '.repeat(MAX_FORM_INVOCATIONS + 1)}0 0 10 10 re f`,
+test('dibuja decenas de miles de invocaciones de form y descomprime cada stream una vez', () => {
+  const { document, page } = buildContentPage({
+    contents: '/Fm Do '.repeat(20_000),
     resources: '<< /XObject << /Fm 4 0 R >> >>',
-    extraObjects: [[4, formFixture('')]],
+    extraObjects: [[4, formFixture('0 0 1 1 re f')]],
   });
+  const read = spyOn(document, 'readStream');
+  const recording = createRecordingTarget();
 
-  expect(report.problemCount).toBe(1);
-  expect(report.problems[0]).toContain('invocaciones');
-  expect(recording.fills).toHaveLength(1);
+  const report = interpretPage(document, page, IDENTITY, recording.target);
+
+  expect(report.problemCount).toBe(0);
+  expect(recording.fills).toHaveLength(20_000);
+  expect(read).toHaveBeenCalledTimes(2);
 });
 
 test('la descompresión de cada form recibe solo los bytes restantes y no reintenta un stream roto', () => {
@@ -386,7 +387,7 @@ test('la descompresión de cada form recibe solo los bytes restantes y no reinte
   expect(report.problemCount).toBe(2);
   expect(recording.fills).toHaveLength(1);
   expect(read.mock.calls.map((call) => call.slice(1))).toEqual([
-    [],
+    [MAX_CONTENT_BYTES],
     [MAX_FORM_BYTES],
     [MAX_FORM_BYTES - 3],
   ]);
