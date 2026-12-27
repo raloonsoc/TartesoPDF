@@ -13,6 +13,7 @@ export type Token =
 
 const CHUNK_SIZE = 4096;
 const NUMBER_PATTERN = /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/;
+const END_OF_OBJECT = 'endobj';
 const LINE_FEED = 0x0a;
 const CARRIAGE_RETURN = 0x0d;
 const OPEN_PARENTHESIS = 0x28;
@@ -237,8 +238,13 @@ export class Lexer {
 
   private readRegularToken(): Token {
     this.scanWord();
-    const value = latin1(this.bytes, this.start, this.position);
-    if (!NUMBER_PATTERN.test(value)) return { kind: 'keyword', value };
+    let value = latin1(this.bytes, this.start, this.position);
+    if (!NUMBER_PATTERN.test(value)) {
+      const glued = value.endsWith(END_OF_OBJECT) ? value.slice(0, -END_OF_OBJECT.length) : '';
+      if (!NUMBER_PATTERN.test(glued)) return { kind: 'keyword', value };
+      this.position -= END_OF_OBJECT.length;
+      value = glued;
+    }
     const number = Number(value);
     if (!Number.isFinite(number)) throw new PdfError('Número fuera de rango', this.start);
     return { kind: 'number', value: number, isInteger: !value.includes('.') };

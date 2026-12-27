@@ -5,6 +5,8 @@ import { PdfError } from './pdf-error.ts';
 import { XrefEntries } from './xref-entries.ts';
 import type { XrefEntryBudget } from './xref-section.ts';
 
+const HEAD_GENERATION = 65_535;
+
 export type XrefSection = {
   entries: XrefEntries;
   trailer: PdfDictionary;
@@ -12,9 +14,12 @@ export type XrefSection = {
 
 export function readXrefTable(lexer: Lexer, budget: XrefEntryBudget): XrefSection {
   const entries = new XrefEntries();
+  let isFirst = true;
   while (!lexer.consumeKeyword('trailer')) {
-    const start = readInteger(lexer);
+    const declared = readInteger(lexer);
     const count = readInteger(lexer);
+    const start = isFirst && declared === 1 && startsWithHeadOfFreeList(lexer) ? 0 : declared;
+    isFirst = false;
     budget.reserve(start, count);
     for (let number = start; number < start + count; number += 1) {
       budget.visit(number);
@@ -31,6 +36,15 @@ export function readXrefTable(lexer: Lexer, budget: XrefEntryBudget): XrefSectio
     throw new PdfError('Se esperaba el diccionario del tráiler', lexer.position);
   }
   return { entries, trailer };
+}
+
+function startsWithHeadOfFreeList(lexer: Lexer): boolean {
+  const { position } = lexer;
+  const offset = lexer.tryReadUnsignedInteger();
+  const generation = lexer.tryReadUnsignedInteger();
+  const found = offset === 0 && generation === HEAD_GENERATION && lexer.consumeKeyword('f');
+  lexer.position = position;
+  return found;
 }
 
 function readInteger(lexer: Lexer): number {
