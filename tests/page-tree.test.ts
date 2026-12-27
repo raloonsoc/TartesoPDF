@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { deflateSync } from 'node:zlib';
 import { CosDocument } from '../src/cos/document.ts';
 import type { PdfDictionary, PdfObject } from '../src/cos/objects.ts';
 import { type Page, readPageTree } from '../src/cos/page-tree.ts';
@@ -320,4 +321,45 @@ test.each([-1, 0.5, 1, Number.NaN])('no hay página en la posición %d', (index)
 
   expect(tree.pageCount).toBe(1);
   expect(tree.page(index)).toBeUndefined();
+});
+
+function chainedNodePdf(): Uint8Array {
+  const first = 10;
+  const last = 40;
+  const chain = Array.from({ length: last - first + 1 }, (_, index) => first + index);
+  const objects = new Map([
+    [1, CATALOG],
+    [2, `<< /Type /Pages /Kids [${first} 0 R 3 0 R] >>`],
+    [3, '<< /Type /Pages /Kids [4 0 R] >>'],
+    [4, leaf(7)],
+    ...chain.map((number): [number, string] => [
+      number,
+      number === last ? '3 0 R' : `${number + 1} 0 R`,
+    ]),
+  ]);
+  return buildCompressedPdf(objects, ROOT, '', deflateSync, new Set([1, 2, ...chain]));
+}
+
+test('una posición rota en el recorrido no se convierte después en una página en blanco', () => {
+  const tree = readPageTree(CosDocument.open(chainedNodePdf()));
+
+  expect(tree.pageCount).toBe(2);
+  expect(tree.page(1)).toMatchObject({ kind: 'page', mediaBox: { right: 7 } });
+  expect(tree.page(0)).toMatchObject({ kind: 'broken', error: expect.any(PdfError) });
+});
+
+test('dos referencias al mismo objeto bajo el mismo nodo dan la misma página', () => {
+  const pages = readClassic(
+    new Map([
+      [1, CATALOG],
+      [2, '<< /Kids [3 0 R 4 0 R 5 0 R 6 0 R] >>'],
+      [3, leaf(1)],
+      [4, '3 0 R'],
+      [5, '<< /Type /Pages >>'],
+      [6, '5 0 R'],
+    ]),
+  );
+
+  expect(pages[1]).toBe(pages[0]);
+  expect(pages[3]).toEqual(pages[2]);
 });

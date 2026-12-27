@@ -1,6 +1,6 @@
 import { createFontCache, type FontCache } from '../content/font-cache.ts';
 import { type PageText, readPageText } from '../content/page-text.ts';
-import type { PageLimits } from '../cos/budget.ts';
+import { BudgetExhaustedError, PageBudget, type PageLimits } from '../cos/budget.ts';
 import { CosDocument, type DocumentLimits } from '../cos/document.ts';
 import { type Page, type PageTree, readPageTree } from '../cos/page-tree.ts';
 import { PdfError, PdfOffsetError } from '../cos/pdf-error.ts';
@@ -55,8 +55,13 @@ export function openDocument(bytes: Uint8Array, options: OpenOptions = {}): Open
   };
 }
 
-function pageForIndex(pages: PageTree, index: number): Page {
-  const page = pages.page(index);
+function pageForIndex(
+  document: CosDocument,
+  pages: PageTree,
+  index: number,
+  budget: PageBudget,
+): Page {
+  const page = readWithinBudget(document, pages, index, budget);
   if (page === undefined) {
     throw new PageError(`La página ${index + 1} no existe; el documento tiene ${pages.pageCount}`);
   }
@@ -64,6 +69,24 @@ function pageForIndex(pages: PageTree, index: number): Page {
     throw new PageError(page.error.message, { cause: page.error });
   }
   return page;
+}
+
+function readWithinBudget(
+  document: CosDocument,
+  pages: PageTree,
+  index: number,
+  budget: PageBudget,
+): ReturnType<PageTree['page']> {
+  try {
+    const page = document.withPageBudget(budget, () => pages.page(index));
+    budget.checkDeadline();
+    return page;
+  } catch (error) {
+    if (error instanceof BudgetExhaustedError) {
+      throw new PageError(error.message, { cause: error });
+    }
+    throw error;
+  }
 }
 
 function renderIndexedPage(
@@ -74,9 +97,10 @@ function renderIndexedPage(
   fonts: FontCache,
   limits: PageLimits | undefined,
 ): RenderPageResult {
-  const page = pageForIndex(pages, index);
+  const budget = new PageBudget(limits);
+  const page = pageForIndex(document, pages, index, budget);
   try {
-    return renderPage(document, page, longSidePixels, fonts, limits);
+    return renderPage(document, page, longSidePixels, fonts, budget);
   } catch (error) {
     if (error instanceof PdfError || error instanceof RasterError) {
       throw new PageError(error.message, { cause: error });
@@ -92,9 +116,10 @@ function readIndexedPageText(
   fonts: FontCache,
   limits: PageLimits | undefined,
 ): PageText {
-  const page = pageForIndex(pages, index);
+  const budget = new PageBudget(limits);
+  const page = pageForIndex(document, pages, index, budget);
   try {
-    return readPageText(document, page, fonts, limits);
+    return readPageText(document, page, fonts, budget);
   } catch (error) {
     if (error instanceof PdfError || error instanceof RasterError) {
       throw new PageError(error.message, { cause: error });

@@ -11,6 +11,8 @@ const LEAVING = -1;
 const LEAVING_DIRECT = -1;
 const ROOT_KEY = 'root';
 
+export const BROKEN_LEAF = -2;
+
 export type PageLeaves = {
   readonly nodes: NodeHandles;
   readonly contexts: InheritanceContexts;
@@ -55,7 +57,7 @@ export function walkPageTree(document: CosDocument, root: PdfObject): PageLeaves
     const read = readPageNode(document, nodes.object(handle), keepsRepeated);
     if (read.kind !== 'branch') {
       leaves.handles.push(handle);
-      leaves.inherited.push(context);
+      leaves.inherited.push(read.kind === 'broken' ? BROKEN_LEAF : context);
       continue;
     }
     const key = read.objectNumber ?? nodes.directKey(handle);

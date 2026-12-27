@@ -7,7 +7,7 @@ import {
   resolveAttributes,
 } from './page-attributes.ts';
 import { type BrokenNode, readPageNode } from './page-node.ts';
-import { type PageLeaves, walkPageTree } from './page-walk.ts';
+import { BROKEN_LEAF, type PageLeaves, walkPageTree } from './page-walk.ts';
 import { PdfError } from './pdf-error.ts';
 
 export type Page = PageAttributes & {
@@ -22,21 +22,32 @@ export type PageTree = {
   page(index: number): Page | BrokenPage | undefined;
 };
 
+const UNREADABLE_PAGE: BrokenPage = {
+  kind: 'broken',
+  error: new PdfError('No se pudo leer el nodo de la página al recorrer el árbol'),
+};
+
+type ReadPages = Map<PdfDictionary, Map<number, Page | BrokenPage>>;
+
 export function readPageTree(document: CosDocument): PageTree {
   const leaves = walkPageTree(document, readRoot(document));
   document.finishOpening();
-  const read = new Map<string, Page | BrokenPage>();
+  const read: ReadPages = new Map();
   return {
     pageCount: leaves.handles.length,
     page(index: number): Page | BrokenPage | undefined {
       const handle = Number.isInteger(index) && index >= 0 ? leaves.handles.at(index) : undefined;
       const context = handle === undefined ? undefined : leaves.inherited.at(index);
       if (handle === undefined || context === undefined) return undefined;
-      const key = `${handle} ${context}`;
-      const known = read.get(key);
+      const node = readPageNode(document, leaves.nodes.object(handle), keepAlways);
+      if (node.kind === 'broken') return node;
+      if (node.kind === 'branch' || context === BROKEN_LEAF) return UNREADABLE_PAGE;
+      const { dictionary } = node;
+      const byContext = read.get(dictionary) ?? new Map<number, Page | BrokenPage>();
+      const known = byContext.get(context);
       if (known !== undefined) return known;
-      const page = readPage(document, leaves, handle, context);
-      read.set(key, page);
+      const page = readPage(document, leaves, dictionary, context);
+      read.set(dictionary, byContext.set(context, page));
       return page;
     },
   };
@@ -55,12 +66,9 @@ function readRoot(document: CosDocument): PdfObject {
 function readPage(
   document: CosDocument,
   { nodes, contexts }: PageLeaves,
-  handle: number,
+  dictionary: PdfDictionary,
   context: number,
 ): Page | BrokenPage {
-  const node = readPageNode(document, nodes.object(handle), keepAlways);
-  if (node.kind === 'broken') return node;
-  const { dictionary } = node;
   try {
     const inherited = contexts.attributes(context, (ancestor) =>
       asDictionary(document.resolve(nodes.object(ancestor))),
