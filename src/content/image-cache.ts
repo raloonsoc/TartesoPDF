@@ -34,6 +34,38 @@ export function loadPageImage(
   let byStream = state.entries.get(resourceKey);
   const cached = byStream?.get(stream);
   if (cached !== undefined) return cached;
+  const source = buildImage(document, resources, stream, name, state.cachedBytes, state);
+  if (source.kind === 'large') return source.image;
+  state.cachedBytes += source.bytes;
+  if (byStream === undefined) {
+    byStream = new Map();
+    state.entries.set(resourceKey, byStream);
+  }
+  byStream.set(stream, source.image);
+  return source.image;
+}
+
+export function loadInlineImage(
+  document: CosDocument,
+  resources: PdfDictionary | undefined,
+  stream: PdfStream,
+  state: PageImageState,
+): DrawImage {
+  return buildImage(document, resources, stream, 'en línea', state.cachedBytes).image;
+}
+
+type BuiltImage =
+  | { readonly kind: 'cacheable'; readonly image: DrawImage; readonly bytes: number }
+  | { readonly kind: 'large'; readonly image: DrawImage };
+
+function buildImage(
+  document: CosDocument,
+  resources: PdfDictionary | undefined,
+  stream: PdfStream,
+  name: string,
+  cachedBytes: number,
+  state?: PageImageState,
+): BuiltImage {
   try {
     const header = readImageHeader(document, stream, name);
     document.chargeWork(header.width * header.height * DECODE_PIXEL_WORK);
@@ -41,19 +73,16 @@ export function loadPageImage(
     const channels = source.format === 'rgba-premultiplied' ? 4 : 3;
     const pixels = source.width * source.height;
     const bytes = pixels * channels;
-    const worthCaching = pixels <= MAX_FIRST_USE_CACHE_PIXELS || state.decoded.has(stream);
-    state.decoded.add(stream);
-    if (worthCaching && state.cachedBytes + bytes <= MAX_CACHED_IMAGE_BYTES) {
-      const materialized = materializeImage(source);
-      state.cachedBytes += bytes;
-      if (byStream === undefined) {
-        byStream = new Map();
-        state.entries.set(resourceKey, byStream);
-      }
-      byStream.set(stream, materialized);
-      return materialized;
+    const reusable = state?.decoded.has(stream) === true;
+    state?.decoded.add(stream);
+    if (
+      (pixels <= MAX_FIRST_USE_CACHE_PIXELS || reusable) &&
+      bytes <= MAX_CACHED_IMAGE_BYTES &&
+      cachedBytes + bytes <= MAX_CACHED_IMAGE_BYTES
+    ) {
+      return { kind: 'cacheable', image: materializeImage(source), bytes };
     }
-    return source;
+    return { kind: 'large', image: source };
   } catch (error) {
     if (error instanceof ImageError) {
       throw new PdfError(`Imagen /${name} inválida: ${error.message}`, undefined, {

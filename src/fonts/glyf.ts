@@ -182,11 +182,26 @@ export class GlyphOutlineReader {
     this.glyphCount = glyphCount;
   }
 
+  private hasLocaEntry(glyph: number): boolean {
+    const size = this.locaFormat === 'long' ? LOCA_LONG_ENTRY_SIZE : LOCA_SHORT_ENTRY_SIZE;
+    return (glyph + 1) * size <= this.loca.length;
+  }
+
   private locaOffset(glyph: number): number {
     if (this.locaFormat === 'long') {
       return this.loca.u32At(glyph * LOCA_LONG_ENTRY_SIZE);
     }
     return this.loca.u16At(glyph * LOCA_SHORT_ENTRY_SIZE) * LOCA_SHORT_SCALE;
+  }
+
+  hasDataFrom(first: number): boolean {
+    for (let glyph = first; glyph < this.glyphCount; glyph++) {
+      if (!this.hasLocaEntry(glyph)) return false;
+      const start = this.locaOffset(glyph);
+      const end = this.hasLocaEntry(glyph + 1) ? this.locaOffset(glyph + 1) : this.glyf.length;
+      if (start !== end && start < this.glyf.length) return true;
+    }
+    return false;
   }
 
   outline(glyph: number): Outline {
@@ -208,14 +223,15 @@ export class GlyphOutlineReader {
     let end: number;
     try {
       start = this.locaOffset(glyph);
-      end = this.locaOffset(glyph + 1);
+      end = this.hasLocaEntry(glyph + 1) ? this.locaOffset(glyph + 1) : this.glyf.length;
     } catch (error) {
       throw wrapGlyphError(error, glyph);
     }
     if (start === end) return EMPTY_RAW_GLYPH;
-    if (start > end || end > this.glyf.length) {
+    if (start >= this.glyf.length) {
       throw new GlyphDataError(`El glifo ${glyph} apunta fuera de la tabla glyf`);
     }
+    if (end < start || end > this.glyf.length) end = this.glyf.length;
     const data = this.glyf.subarray(start, end);
     if (data.length < GLYPH_HEADER_SIZE) {
       throw new GlyphDataError(`El glifo ${glyph} está truncado`);

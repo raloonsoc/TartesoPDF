@@ -1,6 +1,6 @@
 import { handleType2Arithmetic } from './type-2-arithmetic.ts';
 import { handleCurve, handleFlex, handleLine } from './type-2-curves.ts';
-import { FontError } from './font-error.ts';
+import { BrokenCharstringError, FontError } from './font-error.ts';
 import type { Outline } from './outline.ts';
 import { OutlineBuilder } from './outline-builder.ts';
 import { moveTo, pop, push, type Type2State as State } from './type-2-state.ts';
@@ -314,8 +314,13 @@ export function runType2Charstring(bytes: Uint8Array, context: Type2Context): Ch
     transient: new Array<number>(MAX_TRANSIENT_ARRAY).fill(0),
     randomState: 1,
   };
-  execute(bytes, 0, false, state, context);
-  if (!state.ended) throw new FontError('La charstring Type 2 terminó sin endchar');
+  try {
+    execute(bytes, 0, false, state, context);
+    if (!state.ended) throw new FontError('La charstring Type 2 terminó sin endchar');
+  } catch (error) {
+    if (!(error instanceof FontError && state.widthSeen)) throw error;
+    throw new BrokenCharstringError(error.message, state.width);
+  }
   return { outline: state.builder.finish(), advanceWidth: state.width };
 }
 

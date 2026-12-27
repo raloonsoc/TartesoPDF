@@ -1,4 +1,5 @@
 import { BudgetExhaustedError, type BudgetResource, PageBudget } from '../cos/budget.ts';
+import { DEVICE_RGB, MAX_COLOR_COMPONENTS } from './color-space.ts';
 import type { CosDocument } from '../cos/document.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import type { PdfStream } from '../cos/objects.ts';
@@ -10,7 +11,7 @@ import { type FontCache, createFontCache } from './font-cache.ts';
 import { createBBoxPath } from './form-geometry.ts';
 import { createGraphicsState, createGraphicsStateStack } from './graphics-state.ts';
 import { createPageImageState } from './image-cache.ts';
-import { IMAGE_HANDLERS } from './image-operators.ts';
+import { IMAGE_HANDLERS, inlineColorComponents } from './image-operators.ts';
 import type { InterpreterContext, OperatorHandler } from './interpreter-context.ts';
 import type { Matrix } from './matrix.ts';
 import { createOperatorBudget, readContentOperators } from './operator-reader.ts';
@@ -44,10 +45,9 @@ export type InterpretOptions = {
   readonly budget?: PageBudget;
 };
 
-const MAX_NUMERIC_OPERANDS = 6;
 const PATTERN_WORK = 1024;
 
-const IGNORED_OPERATORS: readonly string[] = ['BMC', 'BDC', 'EMC', 'MP', 'DP', 'd0', 'd1', 'BI'];
+const IGNORED_OPERATORS: readonly string[] = ['BMC', 'BDC', 'EMC', 'MP', 'DP', 'd0', 'd1'];
 
 export function interpretPage(
   document: CosDocument,
@@ -73,7 +73,7 @@ export function interpretPage(
     recorder,
     stack: createGraphicsStateStack(),
     path: createPathState(recorder),
-    numbers: new Float64Array(MAX_NUMERIC_OPERANDS),
+    numbers: new Float64Array(MAX_COLOR_COMPONENTS),
     fonts: fonts ?? createFontCache(document),
     textObject: createTextObjectState(),
     imageState: createPageImageState(),
@@ -96,6 +96,7 @@ export function interpretPage(
         dispatch(context, operator, operands);
       },
       operatorBudget,
+      (colorSpace) => inlineColorComponents(context, colorSpace),
     );
   };
   let completion: PageCompletion = { kind: 'complete' };
@@ -196,8 +197,8 @@ export function interpretTilingPattern(
   }
   const graphics = createGraphicsState(tileMatrix);
   if (pattern.paintType === 2 && baseColor !== undefined) {
-    graphics.fillSpace = 'rgb';
-    graphics.strokeSpace = 'rgb';
+    graphics.fillSpace = DEVICE_RGB;
+    graphics.strokeSpace = DEVICE_RGB;
     graphics.fillColor = baseColor;
     graphics.strokeColor = baseColor;
   }
@@ -208,7 +209,7 @@ export function interpretTilingPattern(
     recorder,
     stack: createGraphicsStateStack(),
     path: createPathState(recorder),
-    numbers: new Float64Array(MAX_NUMERIC_OPERANDS),
+    numbers: new Float64Array(MAX_COLOR_COMPONENTS),
     fonts: runtime.fonts,
     textObject: createTextObjectState(),
     imageState: runtime.imageState,
@@ -231,6 +232,7 @@ export function interpretTilingPattern(
         dispatch(context, operator, operands);
       },
       runtime.operatorBudget,
+      (colorSpace) => inlineColorComponents(context, colorSpace),
     );
   };
   state.active.add(pattern.object);

@@ -1,12 +1,16 @@
 import { PdfError } from '../cos/pdf-error.ts';
+import type { Color } from './draw-target.ts';
 import {
+  type ActiveColorSpace,
   BLACK_COLOR,
-  type ColorSpaceResolution,
-  colorComponentCount,
+  type ColorSpace,
   colorFromComponents,
-  resolveColorSpace,
-  type SupportedColorSpace,
+  DEVICE_CMYK,
+  DEVICE_GRAY,
+  DEVICE_RGB,
+  initialColor,
 } from './color-space.ts';
+import { type ColorSpaceResolution, resolveColorSpace } from './color-space-parse.ts';
 import {
   type InterpreterContext,
   type OperatorHandler,
@@ -18,13 +22,15 @@ import { lastNameOperand } from './operator-reader.ts';
 import { type ResolvedPattern, resolveNamedPattern } from './pattern.ts';
 import { addProblem } from './problem-report.ts';
 
+const UNSUPPORTED: ActiveColorSpace = { kind: 'unsupported' };
+
 export const COLOR_HANDLERS: readonly (readonly [string, OperatorHandler])[] = [
-  ['g', deviceColorHandler('gray', false)],
-  ['G', deviceColorHandler('gray', true)],
-  ['rg', deviceColorHandler('rgb', false)],
-  ['RG', deviceColorHandler('rgb', true)],
-  ['k', deviceColorHandler('cmyk', false)],
-  ['K', deviceColorHandler('cmyk', true)],
+  ['g', deviceColorHandler(DEVICE_GRAY, false)],
+  ['G', deviceColorHandler(DEVICE_GRAY, true)],
+  ['rg', deviceColorHandler(DEVICE_RGB, false)],
+  ['RG', deviceColorHandler(DEVICE_RGB, true)],
+  ['k', deviceColorHandler(DEVICE_CMYK, false)],
+  ['K', deviceColorHandler(DEVICE_CMYK, true)],
   ['cs', selectColorSpaceHandler(false)],
   ['CS', selectColorSpaceHandler(true)],
   ['sc', colorComponentsHandler(false, false)],
@@ -33,22 +39,11 @@ export const COLOR_HANDLERS: readonly (readonly [string, OperatorHandler])[] = [
   ['SCN', colorComponentsHandler(true, true)],
 ];
 
-function deviceColorHandler(space: SupportedColorSpace, stroke: boolean): OperatorHandler {
+function deviceColorHandler(space: ColorSpace, stroke: boolean): OperatorHandler {
   return (context, operands, operator) => {
     if (rejectLockedColor(context)) return;
-    if (!readNumbers(context, operands, colorComponentCount(space), operator)) return;
-    const color = colorFromComponents(space, context.numbers);
-    if (stroke) {
-      context.graphics.strokeSpace = space;
-      context.graphics.strokeColor = color;
-      context.graphics.strokePattern = undefined;
-      context.graphics.strokePatternBase = undefined;
-    } else {
-      context.graphics.fillSpace = space;
-      context.graphics.fillColor = color;
-      context.graphics.fillPattern = undefined;
-      context.graphics.fillPatternBase = undefined;
-    }
+    if (!readNumbers(context, operands, space.components, operator)) return;
+    setColorSpace(context, stroke, space, colorFromComponents(space, context.numbers));
   };
 }
 
@@ -64,34 +59,14 @@ function selectColorSpaceHandler(stroke: boolean): OperatorHandler {
     if (resolution === undefined) return;
     if (resolution.kind === 'unsupported') {
       addProblem(context.recorder, resolution.problem);
-      setUnsupportedColorSpace(context, stroke);
+      setColorSpace(context, stroke, UNSUPPORTED, BLACK_COLOR);
       return;
     }
     if (resolution.kind === 'pattern') {
-      if (stroke) {
-        context.graphics.strokeSpace = 'pattern';
-        context.graphics.strokeColor = BLACK_COLOR;
-        context.graphics.strokePattern = undefined;
-        context.graphics.strokePatternBase = resolution.base;
-      } else {
-        context.graphics.fillSpace = 'pattern';
-        context.graphics.fillColor = BLACK_COLOR;
-        context.graphics.fillPattern = undefined;
-        context.graphics.fillPatternBase = resolution.base;
-      }
+      setColorSpace(context, stroke, resolution, BLACK_COLOR);
       return;
     }
-    if (stroke) {
-      context.graphics.strokeSpace = resolution.space;
-      context.graphics.strokeColor = BLACK_COLOR;
-      context.graphics.strokePattern = undefined;
-      context.graphics.strokePatternBase = undefined;
-    } else {
-      context.graphics.fillSpace = resolution.space;
-      context.graphics.fillColor = BLACK_COLOR;
-      context.graphics.fillPattern = undefined;
-      context.graphics.fillPatternBase = undefined;
-    }
+    setColorSpace(context, stroke, resolution.space, initialColor(resolution.space));
   };
 }
 
@@ -101,26 +76,29 @@ function resolveColorSpaceSafely(
   stroke: boolean,
 ): ColorSpaceResolution | undefined {
   try {
-    return resolveColorSpace(context.document, context.resources, name);
+    return resolveColorSpace(context.document, context.resources, { kind: 'name', value: name });
   } catch (error) {
     if (!(error instanceof PdfError)) throw error;
     addProblem(context.recorder, error.message);
-    setUnsupportedColorSpace(context, stroke);
+    setColorSpace(context, stroke, UNSUPPORTED, BLACK_COLOR);
     return undefined;
   }
 }
 
-function setUnsupportedColorSpace(context: InterpreterContext, stroke: boolean): void {
+function setColorSpace(
+  context: InterpreterContext,
+  stroke: boolean,
+  space: ActiveColorSpace,
+  color: Color,
+): void {
   if (stroke) {
-    context.graphics.strokeSpace = 'unsupported';
-    context.graphics.strokeColor = BLACK_COLOR;
+    context.graphics.strokeSpace = space;
+    context.graphics.strokeColor = color;
     context.graphics.strokePattern = undefined;
-    context.graphics.strokePatternBase = undefined;
   } else {
-    context.graphics.fillSpace = 'unsupported';
-    context.graphics.fillColor = BLACK_COLOR;
+    context.graphics.fillSpace = space;
+    context.graphics.fillColor = color;
     context.graphics.fillPattern = undefined;
-    context.graphics.fillPatternBase = undefined;
   }
 }
 
@@ -128,8 +106,8 @@ function colorComponentsHandler(stroke: boolean, allowPattern: boolean): Operato
   return (context, operands, operator) => {
     if (rejectLockedColor(context)) return;
     const space = stroke ? context.graphics.strokeSpace : context.graphics.fillSpace;
-    if (space === 'unsupported') return;
-    if (space === 'pattern') {
+    if (space.kind === 'unsupported') return;
+    if (space.kind === 'pattern') {
       if (!allowPattern) {
         wrongOperands(context, operator);
         return;
@@ -137,7 +115,7 @@ function colorComponentsHandler(stroke: boolean, allowPattern: boolean): Operato
       selectPattern(context, operands, stroke, operator);
       return;
     }
-    if (!readNumbers(context, operands, colorComponentCount(space), operator)) return;
+    if (!readNumbers(context, operands, space.components, operator)) return;
     const color = colorFromComponents(space, context.numbers);
     if (stroke) context.graphics.strokeColor = color;
     else context.graphics.fillColor = color;
@@ -161,27 +139,18 @@ function selectPattern(
   } catch (error) {
     if (!(error instanceof PdfError)) throw error;
     addProblem(context.recorder, error.message);
-    setUnsupportedColorSpace(context, stroke);
+    setColorSpace(context, stroke, UNSUPPORTED, BLACK_COLOR);
     return;
   }
   let baseColor = BLACK_COLOR;
   if (pattern.kind === 'tiling' && pattern.paintType === 2) {
-    const declaredBase = stroke
-      ? context.graphics.strokePatternBase
-      : context.graphics.fillPatternBase;
-    let baseSpace = declaredBase;
-    let components: number;
+    const active = stroke ? context.graphics.strokeSpace : context.graphics.fillSpace;
+    const declaredBase = active.kind === 'pattern' ? active.base : undefined;
+    const components = declaredBase?.components ?? operands.length - 1;
+    const baseSpace = declaredBase ?? deviceSpaceWith(components);
     if (baseSpace === undefined) {
-      components = operands.length - 1;
-      if (components === 1) baseSpace = 'gray';
-      else if (components === 3) baseSpace = 'rgb';
-      else if (components === 4) baseSpace = 'cmyk';
-      else {
-        wrongOperands(context, operator);
-        return;
-      }
-    } else {
-      components = colorComponentCount(baseSpace);
+      wrongOperands(context, operator);
+      return;
     }
     if (!readPatternComponents(context, operands, components)) {
       wrongOperands(context, operator);
@@ -200,6 +169,10 @@ function selectPattern(
     context.graphics.fillPattern = selection;
     context.graphics.fillColor = selection.baseColor ?? BLACK_COLOR;
   }
+}
+
+function deviceSpaceWith(components: number): ColorSpace | undefined {
+  return [DEVICE_GRAY, DEVICE_RGB, DEVICE_CMYK].find((space) => space.components === components);
 }
 
 function readPatternComponents(

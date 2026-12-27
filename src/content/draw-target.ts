@@ -67,6 +67,7 @@ export type SoftMaskOptions = {
   readonly kind: 'alpha' | 'luminosity';
   readonly backdrop: Color;
   readonly bounds: DeviceBounds;
+  readonly transfer: Float32Array | undefined;
 };
 
 export type TransparencyGroupRequest = {

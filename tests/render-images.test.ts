@@ -159,7 +159,7 @@ test('dibuja un JPEG YCCK con APP14 transform 2 y /Decode invertido', () => {
   });
   const result = openDocument(bytes).renderPage(0, 8);
   expect(result.problemCount).toBe(0);
-  expectRgb(result.surface, 4, 4, 255, 255, 255, 2);
+  expectRgb(result.surface, 4, 4, 0, 0, 0, 2);
 });
 
 test('dibuja un JPEG gris baseline', () => {
@@ -329,4 +329,19 @@ test('una imagen con dimensiones desmesuradas se rechaza sin reservar memoria', 
   const result = openDocument(bytes).renderPage(0, 10);
   expect(result.problemCount).toBe(1);
   expectRgb(result.surface, 5, 5, 0, 255, 0, 0);
+});
+
+test('dibuja una imagen en línea en la página', () => {
+  const surface = openDocument(
+    buildImagePdf({
+      dictionary: '/Width 1 /Height 1 /ColorSpace /DeviceGray',
+      data: Uint8Array.of(0),
+      pageWidth: 2,
+      pageHeight: 1,
+      content: '2 0 0 1 0 0 cm BI /W 2 /H 1 /CS /RGB /BPC 8 /F /AHx ID ff00000000ff> EI',
+    }),
+  ).renderPage(0, 2).surface;
+
+  expectRgb(surface, 0, 0, 255, 0, 0, 0);
+  expectRgb(surface, 1, 0, 0, 0, 255, 0);
 });

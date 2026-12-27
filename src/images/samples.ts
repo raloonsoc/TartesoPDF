@@ -28,21 +28,6 @@ const BITS_PER_BYTE = 8;
 
 export function unpackSamples(data: Uint8Array, options: SampleOptions): SampleImage {
   const { width, height, bitsPerComponent, components, decode } = options;
-  validateDimensions(width, height);
-  if (
-    !Number.isInteger(bitsPerComponent) ||
-    bitsPerComponent < MIN_BITS_PER_COMPONENT ||
-    bitsPerComponent > MAX_BITS_PER_COMPONENT
-  ) {
-    throw new ImageError(`Bits por componente no admitidos: ${bitsPerComponent}`);
-  }
-  if (
-    !Number.isInteger(components) ||
-    components < MIN_COMPONENTS ||
-    components > MAX_IMAGE_COMPONENTS
-  ) {
-    throw new ImageError(`Número de componentes no admitido: ${components}`);
-  }
   if (decode.length !== components * 2) {
     throw new ImageError('La tabla /Decode no tiene dos entradas por componente');
   }
@@ -50,16 +35,8 @@ export function unpackSamples(data: Uint8Array, options: SampleOptions): SampleI
     if (!Number.isFinite(value))
       throw new ImageError('La tabla /Decode contiene un valor no finito');
   }
-  const rowBits = width * components * bitsPerComponent;
-  if (!Number.isSafeInteger(rowBits)) throw new ImageError('Ancho de fila de imagen desbordado');
-  const rowBytes = Math.ceil(rowBits / BITS_PER_BYTE);
-  const totalBytes = rowBytes * height;
-  if (!Number.isSafeInteger(totalBytes) || data.length < totalBytes) {
-    throw new ImageError(
-      `Los datos de imagen están truncados: se esperaban ${totalBytes} bytes y hay ${data.length}`,
-    );
-  }
-  const decodeValues = Float64Array.from(decode, (value) => clamp01(value));
+  const rowBytes = measureRow(data, width, height, components, bitsPerComponent);
+  const decodeValues = Float64Array.from(decode);
   return {
     width,
     height,
@@ -76,6 +53,67 @@ export function unpackSamples(data: Uint8Array, options: SampleOptions): SampleI
       );
     },
   };
+}
+
+export function unpackWideSamples(
+  data: Uint8Array,
+  width: number,
+  height: number,
+  components: number,
+): { rows(): Iterator<Uint16Array> } {
+  const rowBytes = measureRow(data, width, height, components, MAX_BITS_PER_COMPONENT);
+  return {
+    rows() {
+      let rowIndex = 0;
+      return {
+        next(): IteratorResult<Uint16Array> {
+          if (rowIndex >= height) return { done: true, value: undefined };
+          const row = new Uint16Array(width * components);
+          const start = rowIndex * rowBytes;
+          for (let index = 0; index < row.length; index++) {
+            const offset = start + index * 2;
+            row[index] = ((data[offset] ?? 0) << 8) | (data[offset + 1] ?? 0);
+          }
+          rowIndex += 1;
+          return { done: false, value: row };
+        },
+      };
+    },
+  };
+}
+
+function measureRow(
+  data: Uint8Array,
+  width: number,
+  height: number,
+  components: number,
+  bitsPerComponent: number,
+): number {
+  validateDimensions(width, height);
+  if (
+    !Number.isInteger(bitsPerComponent) ||
+    bitsPerComponent < MIN_BITS_PER_COMPONENT ||
+    bitsPerComponent > MAX_BITS_PER_COMPONENT
+  ) {
+    throw new ImageError(`Bits por componente no admitidos: ${bitsPerComponent}`);
+  }
+  if (
+    !Number.isInteger(components) ||
+    components < MIN_COMPONENTS ||
+    components > MAX_IMAGE_COMPONENTS
+  ) {
+    throw new ImageError(`Número de componentes no admitido: ${components}`);
+  }
+  const rowBits = width * components * bitsPerComponent;
+  if (!Number.isSafeInteger(rowBits)) throw new ImageError('Ancho de fila de imagen desbordado');
+  const rowBytes = Math.ceil(rowBits / BITS_PER_BYTE);
+  const totalBytes = rowBytes * height;
+  if (!Number.isSafeInteger(totalBytes) || data.length < totalBytes) {
+    throw new ImageError(
+      `Los datos de imagen están truncados: se esperaban ${totalBytes} bytes y hay ${data.length}`,
+    );
+  }
+  return rowBytes;
 }
 
 function validateDimensions(width: number, height: number): void {

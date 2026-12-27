@@ -143,8 +143,8 @@ export class CosDocument {
         (object) => this.resolve(object),
         limit,
         this.encryption !== undefined,
+        (bytes) => this.pageBudget?.chargeDecodedBytes(bytes),
       );
-      this.pageBudget?.chargeDecodedBytes(decoded.length);
       return decoded;
     });
   }
@@ -164,19 +164,28 @@ export class CosDocument {
     return decoded;
   }
 
+  createInlineStream(dictionary: PdfDictionary, data: Uint8Array): PdfStream {
+    const stream: PdfStream = { kind: 'stream', dictionary, dataStart: 0 };
+    this.streamBytes.set(stream, data);
+    return stream;
+  }
+
   readImageStream(stream: PdfStream): DecodedImageStream {
     const data = this.readEncodedStream(stream);
-    return this.decodeForPage(MAX_DECODED_STREAM_BYTES, (limit) => {
-      const decoded = decodeStreamForImage(
+    this.pageBudget?.checkDeadline();
+    try {
+      return decodeStreamForImage(
         data,
         stream.dictionary,
         (object) => this.resolve(object),
-        limit,
+        MAX_DECODED_STREAM_BYTES,
         this.encryption !== undefined,
+        (bytes) => this.chargeWork(bytes),
       );
-      this.pageBudget?.chargeDecodedBytes(decoded.data.length);
-      return decoded;
-    });
+    } catch (error) {
+      if (error instanceof PdfStreamLimitError) this.chargeWork(MAX_DECODED_STREAM_BYTES);
+      throw error;
+    }
   }
 
   private decodeForPage<T>(maxBytes: number, decode: (limit: number) => T): T {

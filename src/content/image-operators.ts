@@ -1,6 +1,9 @@
+import { declaredComponentCount } from './color-component-count.ts';
+import type { DrawImage } from './draw-target.ts';
 import { drawFormXObject, readXObjectSubtype } from './form-xobject.ts';
 import { fillPaintFromState } from './graphics-state.ts';
-import { loadPageImage } from './image-cache.ts';
+import { loadInlineImage, loadPageImage } from './image-cache.ts';
+import type { PdfObject } from '../cos/objects.ts';
 import { findImageXObjectStream } from './image-xobject.ts';
 import type { InterpreterContext, OperatorHandler } from './interpreter-context.ts';
 import { type Matrix, multiply } from './matrix.ts';
@@ -10,7 +13,15 @@ import { addProblem } from './problem-report.ts';
 
 export const IMAGE_HANDLERS: readonly (readonly [string, OperatorHandler])[] = [
   ['Do', opDrawXObject],
+  ['BI', opDrawInlineImage],
 ];
+
+export function inlineColorComponents(
+  context: InterpreterContext,
+  colorSpace: PdfObject,
+): number | undefined {
+  return declaredComponentCount(context.document, context.resources, colorSpace);
+}
 
 function opDrawXObject(
   context: InterpreterContext,
@@ -29,6 +40,22 @@ function opDrawXObject(
   }
   if (!context.drawImages) return;
   const image = loadPageImage(context.document, context.resources, name, context.imageState);
+  paintImage(context, image, stream.dictionary.entries.has('SMask'));
+}
+
+function opDrawInlineImage(context: InterpreterContext, operands: readonly Operand[]): void {
+  if (!context.drawImages) return;
+  const [dictionary, data] = operands;
+  if (dictionary === null || typeof dictionary !== 'object' || dictionary.kind !== 'dictionary') {
+    return;
+  }
+  if (data === null || typeof data !== 'object' || data.kind !== 'string') return;
+  const stream = context.document.createInlineStream(dictionary, data.bytes);
+  const image = loadInlineImage(context.document, context.resources, stream, context.imageState);
+  paintImage(context, image, false);
+}
+
+function paintImage(context: InterpreterContext, image: DrawImage, ownSoftMask: boolean): void {
   const unitMatrix: Matrix = {
     a: 1 / image.width,
     b: 0,
@@ -38,7 +65,6 @@ function opDrawXObject(
     f: 1,
   };
   const paint = fillPaintFromState(context.graphics);
-  const ownSoftMask = stream.dictionary.entries.has('SMask');
   context.target.drawImage(
     image,
     multiply(unitMatrix, context.graphics.ctm),

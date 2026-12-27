@@ -269,12 +269,19 @@ function convertYccRow(
     const cb = (blueChroma[blueBase + (blueMap[x] ?? 0)] ?? 0) - CR_OFFSET;
     const cr = (redChroma[redBase + (redMap[x] ?? 0)] ?? 0) - CR_OFFSET;
     const offset = x * outputComponents;
-    output[offset] = clampByte(y + RED_CR * cr);
-    output[offset + 1] = clampByte(y - GREEN_CB * cb - GREEN_CR * cr);
-    output[offset + 2] = clampByte(y + BLUE_CB * cb);
-    if (outputComponents === 4) {
-      output[offset + 3] = fourth?.[fourthBase + (fourthMap?.[x] ?? 0)] ?? 0;
+    const red = clampByte(y + RED_CR * cr);
+    const green = clampByte(y - GREEN_CB * cb - GREEN_CR * cr);
+    const blue = clampByte(y + BLUE_CB * cb);
+    if (outputComponents === 3) {
+      output[offset] = red;
+      output[offset + 1] = green;
+      output[offset + 2] = blue;
+      continue;
     }
+    output[offset] = MAX_CHANNEL - red;
+    output[offset + 1] = MAX_CHANNEL - green;
+    output[offset + 2] = MAX_CHANNEL - blue;
+    output[offset + 3] = fourth?.[fourthBase + (fourthMap?.[x] ?? 0)] ?? 0;
   }
 }
 

@@ -386,7 +386,8 @@ function createSoftMask(
   const top = Math.max(frame.originY, Math.floor(bounds.top));
   const right = Math.min(frameRight, Math.ceil(bounds.right));
   const bottom = Math.min(frameBottom, Math.ceil(bounds.bottom));
-  if (right <= left || bottom <= top) return storeEmptyMask(state);
+  const outside = outsideMaskValue(options);
+  if (right <= left || bottom <= top) return storeEmptyMask(state, outside);
   const width = right - left;
   const height = bottom - top;
   chargeLayerWork(state, width, height);
@@ -423,12 +424,13 @@ function createSoftMask(
         const blue = (pixels[offset + 2] ?? 0) / MAX_CHANNEL;
         value = clampUnit(LUMINANCE_RED * red + LUMINANCE_GREEN * green + LUMINANCE_BLUE * blue);
       }
-      if (clip !== undefined) value *= clipCoverageAt(clip, x, y);
+      if (options.transfer !== undefined) value = transferValue(options.transfer, value);
+      if (clip !== undefined) value = outside + (value - outside) * clipCoverageAt(clip, x, y);
       values[index] = value;
     }
   }
   const handle: SoftMaskHandle = { kind: 'soft-mask' };
-  state.masks.set(handle, { left, top, width, height, values });
+  state.masks.set(handle, { left, top, width, height, values, outside });
   return handle;
 }
 
@@ -441,7 +443,18 @@ function chargeMaskBudget(budget: TransparencyBudget, pixels: number): void {
   chargeTransparencyBudget(budget, bytes, work);
 }
 
-function storeEmptyMask(state: SharedRenderState): SoftMaskHandle {
+function outsideMaskValue(options: SoftMaskOptions): number {
+  const { red, green, blue } = options.backdrop;
+  const luminance = LUMINANCE_RED * red + LUMINANCE_GREEN * green + LUMINANCE_BLUE * blue;
+  const value = options.kind === 'alpha' ? 0 : clampUnit(luminance / MAX_CHANNEL);
+  return options.transfer === undefined ? value : transferValue(options.transfer, value);
+}
+
+function transferValue(transfer: Float32Array, value: number): number {
+  return transfer[Math.round(value * (transfer.length - 1))] ?? 0;
+}
+
+function storeEmptyMask(state: SharedRenderState, outside = 0): SoftMaskHandle {
   const handle: SoftMaskHandle = { kind: 'soft-mask' };
   state.masks.set(handle, {
     left: 0,
@@ -449,6 +462,7 @@ function storeEmptyMask(state: SharedRenderState): SoftMaskHandle {
     width: 0,
     height: 0,
     values: new Float32Array(0),
+    outside,
   });
   return handle;
 }

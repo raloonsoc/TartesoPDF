@@ -169,7 +169,7 @@ test('salta una imagen en línea con EI y operadores falsos dentro de los datos'
   );
   const { recording, report } = interpretContent({ contents });
 
-  expect(report.problemCount).toBe(0);
+  expect(report.problemCount).toBe(1);
   expect(recording.fills).toHaveLength(2);
   expect(recording.fills[0]?.color).toEqual({ red: 255, green: 0, blue: 0 });
   expect(recording.fills[1]?.color).toEqual({ red: 0, green: 0, blue: 255 });
@@ -185,7 +185,7 @@ test('salta una imagen en línea con EI y operadores falsos dentro de los datos'
 test('una imagen en línea sin EI consume hasta el final sin colgarse', () => {
   const { report } = interpretContent({ contents: 'BI /W 1 ID abc' });
 
-  expect(report.problemCount).toBe(0);
+  expect(report.problemCount).toBe(1);
 });
 
 test('una imagen en línea puede terminar con EI al final del stream', () => {
@@ -193,7 +193,7 @@ test('una imagen en línea puede terminar con EI al final del stream', () => {
     contents: '0 0 10 10 re f BI /W 1 ID abc EI',
   });
 
-  expect(report.problemCount).toBe(0);
+  expect(report.problemCount).toBe(1);
   expect(recording.fills).toHaveLength(1);
 });
 

@@ -2,20 +2,20 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import { asDictionary } from '../cos/page-attributes.ts';
 import { PdfError } from '../cos/pdf-error.ts';
-import { resolveImageColorSpace } from './color-space.ts';
-import {
-  colorComponentCount,
-  colorFromComponents,
-  type SupportedColorSpace,
-} from './color-space.ts';
+import { type ColorSpace, colorFromComponents, DEVICE_GRAY } from './color-space.ts';
+import { resolveColorSpace } from './color-space-parse.ts';
 import type { Color, SoftMaskHandle } from './draw-target.ts';
 import { formDeviceBounds, type FormGeometry, readFormGeometry } from './form-geometry.ts';
 import { renderSoftMaskForm, readXObjectSubtype } from './form-xobject.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
 import { multiply } from './matrix.ts';
+import { compileFunction } from './pdf-function.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
 
 const BLACK: Color = { red: 0, green: 0, blue: 0 };
+const TRANSFER_SAMPLES = 256;
+
+const transferTables = new WeakMap<object, Float32Array>();
 
 export function applyExtGStateSoftMask(
   context: InterpreterContext,
@@ -41,14 +41,14 @@ export function applyExtGStateSoftMask(
   const subtype = readMaskSubtype(document, mask, name, recorder);
   if (subtype === 'none') return undefined;
   if (subtype === undefined) return current;
-  const transfer = document.resolve(mask.entries.get('TR') ?? null);
-  if (
-    transfer !== null &&
-    !(typeof transfer === 'object' && transfer.kind === 'name' && transfer.value === 'Identity')
-  ) {
+  let transfer: Float32Array | undefined;
+  try {
+    transfer = readTransfer(document, mask);
+  } catch (error) {
+    if (!(error instanceof PdfError)) throw error;
     addProblem(
       recorder,
-      `Función de transferencia /TR no admitida en la máscara suave de /${name}`,
+      `Función de transferencia /TR no admitida en la máscara suave de /${name}: ${error.message}`,
     );
     return current;
   }
@@ -73,7 +73,7 @@ export function applyExtGStateSoftMask(
       (maskTarget) => {
         renderSoftMaskForm(context, maskForm.stream, maskForm.name, maskForm.geometry, maskTarget);
       },
-      { kind: subtype, backdrop, bounds },
+      { kind: subtype, backdrop, bounds, transfer },
     );
   } catch (error) {
     if (error instanceof PdfError) {
@@ -88,6 +88,31 @@ export function applyExtGStateSoftMask(
 }
 
 type MaskSubtype = 'alpha' | 'luminosity';
+
+function readTransfer(document: CosDocument, mask: PdfDictionary): Float32Array | undefined {
+  const entry = mask.entries.get('TR');
+  if (entry === undefined) return undefined;
+  const value = document.resolve(entry);
+  if (value === null) return undefined;
+  if (typeof value !== 'object') throw new PdfError('/TR no es una función');
+  if (value.kind === 'name' && value.value === 'Identity') return undefined;
+  const cached = transferTables.get(value);
+  if (cached !== undefined) return cached;
+  const transfer = compileFunction(document, value);
+  if (transfer.inputCount !== 1 || transfer.outputCount !== 1) {
+    throw new PdfError('/TR debe tener una entrada y un resultado');
+  }
+  const table = new Float32Array(TRANSFER_SAMPLES);
+  const input = new Float64Array(1);
+  const output = new Float64Array(1);
+  for (let index = 0; index < TRANSFER_SAMPLES; index++) {
+    input[0] = index / (TRANSFER_SAMPLES - 1);
+    transfer.evaluate(input, output, 0);
+    table[index] = Math.min(1, Math.max(0, output[0] ?? 0));
+  }
+  transferTables.set(value, table);
+  return table;
+}
 
 function readMaskSubtype(
   document: CosDocument,
@@ -110,7 +135,7 @@ type MaskForm = {
   readonly stream: PdfStream;
   readonly name: string;
   readonly geometry: FormGeometry;
-  readonly groupColorSpace: SupportedColorSpace;
+  readonly groupColorSpace: ColorSpace;
 };
 
 function readMaskForm(
@@ -165,7 +190,7 @@ function readMaskGroupColorSpace(
   recorder: ProblemRecorder,
   name: string,
   fallbackResources: PdfDictionary | undefined,
-): SupportedColorSpace | undefined {
+): ColorSpace | undefined {
   const groupEntry = stream.dictionary.entries.get('Group');
   if (groupEntry === undefined) {
     addProblem(recorder, `El form de la máscara suave ${name} no tiene /Group`);
@@ -188,20 +213,19 @@ function readMaskGroupColorSpace(
     return undefined;
   }
   const spaceEntry = group.entries.get('CS');
-  if (spaceEntry === undefined) return 'gray';
-  const resolution = resolveImageColorSpace(
+  if (spaceEntry === undefined) return DEVICE_GRAY;
+  const resolution = resolveColorSpace(
     document,
     geometry.resources ?? fallbackResources,
     spaceEntry,
   );
-  if (resolution.kind === 'unsupported') {
-    addProblem(
-      recorder,
-      `Espacio de color no admitido en la máscara suave ${name}: ${resolution.problem}`,
-    );
+  const space = resolution.kind === 'supported' ? resolution.space : undefined;
+  if (space === undefined || ['indexed', 'tint', 'none'].includes(space.kind)) {
+    const reason = resolution.kind === 'unsupported' ? resolution.problem : 'familia no válida';
+    addProblem(recorder, `Espacio de color no admitido en la máscara suave ${name}: ${reason}`);
     return undefined;
   }
-  return resolution.space;
+  return space;
 }
 
 function readBackdropColor(
@@ -219,7 +243,7 @@ function readBackdropColor(
     return undefined;
   }
   const space = maskForm.groupColorSpace;
-  const count = colorComponentCount(space);
+  const count = space.components;
   if (value.items.length !== count) {
     addProblem(
       recorder,

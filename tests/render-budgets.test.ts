@@ -7,6 +7,7 @@ import type { PageLimits } from '../src/cos/budget.ts';
 import { CosDocument } from '../src/cos/document.ts';
 import { openDocument } from '../src/render/open-document.ts';
 import type { RenderPageResult } from '../src/render/render-page.ts';
+import { encodeAscii85, encodeLzw } from './filter-fixtures.ts';
 import { buildClassicPdf, type PdfFixture } from './pdf-builder.ts';
 import { buildTextPdf, type EmbeddedFontSpec, EMPTY_GLYPH, SQUARE_GLYPH } from './text-fixtures.ts';
 
@@ -358,8 +359,10 @@ test('una fuente cuya lectura se corta por el plazo se vuelve a leer en otra pá
   const second = document.renderPage(0, LONG_SIDE);
 
   expect(first.completion).toEqual({ kind: 'partial', exhausted: 'time' });
+  expect(first.problems.join(' ')).not.toContain('sustituta');
   expect(second.completion).toEqual({ kind: 'complete' });
   expect(second.problemCount).toBe(0);
+  expect(second.surface.pixels).toEqual(openDocument(pdf).renderPage(0, LONG_SIDE).surface.pixels);
   expect(second.surface.pixels).not.toEqual(first.surface.pixels);
 });
 
@@ -469,4 +472,149 @@ test('el plazo de apertura corta la reconstrucción y el árbol de páginas', ()
       },
     }),
   ).toThrow(/plazo/);
+});
+
+const BLUE_SQUARE = '0 0 1 rg 50 0 10 10 re f';
+const PADDED_SQUARE = encoder.encode(`${BLUE_SQUARE}${' '.repeat(100_000)}`);
+
+function hexText(data: Uint8Array): Uint8Array {
+  return encoder.encode(`${Buffer.from(data).toString('hex')}>`);
+}
+
+function runLength(data: Uint8Array): Uint8Array {
+  const output: number[] = [];
+  for (let start = 0; start < data.length; start += 128) {
+    const chunk = data.subarray(start, start + 128);
+    output.push(chunk.length - 1, ...chunk);
+  }
+  output.push(128);
+  return Uint8Array.from(output);
+}
+
+test.each([
+  ['/ASCIIHexDecode', hexText(PADDED_SQUARE)],
+  ['/ASCII85Decode', encodeAscii85(PADDED_SQUARE)],
+  ['/RunLengthDecode', runLength(PADDED_SQUARE)],
+  ['/LZWDecode', encodeLzw(PADDED_SQUARE)],
+  ['[/FlateDecode /ASCIIHexDecode]', deflateSync(hexText(PADDED_SQUARE))],
+])('%s carga sus bytes descomprimidos al presupuesto', (filter, data) => {
+  const filtered: PdfFixture = {
+    dictionary: `/Type /XObject /Subtype /Form /BBox [0 0 100 100] /Filter ${filter}`,
+    data,
+  };
+  const bytes = buildPages([`${FIRST_SQUARE}/A Do`], '<< /XObject << /A 4 0 R >> >>', [
+    [4, filtered],
+  ]);
+
+  const limited = renderFirst(bytes, { maxDecodedBytes: 50_000 });
+  const free = openDocument(bytes).renderPage(0, LONG_SIDE);
+
+  expect(limited.completion).toEqual({ kind: 'partial', exhausted: 'decoded-bytes' });
+  expectFirstSquare(limited);
+  expect(redAt(free, 55, 95)).toEqual([0, 0, 255]);
+});
+
+test('las etapas intermedias de una cadena de filtros se suman al presupuesto', () => {
+  const chained: PdfFixture = {
+    dictionary:
+      '/Type /XObject /Subtype /Form /BBox [0 0 100 100] /Filter [/FlateDecode /ASCIIHexDecode]',
+    data: deflateSync(
+      encoder.encode(`${' '.repeat(40_000)}${Buffer.from(BLUE_SQUARE).toString('hex')}>`),
+    ),
+  };
+  const bytes = buildPages(
+    [`${FIRST_SQUARE}/A Do /B Do`],
+    '<< /XObject << /A 4 0 R /B 5 0 R >> >>',
+    [
+      [4, chained],
+      [5, chained],
+    ],
+  );
+
+  const result = renderFirst(bytes, { maxDecodedBytes: 60_000 });
+
+  expect(result.completion).toEqual({ kind: 'partial', exhausted: 'decoded-bytes' });
+  expectFirstSquare(result);
+});
+
+test('una imagen en línea con filtros en cadena carga cada etapa', () => {
+  const encoded = deflateSync(encoder.encode(`${' '.repeat(1_000_000)}00>`));
+  const image = `BI /W 1 /H 1 /CS /G /BPC 8 /F [/Fl /AHx] ID ${Buffer.from(encoded).toString('latin1')} EI`;
+  const content = Buffer.from(`${FIRST_SQUARE}${image}`, 'latin1');
+  const bytes = buildClassicPdf(
+    new Map<number, PdfFixture>([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R >>'],
+      [4, { dictionary: '', data: content }],
+    ]),
+    '/Root 1 0 R',
+  );
+
+  const result = renderFirst(bytes, { maxWork: 500_000 });
+
+  expect(result.completion).toEqual({ kind: 'partial', exhausted: 'work' });
+  expectFirstSquare(result);
+});
+
+test('buscar el final de imágenes en línea rotas carga trabajo', () => {
+  const broken = 'BI /W 1 /H 1 /CS /G /BPC 8 /F /Fl ID xxxx EI '.repeat(100);
+  const bytes = buildPages([`${FIRST_SQUARE}${broken}`]);
+
+  const result = renderFirst(bytes, { maxWork: 2_000_000 });
+
+  expect(result.completion).toEqual({ kind: 'partial', exhausted: 'work' });
+  expectFirstSquare(result);
+});
+
+test('las funciones de tipo 4 cargan los operadores que ejecutan', () => {
+  const program = stream(
+    `{ pop pop 0 ${'1 add '.repeat(1000)}pop 0.5 }`,
+    '/FunctionType 4 /Domain [0 1 0 1] /Range [0 1]',
+  );
+  const shading =
+    '<< /ShadingType 1 /ColorSpace /DeviceGray /Matrix [100 0 0 100 0 0] /Function 4 0 R >>';
+  const bytes = buildPages(
+    [`${FIRST_SQUARE}0 0 100 50 re W n /S sh`],
+    `<< /Shading << /S ${shading} >> >>`,
+    [[4, program]],
+  );
+
+  const result = renderFirst(bytes, { maxWork: 5_000_000 });
+
+  expect(result.completion).toEqual({ kind: 'partial', exhausted: 'work' });
+  expectFirstSquare(result);
+});
+
+test('agotar el presupuesto al leer una función muestreada no se queda en un aviso', () => {
+  const samples = stream(
+    '\u0000'.repeat(100_000),
+    '/FunctionType 0 /Domain [0 1] /Range [0 1] /Size [100000] /BitsPerSample 8',
+  );
+  const shading =
+    '<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 100 0] /Function 4 0 R >>';
+  const bytes = buildPages([`${FIRST_SQUARE}/S sh`], `<< /Shading << /S ${shading} >> >>`, [
+    [4, samples],
+  ]);
+
+  const result = renderFirst(bytes, { maxDecodedBytes: 50_000 });
+
+  expect(result.completion).toEqual({ kind: 'partial', exhausted: 'decoded-bytes' });
+  expectFirstSquare(result);
+});
+
+test('las imágenes más grandes que el tope descomprimido cuentan como trabajo', () => {
+  const content = `q 50 0 0 50 0 0 cm /A Do Q q 50 0 0 50 50 0 cm /B Do Q ${FIRST_SQUARE}`;
+  const bytes = buildPages([content], '<< /XObject << /A 4 0 R /B 5 0 R >> >>', [
+    [4, grayImage(300)],
+    [5, grayImage(300)],
+  ]);
+
+  const result = renderFirst(bytes, { maxDecodedBytes: 30_000 });
+  const limited = renderFirst(bytes, { maxWork: 100_000 });
+
+  expect(result.completion).toEqual({ kind: 'complete' });
+  expect(result.problemCount).toBe(0);
+  expect(redAt(result, 75, 75)).toEqual([0, 0, 0]);
+  expect(limited.completion).toEqual({ kind: 'partial', exhausted: 'work' });
 });

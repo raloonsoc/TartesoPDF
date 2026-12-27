@@ -1,8 +1,10 @@
 ﻿import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfObject } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
+import { compileCalculatorFunction } from './calculator-function.ts';
 import {
   MAX_FUNCTION_OUTPUTS,
+  type CompileBudget,
   clamp,
   clampRange,
   readFixedNumbers,
@@ -20,17 +22,33 @@ export type CompiledFunction = {
   readonly evaluate: (inputs: Float64Array, outputs: Float64Array, outputOffset: number) => void;
 };
 
+type CompiledNode = {
+  readonly compiled: CompiledFunction;
+  readonly height: number;
+};
+
 type CompileState = {
   nodes: number;
+  deepest: number;
+  readonly budget: CompileBudget;
   readonly active: Set<object>;
+  readonly shared: Map<object, CompiledNode>;
 };
 
 const MAX_FUNCTION_DEPTH = 32;
-const MAX_FUNCTION_NODES = 4096;
-const MAX_STITCH_FUNCTIONS = 256;
+const MAX_FUNCTION_NODES = 16_384;
+const MAX_STITCH_FUNCTIONS = 8192;
+const MAX_COMPILED_INSTRUCTIONS = 1 << 21;
+const MAX_COMPILED_BYTES = 32 * 1024 * 1024;
 
 export function compileFunction(document: CosDocument, object: PdfObject): CompiledFunction {
-  const state: CompileState = { nodes: 0, active: new Set() };
+  const state: CompileState = {
+    nodes: 0,
+    deepest: 0,
+    budget: { instructions: MAX_COMPILED_INSTRUCTIONS, bytes: MAX_COMPILED_BYTES },
+    active: new Set(),
+    shared: new Map(),
+  };
   return compileFunctionAt(document, object, state, 0);
 }
 
@@ -40,46 +58,71 @@ function compileFunctionAt(
   state: CompileState,
   depth: number,
 ): CompiledFunction {
-  if (depth >= MAX_FUNCTION_DEPTH) {
-    throw new PdfError(`La anidación de funciones supera el límite de ${MAX_FUNCTION_DEPTH}`);
-  }
-  if (state.nodes >= MAX_FUNCTION_NODES) {
-    throw new PdfError(`El número de funciones supera el límite de ${MAX_FUNCTION_NODES}`);
-  }
   const value = document.resolve(object);
   if (value === null || typeof value !== 'object') {
     throw new PdfError('La función PDF no es válida');
   }
+  const known = state.shared.get(value);
+  const deepest = depth + (known?.height ?? 0);
+  if (deepest >= MAX_FUNCTION_DEPTH) {
+    throw new PdfError(`La anidación de funciones supera el límite de ${MAX_FUNCTION_DEPTH}`);
+  }
+  if (known !== undefined) {
+    state.deepest = Math.max(state.deepest, deepest);
+    return known.compiled;
+  }
+  if (state.active.has(value)) {
+    throw new PdfError('Ciclo en la definición de una función PDF');
+  }
+  if (state.nodes >= MAX_FUNCTION_NODES) {
+    throw new PdfError(`El número de funciones supera el límite de ${MAX_FUNCTION_NODES}`);
+  }
+  const outer = state.deepest;
+  state.deepest = depth;
+  state.active.add(value);
+  state.nodes += 1;
+  try {
+    const compiled = compileValue(document, value, state, depth);
+    state.shared.set(value, { compiled, height: state.deepest - depth });
+    return compiled;
+  } finally {
+    state.active.delete(value);
+    state.deepest = Math.max(outer, state.deepest);
+  }
+}
+
+function compileValue(
+  document: CosDocument,
+  value: Extract<PdfObject, object>,
+  state: CompileState,
+  depth: number,
+): CompiledFunction {
   if (value.kind === 'array') {
     return compileFunctionArray(document, value.items, state, depth);
   }
   if (value.kind !== 'dictionary' && value.kind !== 'stream') {
     throw new PdfError('La función PDF no es un diccionario');
   }
-  if (state.active.has(value)) {
-    throw new PdfError('Ciclo en la definición de una función PDF');
-  }
-  state.active.add(value);
-  state.nodes += 1;
-  try {
-    const dictionary = value.kind === 'stream' ? value.dictionary : value;
-    const type = requireNumber(document, dictionary, 'FunctionType', 'función');
-    if (!Number.isInteger(type)) throw new PdfError('El tipo de función PDF no es entero');
-    switch (type) {
-      case 0:
-        if (value.kind !== 'stream') {
-          throw new PdfError('La función PDF de tipo 0 no es un stream');
-        }
-        return compileSampledFunction(document, value);
-      case 2:
-        return compileExponentialFunction(document, dictionary);
-      case 3:
-        return compileStitchingFunction(document, dictionary, state, depth);
-      default:
-        throw new PdfError(`Función PDF de tipo ${type} no admitida`);
-    }
-  } finally {
-    state.active.delete(value);
+  const dictionary = value.kind === 'stream' ? value.dictionary : value;
+  const type = requireNumber(document, dictionary, 'FunctionType', 'función');
+  if (!Number.isInteger(type)) throw new PdfError('El tipo de función PDF no es entero');
+  switch (type) {
+    case 0:
+      if (value.kind !== 'stream') {
+        throw new PdfError('La función PDF de tipo 0 no es un stream');
+      }
+      return compileSampledFunction(document, value, state.budget);
+    case 2:
+      return compileExponentialFunction(document, dictionary);
+    case 3:
+      return compileStitchingFunction(document, dictionary, state, depth);
+    case 4:
+      if (value.kind !== 'stream') {
+        throw new PdfError('La función PDF de tipo 4 no es un stream');
+      }
+      return compileCalculatorFunction(document, value, state.budget);
+    default:
+      throw new PdfError(`Función PDF de tipo ${type} no admitida`);
   }
 }
 
@@ -89,7 +132,7 @@ function compileFunctionArray(
   state: CompileState,
   depth: number,
 ): CompiledFunction {
-  if (items.length === 0 || items.length > MAX_STITCH_FUNCTIONS) {
+  if (items.length === 0 || items.length > MAX_FUNCTION_OUTPUTS) {
     throw new PdfError(`El array de funciones tiene un tamaño inválido: ${items.length}`);
   }
   const children = items.map((item) => compileFunctionAt(document, item, state, depth + 1));
@@ -97,9 +140,6 @@ function compileFunctionArray(
   if (first === undefined) throw new PdfError('El array de funciones está vacío');
   const inputCount = first.inputCount;
   const outputCount = children.length;
-  if (outputCount > MAX_FUNCTION_OUTPUTS) {
-    throw new PdfError(`El array de funciones supera los ${MAX_FUNCTION_OUTPUTS} resultados`);
-  }
   for (const child of children) {
     if (child.inputCount !== inputCount || child.outputCount !== 1) {
       throw new PdfError('Las funciones del array no tienen una aridad compatible');
@@ -207,8 +247,7 @@ function compileStitchingFunction(
       const low = domain[0] ?? 0;
       const high = domain[1] ?? 1;
       const x = clamp(inputs[0] ?? 0, low, high);
-      let segment = 0;
-      while (segment < bounds.length && x >= (bounds[segment] ?? 0)) segment += 1;
+      const segment = findSegment(bounds, x);
       const segmentLow = segment === 0 ? low : (bounds[segment - 1] ?? low);
       const segmentHigh = segment === bounds.length ? high : (bounds[segment] ?? high);
       const e0 = encode[2 * segment] ?? 0;
@@ -220,6 +259,17 @@ function compileStitchingFunction(
       if (range !== undefined) clampRange(outputs, outputOffset, outputCount, range);
     },
   };
+}
+
+function findSegment(bounds: Float64Array, x: number): number {
+  let low = 0;
+  let high = bounds.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (x >= (bounds[middle] ?? 0)) low = middle + 1;
+    else high = middle;
+  }
+  return low;
 }
 
 function readBounds(

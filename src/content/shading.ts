@@ -3,11 +3,13 @@ import type { PdfDictionary, PdfObject } from '../cos/objects.ts';
 import { asDictionary } from '../cos/page-attributes.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import {
-  colorComponentCount,
+  CHANNEL_MAX,
+  type ColorSpace,
   colorFromComponents,
-  resolveColorSpaceValue,
-  type SupportedColorSpace,
+  toChannel,
+  writeRgb,
 } from './color-space.ts';
+import { resolveColorSpace } from './color-space-parse.ts';
 import type { Color } from './draw-target.ts';
 import type { FormBBox } from './form-geometry.ts';
 import { IDENTITY, invert, type Matrix } from './matrix.ts';
@@ -17,7 +19,8 @@ type ShadingKind = 'function' | 'axial' | 'radial';
 
 export type Shading = {
   readonly kind: ShadingKind;
-  readonly colorSpace: SupportedColorSpace;
+  readonly colorSpace: ColorSpace;
+  readonly rgb: Float64Array;
   readonly background: Color | undefined;
   readonly bbox: FormBBox | undefined;
   readonly function: CompiledFunction;
@@ -76,7 +79,7 @@ export function resolveShading(
   }
   const colorSpaceEntry = dictionary.entries.get('ColorSpace');
   if (colorSpaceEntry === undefined) throw new PdfError('El sombreado no tiene /ColorSpace');
-  const colorSpaceResolution = resolveColorSpaceValue(document, resources, colorSpaceEntry);
+  const colorSpaceResolution = resolveColorSpace(document, resources, colorSpaceEntry);
   if (colorSpaceResolution.kind !== 'supported') {
     const reason =
       colorSpaceResolution.kind === 'unsupported'
@@ -85,7 +88,10 @@ export function resolveShading(
     throw new PdfError(`Espacio de color del sombreado no admitido: ${reason}`);
   }
   const colorSpace = colorSpaceResolution.space;
-  const componentCount = colorComponentCount(colorSpace);
+  if (colorSpace.kind === 'indexed') {
+    throw new PdfError('Espacio de color del sombreado no admitido: /Indexed con /Function');
+  }
+  const componentCount = colorSpace.components;
 
   const background = readBackground(document, dictionary, colorSpace, componentCount);
   const bbox = readBBox(document, dictionary);
@@ -106,6 +112,7 @@ export function resolveShading(
     return {
       kind: 'function',
       colorSpace,
+      rgb: new Float64Array(3),
       background,
       bbox,
       function: fn,
@@ -129,6 +136,7 @@ export function resolveShading(
     return {
       kind: 'axial',
       colorSpace,
+      rgb: new Float64Array(3),
       background,
       bbox,
       function: fn,
@@ -151,6 +159,7 @@ export function resolveShading(
   return {
     kind: 'radial',
     colorSpace,
+    rgb: new Float64Array(3),
     background,
     bbox,
     function: fn,
@@ -299,20 +308,24 @@ function sampleRadialShading(
 }
 
 function evaluateColor(shading: Shading, out: Float64Array): boolean {
+  if (shading.colorSpace.kind === 'none') return clearSample(out);
   shading.function.evaluate(shading.inputs, shading.outputs, 0);
-  const color = colorFromComponents(shading.colorSpace, shading.outputs);
-  out[0] = color.red / 255;
-  out[1] = color.green / 255;
-  out[2] = color.blue / 255;
+  const rgb = shading.rgb;
+  writeRgb(shading.colorSpace, shading.outputs, rgb);
+  out[0] = toChannel(rgb[0] ?? 0) / CHANNEL_MAX;
+  out[1] = toChannel(rgb[1] ?? 0) / CHANNEL_MAX;
+  out[2] = toChannel(rgb[2] ?? 0) / CHANNEL_MAX;
   out[3] = 1;
   return true;
 }
 
 function backgroundSample(shading: Shading, allowBackground: boolean, out: Float64Array): boolean {
-  if (!allowBackground || shading.background === undefined) return clearSample(out);
-  out[0] = shading.background.red / 255;
-  out[1] = shading.background.green / 255;
-  out[2] = shading.background.blue / 255;
+  if (!allowBackground || shading.background === undefined || shading.colorSpace.kind === 'none') {
+    return clearSample(out);
+  }
+  out[0] = shading.background.red / CHANNEL_MAX;
+  out[1] = shading.background.green / CHANNEL_MAX;
+  out[2] = shading.background.blue / CHANNEL_MAX;
   out[3] = 1;
   return true;
 }
@@ -328,7 +341,7 @@ function clearSample(out: Float64Array): boolean {
 function readBackground(
   document: CosDocument,
   dictionary: PdfDictionary,
-  colorSpace: SupportedColorSpace,
+  colorSpace: ColorSpace,
   componentCount: number,
 ): Color | undefined {
   const entry = dictionary.entries.get('Background');

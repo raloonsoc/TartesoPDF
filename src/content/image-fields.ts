@@ -4,8 +4,6 @@ import { PdfError } from '../cos/pdf-error.ts';
 import { MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS } from '../images/image-limits.ts';
 
 const DEFAULT_BITS_PER_COMPONENT = 8;
-const DEFAULT_DECODE_LOW = 0;
-const DEFAULT_DECODE_HIGH = 1;
 
 export type ImageDimensions = {
   readonly width: number;
@@ -54,21 +52,15 @@ export function readBitsPerComponent(document: CosDocument, dictionary: PdfDicti
 export function readDecodeArray(
   document: CosDocument,
   dictionary: PdfDictionary,
-  components: number,
-): number[] {
+  defaults: readonly number[],
+): readonly number[] {
   const entry = dictionary.entries.get('Decode');
-  if (entry === undefined) {
-    const defaults: number[] = [];
-    for (let index = 0; index < components; index++) {
-      defaults.push(DEFAULT_DECODE_LOW, DEFAULT_DECODE_HIGH);
-    }
-    return defaults;
-  }
+  if (entry === undefined) return defaults;
   const value = document.resolve(entry);
   if (value === null || typeof value !== 'object' || value.kind !== 'array') {
     throw new PdfError('Se esperaba un array en /Decode');
   }
-  if (value.items.length !== components * 2) {
+  if (value.items.length !== defaults.length) {
     throw new PdfError('/Decode debe tener dos entradas por componente');
   }
   const decode: number[] = [];

@@ -608,6 +608,82 @@ describe('máscaras suaves /SMask', () => {
     expectRgb(result.surface, 20, 20, [64, 0, 191]);
   });
 
+  test.each(['Alpha', 'Luminosity'])(
+    '/TR transforma la máscara %s, también fuera de la caja del grupo',
+    (subtype) => {
+      const group = ' /Group << /S /Transparency /CS /DeviceGray >>';
+      const bytes = buildPdf('/GS gs 1 0 0 rg 0 0 40 40 re f', {
+        resources: '<< /ExtGState << /GS 10 0 R >> >>',
+        extraObjects: [
+          [10, `<< /SMask << /S /${subtype} /G 11 0 R /TR 12 0 R >> >>`],
+          [
+            11,
+            {
+              dictionary: `/Type /XObject /Subtype /Form /BBox [0 0 30 40]${group}`,
+              data: encoder.encode('1 g 0 0 20 40 re f'),
+            },
+          ],
+          [
+            12,
+            {
+              dictionary: '/FunctionType 4 /Domain [0 1] /Range [0 1]',
+              data: encoder.encode('{ 1 exch sub }'),
+            },
+          ],
+        ],
+      });
+      const result = render(bytes);
+
+      expect(result.problems).toEqual([]);
+      expectRgb(result.surface, 10, 20, [255, 255, 255]);
+      expectRgb(result.surface, 25, 20, [255, 0, 0]);
+      expectRgb(result.surface, 35, 20, [255, 0, 0]);
+    },
+  );
+
+  test.each(['', ' /TR /Identity', ' /TR << /FunctionType 2 /Domain [0 1] /N 1 >>'])(
+    'una máscara de luminosidad vale lo que su /BC fuera de la caja del grupo%s',
+    (transfer) => {
+      const bytes = buildPdf('/GS gs 1 0 0 rg 0 0 40 40 re f', {
+        resources: '<< /ExtGState << /GS 10 0 R >> >>',
+        extraObjects: [
+          [10, `<< /SMask << /S /Luminosity /G 11 0 R /BC [1]${transfer} >> >>`],
+          [
+            11,
+            {
+              dictionary:
+                '/Type /XObject /Subtype /Form /BBox [0 0 20 40] /Group << /S /Transparency /CS /DeviceGray >>',
+              data: encoder.encode('0 g 0 0 10 40 re f'),
+            },
+          ],
+        ],
+      });
+      const result = render(bytes);
+
+      expect(result.problems).toEqual([]);
+      expectRgb(result.surface, 5, 20, [255, 255, 255]);
+      expectRgb(result.surface, 15, 20, [255, 0, 0]);
+      expectRgb(result.surface, 30, 20, [255, 0, 0]);
+    },
+  );
+
+  test('/TR admite una función exponencial', () => {
+    const bytes = buildPdf('/GS gs 1 0 0 rg 0 0 40 40 re f', {
+      resources: '<< /ExtGState << /GS 10 0 R >> >>',
+      extraObjects: [
+        [
+          10,
+          '<< /SMask << /S /Alpha /G 11 0 R /TR << /FunctionType 2 /Domain [0 1] /N 1 /C0 [0] /C1 [0.2] >> >> >>',
+        ],
+        [11, form('0 0 40 40 re f', ' /Group << /S /Transparency /CS /DeviceGray >>')],
+      ],
+    });
+    const result = render(bytes);
+
+    expect(result.problems).toEqual([]);
+    expectRgb(result.surface, 20, 20, [255, 204, 204]);
+  });
+
   test('una transferencia no admitida avisa y conserva la máscara previa', () => {
     const bytes = buildPdf('/GS gs 1 0 0 rg 0 0 40 40 re f', {
       resources: '<< /ExtGState << /GS 10 0 R >> >>',
@@ -617,8 +693,8 @@ describe('máscaras suaves /SMask', () => {
         [
           12,
           {
-            dictionary: '/FunctionType 4 /Domain [0 1] /Range [0 1]',
-            data: encoder.encode('{ 1 exch sub }'),
+            dictionary: '/FunctionType 4 /Domain [0 1 0 1] /Range [0 1]',
+            data: encoder.encode('{ pop }'),
           },
         ],
       ],
