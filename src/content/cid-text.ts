@@ -76,8 +76,13 @@ export type CidTextSourceOptions = {
 export class CidTextSource {
   private checked = false;
   private toUnicodeMap: ToUnicodeMap | undefined;
+  private glyphOrder: ((cid: number) => string | undefined) | undefined;
 
   constructor(private readonly options: CidTextSourceOptions) {}
+
+  useGlyphOrder(order: (cid: number) => string | undefined): void {
+    this.glyphOrder = order;
+  }
 
   text(code: number, length: number, cid: number): string | undefined {
     return this.mappedText(code, length) ?? this.collectionText(code, length, cid);
@@ -95,7 +100,7 @@ export class CidTextSource {
 
   collectionText(code: number, length: number, cid: number): string | undefined {
     const { collection, cmapName } = this.options;
-    if (collection === undefined) return undefined;
+    if (collection === undefined) return this.glyphOrder?.(cid);
     try {
       return cidText(collection, cmapName, code, length, cid);
     } catch (error) {

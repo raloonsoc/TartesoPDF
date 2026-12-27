@@ -6,6 +6,8 @@ import { cjkStyleFromNames } from '../fonts/cjk-style.ts';
 import { emboldeningFor } from '../fonts/cjk-weight.ts';
 import { type PictographFont, resolvePictographs } from '../fonts/pictographs.ts';
 import { resolveStandardFallback, type UnicodeFallbackFont } from '../fonts/standard-fonts.ts';
+import { arialOrderText, isArialName, provesArialOrder } from './arial-order.ts';
+import type { CidMetrics } from './cid-metrics.ts';
 import type { CidTextSource } from './cid-text.ts';
 
 const FLAG_SERIF = 1 << 1;
@@ -20,6 +22,8 @@ export type CompositeSubstituteOptions = {
   readonly embedded: boolean;
   readonly readable: boolean;
   readonly texts: CidTextSource;
+  readonly metrics: CidMetrics;
+  readonly glyphOrderKept: boolean;
 };
 
 export type CompositeSubstitute = {
@@ -41,6 +45,20 @@ function readValue(
 export function resolveCompositeSubstitute(
   options: CompositeSubstituteOptions,
 ): CompositeSubstitute {
+  const { metrics, glyphOrderKept, names, readable, embedded, collection } = options;
+  if (glyphOrderKept && !readable && !embedded && collection === undefined) {
+    if (names.some(isArialName)) {
+      const arial = resolveByText({ ...options, readable: true });
+      if (arial.fallback !== undefined && provesArialOrder(arial.fallback, metrics)) {
+        options.texts.useGlyphOrder(arialOrderText);
+        return { ...arial, unresolved: true };
+      }
+    }
+  }
+  return resolveByText(options);
+}
+
+function resolveByText(options: CompositeSubstituteOptions): CompositeSubstitute {
   const { document, descriptor, collection, vertical, readable, embedded } = options;
   const number = (key: string) => {
     const value = readValue(document, descriptor, key);

@@ -358,6 +358,12 @@ export function createCompositeFont(
       embedded: programObject !== undefined,
       readable: toUnicodeObject !== undefined,
       texts,
+      metrics,
+      glyphOrderKept:
+        encoding.name?.startsWith('Identity-') === true &&
+        subtype === CIDFONT_TYPE2 &&
+        (!descendant.entries.has('CIDToGIDMap') ||
+          readEntryName(document, descendant, 'CIDToGIDMap') === 'Identity'),
     });
     if (unresolved) {
       issues.push(
