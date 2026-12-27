@@ -214,11 +214,11 @@ function readMaskGroupColorSpace(
   }
   const spaceEntry = group.entries.get('CS');
   if (spaceEntry === undefined) return DEVICE_GRAY;
-  const resolution = resolveColorSpace(
-    document,
-    geometry.resources ?? fallbackResources,
-    spaceEntry,
-  );
+  const resources = geometry.resources ?? fallbackResources;
+  let resolution = resolveColorSpace(document, resources, spaceEntry);
+  if (resolution.kind === 'supported' && resolution.space.kind === 'tint') {
+    resolution = resolveColorSpace(document, resources, spaceEntry, false);
+  }
   const space = resolution.kind === 'supported' ? resolution.space : undefined;
   if (space === undefined || ['indexed', 'tint', 'none'].includes(space.kind)) {
     const reason = resolution.kind === 'unsupported' ? resolution.problem : 'familia no válida';

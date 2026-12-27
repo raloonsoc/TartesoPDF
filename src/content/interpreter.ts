@@ -7,6 +7,7 @@ import type { Page } from '../cos/page-tree.ts';
 import { drawAnnotations, readAnnotations } from './annotations.ts';
 import { COLOR_HANDLERS } from './color-operators.ts';
 import { readContentBytes } from './content-stream.ts';
+import { applyInitialColorSpace } from './default-color-spaces.ts';
 import type { DrawTarget, Color } from './draw-target.ts';
 import { type FontCache, createFontCache } from './font-cache.ts';
 import { createBBoxPath } from './form-geometry.ts';
@@ -115,6 +116,7 @@ export function interpretPage(
 
 function interpretPageContent(context: InterpreterContext, pageMatrix: Matrix): void {
   const bytes = readContentBytes(context.document, context.page, context.recorder);
+  applyInitialColorSpace(context.document, context.resources, context.graphics);
   const annotations = readAnnotations(context);
   if (annotations.length === 0) {
     context.interpretContent(bytes);
@@ -266,6 +268,9 @@ export function interpretTilingPattern(
   const guardsClips = target.saveClip !== undefined && target.restoreClip !== undefined;
   if (guardsClips) target.saveClip?.();
   try {
+    if (pattern.paintType === 1) {
+      applyInitialColorSpace(context.document, context.resources, context.graphics);
+    }
     target.clipPath?.(createBBoxPath(pattern.bbox), 'nonzero', tileMatrix);
     context.interpretContent(bytes);
   } catch (error) {
