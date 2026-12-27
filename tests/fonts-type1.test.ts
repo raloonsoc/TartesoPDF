@@ -54,6 +54,55 @@ function run(
 }
 
 describe('parseType1', () => {
+  test('aplica a los contornos la inclinación que declara /FontMatrix', () => {
+    const font = parseType1(
+      buildType1({
+        matrix: '0.001 0 0.000167 0.001 0.01 0',
+        glyphs: [
+          { name: '.notdef', charstring: EMPTY },
+          { name: 'A', charstring: SQUARE },
+        ],
+      }),
+    );
+    const glyph = font.glyphForEncodingCode(65);
+    const { points } = values(font.outline(glyph));
+    expect(points.slice(0, 4)).toEqual([10, 0, 510, 0]);
+    expect(points[4]).toBeCloseTo(593.5, 3);
+    expect(points[5]).toBeCloseTo(500, 3);
+    expect(font.advanceWidth(glyph)).toBe(500);
+  });
+
+  test('estirar una /FontMatrix en horizontal no encoge la altura', () => {
+    const font = parseType1(
+      buildType1({
+        matrix: '0.00085 0 0 0.001 0 0',
+        glyphs: [
+          { name: '.notdef', charstring: EMPTY },
+          { name: 'A', charstring: SQUARE },
+        ],
+      }),
+    );
+    const { points } = values(font.outline(font.glyphForEncodingCode(65)));
+    expect((points[2] ?? 0) / font.unitsPerEm).toBeCloseTo(0.425, 3);
+    expect((points[5] ?? 0) / font.unitsPerEm).toBeCloseTo(0.5, 3);
+  });
+
+  test('ignora una /FontMatrix degenerada o desmesurada', () => {
+    for (const matrix of ['0.001 0 0.001 0 0 0', '0.001 0 90 0.001 0 0', '0.001 0 0 0.001 0 9e9']) {
+      const font = parseType1(
+        buildType1({
+          matrix,
+          glyphs: [
+            { name: '.notdef', charstring: EMPTY },
+            { name: 'A', charstring: SQUARE },
+          ],
+        }),
+      );
+      const { points } = values(font.outline(font.glyphForEncodingCode(65)));
+      expect(points.slice(0, 6)).toEqual([0, 0, 500, 0, 500, 500]);
+    }
+  });
+
   test('una entrada sin nombre no oculta los demás glifos de la fuente', () => {
     const font = parseType1(
       buildType1({

@@ -72,6 +72,7 @@ export function resolveCompositeSubstitute(
       flags,
       fontWeight: number('FontWeight'),
       italicAngle: number('ItalicAngle'),
+      stemV: number('StemV'),
     });
   const extended = () =>
     readable

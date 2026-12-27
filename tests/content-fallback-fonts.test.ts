@@ -179,6 +179,19 @@ describe('Fuentes estándar sin incrustar: dibujo completo', () => {
     }
   });
 
+  test('separa las palabras cuando /Differences deja el espacio en /.notdef', () => {
+    const items = pageText(
+      [
+        standardFont('Times-Roman', {
+          encoding: '<< /Type /Encoding /Differences [32 /.notdef] >>',
+        }),
+      ],
+      'BT /F1 10 Tf 10 20 Td (a b) Tj ET',
+    );
+    const last = items.at(-1);
+    expect(last?.x).toBeCloseTo(10 + 4.44 + 2.5, 5);
+  });
+
   test('dibuja con todas las fuentes estándar en una misma página', () => {
     const lines = ['Helvetica', 'Times-Roman', 'Courier'].map(
       (_, index) =>

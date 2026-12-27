@@ -20,6 +20,7 @@ function request(
     descriptorName: undefined,
     flags: undefined,
     fontWeight: undefined,
+    stemV: undefined,
     italicAngle: undefined,
     readable: false,
     ...overrides,
@@ -152,6 +153,28 @@ describe('Selección de fuentes de repuesto estándar', () => {
     expect(
       resolveStandardFallback(request(['Desconocida'], { flags: 4, readable: true })),
     ).toBeDefined();
+  });
+
+  test('un /StemV grueso hace negrita una fuente de familia desconocida', () => {
+    const heavy = requireFallback(request(['Impact'], { flags: 32, fontWeight: 400, stemV: 204 }));
+    expect(heavy.advanceForCode(105, undefined)).toBe(0.278);
+    const regular = requireFallback(request(['Impact'], { flags: 32, stemV: 88 }));
+    expect(regular.advanceForCode(105, undefined)).toBe(0.222);
+    const known = requireFallback(request(['Helvetica'], { stemV: 204 }));
+    expect(known.advanceForCode(105, undefined)).toBe(0.222);
+  });
+
+  test('un /.notdef avanza lo que el espacio de la fuente', () => {
+    for (const [name, width] of [
+      ['Times-Roman', 0.25],
+      ['Helvetica', 0.278],
+      ['Courier', 0.6],
+    ] as const) {
+      const names = Array.from({ length: 256 }, (_, code) => (code === 32 ? '.notdef' : undefined));
+      const font = requireFallback(request([name]));
+      expect(font.advanceForCode(32, names)).toBe(width);
+      expect(font.glyphForCode(32, names)).toBeUndefined();
+    }
   });
 
   test('respeta /Encoding y /Differences al resolver Unicode y glifos', () => {

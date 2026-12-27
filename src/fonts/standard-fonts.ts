@@ -55,6 +55,7 @@ export type StandardFallbackRequest = {
   readonly flags: number | undefined;
   readonly fontWeight: number | undefined;
   readonly italicAngle: number | undefined;
+  readonly stemV: number | undefined;
   readonly readable: boolean;
 };
 
@@ -67,6 +68,7 @@ const FLAG_NONSYMBOLIC = 32;
 const FLAG_ITALIC = 64;
 const FLAG_FORCE_BOLD = 1 << 18;
 const BOLD_WEIGHT_THRESHOLD = 600;
+const BOLD_STEM_THRESHOLD = 120;
 const CODE_LIMIT = 256;
 const WIDTH_UNITS = 1000;
 const MAX_UNICODE = 0x10ffff;
@@ -300,7 +302,10 @@ function createStandardFallback(
         return advance;
       }
     }
-    const glyph = glyphForCode(code, names);
+    let glyph = glyphForCode(code, names);
+    if (glyph === undefined && builtInEncoding === undefined && names?.[code] === '.notdef') {
+      glyph = glyphForUnicodeUncached(' ');
+    }
     let width: number | undefined;
     if (glyph !== undefined) {
       const rounded = (glyph.font.advanceWidth(glyph.glyph) * WIDTH_UNITS) / glyph.font.unitsPerEm;
@@ -363,6 +368,7 @@ export function resolveStandardFallback(
   }
   const descriptorBold =
     (isFiniteNumber(request.fontWeight) && request.fontWeight >= BOLD_WEIGHT_THRESHOLD) ||
+    (!knownFamily && isFiniteNumber(request.stemV) && request.stemV >= BOLD_STEM_THRESHOLD) ||
     (flags !== undefined && (flags & FLAG_FORCE_BOLD) !== 0);
   const descriptorItalic =
     (isFiniteNumber(request.italicAngle) && Math.abs(request.italicAngle) > 0) ||
