@@ -6,6 +6,8 @@ Los tiempos solo valen con el equipo en calma. La salida indica la carga media; 
 
 La nota sale del criterio y del corpus de la arena, no de una ronda oficial del mantenedor.
 
+La conformidad y la estabilidad se miden aparte: ver [`conformidad.md`](conformidad.md).
+
 ## Qué hace falta
 
 - La arena clonada en el commit `3377830e62460e115f448ae11f2a4e8cd252a0f2` de <https://github.com/devruso-php-caca/pdf-arena>.
