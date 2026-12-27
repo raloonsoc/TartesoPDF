@@ -1,5 +1,5 @@
 import type { CosDocument } from '../cos/document.ts';
-import type { ColorSpace } from './color-space.ts';
+import { type ColorSpace, withoutIccIdentity } from './color-space.ts';
 import type { PdfDictionary, PdfObject, PdfStream } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { unpackSamples } from '../images/samples.ts';
@@ -301,7 +301,8 @@ function invertRows(rows: Iterator<Uint8Array>, width: number): Iterator<Uint8Ar
 }
 
 function isGray(space: ColorSpace): boolean {
-  return space.kind === 'gray' || space.kind === 'cal-gray';
+  const { kind } = withoutIccIdentity(space);
+  return kind === 'gray' || kind === 'cal-gray';
 }
 
 function isTrue(document: CosDocument, entry: PdfObject | undefined): boolean {

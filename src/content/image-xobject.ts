@@ -3,11 +3,15 @@ import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import { asDictionary } from '../cos/page-attributes.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { ImageError } from '../images/image-error.ts';
-import { type ColorSpace, defaultDecode, unitRanges } from './color-space.ts';
+import { type ColorSpace, defaultDecode, withoutIccIdentity } from './color-space.ts';
 import { resolveColorSpace } from './color-space-parse.ts';
 import type { DrawImage } from './draw-target.ts';
 import { createConvertedRows } from './image-color-rows.ts';
-import { createComponentRows, type ComponentRows } from './image-component-rows.ts';
+import {
+  type ComponentRows,
+  createComponentRows,
+  createSampleRows,
+} from './image-component-rows.ts';
 import { readBitsPerComponent, readDecodeArray, readImageDimensions } from './image-fields.ts';
 import { type ImageMaskSet, readImageMasks } from './image-mask.ts';
 
@@ -94,21 +98,18 @@ export function createImageXObjectSource(
     resources,
   );
   const device = deviceKind(space);
-  const baseRows = createComponentRows(document, stream, {
-    width,
-    height,
-    components,
-    bitsPerComponent,
-    decode: device === undefined ? [...unitRanges(components)] : decode,
-  });
+  const layout = { width, height, components, bitsPerComponent };
   if (device === undefined) {
+    const samples = createSampleRows(document, stream, layout);
     return {
       width,
       height,
       format: masks === undefined && space.kind !== 'none' ? 'rgb' : 'rgba-premultiplied',
-      rows: () => createConvertedRows(width, space, decode, baseRows.rows(), masks),
+      rows: () =>
+        createConvertedRows(width, space, decode, samples.rows(), masks, samples.maxSample),
     };
   }
+  const baseRows = createComponentRows(document, stream, { ...layout, decode });
   if (masks === undefined) {
     return {
       width,
@@ -125,7 +126,8 @@ export function createImageXObjectSource(
   };
 }
 
-function deviceKind(space: ColorSpace): DeviceKind | undefined {
+function deviceKind(declared: ColorSpace): DeviceKind | undefined {
+  const space = withoutIccIdentity(declared);
   if (space.kind === 'gray' || space.kind === 'rgb' || space.kind === 'cmyk') return space.kind;
   return undefined;
 }

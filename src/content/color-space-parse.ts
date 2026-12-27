@@ -10,9 +10,9 @@ import {
   DEVICE_RGB,
   MAX_COLOR_COMPONENTS,
   unitRanges,
-  writeRgb,
 } from './color-space.ts';
 import { readNumbersArray } from './function-values.ts';
+import { createIndexedSpace } from './indexed-color-space.ts';
 import { compileFunction } from './pdf-function.ts';
 
 export type ColorSpaceResolution =
@@ -35,8 +35,6 @@ type CachedSpace = {
 
 const MAX_COLOR_SPACE_DEPTH = 8;
 const NAMED_DEPTH = 1;
-const MAX_HIVAL = 255;
-const MAX_LOOKUP_BYTES = 1 << 20;
 const D50_WHITE: WhitePoint = [0.9642, 1, 0.8249];
 const DEFAULT_LAB_RANGE: readonly number[] = [-100, 100, -100, 100];
 const LAB_LIGHTNESS_RANGE: readonly number[] = [0, 100];
@@ -235,14 +233,29 @@ function parseIccBased(
   const entry = dictionary.entries.get('N');
   const count = entry === undefined ? undefined : state.document.resolve(entry);
   const device = [DEVICE_GRAY, DEVICE_RGB, DEVICE_CMYK].find((space) => space.components === count);
-  const alternate = readIccAlternate(state, dictionary, depth);
-  if (alternate !== undefined && (device === undefined || alternate.components === count)) {
-    return alternate;
-  }
-  if (device !== undefined) return device;
+  const declared = readIccAlternate(state, dictionary, depth);
+  const matches = device === undefined || declared?.components === count;
+  const alternate = (matches ? declared : undefined) ?? device;
+  if (alternate !== undefined) return iccSpace(state.document, dictionary, alternate);
   if (entry === undefined) throw new PdfError('Falta /N en el perfil de /ICCBased');
   if (typeof count !== 'number') throw new PdfError('/N del perfil de /ICCBased no es un número');
   throw new PdfError(`/ICCBased con /N ${count} no admitido`);
+}
+
+function iccSpace(
+  document: CosDocument,
+  dictionary: PdfDictionary,
+  alternate: ColorSpace,
+): ColorSpace {
+  const components = alternate.components;
+  const range = readOptionalEntry(document, dictionary, 'Range', components * 2);
+  return {
+    kind: 'icc',
+    components,
+    ranges: range === undefined ? alternate.ranges : Float64Array.from(range),
+    alternate,
+    clipped: new Float64Array(components),
+  };
 }
 
 function readIccAlternate(
@@ -260,9 +273,7 @@ function readIccAlternate(
     return undefined;
   }
   if (space.kind === 'indexed' || space.kind === 'tint' || space.kind === 'none') return undefined;
-  if (space.kind !== 'lab') return space;
-  const range = readOptionalEntry(state.document, dictionary, 'Range', 6);
-  return range === undefined ? space : labSpace(space.white, range.slice(2));
+  return space;
 }
 
 function parseIndexed(state: ParseState, array: PdfArray, depth: number): ColorSpace {
@@ -272,37 +283,7 @@ function parseIndexed(state: ParseState, array: PdfArray, depth: number): ColorS
   if (typeof highest !== 'number' || !Number.isFinite(highest)) {
     throw new PdfError('/hival no es un número');
   }
-  const hival = Math.min(MAX_HIVAL, Math.max(0, Math.round(highest)));
-  const lookup = readLookup(state.document, array.items[3]);
-  if (base.kind === 'none') return base;
-  const table = new Float64Array((hival + 1) * base.components);
-  for (let index = 0; index < table.length; index++) {
-    const channel = index % base.components;
-    const low = base.ranges[2 * channel] ?? 0;
-    const high = base.ranges[2 * channel + 1] ?? 1;
-    table[index] = low + ((lookup[index] ?? 0) / 255) * (high - low);
-  }
-  const palette = new Float64Array((hival + 1) * 3);
-  for (let index = 0; index <= hival; index++) {
-    writeRgb(base, table.subarray(index * base.components), palette.subarray(index * 3));
-  }
-  return {
-    kind: 'indexed',
-    components: 1,
-    ranges: Float64Array.of(0, hival),
-    base,
-    table,
-    palette,
-  };
-}
-
-function readLookup(document: CosDocument, object: PdfObject | undefined): Uint8Array {
-  const value = document.resolve(object ?? null);
-  if (value !== null && typeof value === 'object') {
-    if (value.kind === 'string') return value.bytes;
-    if (value.kind === 'stream') return document.readStream(value, MAX_LOOKUP_BYTES);
-  }
-  throw new PdfError('La tabla no es una cadena ni un stream');
+  return createIndexedSpace(state.document, base, highest, array.items[3]);
 }
 
 function parseTint(state: ParseState, array: PdfArray, depth: number): ColorSpace {

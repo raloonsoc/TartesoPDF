@@ -8,6 +8,8 @@ import {
   type CalculatorProgram,
 } from './calculator-program.ts';
 import {
+  chargeBudget,
+  type CompileBudget,
   clamp,
   clampRange,
   MAX_FUNCTION_INPUTS,
@@ -34,6 +36,7 @@ enum Tag {
 export function compileCalculatorFunction(
   document: CosDocument,
   stream: PdfStream,
+  budget: CompileBudget,
 ): CompiledFunction {
   const dictionary = stream.dictionary;
   const domain = readDomain(document, dictionary, MAX_FUNCTION_INPUTS, 'función de tipo 4');
@@ -43,7 +46,10 @@ export function compileCalculatorFunction(
   if (outputCount > MAX_FUNCTION_OUTPUTS) {
     throw new PdfError(`La función de tipo 4 supera los ${MAX_FUNCTION_OUTPUTS} resultados`);
   }
-  const program = parseCalculatorProgram(document.readStream(stream, MAX_CALCULATOR_BYTES));
+  const source = document.readStream(stream, MAX_CALCULATOR_BYTES);
+  chargeBudget(budget, 'bytes', source.length);
+  const program = parseCalculatorProgram(source);
+  chargeBudget(budget, 'instructions', program.length);
   const machine = new Machine();
   return {
     inputCount,

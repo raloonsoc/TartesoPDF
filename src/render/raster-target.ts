@@ -455,11 +455,10 @@ function chargeMaskBudget(budget: TransparencyBudget, pixels: number): void {
 }
 
 function outsideMaskValue(options: SoftMaskOptions): number {
-  if (options.transfer === undefined) return 0;
-  if (options.kind === 'alpha') return transferValue(options.transfer, 0);
   const { red, green, blue } = options.backdrop;
   const luminance = LUMINANCE_RED * red + LUMINANCE_GREEN * green + LUMINANCE_BLUE * blue;
-  return transferValue(options.transfer, luminance / MAX_CHANNEL);
+  const value = options.kind === 'alpha' ? 0 : clampUnit(luminance / MAX_CHANNEL);
+  return options.transfer === undefined ? value : transferValue(options.transfer, value);
 }
 
 function transferValue(transfer: Float32Array, value: number): number {

@@ -134,6 +134,37 @@ describe('ICCBased', () => {
   });
 });
 
+describe('ICCBased conserva su identidad', () => {
+  const profile = (dictionary: string): PdfFixture => ({ dictionary, data: new Uint8Array(0) });
+
+  test('con /N 4 empieza en 0 0 0 0, no en el negro de DeviceCMYK', () => {
+    const result = fills('/C [/ICCBased 10 0 R]', '/C cs 0 0 1 1 re f', [[10, profile('/N 4')]]);
+
+    expect(result.colors).toEqual([[255, 255, 255]]);
+  });
+
+  test('el color inicial se recorta a /Range', () => {
+    const result = fills('/C [/ICCBased 10 0 R]', '/C cs 0 0 1 1 re f', [
+      [10, profile('/N 1 /Range [0.2 1]')],
+    ]);
+
+    expect(result.colors).toEqual([[51, 51, 51]]);
+  });
+
+  test('recorta con su /Range y después con el de su alternativo Lab', () => {
+    const result = fills('/C [/ICCBased 10 0 R]', paint('C', '100 120 120'), [
+      [
+        10,
+        profile(
+          `/N 3 /Range [0 50 -128 127 -128 127] /Alternate [/Lab << ${D65} /Range [0 0 0 0] >>]`,
+        ),
+      ],
+    ]);
+
+    expect(result.colors).toEqual([[119, 119, 119]]);
+  });
+});
+
 describe('Indexed', () => {
   test('lee la tabla de una cadena, redondea y recorta el índice a /hival', () => {
     const result = fills(
@@ -215,7 +246,7 @@ describe('Separation y DeviceN', () => {
     ]);
   });
 
-  test('Separation /All convierte el tinte por su función', () => {
+  test('por decisión, como los jueces, Separation /All usa su función de tinte', () => {
     const result = fills(
       '/S [/Separation /All /DeviceGray << /FunctionType 2 /Domain [0 1] /N 1 /C0 [1] /C1 [0] >>]',
       paint('S', '0.25') + paint('S', '1'),

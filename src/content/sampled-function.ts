@@ -3,6 +3,8 @@ import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import {
   MAX_FUNCTION_OUTPUTS,
+  chargeBudget,
+  type CompileBudget,
   clamp,
   clampRange,
   readBits,
@@ -19,7 +21,11 @@ const MAX_SAMPLED_FUNCTION_SAMPLES = 1 << 20;
 const MAX_SAMPLED_FUNCTION_BYTES = 16 * 1024 * 1024;
 const VALID_SAMPLE_BITS = new Set([1, 2, 4, 8, 12, 16, 24, 32]);
 
-export function compileSampledFunction(document: CosDocument, stream: PdfStream): CompiledFunction {
+export function compileSampledFunction(
+  document: CosDocument,
+  stream: PdfStream,
+  budget: CompileBudget,
+): CompiledFunction {
   const dictionary = stream.dictionary;
   const sizes = readSize(document, dictionary);
   const inputCount = sizes.length;
@@ -65,6 +71,7 @@ export function compileSampledFunction(document: CosDocument, stream: PdfStream)
     if (error instanceof PdfError) throw error;
     throw new PdfError('No se pudo leer el stream de la función muestreada');
   }
+  chargeBudget(budget, 'bytes', bytes.length);
   const requiredBytes = Math.ceil((totalSamples * bits) / 8);
   if (bytes.length < requiredBytes) {
     throw new PdfError(

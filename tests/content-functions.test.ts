@@ -1,6 +1,8 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { compileFunction } from '../src/content/pdf-function.ts';
+import { CosDocument } from '../src/cos/document.ts';
 import { buildContentPage } from './content-fixtures.ts';
+import type { PdfFixture } from './pdf-builder.ts';
 
 const encoder = new TextEncoder();
 
@@ -88,6 +90,11 @@ describe('función PDF de tipo 4', () => {
 
   test('distingue enteros de reales en las operaciones de bits', () => {
     expect(run('{ pop 6 3 and }', [0])).toEqual([2]);
+    expect(run('{ 3 and }', [6.9])).toEqual([2]);
+    expect(run('{ pop 6.9 3.2 or }', [0])).toEqual([7]);
+    expect(run('{ 2.5 add 1 and }', [0.6])).toEqual([1]);
+    expect(run('{ not }', [5.7])).toEqual([-6]);
+    expect(run('{ 1.9 bitshift }', [3.5])).toEqual([6]);
     expect(run('{ pop 2 3 add 1 and }', [0])).toEqual([1]);
     expect(run('{ pop true true and { 1 } { 0 } ifelse }', [0])).toEqual([1]);
   });
@@ -128,7 +135,7 @@ describe('función PDF de tipo 4', () => {
     expect(() => compileCalculator(program, 1, 1)).toThrow(/tipo 4/);
   });
 
-  test('no falla al vaciar o desbordar la pila', () => {
+  test('por decisión, un error de ejecución se tolera: la pila vacía o llena no tumba la función', () => {
     expect(run('{ pop pop pop add }', [1])).toEqual([0]);
     expect(run(`{ ${'dup '.repeat(5000)} }`, [1])).toEqual([1]);
     expect(run('{ 1000000000 copy 2000000000 index 5 1000000000 roll }', [1])).toHaveLength(1);
@@ -144,7 +151,8 @@ test('una función de empalme admite 1500 tramos y encuentra el de cada valor', 
   const count = 1500;
   const children = Array.from(
     { length: count },
-    (_, index) => `<< /FunctionType 2 /Domain [0 1] /N 1 /C0 [${index}] /C1 [${index + 1}] >>`,
+    (_, index) =>
+      `<< /FunctionType 2 /Domain [0 1] /N 1 /C0 [${2 * index}] /C1 [${2 * index + 1}] >>`,
   ).join(' ');
   const bounds = Array.from({ length: count - 1 }, (_, index) => index + 1).join(' ');
   const compiled = compileDictionary(
@@ -152,8 +160,106 @@ test('una función de empalme admite 1500 tramos y encuentra el de cada valor', 
     '',
   );
   const outputs = new Float64Array(1);
-  for (const x of [0, 0.5, 1, 749.25, 1023, 1499.5, 1500]) {
+  for (const [x, expected] of [
+    [0, 0],
+    [0.5, 0.5],
+    [0.999999, 0.999999],
+    [1, 2],
+    [749.25, 1498.25],
+    [1023, 2046],
+    [1499.5, 2998.5],
+    [1500, 2999],
+  ] as const) {
     compiled.evaluate(Float64Array.of(x), outputs, 0);
-    expect(outputs[0]).toBeCloseTo(x, 9);
+    expect(outputs[0]).toBeCloseTo(expected, 9);
   }
+});
+
+function compileShared(
+  objects: readonly (readonly [number, PdfFixture])[],
+  root: number,
+): ReturnType<typeof compileFunction> {
+  const { document, page } = buildContentPage({
+    resources: `<< /F ${root} 0 R >>`,
+    extraObjects: objects,
+  });
+  const entry = page.resources?.entries.get('F');
+  if (entry === undefined) throw new Error('Falta la función de la prueba');
+  return compileFunction(document, entry);
+}
+
+function calculatorObject(program: string): PdfFixture {
+  return {
+    dictionary: '/FunctionType 4 /Domain [0 100] /Range [0 1000]',
+    data: encoder.encode(program),
+  };
+}
+
+function stitching(references: readonly number[]): string {
+  const bounds = references.slice(1).map((_, index) => index + 1);
+  return `<< /FunctionType 3 /Domain [0 ${references.length}] /Bounds [${bounds.join(' ')}] /Encode [${'0 1 '.repeat(references.length)}] /Functions [${references.map((number) => `${number} 0 R`).join(' ')}] >>`;
+}
+
+describe('funciones compartidas', () => {
+  test('una referencia repetida se compila una sola vez', () => {
+    const reads = spyOn(CosDocument.prototype, 'readStream');
+    try {
+      const compiled = compileShared(
+        [
+          [10, stitching(new Array<number>(500).fill(11))],
+          [11, calculatorObject('{ 2 mul }')],
+        ],
+        10,
+      );
+      const outputs = new Float64Array(1);
+      compiled.evaluate(Float64Array.of(7.5), outputs, 0);
+
+      expect(outputs[0]).toBe(1);
+      expect(reads.mock.calls.length).toBe(1);
+    } finally {
+      reads.mockRestore();
+    }
+  });
+
+  test('la misma función anidada o repetida en un array no se pisa', () => {
+    const inner = stitching([12, 12]);
+    const compiled = compileShared(
+      [
+        [10, '[11 0 R 11 0 R]'],
+        [11, stitching([13, 13])],
+        [12, calculatorObject('{ 10 mul }')],
+        [13, inner],
+      ],
+      10,
+    );
+    const outputs = new Float64Array(2);
+    compiled.evaluate(Float64Array.of(1.75), outputs, 0);
+
+    expect([...outputs]).toEqual([7.5, 7.5]);
+  });
+
+  test.each([
+    ['instrucciones', `{ ${'0 pop '.repeat(400_000)} }`],
+    ['bytes', `{ ${' '.repeat(7 * 1024 * 1024)} }`],
+  ])('limita las %s acumuladas de todas las funciones de una compilación', (_name, program) => {
+    const references = [11, 12, 13, 14, 15];
+    const objects: (readonly [number, PdfFixture])[] = references.map((number) => [
+      number,
+      calculatorObject(program),
+    ]);
+
+    expect(() => compileShared([[10, stitching(references)], ...objects], 10)).toThrow(/acumulad/);
+  });
+
+  test('una función reutilizada no permite superar la anidación máxima', () => {
+    const references = Array.from({ length: 40 }, (_, index) => 20 + index);
+    const objects: (readonly [number, PdfFixture])[] = references.map((number, index) => [
+      number,
+      stitching([index === 0 ? 11 : number - 1]),
+    ]);
+
+    expect(() =>
+      compileShared([[10, stitching(references)], [11, calculatorObject('{ }')], ...objects], 10),
+    ).toThrow(/anidación/);
+  });
 });

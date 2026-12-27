@@ -641,6 +641,32 @@ describe('máscaras suaves /SMask', () => {
     },
   );
 
+  test.each(['', ' /TR /Identity', ' /TR << /FunctionType 2 /Domain [0 1] /N 1 >>'])(
+    'una máscara de luminosidad vale lo que su /BC fuera de la caja del grupo%s',
+    (transfer) => {
+      const bytes = buildPdf('/GS gs 1 0 0 rg 0 0 40 40 re f', {
+        resources: '<< /ExtGState << /GS 10 0 R >> >>',
+        extraObjects: [
+          [10, `<< /SMask << /S /Luminosity /G 11 0 R /BC [1]${transfer} >> >>`],
+          [
+            11,
+            {
+              dictionary:
+                '/Type /XObject /Subtype /Form /BBox [0 0 20 40] /Group << /S /Transparency /CS /DeviceGray >>',
+              data: encoder.encode('0 g 0 0 10 40 re f'),
+            },
+          ],
+        ],
+      });
+      const result = render(bytes);
+
+      expect(result.problems).toEqual([]);
+      expectRgb(result.surface, 5, 20, [255, 255, 255]);
+      expectRgb(result.surface, 15, 20, [255, 0, 0]);
+      expectRgb(result.surface, 30, 20, [255, 0, 0]);
+    },
+  );
+
   test('/TR admite una función exponencial', () => {
     const bytes = buildPdf('/GS gs 1 0 0 rg 0 0 40 40 re f', {
       resources: '<< /ExtGState << /GS 10 0 R >> >>',

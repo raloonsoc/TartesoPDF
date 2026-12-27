@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { type ColorSpace, DEVICE_GRAY, unitRanges } from '../src/content/color-space.ts';
+import { createConvertedRows } from '../src/content/image-color-rows.ts';
 import { interpretContent } from './content-fixtures.ts';
 import { buildFlatJpeg } from './jpeg-flat.ts';
 import type { PdfFixture } from './pdf-builder.ts';
@@ -189,5 +191,111 @@ describe('imágenes JPEG de cuatro componentes', () => {
     );
 
     expect(result.rows[0]?.slice(0, 3)).toEqual([255, 255, 255]);
+  });
+});
+
+describe('imágenes de 16 bits', () => {
+  const sample = Uint8Array.of(0, 1);
+  const image = '/Width 1 /Height 1 /BitsPerComponent 16 /ColorSpace';
+
+  test('Indexed usa la muestra entera como índice', () => {
+    const result = imageRows(`${image} [/Indexed /DeviceRGB 1 <000000FF0000>]`, sample);
+
+    expect(result.rows).toEqual([[255, 0, 0]]);
+  });
+
+  test('la función de tinte recibe la muestra con toda su precisión', () => {
+    const result = imageRows(`${image} [/Separation /K /DeviceGray 10 0 R]`, sample, [
+      [
+        10,
+        {
+          dictionary: '/FunctionType 4 /Domain [0 1] /Range [0 1]',
+          data: encoder.encode('{ 0 gt { 1 } { 0 } ifelse }'),
+        },
+      ],
+    ]);
+
+    expect(result.rows).toEqual([[255, 255, 255]]);
+  });
+});
+
+test('un ICCBased de tres componentes usa su /Range antes de su alternativo', () => {
+  const result = imageRows(
+    '/Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace [/ICCBased 10 0 R]',
+    Uint8Array.of(255, 128, 128),
+    [
+      [
+        10,
+        {
+          dictionary: '/N 3 /Alternate /DeviceRGB /Range [0 100 -128 127 -128 127]',
+          data: new Uint8Array(0),
+        },
+      ],
+    ],
+  );
+
+  expect(result.rows).toEqual([[255, 0, 0]]);
+});
+
+test('/Decode recorta el resultado de interpolar y no sus extremos', () => {
+  const result = imageRows(
+    '/Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceGray /Decode [0 4.04762]',
+    Uint8Array.of(63),
+  );
+
+  expect(result.rows).toEqual([[255, 255, 255]]);
+});
+
+describe('caché de colores de imagen', () => {
+  function convert(components: number, pixels: readonly number[][], alphas?: readonly number[]) {
+    let evaluations = 0;
+    const space: ColorSpace = {
+      kind: 'tint',
+      components,
+      ranges: unitRanges(components),
+      alternate: DEVICE_GRAY,
+      tints: new Float64Array(components),
+      outputs: new Float64Array(1),
+      transform: {
+        inputCount: components,
+        outputCount: 1,
+        evaluate(inputs, outputs, offset) {
+          evaluations += 1;
+          outputs[offset] = inputs[components - 1] ?? 0;
+        },
+      },
+    };
+    const masks =
+      alphas === undefined
+        ? undefined
+        : {
+            matte: new Array<number>(components).fill(0),
+            rows: () => [Uint8Array.from(alphas)].values(),
+          };
+    const row = createConvertedRows(
+      pixels.length,
+      space,
+      [...unitRanges(components)],
+      [Uint8Array.from(pixels.flat())].values(),
+      masks,
+    ).next().value;
+    return { evaluations, row: [...(row ?? [])] };
+  }
+
+  test('con cinco componentes recuerda más de un color y compara todos', () => {
+    const first = [0, 0, 0, 0, 255];
+    const second = [255, 0, 0, 0, 0];
+    const third = [0, 0, 0, 0, 0];
+    const result = convert(5, [first, second, first, second, third]);
+
+    expect(result.row).toEqual([255, 255, 255, 0, 0, 0, 255, 255, 255, 0, 0, 0, 0, 0, 0]);
+    expect(result.evaluations).toBe(3);
+  });
+
+  test('con /Matte también reutiliza colores y distingue el alfa', () => {
+    const result = convert(1, [[51], [51], [51], [51]], [255, 51, 255, 51]);
+
+    expect(result.row).toEqual([51, 51, 51, 255, 51, 51, 51, 51, 51, 51, 51, 255, 51, 51, 51, 51]);
+    expect(result.evaluations).toBe(2);
   });
 });

@@ -2,7 +2,13 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfObject } from '../cos/objects.ts';
 import { asDictionary } from '../cos/page-attributes.ts';
 import { PdfError } from '../cos/pdf-error.ts';
-import { type ColorSpace, colorFromComponents, toChannel, writeRgb } from './color-space.ts';
+import {
+  CHANNEL_MAX,
+  type ColorSpace,
+  colorFromComponents,
+  toChannel,
+  writeRgb,
+} from './color-space.ts';
 import { resolveColorSpace } from './color-space-parse.ts';
 import type { Color } from './draw-target.ts';
 import type { FormBBox } from './form-geometry.ts';
@@ -306,9 +312,9 @@ function evaluateColor(shading: Shading, out: Float64Array): boolean {
   shading.function.evaluate(shading.inputs, shading.outputs, 0);
   const rgb = shading.rgb;
   writeRgb(shading.colorSpace, shading.outputs, rgb);
-  out[0] = toChannel(rgb[0] ?? 0) / 255;
-  out[1] = toChannel(rgb[1] ?? 0) / 255;
-  out[2] = toChannel(rgb[2] ?? 0) / 255;
+  out[0] = toChannel(rgb[0] ?? 0) / CHANNEL_MAX;
+  out[1] = toChannel(rgb[1] ?? 0) / CHANNEL_MAX;
+  out[2] = toChannel(rgb[2] ?? 0) / CHANNEL_MAX;
   out[3] = 1;
   return true;
 }
@@ -317,9 +323,9 @@ function backgroundSample(shading: Shading, allowBackground: boolean, out: Float
   if (!allowBackground || shading.background === undefined || shading.colorSpace.kind === 'none') {
     return clearSample(out);
   }
-  out[0] = shading.background.red / 255;
-  out[1] = shading.background.green / 255;
-  out[2] = shading.background.blue / 255;
+  out[0] = shading.background.red / CHANNEL_MAX;
+  out[1] = shading.background.green / CHANNEL_MAX;
+  out[2] = shading.background.blue / CHANNEL_MAX;
   out[3] = 1;
   return true;
 }

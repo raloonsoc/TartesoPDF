@@ -197,3 +197,20 @@ export function readBits(bytes: Uint8Array, bitPosition: number, bits: number): 
   }
   return value;
 }
+
+export type CompileBudget = {
+  instructions: number;
+  bytes: number;
+};
+
+export function chargeBudget(
+  budget: CompileBudget,
+  kind: keyof CompileBudget,
+  amount: number,
+): void {
+  if (amount > budget[kind]) {
+    const name = kind === 'bytes' ? 'bytes' : 'instrucciones';
+    throw new PdfError(`Las funciones superan el tope acumulado de ${name} de una compilación`);
+  }
+  budget[kind] -= amount;
+}

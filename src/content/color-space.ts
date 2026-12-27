@@ -37,6 +37,7 @@ export type ColorSpace = ColorSpaceShape &
         readonly outputs: Float64Array;
       }
     | { readonly kind: 'none' }
+    | { readonly kind: 'icc'; readonly alternate: ColorSpace; readonly clipped: Float64Array }
   );
 
 export type ActiveColorSpace =
@@ -44,7 +45,7 @@ export type ActiveColorSpace =
   | { readonly kind: 'pattern'; readonly base: ColorSpace | undefined }
   | { readonly kind: 'unsupported' };
 
-const CHANNEL_MAX = 255;
+export const CHANNEL_MAX = 255;
 
 export const MAX_COLOR_COMPONENTS = 32;
 export const BLACK_COLOR: Color = { red: 0, green: 0, blue: 0 };
@@ -56,6 +57,12 @@ export function unitRanges(components: number): Float64Array {
   const ranges = new Float64Array(components * 2);
   for (let index = 0; index < components; index++) ranges[2 * index + 1] = 1;
   return ranges;
+}
+
+export function withoutIccIdentity(space: ColorSpace): ColorSpace {
+  if (space.kind !== 'icc') return space;
+  const unit = space.ranges.every((bound, index) => bound === index % 2);
+  return unit ? withoutIccIdentity(space.alternate) : space;
 }
 
 export function paintsNothing(space: ActiveColorSpace): boolean {
@@ -119,7 +126,7 @@ export function writeRgb(space: ColorSpace, components: Float64Array, rgb: Float
 }
 
 function writeDerivedRgb(
-  space: Extract<ColorSpace, { kind: 'cal-rgb' | 'lab' | 'indexed' | 'tint' | 'none' }>,
+  space: Extract<ColorSpace, { kind: 'cal-rgb' | 'lab' | 'indexed' | 'tint' | 'none' | 'icc' }>,
   components: Float64Array,
   rgb: Float64Array,
 ): void {
@@ -165,6 +172,12 @@ function writeDerivedRgb(
       return;
     case 'none':
       rgb.fill(1);
+      return;
+    case 'icc':
+      for (let index = 0; index < space.components; index++) {
+        space.clipped[index] = component(space, components, index);
+      }
+      writeRgb(space.alternate, space.clipped, rgb);
   }
 }
 

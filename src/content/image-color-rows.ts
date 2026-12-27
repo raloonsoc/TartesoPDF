@@ -1,45 +1,50 @@
 import { PdfError } from '../cos/pdf-error.ts';
 import { ImageError } from '../images/image-error.ts';
-import { type ColorSpace, toChannel, writeRgb } from './color-space.ts';
+import { CHANNEL_MAX, type ColorSpace, toChannel, writeRgb } from './color-space.ts';
 import type { ImageMaskSet } from './image-mask.ts';
 
-const MAX_SAMPLE = 255;
 const RGB_CHANNELS = 3;
 const RGBA_CHANNELS = 4;
-const BYTE_VALUES = 256;
-const MAX_PACKED_COMPONENTS = 4;
 const CACHE_BITS = 12;
 const CACHE_SIZE = 1 << CACHE_BITS;
 const HASH_FACTOR = 0x9e3779b1;
 
-type PixelColors = {
-  readonly table: Uint8Array;
-  find(row: Uint8Array, start: number): number;
-};
+type Samples = Uint8Array | Uint16Array;
 
 type Converter = {
   readonly space: ColorSpace;
   readonly decode: Float64Array;
+  readonly maxSample: number;
+  readonly matte: readonly number[] | undefined;
   readonly values: Float64Array;
+  readonly base: Float64Array;
   readonly rgb: Float64Array;
+};
+
+type ColorCache = {
+  readonly table: Uint8Array;
+  find(row: Samples, start: number, alphaByte: number): number;
 };
 
 export function createConvertedRows(
   width: number,
   space: ColorSpace,
   decode: readonly number[],
-  rows: Iterator<Uint8Array>,
+  rows: Iterator<Samples>,
   masks: ImageMaskSet | undefined,
+  maxSample: number = CHANNEL_MAX,
 ): Iterator<Uint8Array> {
-  const converter: Converter = {
+  const colors = createColorCache({
     space,
     decode: Float64Array.from(decode),
+    maxSample,
+    matte: masks?.matte,
     values: new Float64Array(space.components),
+    base: new Float64Array(space.kind === 'indexed' ? space.base.components : 0),
     rgb: new Float64Array(3),
-  };
-  const colors = createPixelColors(converter);
+  });
   const alphaRows = masks?.rows();
-  const matte = masks?.matte;
+  const matted = masks?.matte !== undefined;
   const channels = masks === undefined && space.kind !== 'none' ? RGB_CHANNELS : RGBA_CHANNELS;
   return {
     next(): IteratorResult<Uint8Array> {
@@ -53,29 +58,14 @@ export function createConvertedRows(
       const output = new Uint8Array(width * channels);
       if (space.kind === 'none') return { done: false, value: output };
       for (let x = 0; x < width; x++) {
-        const source = x * space.components;
         const destination = x * channels;
-        if (alphaRow === undefined) {
-          const color = colors.find(row, source);
-          output[destination] = colors.table[color] ?? 0;
-          output[destination + 1] = colors.table[color + 1] ?? 0;
-          output[destination + 2] = colors.table[color + 2] ?? 0;
-          continue;
-        }
-        const alphaByte = alphaRow[x] ?? 0;
-        const alpha = alphaByte / MAX_SAMPLE;
-        output[destination + 3] = alphaByte;
-        if (matte !== undefined) {
-          if (alpha <= 0) continue;
-          convertMatted(converter, row, source, matte, alpha);
-          for (let channel = 0; channel < RGB_CHANNELS; channel++) {
-            output[destination + channel] = toChannel((converter.rgb[channel] ?? 0) * alpha);
-          }
-          continue;
-        }
-        const color = colors.find(row, source);
+        const alphaByte = alphaRow === undefined ? CHANNEL_MAX : (alphaRow[x] ?? 0);
+        if (alphaRow !== undefined) output[destination + 3] = alphaByte;
+        if (matted && alphaByte === 0) continue;
+        const color = colors.find(row, x * space.components, alphaByte);
+        const scale = matted ? 1 : alphaByte / CHANNEL_MAX;
         for (let channel = 0; channel < RGB_CHANNELS; channel++) {
-          output[destination + channel] = Math.round((colors.table[color + channel] ?? 0) * alpha);
+          output[destination + channel] = Math.round((colors.table[color + channel] ?? 0) * scale);
         }
       }
       return { done: false, value: output };
@@ -92,126 +82,77 @@ function readAlphaRow(rows: Iterator<Uint8Array>, width: number): Uint8Array {
   return next.value;
 }
 
-function decodePixel(converter: Converter, row: Uint8Array, start: number): void {
-  const { decode, values } = converter;
+function createColorCache(converter: Converter): ColorCache {
+  const components = converter.space.components;
+  const matted = converter.matte !== undefined;
+  const stride = components + 1;
+  const keys = new Uint16Array(CACHE_SIZE * stride);
+  const known = new Uint8Array(CACHE_SIZE);
+  const table = new Uint8Array(CACHE_SIZE * RGB_CHANNELS);
+  return {
+    table,
+    find(row, start, alphaByte) {
+      const alphaKey = matted ? alphaByte : 0;
+      let hash = alphaKey;
+      for (let index = 0; index < components; index++) {
+        hash = Math.imul(hash ^ (row[start + index] ?? 0), HASH_FACTOR);
+      }
+      const slot =
+        components === 1 && !matted
+          ? (row[start] ?? 0) & (CACHE_SIZE - 1)
+          : hash >>> (32 - CACHE_BITS);
+      const key = slot * stride;
+      let hit = known[slot] === 1 && keys[key + components] === alphaKey;
+      for (let index = 0; hit && index < components; index++) {
+        hit = keys[key + index] === row[start + index];
+      }
+      const offset = slot * RGB_CHANNELS;
+      if (hit) return offset;
+      for (let index = 0; index < components; index++) keys[key + index] = row[start + index] ?? 0;
+      keys[key + components] = alphaKey;
+      known[slot] = 1;
+      convertColor(converter, row, start, alphaByte);
+      const scale = matted ? alphaByte / CHANNEL_MAX : 1;
+      for (let channel = 0; channel < RGB_CHANNELS; channel++) {
+        table[offset + channel] = toChannel((converter.rgb[channel] ?? 0) * scale);
+      }
+      return offset;
+    },
+  };
+}
+
+function convertColor(converter: Converter, row: Samples, start: number, alphaByte: number): void {
+  const { space, decode, maxSample, matte, values, base, rgb } = converter;
   for (let index = 0; index < values.length; index++) {
     const low = decode[2 * index] ?? 0;
     const high = decode[2 * index + 1] ?? 1;
-    values[index] = low + ((row[start + index] ?? 0) / MAX_SAMPLE) * (high - low);
+    values[index] = low + ((row[start + index] ?? 0) / maxSample) * (high - low);
   }
-}
-
-function convertMatted(
-  converter: Converter,
-  row: Uint8Array,
-  start: number,
-  matte: readonly number[],
-  alpha: number,
-): void {
-  decodePixel(converter, row, start);
-  const { space, values, rgb } = converter;
+  if (matte === undefined) {
+    writeRgb(space, values, rgb);
+    return;
+  }
+  const alpha = alphaByte / CHANNEL_MAX;
   if (space.kind !== 'indexed') {
-    removeMatte(values, values, matte, alpha);
+    removeMatte(values, 0, values, matte, alpha);
     writeRgb(space, values, rgb);
     return;
   }
   const hival = space.ranges[1] ?? 0;
   const entry = Math.min(hival, Math.max(0, Math.round(values[0] ?? 0)));
-  const base = new Float64Array(space.base.components);
-  removeMatte(space.table.subarray(entry * base.length), base, matte, alpha);
+  removeMatte(space.table, entry * base.length, base, matte, alpha);
   writeRgb(space.base, base, rgb);
 }
 
 function removeMatte(
   stored: Float64Array,
+  start: number,
   out: Float64Array,
   matte: readonly number[],
   alpha: number,
 ): void {
   for (let index = 0; index < out.length; index++) {
     const background = matte[index] ?? 0;
-    out[index] = background + ((stored[index] ?? 0) - background) / alpha;
+    out[index] = background + ((stored[start + index] ?? 0) - background) / alpha;
   }
-}
-
-function createPixelColors(converter: Converter): PixelColors {
-  const components = converter.space.components;
-  if (components === 1) return createByteColors(converter);
-  if (components <= MAX_PACKED_COMPONENTS) return createHashedColors(converter);
-  return createRepeatedColors(converter);
-}
-
-function storeColor(
-  converter: Converter,
-  row: Uint8Array,
-  start: number,
-  table: Uint8Array,
-  offset: number,
-): void {
-  decodePixel(converter, row, start);
-  writeRgb(converter.space, converter.values, converter.rgb);
-  table[offset] = toChannel(converter.rgb[0] ?? 0);
-  table[offset + 1] = toChannel(converter.rgb[1] ?? 0);
-  table[offset + 2] = toChannel(converter.rgb[2] ?? 0);
-}
-
-function createByteColors(converter: Converter): PixelColors {
-  const table = new Uint8Array(BYTE_VALUES * RGB_CHANNELS);
-  const known = new Uint8Array(BYTE_VALUES);
-  return {
-    table,
-    find(row, start) {
-      const sample = row[start] ?? 0;
-      const offset = sample * RGB_CHANNELS;
-      if (known[sample] === 0) {
-        storeColor(converter, row, start, table, offset);
-        known[sample] = 1;
-      }
-      return offset;
-    },
-  };
-}
-
-function createHashedColors(converter: Converter): PixelColors {
-  const table = new Uint8Array(CACHE_SIZE * RGB_CHANNELS);
-  const known = new Uint8Array(CACHE_SIZE);
-  const keys = new Uint32Array(CACHE_SIZE);
-  const components = converter.space.components;
-  return {
-    table,
-    find(row, start) {
-      let key = 0;
-      for (let index = 0; index < components; index++) {
-        key = ((key << 8) | (row[start + index] ?? 0)) >>> 0;
-      }
-      const slot = Math.imul(key, HASH_FACTOR) >>> (32 - CACHE_BITS);
-      const offset = slot * RGB_CHANNELS;
-      if (known[slot] === 0 || keys[slot] !== key) {
-        storeColor(converter, row, start, table, offset);
-        known[slot] = 1;
-        keys[slot] = key;
-      }
-      return offset;
-    },
-  };
-}
-
-function createRepeatedColors(converter: Converter): PixelColors {
-  const table = new Uint8Array(RGB_CHANNELS);
-  const last = new Uint8Array(converter.space.components);
-  let filled = false;
-  return {
-    table,
-    find(row, start) {
-      let same = filled;
-      for (let index = 0; index < last.length; index++) {
-        const sample = row[start + index] ?? 0;
-        if (last[index] !== sample) same = false;
-        last[index] = sample;
-      }
-      if (!same) storeColor(converter, row, start, table, 0);
-      filled = true;
-      return 0;
-    },
-  };
 }

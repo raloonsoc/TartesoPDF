@@ -2,13 +2,21 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfStream } from '../cos/objects.ts';
 import { ImageError } from '../images/image-error.ts';
 import { decodeJpeg } from '../images/jpeg.ts';
-import { unpackSamples } from '../images/samples.ts';
+import { unpackSamples, unpackWideSamples } from '../images/samples.ts';
 
 const MAX_COMPONENT_VALUE = 255;
 
 export type ComponentRows = {
   rows(): Iterator<Uint8Array>;
 };
+
+export type SampleRows = {
+  readonly maxSample: number;
+  rows(): Iterator<Uint8Array | Uint16Array>;
+};
+
+const WIDE_BITS = 16;
+const MAX_WIDE_SAMPLE = 65_535;
 
 export type ComponentRowsOptions = {
   readonly width: number;
@@ -48,6 +56,24 @@ export function createComponentRows(
     decode: options.decode,
   });
   return { rows: () => samples.rows() };
+}
+
+export function createSampleRows(
+  document: CosDocument,
+  stream: PdfStream,
+  options: Omit<ComponentRowsOptions, 'decode'>,
+): SampleRows {
+  const { width, height, components, bitsPerComponent } = options;
+  if (bitsPerComponent === WIDE_BITS) {
+    const streamData = document.readImageStream(stream);
+    if (streamData.kind !== 'dct') {
+      const samples = unpackWideSamples(streamData.data, width, height, components);
+      return { maxSample: MAX_WIDE_SAMPLE, rows: () => samples.rows() };
+    }
+  }
+  const decode = Array.from({ length: components * 2 }, (_, index) => index % 2);
+  const bytes = createComponentRows(document, stream, { ...options, decode });
+  return { maxSample: MAX_COMPONENT_VALUE, rows: () => bytes.rows() };
 }
 
 function applyDecodeToRows(

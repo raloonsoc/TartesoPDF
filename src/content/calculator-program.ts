@@ -57,6 +57,7 @@ const MAX_CALCULATOR_INSTRUCTIONS = 1 << 20;
 const MAX_CALCULATOR_NESTING = 64;
 const MAX_INTEGER = 2 ** 31 - 1;
 const MAX_TOKEN_LENGTH = 32;
+const INITIAL_CAPACITY = 64;
 const INTEGER_PATTERN = /^[+-]?\d+$/;
 const NUMBER_PATTERN = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;
 
@@ -116,8 +117,8 @@ type Assembler = {
 
 export function parseCalculatorProgram(bytes: Uint8Array): CalculatorProgram {
   const assembler: Assembler = {
-    codes: new Uint8Array(64),
-    operands: new Float64Array(64),
+    codes: new Uint8Array(INITIAL_CAPACITY),
+    operands: new Float64Array(INITIAL_CAPACITY),
     length: 0,
     blocks: [],
   };
