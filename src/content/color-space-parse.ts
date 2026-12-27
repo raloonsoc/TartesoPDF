@@ -8,13 +8,14 @@ import {
   DEVICE_CMYK,
   DEVICE_GRAY,
   DEVICE_RGB,
+  DIRECT_CMYK,
   MAX_COLOR_COMPONENTS,
   unitRanges,
 } from './color-space.ts';
 import { iccColorSpace } from './icc-space.ts';
 import { createIndexedSpace } from './indexed-color-space.ts';
 import { compileFunction } from './pdf-function.ts';
-import { pageScope, reportPageProblem } from './page-scope.ts';
+import { pageScope, reportPageProblem, usesDirectCmyk } from './page-scope.ts';
 
 export type ColorSpaceResolution =
   | { readonly kind: 'supported'; readonly space: ColorSpace }
@@ -101,7 +102,7 @@ function scopedCache(document: CosDocument): WeakMap<PdfArray, CachedSpace> {
 }
 
 function parseName(state: ParseState, name: string, depth: number): Parsed {
-  const device = deviceColorSpace(name);
+  const device = deviceColorSpace(state.document, name);
   if (device !== undefined) return supported(remapDevice(state, name, device, depth));
   if (name === 'Pattern') return { kind: 'pattern', base: undefined };
   const missing = `No se encontró el espacio de color /${name} en los recursos`;
@@ -167,7 +168,7 @@ function parseArray(state: ParseState, array: PdfArray, depth: number): Parsed {
     throw new PdfError('El espacio de color no tiene nombre de familia');
   }
   if (family.value === 'Pattern') return parsePattern(state, array, depth);
-  const device = deviceColorSpace(family.value);
+  const device = deviceColorSpace(state.document, family.value);
   if (device !== undefined) return supported(remapDevice(state, family.value, device, depth));
   switch (family.value) {
     case 'CalGray':
@@ -238,7 +239,8 @@ function parseIccBased(
   if (dictionary === undefined) throw new PdfError('El perfil de /ICCBased no es válido');
   const entry = dictionary.entries.get('N');
   const count = entry === undefined ? undefined : state.document.resolve(entry);
-  const device = [DEVICE_GRAY, DEVICE_RGB, DEVICE_CMYK].find((space) => space.components === count);
+  const devices = [DEVICE_GRAY, DEVICE_RGB, deviceCmyk(state.document)];
+  const device = devices.find((space) => space.components === count);
   const declared = readIccAlternate(state, dictionary, depth);
   const matches = device === undefined || declared?.components === count;
   const alternate = (matches ? declared : undefined) ?? device;
@@ -320,14 +322,18 @@ function readColorants(document: CosDocument, object: PdfObject | undefined): st
   });
 }
 
-function deviceColorSpace(name: string): ColorSpace | undefined {
+export function deviceCmyk(document: CosDocument): ColorSpace {
+  return usesDirectCmyk(document) ? DIRECT_CMYK : DEVICE_CMYK;
+}
+
+function deviceColorSpace(document: CosDocument, name: string): ColorSpace | undefined {
   switch (name) {
     case 'DeviceGray':
       return DEVICE_GRAY;
     case 'DeviceRGB':
       return DEVICE_RGB;
     case 'DeviceCMYK':
-      return DEVICE_CMYK;
+      return deviceCmyk(document);
     default:
       return undefined;
   }

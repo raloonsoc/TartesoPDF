@@ -7,6 +7,7 @@ import { decodeJpx, type JpxImage, type JpxOptions } from '../images/jpx.ts';
 import type { JpxColorSpace } from '../images/jpx-boxes.ts';
 import type { JpxBudget } from '../images/jpx-budget.ts';
 import { type ColorSpace, DEVICE_CMYK, DEVICE_GRAY, DEVICE_RGB } from './color-space.ts';
+import { deviceCmyk } from './color-space-parse.ts';
 import { labSpace } from './cie-space-parse.ts';
 import type { ImagePlane } from './draw-target.ts';
 import type { ComponentRows, SampleRows } from './image-component-rows.ts';
@@ -124,7 +125,8 @@ export function readJpxSource(
     budget,
     reducible,
   });
-  const space = declared ?? jpxColorSpace(image);
+  const own = declared ?? jpxColorSpace(image);
+  const space = own === DEVICE_CMYK ? deviceCmyk(document) : own;
   const channels = jpxColorChannels(image, space.components);
   const depth = image.depth(channels);
   const { width, height, extent, problem } = image;

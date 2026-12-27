@@ -2,16 +2,24 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import { asDictionary } from '../cos/page-attributes.ts';
 import { PdfError } from '../cos/pdf-error.ts';
-import { type ColorSpace, colorFromComponents, DEVICE_GRAY } from './color-space.ts';
+import {
+  type ColorSpace,
+  colorFromComponents,
+  DEVICE_CMYK,
+  DEVICE_GRAY,
+  DIRECT_CMYK,
+} from './color-space.ts';
 import { resolveColorSpace } from './color-space-parse.ts';
 import type { Color, SoftMaskHandle } from './draw-target.ts';
 import { formDeviceBounds, type FormGeometry, readFormGeometry } from './form-geometry.ts';
 import { renderSoftMaskForm, readXObjectSubtype } from './form-xobject.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
 import { multiply } from './matrix.ts';
+import { runWithCmykConversion } from './page-scope.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
 import { sampleTransferFunction } from './transfer-function.ts';
 
+const CMYK_COMPONENTS = 4;
 const BLACK: Color = { red: 0, green: 0, blue: 0 };
 
 export function applyExtGStateSoftMask(
@@ -68,7 +76,16 @@ export function applyExtGStateSoftMask(
     return setSoftMask.call(
       context.target,
       (maskTarget) => {
-        renderSoftMaskForm(context, maskForm.stream, maskForm.name, maskForm.geometry, maskTarget);
+        const direct = subtype === 'luminosity' && maskForm.directCmyk;
+        runWithCmykConversion(document, direct, () => {
+          renderSoftMaskForm(
+            context,
+            maskForm.stream,
+            maskForm.name,
+            maskForm.geometry,
+            maskTarget,
+          );
+        });
       },
       { kind: subtype, backdrop, bounds, transfer },
     );
@@ -118,6 +135,7 @@ type MaskForm = {
   readonly name: string;
   readonly geometry: FormGeometry;
   readonly groupColorSpace: ColorSpace;
+  readonly directCmyk: boolean;
 };
 
 function readMaskForm(
@@ -162,7 +180,8 @@ function readMaskForm(
     fallbackResources,
   );
   if (groupColorSpace === undefined) return undefined;
-  return { stream: value, name: maskName, geometry, groupColorSpace };
+  const directCmyk = groupColorSpace.components === CMYK_COMPONENTS;
+  return { stream: value, name: maskName, geometry, groupColorSpace, directCmyk };
 }
 
 function readMaskGroupColorSpace(
@@ -224,7 +243,7 @@ function readBackdropColor(
     addProblem(recorder, `Valor inválido para /BC en la máscara suave de /${name}`);
     return undefined;
   }
-  const space = maskForm.groupColorSpace;
+  const space = maskForm.groupColorSpace === DEVICE_CMYK ? DIRECT_CMYK : maskForm.groupColorSpace;
   const count = space.components;
   if (value.items.length !== count) {
     addProblem(

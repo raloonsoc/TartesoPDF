@@ -2,6 +2,8 @@ import type { CosDocument } from '../cos/document.ts';
 
 type PageScope = {
   readonly report: (message: string) => void;
+  readonly directCmyk: boolean;
+  twin?: PageScope;
 };
 
 const scopes = new WeakMap<CosDocument, PageScope>();
@@ -12,13 +14,36 @@ export function runInPageScope(
   run: () => void,
 ): void {
   const previous = scopes.get(document);
-  scopes.set(document, { report });
+  scopes.set(document, { report, directCmyk: false });
   try {
     run();
   } finally {
     if (previous === undefined) scopes.delete(document);
     else scopes.set(document, previous);
   }
+}
+
+export function runWithCmykConversion(
+  document: CosDocument,
+  directCmyk: boolean,
+  run: () => void,
+): void {
+  const previous = scopes.get(document);
+  if (previous === undefined || previous.directCmyk === directCmyk) {
+    run();
+    return;
+  }
+  previous.twin ??= { report: previous.report, directCmyk, twin: previous };
+  scopes.set(document, previous.twin);
+  try {
+    run();
+  } finally {
+    scopes.set(document, previous);
+  }
+}
+
+export function usesDirectCmyk(document: CosDocument): boolean {
+  return scopes.get(document)?.directCmyk === true;
 }
 
 export function pageScope(document: CosDocument): object {

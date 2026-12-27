@@ -11,7 +11,8 @@ type ColorSpaceShape = {
 
 export type ColorSpace = ColorSpaceShape &
   (
-    | { readonly kind: 'gray' | 'rgb' | 'cmyk' }
+    | { readonly kind: 'gray' | 'rgb' }
+    | { readonly kind: 'cmyk'; readonly direct: boolean }
     | {
         readonly kind: 'cal-gray';
         readonly gamma: number;
@@ -54,7 +55,8 @@ export const MAX_COLOR_COMPONENTS = 32;
 export const BLACK_COLOR: Color = { red: 0, green: 0, blue: 0 };
 export const DEVICE_GRAY: ColorSpace = deviceSpace('gray', 1);
 export const DEVICE_RGB: ColorSpace = deviceSpace('rgb', 3);
-export const DEVICE_CMYK: ColorSpace = deviceSpace('cmyk', 4);
+export const DEVICE_CMYK: ColorSpace = cmykSpace(false);
+export const DIRECT_CMYK: ColorSpace = cmykSpace(true);
 
 export function unitRanges(components: number): Float64Array {
   const ranges = new Float64Array(components * 2);
@@ -112,13 +114,16 @@ export function writeRgb(space: ColorSpace, components: Float64Array, rgb: Float
       rgb[2] = component(space, components, 2);
       return;
     case 'cmyk':
-      writeCmykRgb(
-        component(space, components, 0),
-        component(space, components, 1),
-        component(space, components, 2),
-        component(space, components, 3),
-        rgb,
-      );
+      if (space.direct) writeDirectCmykRgb(space, components, rgb);
+      else {
+        writeCmykRgb(
+          component(space, components, 0),
+          component(space, components, 1),
+          component(space, components, 2),
+          component(space, components, 3),
+          rgb,
+        );
+      }
       return;
     case 'cal-gray': {
       const level = component(space, components, 0) ** space.gamma;
@@ -129,6 +134,17 @@ export function writeRgb(space: ColorSpace, components: Float64Array, rgb: Float
     default:
       writeDerivedRgb(space, components, rgb);
   }
+}
+
+function writeDirectCmykRgb(
+  space: ColorSpaceShape,
+  components: Float64Array,
+  rgb: Float64Array,
+): void {
+  const black = component(space, components, 3);
+  rgb[0] = 1 - Math.min(1, component(space, components, 0) + black);
+  rgb[1] = 1 - Math.min(1, component(space, components, 1) + black);
+  rgb[2] = 1 - Math.min(1, component(space, components, 2) + black);
 }
 
 function writeDerivedRgb(
@@ -204,6 +220,10 @@ function component(space: ColorSpaceShape, components: Float64Array, index: numb
   return Math.min(value, high);
 }
 
-function deviceSpace(kind: 'gray' | 'rgb' | 'cmyk', components: number): ColorSpace {
+function deviceSpace(kind: 'gray' | 'rgb', components: number): ColorSpace {
   return { kind, components, ranges: unitRanges(components) };
+}
+
+function cmykSpace(direct: boolean): ColorSpace {
+  return { kind: 'cmyk', direct, components: 4, ranges: unitRanges(4) };
 }

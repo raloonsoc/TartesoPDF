@@ -22,7 +22,7 @@ import { createOperatorBudget, readContentOperators } from './operator-reader.ts
 import type { Operand } from './operand-parser.ts';
 import { createOptionalContent } from './optional-content.ts';
 import { PATH_HANDLERS } from './path-operators.ts';
-import { runInPageScope } from './page-scope.ts';
+import { runInPageScope, runWithCmykConversion } from './page-scope.ts';
 import { createPathState } from './path-builder.ts';
 import {
   createPatternState,
@@ -278,10 +278,14 @@ export function interpretTilingPattern(
   if (guardsClips) target.saveClip?.();
   try {
     if (pattern.paintType === 1) {
-      applyInitialColorSpace(context.document, context.resources, context.graphics);
+      runWithCmykConversion(context.document, pattern.directCmyk, () => {
+        applyInitialColorSpace(context.document, context.resources, context.graphics);
+      });
     }
     target.clipPath?.(createBBoxPath(pattern.bbox), 'nonzero', tileMatrix);
-    context.interpretContent(bytes);
+    runWithCmykConversion(context.document, pattern.directCmyk, () => {
+      context.interpretContent(bytes);
+    });
   } catch (error) {
     if (error instanceof PdfError) addProblem(recorder, error.message);
     else throw error;

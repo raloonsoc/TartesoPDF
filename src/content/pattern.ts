@@ -11,6 +11,7 @@ import type { PageImageState } from './image-cache.ts';
 import { IDENTITY, type Matrix } from './matrix.ts';
 import type { OptionalContent } from './optional-content.ts';
 import type { OperatorBudget } from './operator-reader.ts';
+import { usesDirectCmyk } from './page-scope.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
 import { type Shading, resolveShading } from './shading.ts';
 import type { GlyphState } from './type3-glyphs.ts';
@@ -54,6 +55,7 @@ export type TilingPattern = {
   readonly matrix: Matrix;
   readonly stream: PdfStream;
   readonly resources: PdfDictionary | undefined;
+  readonly directCmyk: boolean;
   readonly runtime: PatternRuntime;
 };
 
@@ -192,6 +194,7 @@ function resolveTilingPattern(
     matrix,
     stream,
     resources,
+    directCmyk: usesDirectCmyk(document),
     runtime,
   };
 }

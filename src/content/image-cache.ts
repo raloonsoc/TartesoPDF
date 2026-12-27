@@ -8,20 +8,22 @@ import {
   findImageXObjectStream,
   readImageHeader,
 } from './image-xobject.ts';
+import { pageScope } from './page-scope.ts';
 
 const MAX_FIRST_USE_CACHE_PIXELS = 1_000_000;
 const MAX_CACHED_IMAGE_BYTES = 128 * 1024 * 1024;
 const DECODE_PIXEL_WORK = 4;
 
 export type PageImageState = {
-  readonly entries: Map<PdfDictionary | undefined, Map<PdfStream, DrawImage>>;
+  readonly entries: Map<object, Map<PdfDictionary | undefined, Map<PdfStream, DrawImage>>>;
   cachedBytes: number;
   readonly decoded: Set<PdfStream>;
   lastLarge: LargeImage | undefined;
-  readonly inline: Map<PdfDictionary | undefined, Map<PdfString, DrawImage>>;
+  readonly inline: Map<object, Map<PdfDictionary | undefined, Map<PdfString, DrawImage>>>;
 };
 
 type LargeImage = {
+  readonly scope: object;
   readonly resources: PdfDictionary | undefined;
   readonly stream: PdfStream;
   readonly image: DrawImage;
@@ -44,24 +46,27 @@ export function loadPageImage(
   state: PageImageState,
 ): DrawImage {
   const stream = findImageXObjectStream(document, resources, name);
-  const resourceKey = resources;
-  let byStream = state.entries.get(resourceKey);
+  const scope = pageScope(document);
+  const entries = scoped(state.entries, scope);
+  let byStream = entries.get(resources);
   const cached = byStream?.get(stream);
   if (cached !== undefined) return cached;
   const { lastLarge } = state;
-  if (lastLarge?.stream === stream && lastLarge.resources === resources) return lastLarge.image;
+  const repeated =
+    lastLarge?.scope === scope && lastLarge.stream === stream && lastLarge.resources === resources;
+  if (repeated) return lastLarge.image;
   state.lastLarge = undefined;
   const source = buildImage(document, resources, stream, name, state.cachedBytes, state);
   if (source.kind === 'large') {
     if (state.cachedBytes + source.bytes > MAX_CACHED_IMAGE_BYTES) {
-      state.lastLarge = { resources, stream, image: source.image };
+      state.lastLarge = { scope, resources, stream, image: source.image };
     }
     return source.image;
   }
   state.cachedBytes += source.bytes;
   if (byStream === undefined) {
     byStream = new Map();
-    state.entries.set(resourceKey, byStream);
+    entries.set(resources, byStream);
   }
   byStream.set(stream, source.image);
   return source.image;
@@ -83,7 +88,8 @@ export function loadReplayedInlineImage(
   dictionary: PdfDictionary,
   state: PageImageState,
 ): DrawImage {
-  let byData = state.inline.get(resources);
+  const inline = scoped(state.inline, pageScope(document));
+  let byData = inline.get(resources);
   const cached = byData?.get(data);
   if (cached !== undefined) return cached;
   const stream = document.createInlineStream(dictionary, data.bytes);
@@ -92,11 +98,20 @@ export function loadReplayedInlineImage(
     state.cachedBytes += built.bytes;
     if (byData === undefined) {
       byData = new Map();
-      state.inline.set(resources, byData);
+      inline.set(resources, byData);
     }
     byData.set(data, built.image);
   }
   return built.image;
+}
+
+function scoped<Value>(byScope: Map<object, Map<PdfDictionary | undefined, Value>>, scope: object) {
+  let byResources = byScope.get(scope);
+  if (byResources === undefined) {
+    byResources = new Map();
+    byScope.set(scope, byResources);
+  }
+  return byResources;
 }
 
 type BuiltImage =
