@@ -1,4 +1,4 @@
-import { RasterError } from './raster-error.ts';
+import type { WorkCharge } from './coverage.ts';
 
 export type Triangles = {
   readonly positions: Float64Array;
@@ -23,29 +23,20 @@ export type PixelWindow = {
   readonly bottom: number;
 };
 
-export type WorkBudget = {
-  remaining: number;
-};
-
+const MESH_PIXEL_WORK = 4;
+const TRIANGLE_SETUP_WORK = 16;
 const EDGE_TOLERANCE_PIXELS = 1e-7;
 const MINIMUM_DOUBLE_AREA = 1e-12;
 const PARAMETER_TOLERANCE = 1e-6;
 
-export function chargeWork(budget: WorkBudget, amount: number): void {
-  budget.remaining -= amount;
-  if (budget.remaining < 0) {
-    throw new RasterError('Las mallas superan el presupuesto de píxeles de la página');
-  }
-}
-
 export function rasterizeTriangles(
   triangles: Triangles,
   window: PixelWindow,
-  budget: WorkBudget,
+  charge: WorkCharge,
 ): MeshCoverage {
   const width = Math.max(0, window.right - window.left);
   const height = Math.max(0, window.bottom - window.top);
-  chargeWork(budget, width * height);
+  charge(width * height * MESH_PIXEL_WORK);
   const owners = new Int32Array(width * height).fill(-1);
   const { positions, indices, groups } = triangles;
   const parameters = new Float32Array(groups === undefined ? 0 : owners.length * 2);
@@ -66,7 +57,9 @@ export function rasterizeTriangles(
     const right = Math.min(window.right, Math.floor(Math.max(ax, bx, cx) - 0.5) + 1);
     const top = Math.max(window.top, Math.ceil(Math.min(ay, by, cy) - 0.5));
     const bottom = Math.min(window.bottom, Math.floor(Math.max(ay, by, cy) - 0.5) + 1);
-    chargeWork(budget, 1 + Math.max(0, right - left) * Math.max(0, bottom - top));
+    charge(
+      TRIANGLE_SETUP_WORK + Math.max(0, right - left) * Math.max(0, bottom - top) * MESH_PIXEL_WORK,
+    );
     const sign = area > 0 ? 1 : -1;
     const slackAb = -EDGE_TOLERANCE_PIXELS * Math.hypot(bx - ax, by - ay);
     const slackBc = -EDGE_TOLERANCE_PIXELS * Math.hypot(cx - bx, cy - by);

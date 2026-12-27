@@ -4,6 +4,7 @@ import { FontError } from '../fonts/font-error.ts';
 import { buildRangeIndex, lookupRangeIndex } from '../fonts/range-index.ts';
 
 const WIDTH_UNITS = 1000;
+const MAX_CID = 65_535;
 const DEFAULT_HORIZONTAL_WIDTH = 1000;
 const DEFAULT_VERTICAL_ORIGIN_Y = 880;
 const DEFAULT_VERTICAL_DISPLACEMENT = -1000;
@@ -107,7 +108,7 @@ function parseHorizontalWidths(document: CosDocument, dictionary: PdfDictionary)
     const nested = asArray(secondValue);
     if (nested !== undefined) {
       let cid = first;
-      for (let itemIndex = 0; itemIndex < nested.items.length; itemIndex++) {
+      for (let itemIndex = 0; itemIndex < nested.items.length && cid <= MAX_CID; itemIndex++) {
         steps += 1;
         if (steps > MAX_METRIC_STEPS) {
           throw new FontError(`La tabla /W supera el tope de ${MAX_METRIC_STEPS} elementos`);
@@ -125,13 +126,15 @@ function parseHorizontalWidths(document: CosDocument, dictionary: PdfDictionary)
     const last = readNumber(document, secondObject);
     const width = readNumber(document, array.items[index + 2]);
     if (last !== undefined && width !== undefined && Number.isInteger(last) && last >= first) {
-      ranges.push({
-        start: first,
-        end: last,
-        width: width / WIDTH_UNITS,
-        order,
-      });
-      order += 1;
+      if (first <= MAX_CID) {
+        ranges.push({
+          start: first,
+          end: Math.min(last, MAX_CID),
+          width: width / WIDTH_UNITS,
+          order,
+        });
+        order += 1;
+      }
       index += 3;
       continue;
     }
@@ -178,7 +181,11 @@ function parseVerticalMetrics(document: CosDocument, dictionary: PdfDictionary):
     const nested = asArray(document.resolve(secondObject));
     if (nested !== undefined) {
       let cid = first;
-      for (let itemIndex = 0; itemIndex + 2 < nested.items.length; itemIndex += 3) {
+      for (
+        let itemIndex = 0;
+        itemIndex + 2 < nested.items.length && cid <= MAX_CID;
+        itemIndex += 3
+      ) {
         steps += 3;
         if (steps > MAX_METRIC_STEPS) {
           throw new FontError(`La tabla /W2 supera el tope de ${MAX_METRIC_STEPS} elementos`);
@@ -212,15 +219,17 @@ function parseVerticalMetrics(document: CosDocument, dictionary: PdfDictionary):
       Number.isInteger(last) &&
       last >= first
     ) {
-      ranges.push({
-        start: first,
-        end: last,
-        displacement: displacement / WIDTH_UNITS,
-        originX: originX / WIDTH_UNITS,
-        originY: originY / WIDTH_UNITS,
-        order,
-      });
-      order += 1;
+      if (first <= MAX_CID) {
+        ranges.push({
+          start: first,
+          end: Math.min(last, MAX_CID),
+          displacement: displacement / WIDTH_UNITS,
+          originX: originX / WIDTH_UNITS,
+          originY: originY / WIDTH_UNITS,
+          order,
+        });
+        order += 1;
+      }
       index += 5;
       continue;
     }

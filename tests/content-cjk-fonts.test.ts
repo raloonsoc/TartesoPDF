@@ -36,7 +36,7 @@ function render(font: Type0FontSpec, content: string) {
     }),
   );
   const result = document.renderPage(0, PAGE_WIDTH);
-  return { result, items: document.pageText(0) };
+  return { result, items: document.pageText(0).glyphs };
 }
 
 function cellPixels(

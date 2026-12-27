@@ -33,12 +33,16 @@ export type InlineComponents = (colorSpace: PdfObject) => number | undefined;
 
 export type InlineImageReader = {
   readonly components: InlineComponents;
+  readonly charge: ((units: number) => void) | undefined;
   measureBudget: number;
   unvalidatedFrom: number;
 };
 
-export function createInlineImageReader(components: InlineComponents): InlineImageReader {
-  return { components, measureBudget: MAX_MEASURE_BYTES, unvalidatedFrom: Infinity };
+export function createInlineImageReader(
+  components: InlineComponents,
+  charge?: (units: number) => void,
+): InlineImageReader {
+  return { components, charge, measureBudget: MAX_MEASURE_BYTES, unvalidatedFrom: Infinity };
 }
 
 type DataExtent = {
@@ -131,7 +135,9 @@ function measureFiltered(
     return findEncodedEnd(data, name.value, options, (object) => object, limit);
   });
   const damaged = lengths.every((length) => length === undefined);
-  reader.measureBudget -= damaged ? limit : Math.min(needed, limit);
+  const measured = damaged ? limit : Math.min(needed, limit);
+  reader.measureBudget -= measured;
+  reader.charge?.(measured);
   return damaged ? { kind: 'damaged' } : { kind: 'measured', lengths };
 }
 

@@ -69,9 +69,9 @@ function renderFont(
 
 function textOf(document: ReturnType<typeof openDocument>): {
   readonly text: readonly (string | undefined)[];
-  readonly items: ReturnType<ReturnType<typeof openDocument>['pageText']>;
+  readonly items: ReturnType<ReturnType<typeof openDocument>['pageText']>['glyphs'];
 } {
-  const items = document.pageText(0);
+  const items = document.pageText(0).glyphs;
   return { text: items.map((item) => item.text), items };
 }
 
@@ -113,7 +113,7 @@ describe('Dibujo de texto con TrueType incrustado', () => {
       mediaBox: '[0 0 200 200]',
     });
     expect(result.problemCount).toBe(0);
-    expect(document.pageText(0).map((item) => item.text)).toEqual(['A']);
+    expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['A']);
   });
 
   test('un glifo roto cuesta ese glifo y no la fuente', () => {
@@ -127,7 +127,7 @@ describe('Dibujo de texto con TrueType incrustado', () => {
     expect(result.problemCount).toBe(1);
     expect(pixel(result.surface, 45, 75)).toEqual(WHITE);
     expect(pixel(result.surface, 95, 90)).toEqual(BLACK);
-    expect(document.pageText(0).map((item) => item.text)).toEqual(['A', 'B']);
+    expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['A', 'B']);
   });
 
   test('sin /Widths usa los avances de la fuente', () => {
@@ -138,7 +138,7 @@ describe('Dibujo de texto con TrueType incrustado', () => {
     const document = openDocument(
       buildTextPdf({ fonts: [font], content: 'BT /F1 10 Tf 10 20 Td (AB) Tj ET' }),
     );
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items).toHaveLength(2);
     expect(items[0]).toMatchObject({ text: 'A', x: 10, y: 20, width: 9 });
     expect(items[1]).toMatchObject({ text: 'B', x: 19, y: 20, width: 8 });
@@ -155,7 +155,7 @@ describe('Dibujo de texto con TrueType incrustado', () => {
     const document = openDocument(
       buildTextPdf({ fonts: [font], content: 'BT /F1 10 Tf (AB) Tj ET' }),
     );
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items).toHaveLength(2);
     expect(items[0]).toMatchObject({ text: 'A', x: 0, width: 5 });
     expect(items[1]).toMatchObject({ text: 'B', x: 5, width: 10 });
@@ -171,7 +171,7 @@ describe('Dibujo de texto con TrueType incrustado', () => {
     const document = openDocument(
       buildTextPdf({ fonts: [font], content: 'BT /F1 10 Tf (AB) Tj ET' }),
     );
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items[1]).toMatchObject({ text: 'B', x: 5, width: 0 });
   });
 });
@@ -184,7 +184,7 @@ describe('pageText', () => {
         content: 'BT /F1 10 Tf 50 100 Td (AB C) Tj ET',
       }),
     );
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items.map((item) => item.text)).toEqual(['A', 'B', ' ', 'C']);
     expect(items.map((item) => item.x)).toEqual([50, 55, 58, 60.5]);
     expect(items.map((item) => item.y)).toEqual([100, 100, 100, 100]);
@@ -198,7 +198,7 @@ describe('pageText', () => {
         content: 'BT /F1 12 Tf 10 20 Td <E980> Tj ET',
       }),
     );
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items.map((item) => item.text)).toEqual(['é', '€']);
     expect(items[0]?.x).toBeCloseTo(10);
     expect(items[0]?.y).toBeCloseTo(20);
@@ -221,7 +221,7 @@ describe('pageText', () => {
     expect(pixel(result.surface, 45, 75)).toEqual(WHITE);
     expect(pixel(result.surface, 60, 55)).toEqual(WHITE);
     expect(pixel(result.surface, 72, 55)).toEqual(BLACK);
-    expect(document.pageText(0).map((item) => item.text)).toEqual(['C', 'A']);
+    expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['C', 'A']);
   });
 
   test('sin /Encoding y no simbólica usa StandardEncoding para Unicode y glifos', () => {
@@ -232,7 +232,7 @@ describe('pageText', () => {
     expect(result.problemCount).toBe(0);
     expect(pixel(result.surface, 45, 75)).toEqual(BLACK);
     expect(pixel(result.surface, 95, 90)).toEqual(BLACK);
-    expect(document.pageText(0).map((item) => item.text)).toEqual(['A', 'B']);
+    expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['A', 'B']);
   });
 
   test('usa /ToUnicode con bfchar, bfrange, arrays y destinos de varios caracteres', () => {
@@ -263,7 +263,7 @@ describe('pageText', () => {
         content: 'BT /F1 10 Tf <414243444546474849> Tj ET',
       }),
     );
-    expect(document.pageText(0).map((item) => item.text)).toEqual([
+    expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual([
       'XY',
       'fi',
       'a',
@@ -287,7 +287,7 @@ describe('pageText', () => {
         expect(pixel(result.surface, x, y)).toEqual(WHITE);
       }
     }
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items.map((item) => item.text)).toEqual(['A', 'B']);
     expect(items[0]?.x).toBeCloseTo(10);
     expect(items[0]?.y).toBeCloseTo(20);
@@ -304,7 +304,7 @@ describe('pageText', () => {
         content: 'BT /F1 10 Tf 0 1 -1 0 100 200 Tm (A) Tj ET',
       }),
     );
-    const [item] = document.pageText(0);
+    const [item] = document.pageText(0).glyphs;
     expect(item).toMatchObject({ text: 'A', x: 100, y: 200, width: 5 });
   });
 
@@ -323,7 +323,7 @@ describe('pageText', () => {
     const rendered = document.renderPage(0, 200);
     expect(rendered.problemCount).toBe(0);
     expect(pixel(rendered.surface, 45, 75)).toEqual(BLACK);
-    expect(document.pageText(0).map((item) => item.text)).toEqual(['A']);
+    expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['A']);
   });
 });
 
@@ -356,7 +356,7 @@ describe('Rescates de fuentes', () => {
     expect(result.problemCount).toBe(0);
     expect(pixel(result.surface, 45, 75)).toEqual(BLACK);
     expect(pixel(result.surface, 95, 90)).toEqual(BLACK);
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items.map((item) => item.text)).toEqual([undefined, undefined]);
     expect(items.map((item) => item.x)).toEqual([20, 70]);
   });
@@ -379,7 +379,7 @@ describe('Rescates de fuentes', () => {
     expect(result.problemCount).toBe(0);
     expect(pixel(result.surface, 45, 75)).toEqual(BLACK);
     expect(pixel(result.surface, 95, 90)).toEqual(BLACK);
-    expect(document.pageText(0).map((item) => item.text)).toEqual(['A', 'B']);
+    expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['A', 'B']);
   });
 
   test('una fuente sin cmap ni post usa el código como glifo', () => {
@@ -423,7 +423,7 @@ describe('Rescates de fuentes', () => {
     expect(pixel(result.surface, 20, 80)).toEqual(RED);
     expect(pixel(result.surface, 70, 80)).toEqual(GREEN);
     expect(inkBounds(result.surface, SUBSTITUTE_GLYPH_BOX)).toBeDefined();
-    expect(document.pageText(0).map((item) => item.text)).toEqual(['A', 'B', 'A']);
+    expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['A', 'B', 'A']);
   });
 
   test('una fuente sin programa y de nombre desconocido avanza, conserva Unicode y se dibuja', () => {
@@ -444,7 +444,7 @@ describe('Rescates de fuentes', () => {
     expect(result.problemCount).toBe(0);
     const box = { left: 10, right: 20, top: 35, bottom: 55 };
     expect(inkBounds(result.surface, box)).toBeDefined();
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items).toHaveLength(200);
     expect(items[0]).toMatchObject({ text: 'A', x: 10 });
     expect(items[0]?.width).toBeCloseTo(6);
@@ -469,7 +469,7 @@ describe('Rescates de fuentes', () => {
     const result = document.renderPage(0, 100);
     expect(result.problemCount).toBe(1);
     expect(pixel(result.surface, 50, 50)).toEqual(WHITE);
-    expect(document.pageText(0)).toHaveLength(200);
+    expect(document.pageText(0).glyphs).toHaveLength(200);
   });
 
   test('una fuente Type0 no se dibuja, no avanza y anota un solo problema', () => {
@@ -481,7 +481,7 @@ describe('Rescates de fuentes', () => {
     const result = document.renderPage(0, 100);
     expect(result.problemCount).toBe(1);
     expect(pixel(result.surface, 50, 50)).toEqual(WHITE);
-    expect(document.pageText(0)).toEqual([]);
+    expect(document.pageText(0).glyphs).toEqual([]);
   });
 
   test('el texto de una fuente no incrustada no consume el tope de problemas', () => {
@@ -508,9 +508,9 @@ describe('Rescates de fuentes', () => {
 describe('Errores de pageText', () => {
   test('una página inexistente o un índice no entero da PageError', () => {
     const document = openDocument(buildTextPdf({ fonts: [BASE_FONT], content: '' }));
-    expect(() => document.pageText(1)).toThrow(PageError);
-    expect(() => document.pageText(-1)).toThrow(PageError);
-    expect(() => document.pageText(0.5)).toThrow(PageError);
+    expect(() => document.pageText(1).glyphs).toThrow(PageError);
+    expect(() => document.pageText(-1).glyphs).toThrow(PageError);
+    expect(() => document.pageText(0.5).glyphs).toThrow(PageError);
   });
 
   test('una página rota da PageError con la causa original', () => {
@@ -525,7 +525,7 @@ describe('Errores de pageText', () => {
     const document = openDocument(bytes);
     let caught: unknown;
     try {
-      document.pageText(0);
+      document.pageText(0).glyphs;
     } catch (error) {
       caught = error;
     }

@@ -1,0 +1,120 @@
+import { expect, test } from 'bun:test';
+import { deflateSync } from 'node:zlib';
+import { BudgetExhaustedError, PageBudget } from '../src/cos/budget.ts';
+import { CosDocument } from '../src/cos/document.ts';
+import type { PdfStream } from '../src/cos/objects.ts';
+import { PdfError } from '../src/cos/pdf-error.ts';
+import { XrefEntryBudget } from '../src/cos/xref-section.ts';
+import { buildClassicPdf, type PdfFixture } from './pdf-builder.ts';
+
+function exhaustedResource(run: () => void): string | undefined {
+  try {
+    run();
+  } catch (error) {
+    if (error instanceof BudgetExhaustedError) return error.resource;
+    throw error;
+  }
+  return undefined;
+}
+
+function zeros(length: number): PdfFixture {
+  return { dictionary: '/Filter /FlateDecode', data: deflateSync(new Uint8Array(length)) };
+}
+
+function openWithStreams(
+  count: number,
+  length: number,
+  options?: { readonly maxRetainedBytes: number },
+): { document: CosDocument; streams: PdfStream[] } {
+  const objects = new Map<number, PdfFixture>([[1, '<< /Type /Catalog >>']]);
+  for (let index = 0; index < count; index += 1) objects.set(index + 2, zeros(length));
+  const document = CosDocument.open(buildClassicPdf(objects, '/Root 1 0 R'), options);
+  const streams: PdfStream[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const value = document.resolve({ kind: 'reference', objectNumber: index + 2, generation: 0 });
+    if (value === null || typeof value !== 'object' || value.kind !== 'stream') {
+      throw new Error('Se esperaba un stream');
+    }
+    streams.push(value);
+  }
+  return { document, streams };
+}
+
+test('el presupuesto de página se agota por trabajo y sigue agotado', () => {
+  const budget = new PageBudget({ maxWork: 100 });
+
+  budget.chargeWork(100);
+
+  expect(exhaustedResource(() => budget.chargeWork(1))).toBe('work');
+  expect(exhaustedResource(() => budget.checkDeadline())).toBe('work');
+});
+
+test('el plazo se comprueba cada cierto trabajo, no en cada cargo', () => {
+  let readings = 0;
+  const budget = new PageBudget({
+    maxMilliseconds: 10,
+    now: () => {
+      readings += 1;
+      return readings === 1 ? 0 : 11;
+    },
+  });
+  let charges = 0;
+
+  const resource = exhaustedResource(() => {
+    for (;;) {
+      budget.chargeWork(1);
+      charges += 1;
+    }
+  });
+
+  expect(resource).toBe('time');
+  expect(charges).toBeGreaterThan(10_000);
+  expect(readings).toBe(2);
+});
+
+test('muchos streams medianos agotan los bytes descomprimidos de la página', () => {
+  const { document, streams } = openWithStreams(5, 1000);
+  const budget = new PageBudget({ maxDecodedBytes: 3500 });
+  const lengths: number[] = [];
+
+  const resource = exhaustedResource(() => {
+    document.withPageBudget(budget, () => {
+      for (const stream of streams) lengths.push(document.readStream(stream).length);
+    });
+  });
+
+  expect(resource).toBe('decoded-bytes');
+  expect(lengths).toEqual([1000, 1000, 1000]);
+});
+
+test('fuera del presupuesto de una página los streams se leen como siempre', () => {
+  const { document, streams } = openWithStreams(1, 1000);
+  const budget = new PageBudget({ maxDecodedBytes: 10 });
+
+  exhaustedResource(() =>
+    document.withPageBudget(budget, () => document.readStream(streams[0] as PdfStream)),
+  );
+
+  expect(document.readStream(streams[0] as PdfStream)).toHaveLength(1000);
+});
+
+test('lo que se descomprime para conservarlo tiene un tope por documento', () => {
+  const { document, streams } = openWithStreams(3, 1000, { maxRetainedBytes: 2500 });
+  const read = (index: number) => document.readRetainedStream(streams[index] as PdfStream);
+
+  read(0);
+  read(1);
+
+  expect(() => read(2)).toThrow(PdfError);
+  expect(() => read(2)).toThrow(/conservar/);
+  expect(document.readStream(streams[2] as PdfStream)).toHaveLength(1000);
+});
+
+test('los streams xref de un documento comparten un tope de bytes descomprimidos', () => {
+  const budget = new XrefEntryBudget(100);
+
+  budget.chargeDecodedBytes(60);
+
+  expect(budget.remainingDecodedBytes).toBe(40);
+  expect(() => budget.chargeDecodedBytes(41)).toThrow(PdfError);
+});

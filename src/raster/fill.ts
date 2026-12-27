@@ -1,6 +1,6 @@
 import type { PaintOptions } from './composite.ts';
 import type { Clip } from './clip-region.ts';
-import { fillEdges } from './coverage.ts';
+import { fillEdges, type WorkCharge } from './coverage.ts';
 import { buildPathEdges } from './edges.ts';
 import type { Path } from './path.ts';
 import { RasterError } from './raster-error.ts';
@@ -15,6 +15,7 @@ export function fillPath(
   color: Color,
   clip?: Clip,
   paint?: PaintOptions,
+  charge?: WorkCharge,
 ): void {
   validateColor(color);
   if (rule !== 'nonzero' && rule !== 'even-odd') {
@@ -22,5 +23,5 @@ export function fillPath(
   }
   const edges = buildPathEdges(path, surface.height);
   if (edges.count === 0) return;
-  fillEdges(surface, edges, rule === 'even-odd', color, clip, paint);
+  fillEdges(surface, edges, rule === 'even-odd', color, clip, paint, charge);
 }

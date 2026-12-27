@@ -1,5 +1,5 @@
-import type { Rectangle, Rotation } from '../cos/page-attributes.ts';
 import type { Matrix } from '../content/matrix.ts';
+import type { Rectangle, Rotation } from '../cos/page-attributes.ts';
 
 export type PageGeometry = {
   readonly widthPoints: number;

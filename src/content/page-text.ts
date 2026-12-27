@@ -1,11 +1,10 @@
+import { PageBudget, type PageLimits } from '../cos/budget.ts';
 import type { CosDocument } from '../cos/document.ts';
 import type { Page } from '../cos/page-tree.ts';
 import type { DrawTarget, GlyphRun } from './draw-target.ts';
-import { interpretPage } from './interpreter.ts';
+import { interpretPage, type PageCompletion } from './interpreter.ts';
 import { IDENTITY, type Matrix, multiply } from './matrix.ts';
 import type { FontCache } from './font-cache.ts';
-
-const WITHOUT_IMAGES = { drawImages: false };
 
 export type PageTextGlyph = {
   readonly text: string | undefined;
@@ -14,7 +13,17 @@ export type PageTextGlyph = {
   readonly width: number;
 };
 
-export function readPageText(document: CosDocument, page: Page, fonts: FontCache): PageTextGlyph[] {
+export type PageText = {
+  readonly glyphs: readonly PageTextGlyph[];
+  readonly completion: PageCompletion;
+};
+
+export function readPageText(
+  document: CosDocument,
+  page: Page,
+  fonts: FontCache,
+  limits?: PageLimits,
+): PageText {
   const glyphs: PageTextGlyph[] = [];
   const target: DrawTarget = {
     fillPath() {},
@@ -24,8 +33,10 @@ export function readPageText(document: CosDocument, page: Page, fonts: FontCache
     },
     drawImage() {},
   };
-  interpretPage(document, page, IDENTITY, target, fonts, WITHOUT_IMAGES);
-  return glyphs;
+  const budget = new PageBudget(limits);
+  const options = { drawImages: false, budget };
+  const { completion } = interpretPage(document, page, IDENTITY, target, fonts, options);
+  return { glyphs, completion };
 }
 
 function collectRun(run: GlyphRun, glyphs: PageTextGlyph[]): void {

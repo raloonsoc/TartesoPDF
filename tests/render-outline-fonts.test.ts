@@ -163,7 +163,7 @@ describe('Dibujo con fuentes CFF Type1C incrustadas', () => {
     expect(pixel(result.surface, 95, 75)).toEqual(BLACK);
     expect(pixel(result.surface, 72, 90)).toEqual(WHITE);
     expect(pixel(result.surface, 25, 110)).toEqual(WHITE);
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items.map((item) => item.text)).toEqual(['A', 'B']);
     expect(items[0]).toMatchObject({ x: 20, y: 100, width: 60 });
     expect(items[1]).toMatchObject({ x: 80, y: 100, width: 60 });
@@ -183,7 +183,7 @@ describe('Dibujo con fuentes CFF Type1C incrustadas', () => {
     expect(pixel(result.surface, 45, 75)).toEqual(BLACK);
     expect(pixel(result.surface, 95, 75)).toEqual(BLACK);
     expect(pixel(result.surface, 72, 90)).toEqual(WHITE);
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items.map((item) => item.text)).toEqual(['A', 'B']);
     expect(items[0]).toMatchObject({ x: 20, y: 100, width: 60 });
     expect(items[1]).toMatchObject({ x: 80, y: 100, width: 60 });
@@ -208,7 +208,7 @@ describe('Dibujo con fuentes CFF Type1C incrustadas', () => {
     expect(result.problemCount).toBe(1);
     expect(pixel(result.surface, 20, 80)).toEqual(RED);
     expect(inkBounds(result.surface, SUBSTITUTE_GLYPH_BOX)).toBeDefined();
-    expect(document.pageText(0).map((item) => item.text)).toEqual(['A']);
+    expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['A']);
   });
 
   test('sin /Encoding PDF usa la codificación incorporada de la CFF', () => {
@@ -234,7 +234,7 @@ describe('Dibujo con fuentes CFF Type1C incrustadas', () => {
     expect(result.problemCount).toBe(0);
     expect(pixel(result.surface, 45, 75)).toEqual(BLACK);
     expect(pixel(result.surface, 95, 75)).toEqual(BLACK);
-    expect(document.pageText(0).map((item) => item.text)).toEqual(['A', 'B']);
+    expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['A', 'B']);
   });
 
   test('sin /Widths toma los avances de la charstring CFF', () => {
@@ -245,7 +245,7 @@ describe('Dibujo con fuentes CFF Type1C incrustadas', () => {
         content: 'BT /F1 10 Tf 10 20 Td (AB) Tj ET',
       }),
     );
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items).toHaveLength(2);
     expect(items[0]).toMatchObject({ text: 'A', x: 10, width: 5 });
     expect(items[1]).toMatchObject({ text: 'B', x: 15, width: 6 });
@@ -266,7 +266,7 @@ describe('Dibujo con fuentes CFF Type1C incrustadas', () => {
     expect(result.problemCount).toBe(0);
     expect(pixel(result.surface, 45, 75)).toEqual(BLACK);
     expect(pixel(result.surface, 72, 75)).toEqual(WHITE);
-    expect(document.pageText(0).map((item) => item.text)).toEqual(['B']);
+    expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['B']);
   });
 
   test('un glifo CFF roto cuesta ese glifo y no la fuente ni el texto', () => {
@@ -289,7 +289,7 @@ describe('Dibujo con fuentes CFF Type1C incrustadas', () => {
     expect(result.problemCount).toBe(1);
     expect(pixel(result.surface, 45, 75)).toEqual(WHITE);
     expect(pixel(result.surface, 95, 75)).toEqual(BLACK);
-    expect(document.pageText(0).map((item) => item.text)).toEqual(['A', 'B']);
+    expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['A', 'B']);
   });
 
   test('un programa CFF falso aísla el error y el resto de la página se dibuja', () => {
@@ -305,7 +305,7 @@ describe('Dibujo con fuentes CFF Type1C incrustadas', () => {
     expect(result.problemCount).toBe(1);
     expect(pixel(result.surface, 20, 80)).toEqual(RED);
     expect(inkBounds(result.surface, SUBSTITUTE_GLYPH_BOX)).toBeDefined();
-    expect(document.pageText(0).map((item) => item.text)).toEqual(['A']);
+    expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['A']);
   });
 });
 
@@ -323,7 +323,7 @@ describe('Dibujo con fuentes Type 1 incrustadas', () => {
     expect(pixel(result.surface, 45, 75)).toEqual(BLACK);
     expect(pixel(result.surface, 95, 75)).toEqual(BLACK);
     expect(pixel(result.surface, 72, 90)).toEqual(WHITE);
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items.map((item) => item.text)).toEqual(['A', 'B']);
     expect(items[0]).toMatchObject({ x: 20, width: 60 });
     expect(items[1]).toMatchObject({ x: 80, width: 60 });
@@ -354,7 +354,7 @@ describe('Dibujo con fuentes Type 1 incrustadas', () => {
     expect(result.problemCount).toBe(0);
     expect(pixel(result.surface, 45, 75)).toEqual(BLACK);
     expect(pixel(result.surface, 95, 75)).toEqual(BLACK);
-    expect(document.pageText(0).map((item) => item.text)).toEqual(['A', 'B']);
+    expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['A', 'B']);
   });
 
   test('sin /Widths toma los avances de la charstring Type 1', () => {
@@ -365,7 +365,7 @@ describe('Dibujo con fuentes Type 1 incrustadas', () => {
         content: 'BT /F1 10 Tf 10 20 Td (AB) Tj ET',
       }),
     );
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items[0]).toMatchObject({ text: 'A', x: 10, width: 5 });
     expect(items[1]).toMatchObject({ text: 'B', x: 15, width: 6 });
   });
@@ -385,7 +385,7 @@ describe('Dibujo con fuentes Type 1 incrustadas', () => {
     expect(result.problemCount).toBe(0);
     expect(pixel(result.surface, 45, 75)).toEqual(BLACK);
     expect(pixel(result.surface, 72, 75)).toEqual(WHITE);
-    expect(document.pageText(0).map((item) => item.text)).toEqual(['B']);
+    expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['B']);
   });
 
   test('un glifo Type 1 roto se aísla, se anota y el resto sigue dibujándose', () => {
@@ -408,7 +408,7 @@ describe('Dibujo con fuentes Type 1 incrustadas', () => {
     expect(result.problemCount).toBe(1);
     expect(pixel(result.surface, 45, 75)).toEqual(WHITE);
     expect(pixel(result.surface, 95, 75)).toEqual(BLACK);
-    expect(document.pageText(0).map((item) => item.text)).toEqual(['A', 'B']);
+    expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['A', 'B']);
   });
 
   test('un eexec corrupto no impide dibujar el resto de la página', () => {
@@ -423,7 +423,7 @@ describe('Dibujo con fuentes Type 1 incrustadas', () => {
     const result = document.renderPage(0, 100);
     expect(result.problemCount).toBe(1);
     expect(pixel(result.surface, 20, 80)).toEqual(RED);
-    expect(document.pageText(0).map((item) => item.text)).toEqual(['A']);
+    expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['A']);
   });
 
   test('sin /Widths un glifo roto avanza el ancho que su charstring declaró', () => {
@@ -442,7 +442,7 @@ describe('Dibujo con fuentes Type 1 incrustadas', () => {
         content: 'BT /F1 10 Tf 10 20 Td (AB) Tj ET',
       }),
     );
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items).toHaveLength(2);
     expect(items[0]).toMatchObject({ text: 'A', x: 10, width: 5 });
     expect(items[1]).toMatchObject({ text: 'B', x: 15, width: 6 });

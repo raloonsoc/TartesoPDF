@@ -1,5 +1,5 @@
 import { type Clip, clipCoverageAt, emptyClip } from './clip-region.ts';
-import { type CoverageSink, rasterizeEdges } from './coverage.ts';
+import { type CoverageSink, rasterizeEdges, type WorkCharge } from './coverage.ts';
 import { buildPathEdges } from './edges.ts';
 import type { FillRule } from './fill.ts';
 import { type Path, PathVerb } from './path.ts';
@@ -9,8 +9,7 @@ import type { Surface } from './surface.ts';
 export const MAX_CLIP_MASK_PIXELS = 16 * 1024 * 1024;
 export const MAX_CLIP_PATH_SEGMENTS = 250_000;
 export const MAX_CLIP_BUDGET_BYTES = 64 * 1024 * 1024;
-export const MAX_CLIP_BUDGET_WORK = 64 * 1024 * 1024;
-export const MAX_CLIP_OPERATIONS = 4096;
+export const MAX_CLIP_BUDGET_WORK = 2 ** 31;
 
 const BYTES_PER_MASK_PIXEL = 4;
 const INTEGER_EPSILON = 1e-7;
@@ -18,12 +17,23 @@ const INTEGER_EPSILON = 1e-7;
 export type ClipBudget = {
   remainingMaskBytes: number;
   remainingWork: number;
+  readonly charge?: WorkCharge | undefined;
+  recent?: RectangleIntersection | undefined;
 };
 
-export function createClipBudget(): ClipBudget {
+type RectangleIntersection = {
+  readonly base: Clip | undefined;
+  readonly width: number;
+  readonly height: number;
+  readonly rectangle: Rectangle;
+  readonly clip: Clip;
+};
+
+export function createClipBudget(charge?: WorkCharge): ClipBudget {
   return {
     remainingMaskBytes: MAX_CLIP_BUDGET_BYTES,
     remainingWork: MAX_CLIP_BUDGET_WORK,
+    charge,
   };
 }
 
@@ -56,11 +66,12 @@ export function intersectPathClip(
       throw new RasterError('Se agotó el presupuesto de trabajo de recortes de la página');
     }
     budget.remainingWork -= count;
+    budget.charge?.(count);
   }
   chargeSegments(path.verbs.length);
   const rectangle = detectAxisAlignedRectangle(path);
   if (rectangle !== undefined) {
-    return intersectRectangleClip(surface, base, rectangle, budget);
+    return reuseRectangleClip(surface, base, rectangle, budget);
   }
   if (budget !== undefined && (budget.remainingMaskBytes <= 0 || budget.remainingWork <= 0)) {
     throw new RasterError('Se agotó el presupuesto de recortes de la página');
@@ -68,6 +79,48 @@ export function intersectPathClip(
   const edges = buildPathEdges(path, surface.height, chargeSegments);
   if (edges.count === 0) return emptyClip();
   return intersectEdgesClip(surface, base, edges, rule === 'even-odd', budget);
+}
+
+function reuseRectangleClip(
+  surface: Surface,
+  base: Clip | undefined,
+  rectangle: Rectangle,
+  budget: ClipBudget | undefined,
+): Clip {
+  const { width, height } = surface;
+  const visible = base ?? { left: 0, top: 0, right: width, bottom: height };
+  if (covers(rectangle, visible)) return base ?? boundsClip(visible);
+  const recent = budget?.recent;
+  if (
+    recent !== undefined &&
+    recent.base === base &&
+    recent.width === width &&
+    recent.height === height &&
+    sameRectangle(recent.rectangle, rectangle)
+  ) {
+    return recent.clip;
+  }
+  const clip = intersectRectangleClip(surface, base, rectangle, budget);
+  if (budget !== undefined) budget.recent = { base, width, height, rectangle, clip };
+  return clip;
+}
+
+function covers(outer: Rectangle, inner: Rectangle): boolean {
+  return (
+    outer.left <= inner.left &&
+    outer.top <= inner.top &&
+    outer.right >= inner.right &&
+    outer.bottom >= inner.bottom
+  );
+}
+
+function sameRectangle(first: Rectangle, second: Rectangle): boolean {
+  return (
+    first.left === second.left &&
+    first.top === second.top &&
+    first.right === second.right &&
+    first.bottom === second.bottom
+  );
 }
 
 function intersectRectangleClip(
@@ -196,7 +249,16 @@ function intersectEdgesClip(
       }
     },
   };
-  rasterizeEdges(edges, evenOdd, surface.width, surface.height, sink, bounds.top, bounds.bottom);
+  rasterizeEdges(
+    edges,
+    evenOdd,
+    surface.width,
+    surface.height,
+    sink,
+    bounds.top,
+    bounds.bottom,
+    budget?.charge,
+  );
   let anyCoverage = false;
   let fullCoverage = true;
   for (let index = 0; index < mask.length; index++) {
@@ -322,6 +384,7 @@ function allocateMask(
     }
     budget.remainingMaskBytes -= bytes;
     budget.remainingWork -= work;
+    budget.charge?.(work);
   }
   return new Float32Array(pixels);
 }

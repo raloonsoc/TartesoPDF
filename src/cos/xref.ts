@@ -8,13 +8,16 @@ import { readXrefTable } from './xref-table.ts';
 const STARTXREF_SEARCH_BYTES = 1024;
 const MAX_XREF_SECTIONS = 1024;
 
-export function readXref(bytes: Uint8Array): {
+export function readXref(
+  bytes: Uint8Array,
+  checkDeadline: () => void = () => {},
+): {
   entries: ReadonlyMap<number, XrefEntry>;
   trailer: PdfDictionary;
 } {
   const visited = new Set<number>();
   const entries = new Map<number, XrefEntry>();
-  const budget = new XrefEntryBudget();
+  const budget = new XrefEntryBudget(undefined, checkDeadline);
   let offset: number | undefined = findStartXref(bytes);
   let trailer: PdfDictionary | undefined;
   let sectionCount = 0;
@@ -28,14 +31,14 @@ export function readXref(bytes: Uint8Array): {
     trailer ??= section.trailer;
     const supplemental = isTable ? section.trailer.entries.get('XRefStm') : undefined;
     if (supplemental === undefined) {
-      mergeEntries(entries, section.entries);
+      mergeEntries(entries, section.entries, budget);
     } else {
       sectionCount = nextSection(sectionCount);
       const supplementOffset = readOffset(supplemental, bytes.length, '/XRefStm');
       const stream = readXrefStream(bytes, new Lexer(bytes, supplementOffset), budget);
-      mergeEntries(entries, section.entries, 'offset');
-      mergeEntries(entries, stream.entries);
-      mergeEntries(entries, section.entries, 'free');
+      mergeEntries(entries, section.entries, budget, 'offset');
+      mergeEntries(entries, stream.entries, budget);
+      mergeEntries(entries, section.entries, budget, 'free');
     }
     const previous = section.trailer.entries.get('Prev');
     offset = previous === undefined ? undefined : readOffset(previous, bytes.length, '/Prev');
@@ -74,9 +77,13 @@ function nextSection(count: number): number {
 function mergeEntries(
   entries: Map<number, XrefEntry>,
   section: ReadonlyMap<number, XrefEntry>,
+  budget: XrefEntryBudget,
   kind?: XrefEntry['kind'],
 ): void {
+  let visited = 0;
   for (const [number, entry] of section) {
+    budget.visit(visited);
+    visited += 1;
     if ((kind === undefined || kind === entry.kind) && !entries.has(number)) {
       entries.set(number, entry);
     }

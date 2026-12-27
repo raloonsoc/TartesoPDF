@@ -1,0 +1,91 @@
+import { PdfUnrecoverableError } from './pdf-error.ts';
+
+export const MAX_PAGE_DECODED_BYTES = 1024 * 1024 * 1024;
+export const MAX_PAGE_WORK = 2 ** 35;
+export const MAX_PAGE_MILLISECONDS = 25_000;
+export const MAX_DOCUMENT_RETAINED_BYTES = 1024 * 1024 * 1024;
+export const MAX_OPEN_MILLISECONDS = 20_000;
+
+const WORK_PER_CLOCK_CHECK = 1 << 18;
+
+export type BudgetResource = 'decoded-bytes' | 'work' | 'time';
+
+export type PageLimits = {
+  readonly maxDecodedBytes?: number;
+  readonly maxWork?: number;
+  readonly maxMilliseconds?: number;
+  readonly now?: () => number;
+};
+
+export type OpenLimits = {
+  readonly maxOpenMilliseconds?: number;
+  readonly now?: () => number;
+};
+
+export function createOpenDeadline(limits: OpenLimits): () => void {
+  const now = limits.now ?? (() => performance.now());
+  const deadline = now() + (limits.maxOpenMilliseconds ?? MAX_OPEN_MILLISECONDS);
+  return () => {
+    if (now() > deadline) throw new PdfUnrecoverableError('Se agotó el plazo de apertura');
+  };
+}
+
+const EXHAUSTED_MESSAGES: Readonly<Record<BudgetResource, string>> = {
+  'decoded-bytes': 'Se agotó el presupuesto de bytes descomprimidos de la página',
+  work: 'Se agotó el presupuesto de trabajo de la página',
+  time: 'Se agotó el presupuesto de tiempo de la página',
+};
+
+export class BudgetExhaustedError extends Error {
+  override readonly name = 'BudgetExhaustedError';
+
+  constructor(readonly resource: BudgetResource) {
+    super(EXHAUSTED_MESSAGES[resource]);
+  }
+}
+
+export class PageBudget {
+  private decodedBytes: number;
+  private work: number;
+  private workUntilClockCheck = WORK_PER_CLOCK_CHECK;
+  private readonly now: () => number;
+  private readonly deadline: number;
+  private exhausted: BudgetResource | undefined = undefined;
+
+  constructor(limits: PageLimits = {}) {
+    this.decodedBytes = limits.maxDecodedBytes ?? MAX_PAGE_DECODED_BYTES;
+    this.work = limits.maxWork ?? MAX_PAGE_WORK;
+    this.now = limits.now ?? (() => performance.now());
+    this.deadline = this.now() + (limits.maxMilliseconds ?? MAX_PAGE_MILLISECONDS);
+  }
+
+  get remainingDecodedBytes(): number {
+    return this.decodedBytes;
+  }
+
+  readonly chargeWork = (units: number): void => {
+    this.work -= units;
+    if (this.work < 0) this.exhaust('work');
+    this.workUntilClockCheck -= units;
+    if (this.workUntilClockCheck > 0) return;
+    this.workUntilClockCheck = WORK_PER_CLOCK_CHECK;
+    this.checkDeadline();
+  };
+
+  chargeDecodedBytes(length: number): void {
+    if (length > this.decodedBytes) this.exhaust('decoded-bytes');
+    this.decodedBytes -= length;
+  }
+
+  checkDeadline(): void {
+    if (this.exhausted !== undefined) this.exhaust(this.exhausted);
+    if (this.now() > this.deadline) this.exhaust('time');
+  }
+
+  exhaust(resource: BudgetResource): never {
+    this.exhausted ??= resource;
+    this.work = -1;
+    this.decodedBytes = 0;
+    throw new BudgetExhaustedError(this.exhausted);
+  }
+}

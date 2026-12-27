@@ -989,7 +989,7 @@ describe('texto transparente', () => {
     const result = document.renderPage(0, 40);
     expect(result.problemCount).toBe(0);
     expectRgb(result.surface, 10, 10, [255, 128, 128]);
-    const text = document.pageText(0);
+    const text = document.pageText(0).glyphs;
     expect(text.map((item) => item.text)).toEqual(['A']);
     expect(text[0]?.x).toBe(5);
     expect(text[0]?.y).toBe(5);

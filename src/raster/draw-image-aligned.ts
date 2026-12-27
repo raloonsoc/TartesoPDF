@@ -1,8 +1,8 @@
+import type { WorkCharge } from './coverage.ts';
 import { type Clip, clipCoverageAt } from './clip-region.ts';
 import type { PaintOptions } from './composite.ts';
 import {
-  type ImageDrawBudget,
-  chargeImageWork,
+  checkImageWork,
   type RasterImage,
   type RasterMatrix,
   imageChannels,
@@ -31,7 +31,7 @@ export function drawAligned(
   image: RasterImage,
   matrix: RasterMatrix,
   swapped: boolean,
-  budget?: ImageDrawBudget,
+  charge?: WorkCharge,
   clip?: Clip,
   paint?: PaintOptions,
   ink?: StencilInk,
@@ -46,7 +46,7 @@ export function drawAligned(
     height * (width + 4 * innerCount) +
     (height + 2 * outerLineCount) * innerCount * CHANNELS +
     outerLineCount * innerCount * CHANNELS;
-  chargeImageWork(estimatedWork, budget);
+  checkImageWork(estimatedWork);
   const innerStart = new Float64Array(innerCount);
   const innerEnd = new Float64Array(innerCount);
   const innerPixelStart = new Int32Array(innerCount);
@@ -94,16 +94,19 @@ export function drawAligned(
         nextSourceRow += 1;
         continue;
       }
+      charge?.(width);
       const skipped = iterator.next();
       if (skipped.done) throw new RasterError('La imagen no entrega todas sus filas');
       nextSourceRow += 1;
     }
     accumulator.fill(0);
+    charge?.(3 * innerCount * CHANNELS);
     let lastRowData: Float32Array | null = null;
     for (let rowIndex = firstRow; rowIndex <= lastRow; rowIndex++) {
       const overlap = Math.min(rowIndex + 1, clippedHigh) - Math.max(rowIndex, clippedLow);
       if (overlap <= 0) continue;
       const weight = overlap / verticalLength;
+      charge?.(width + 4 * innerCount + innerCount * CHANNELS);
       let resampled: Float32Array;
       if (rowIndex === sharedIndex && sharedRow !== null) {
         resampled = sharedRow;

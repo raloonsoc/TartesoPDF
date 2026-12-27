@@ -50,6 +50,7 @@ function opRestore(context: InterpreterContext): void {
   context.target.restoreClip?.();
   const before = context.graphics.ctm;
   const after = result.state.ctm;
+  context.document.chargeWork(context.path.builder.pointCount);
   adjustPathForCtmChange(context.path, before, after);
   context.graphics = result.state;
 }
@@ -93,6 +94,7 @@ function opConcatMatrix(
     if (inverse === undefined) {
       addProblem(context.recorder, 'Matriz singular en el operador cm en medio de un path');
     } else {
+      context.document.chargeWork(context.path.builder.pointCount);
       transformPath(context.path, inverse);
     }
   }

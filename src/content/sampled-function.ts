@@ -64,13 +64,7 @@ export function compileSampledFunction(
   }
   const encode = readEncodeOptional(document, dictionary, sizes);
   const decode = readDecode(document, dictionary, outputCount, range);
-  let bytes: Uint8Array;
-  try {
-    bytes = document.readStream(stream, MAX_SAMPLED_FUNCTION_BYTES);
-  } catch (error) {
-    if (error instanceof PdfError) throw error;
-    throw new PdfError('No se pudo leer el stream de la función muestreada');
-  }
+  const bytes = document.readStream(stream, MAX_SAMPLED_FUNCTION_BYTES);
   chargeBudget(budget, 'bytes', bytes.length);
   const requiredBytes = Math.ceil((totalSamples * bits) / 8);
   if (bytes.length < requiredBytes) {

@@ -21,6 +21,8 @@ import type { CompiledFunction } from './pdf-function.ts';
 
 const STACK_SIZE = 256;
 const MAX_STEPS = 1 << 22;
+const STEPS_PER_CHARGE = 1 << 12;
+const STEP_WORK = 16;
 const DEGREES_PER_RADIAN = 180 / Math.PI;
 const FULL_TURN = 360;
 const MIN_INTEGER = -(2 ** 31);
@@ -51,6 +53,7 @@ export function compileCalculatorFunction(
   const program = parseCalculatorProgram(source);
   chargeBudget(budget, 'instructions', program.length);
   const machine = new Machine();
+  let pendingSteps = 0;
   return {
     inputCount,
     outputCount,
@@ -61,7 +64,15 @@ export function compileCalculatorFunction(
         const high = domain[2 * index + 1] ?? 0;
         machine.push(clamp(inputs[index] ?? 0, low, high), Tag.real);
       }
-      machine.run(program);
+      try {
+        machine.run(program);
+      } finally {
+        pendingSteps += machine.executedSteps;
+        if (pendingSteps >= STEPS_PER_CHARGE) {
+          document.chargeWork(pendingSteps * STEP_WORK);
+          pendingSteps = 0;
+        }
+      }
       for (let index = outputCount - 1; index >= 0; index--) {
         outputs[outputOffset + index] = machine.pop();
       }
@@ -76,6 +87,10 @@ class Machine {
   private depth = 0;
   private tag: Tag = Tag.real;
   private steps = 0;
+
+  get executedSteps(): number {
+    return this.steps;
+  }
 
   reset(): void {
     this.depth = 0;

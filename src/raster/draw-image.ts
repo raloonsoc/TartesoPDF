@@ -1,10 +1,11 @@
+import type { WorkCharge } from './coverage.ts';
 import type { Clip } from './clip-region.ts';
 import type { PaintOptions } from './composite.ts';
 import { drawCovered } from './draw-image-covered.ts';
 import { drawAligned } from './draw-image-aligned.ts';
 import { drawGeneral } from './draw-image-general.ts';
 import type { StencilInk } from './image-draw-pixels.ts';
-import type { ImageDrawBudget, RasterImage, RasterMatrix } from './image-draw-types.ts';
+import type { RasterImage, RasterMatrix } from './image-draw-types.ts';
 import { RasterError } from './raster-error.ts';
 import type { Surface } from './surface.ts';
 
@@ -16,7 +17,7 @@ export function drawImage(
   surface: Surface,
   image: RasterImage,
   matrix: RasterMatrix,
-  budget?: ImageDrawBudget,
+  charge?: WorkCharge,
   clip?: Clip,
   paint?: PaintOptions,
   ink?: StencilInk,
@@ -70,16 +71,16 @@ export function drawImage(
       throw new RasterError('La máscara de la imagen tiene dimensiones no válidas');
     }
     const orientation = noSwap ? 'straight' : swapped ? 'swapped' : 'oblique';
-    drawCovered(surface, image, coverage, matrix, orientation, budget, clip, paint);
+    drawCovered(surface, image, coverage, matrix, orientation, charge, clip, paint);
     return;
   }
   if (noSwap) {
-    drawAligned(surface, image, matrix, false, budget, clip, paint, ink);
+    drawAligned(surface, image, matrix, false, charge, clip, paint, ink);
     return;
   }
   if (swapped) {
-    drawAligned(surface, image, matrix, true, budget, clip, paint, ink);
+    drawAligned(surface, image, matrix, true, charge, clip, paint, ink);
     return;
   }
-  drawGeneral(surface, image, matrix, budget, clip, paint, ink);
+  drawGeneral(surface, image, matrix, charge, clip, paint, ink);
 }

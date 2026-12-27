@@ -1,7 +1,8 @@
+import type { FontCache } from '../content/font-cache.ts';
+import { interpretPage, type PageCompletion } from '../content/interpreter.ts';
+import { PageBudget, type PageLimits } from '../cos/budget.ts';
 import type { CosDocument } from '../cos/document.ts';
 import type { Page } from '../cos/page-tree.ts';
-import type { FontCache } from '../content/font-cache.ts';
-import { interpretPage } from '../content/interpreter.ts';
 import { compositeOverPaper } from '../raster/composite.ts';
 import { type Color, createTransparentSurface, type Surface } from '../raster/surface.ts';
 import { computePageGeometry } from './page-geometry.ts';
@@ -13,6 +14,7 @@ export type RenderPageResult = {
   readonly heightPoints: number;
   readonly problems: readonly string[];
   readonly problemCount: number;
+  readonly completion: PageCompletion;
 };
 
 const WHITE: Color = { red: 255, green: 255, blue: 255 };
@@ -22,10 +24,13 @@ export function renderPage(
   page: Page,
   longSidePixels: number,
   fonts: FontCache,
+  limits?: PageLimits,
 ): RenderPageResult {
   const geometry = computePageGeometry(page.cropBox, page.rotation, page.userUnit, longSidePixels);
   const surface = createTransparentSurface(geometry.widthPixels, geometry.heightPixels);
-  const report = interpretPage(document, page, geometry.matrix, createRasterTarget(surface), fonts);
+  const budget = new PageBudget(limits);
+  const target = createRasterTarget(surface, budget.chargeWork);
+  const report = interpretPage(document, page, geometry.matrix, target, fonts, { budget });
   compositeOverPaper(surface, WHITE);
   return {
     surface,
@@ -33,5 +38,6 @@ export function renderPage(
     heightPoints: geometry.heightPoints,
     problems: report.problems,
     problemCount: report.problemCount,
+    completion: report.completion,
   };
 }

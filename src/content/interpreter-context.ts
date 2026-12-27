@@ -21,7 +21,7 @@ export type OperatorHandler = (
 export type FormState = {
   readonly active: Set<PdfStream>;
   readonly failed: Set<PdfStream>;
-  invocations: number;
+  readonly streamBytes: Map<PdfStream, Uint8Array>;
   bytes: number;
 };
 

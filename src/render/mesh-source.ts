@@ -4,17 +4,17 @@ import { type MeshTriangles, meshTriangles, writePatchValues } from '../content/
 import type { MeshShading } from '../content/shading.ts';
 import { backgroundSample, clearSample, outsideShadingBBox } from '../content/shading-sample.ts';
 import { PdfError } from '../cos/pdf-error.ts';
+import type { WorkCharge } from '../raster/coverage.ts';
 import {
-  chargeWork,
   interpolateTriangle,
   type MeshCoverage,
   type PixelWindow,
   rasterizeTriangles,
-  type WorkBudget,
 } from '../raster/mesh.ts';
 import type { PixelSource } from '../raster/paint-source.ts';
+import type { PaintArea } from './paint-source.ts';
 
-const MAX_MESH_PIXEL_WORK = 1 << 27;
+const TRIANGLE_WORK = 16;
 const MAX_MESH_CACHE_BYTES = 64 * 1024 * 1024;
 export const MAX_CACHED_RASTERS = 1024;
 
@@ -25,7 +25,6 @@ type MeshRaster = MeshCoverage & {
 
 export type MeshCache = {
   readonly rasters: WeakMap<object, Map<string, MeshRaster>>;
-  readonly budget: WorkBudget;
   cachedBytes: number;
   cachedRasters: number;
 };
@@ -37,7 +36,6 @@ export type MeshPixelSource = PixelSource & {
 export function createMeshCache(): MeshCache {
   return {
     rasters: new WeakMap(),
-    budget: { remaining: MAX_MESH_PIXEL_WORK },
     cachedBytes: 0,
     cachedRasters: 0,
   };
@@ -47,12 +45,18 @@ export function createMeshPixelSource(
   shading: MeshShading,
   allowBackground: boolean,
   matrix: Matrix,
-  bounds: PixelWindow,
+  { visible: bounds, charge }: PaintArea,
   cache: MeshCache,
 ): MeshPixelSource {
   const inverse = invert(matrix);
   if (inverse === undefined) throw new PdfError('La matriz de un sombreado es singular');
-  const { triangles, window, owners, parameters } = meshRaster(shading, matrix, bounds, cache);
+  const { triangles, window, owners, parameters } = meshRaster(
+    shading,
+    matrix,
+    bounds,
+    cache,
+    charge,
+  );
   const width = window.right - window.left;
   const { geometry } = shading;
   const values = new Float64Array(geometry.components);
@@ -93,17 +97,17 @@ function meshRaster(
   matrix: Matrix,
   bounds: PixelWindow,
   cache: MeshCache,
+  charge: WorkCharge,
 ): MeshRaster {
   const { a, b, c, d, e, f } = matrix;
   const key = [a, b, c, d, e, f, bounds.left, bounds.top, bounds.right, bounds.bottom].join(',');
   let byKey = cache.rasters.get(shading.geometry);
   const cached = byKey?.get(key);
   if (cached !== undefined) return cached;
-  chargeWork(cache.budget, 1);
   const triangles = meshTriangles(shading.geometry, matrix);
-  chargeWork(cache.budget, triangles.indices.length / 3);
+  charge((triangles.indices.length / 3) * TRIANGLE_WORK);
   const window = meshWindow(triangles, bounds);
-  const coverage = rasterizeTriangles(triangles, window, cache.budget);
+  const coverage = rasterizeTriangles(triangles, window, charge);
   const raster = { ...coverage, triangles, window };
   const bytes =
     coverage.owners.buffer.byteLength +

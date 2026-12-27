@@ -112,11 +112,14 @@ export class CidTextSource {
       if (value === null || typeof value !== 'object' || value.kind !== 'stream') {
         throw new FontError('El /ToUnicode no es un stream');
       }
-      const result = parseToUnicodeMap(document.readStream(value));
+      const result = parseToUnicodeMap(document.readRetainedStream(value));
       this.toUnicodeMap = result.map;
       if (result.error !== undefined) this.report('/ToUnicode', result.error);
     } catch (error) {
-      if (!(error instanceof PdfError || error instanceof FontError)) throw error;
+      if (!(error instanceof PdfError || error instanceof FontError)) {
+        this.checked = false;
+        throw error;
+      }
       this.report('/ToUnicode', error.message);
     }
   }

@@ -80,6 +80,12 @@ function renderRequestedPage(document: OpenedDocument, request: RenderRequest, n
     throw error;
   }
   const seconds = (performance.now() - start) / MILLISECONDS_PER_SECOND;
+  if (rendered.completion.kind === 'partial') {
+    writeSync(
+      STDERR,
+      `página ${n}: dibujada en parte; presupuesto agotado: ${rendered.completion.exhausted}\n`,
+    );
+  }
   if (rendered.problemCount > 0) {
     writeSync(
       STDERR,

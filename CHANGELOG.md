@@ -11,6 +11,10 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 - Dibuja formas y colores de cada página y escribe cada imagen en formato PPM.
 - Dibuja texto con fuentes TrueType incrustadas y permite recuperar su texto y posición.
 - Dibuja las fuentes estándar no incrustadas con sustitutos libres incluidos en el ejecutable.
+- Cada página y cada documento tienen un presupuesto de tiempo, trabajo y memoria: un fichero hostil o desmesurado ya no bloquea el proceso, y lo dibujado hasta agotarlo se conserva. Dejan de cortarse las páginas con miles de recortes, de formularios o de content streams, y los patrones con celdas enormes.
+- Las imágenes cuentan como trabajo y no como memoria acumulada, los filtros en cadena y las funciones de tipo 4 cargan lo que descomprimen y ejecutan, y los trazos con cientos de miles de guiones ya no reservan gigabytes: a partir de 524.288 guiones en un trazo, se dibuja continuo.
+- Cierran cuelgues y rutas que se saltaban el presupuesto: patrones con pasos ínfimos, métricas CID fuera de rango, content streams releídos, xref enormes, cadenas de filtros y dibujo de imágenes. Los patrones grandes ya no dejan costuras, `/XStep` y `/YStep` negativos se admiten y la extracción de texto indica si está completa.
+- Las imágenes con una máscara mucho mayor que su tamaño en la página se dibujan sin repetir el trabajo cada vez que aparecen.
 - Dibuja con su color los espacios ICCBased, CalGray, CalRGB, Lab, Indexed, Separation y DeviceN, evalúa las funciones PostScript de tipo 4, aplica `/TR` en las máscaras suaves y corrige los JPEG YCCK.
 - Dibuja sin fuentes del sistema las familias de oficina (Tahoma, Verdana, Calibri, Cambria y otras) y el japonés, chino y coreano sin programa incrustado, también en vertical con sus formas propias, y recupera su texto.
 - Dibuja con una sans las fuentes sin programa de nombre desconocido, salvo las simbólicas de las que no se pueden saber los caracteres.

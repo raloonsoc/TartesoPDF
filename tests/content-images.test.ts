@@ -1,6 +1,9 @@
 import { expect, test } from 'bun:test';
+import { deflateSync } from 'node:zlib';
+import { interpretPage } from '../src/content/interpreter.ts';
 import { IDENTITY } from '../src/content/matrix.ts';
-import { interpretContent } from './content-fixtures.ts';
+import { PageBudget } from '../src/cos/budget.ts';
+import { buildContentPage, createRecordingTarget, interpretContent } from './content-fixtures.ts';
 import { bytesFromBase64, PROGRESSIVE_RGB_420 } from './jpeg-fixtures.ts';
 
 test('Do coloca la imagen con la CTM actual y entrega filas RGB', () => {
@@ -66,7 +69,28 @@ test('Do repetido de una imagen pequeña reutiliza la caché de página', () => 
   expect([...(first?.value ?? [])]).toEqual([...(second?.value ?? [])]);
 });
 
-test('Do repetido de una imagen grande agota el presupuesto de trabajo de la página', () => {
+test('Do repetido de una imagen que no cabe en la caché no la vuelve a preparar', () => {
+  const side = 12_000;
+  const { recording, report } = interpretContent({
+    contents: '/Im Do /Im Do /Im Do',
+    resources: '<< /XObject << /Im 4 0 R >> >>',
+    extraObjects: [
+      [
+        4,
+        {
+          dictionary: `/Type /XObject /Subtype /Image /Width ${side} /Height ${side} /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /FlateDecode`,
+          data: deflateSync(new Uint8Array((side / 8) * side)),
+        },
+      ],
+    ],
+  });
+  expect(report.problemCount).toBe(0);
+  expect(recording.images).toHaveLength(3);
+  expect(recording.images[1]?.image).toBe(recording.images[0]?.image);
+  expect(recording.images[2]?.image).toBe(recording.images[0]?.image);
+});
+
+test('decodificar una imagen grande se carga al presupuesto de trabajo de la página', () => {
   const bytes = bytesFromBase64(PROGRESSIVE_RGB_420).slice();
   let offset = 2;
   while (offset + 1 < bytes.length && !(bytes[offset] === 0xff && bytes[offset + 1] === 0xc2)) {
@@ -76,8 +100,8 @@ test('Do repetido de una imagen grande agota el presupuesto de trabajo de la pá
   bytes[offset + 6] = 6000 & 0xff;
   bytes[offset + 7] = 6000 >> 8;
   bytes[offset + 8] = 6000 & 0xff;
-  const { recording, report } = interpretContent({
-    contents: '/Im Do /Im Do',
+  const { document, page } = buildContentPage({
+    contents: '/Im Do',
     resources: '<< /XObject << /Im 4 0 R >> >>',
     extraObjects: [
       [
@@ -90,9 +114,13 @@ test('Do repetido de una imagen grande agota el presupuesto de trabajo de la pá
       ],
     ],
   });
-  expect(recording.images).toHaveLength(1);
-  expect(report.problemCount).toBe(1);
-  expect(report.problems[0]).toContain('presupuesto');
+  const recording = createRecordingTarget();
+  const budget = new PageBudget({ maxWork: 100_000_000 });
+
+  const report = interpretPage(document, page, IDENTITY, recording.target, undefined, { budget });
+
+  expect(recording.images).toHaveLength(0);
+  expect(report.completion).toEqual({ kind: 'partial', exhausted: 'work' });
 });
 
 test('la extracción de texto puede omitir Do de imagen sin cargarla', () => {

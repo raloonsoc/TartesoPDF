@@ -130,7 +130,7 @@ test.each(FAMILIES)('extrae el texto de un documento cifrado %s', (family) => {
   });
   const document = openDocument(bytes);
   expect(document.pageCount).toBe(1);
-  expect(document.pageText(0).map((item) => item.text)).toEqual(['A', 'B']);
+  expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['A', 'B']);
 });
 
 test.each(FAMILIES)(

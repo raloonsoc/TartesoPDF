@@ -17,8 +17,9 @@ import { addProblem } from './problem-report.ts';
 import { createTextObjectState } from './text-state.ts';
 
 export const MAX_FORM_DEPTH = 64;
-export const MAX_FORM_INVOCATIONS = 10_000;
 export const MAX_FORM_BYTES = 64 * 1024 * 1024;
+
+const FORM_WORK = 1024;
 
 export type FormTransparencyGroup = {
   readonly isolated: boolean;
@@ -262,14 +263,11 @@ function prepareFormContent(
       `El anidamiento de Form XObjects supera el tope de profundidad de ${MAX_FORM_DEPTH}`,
     );
   }
-  if (state.invocations >= MAX_FORM_INVOCATIONS) {
-    throw new PdfError(
-      `La página supera el tope de ${MAX_FORM_INVOCATIONS} invocaciones de Form XObject`,
-    );
-  }
-  state.invocations += 1;
+  context.document.chargeWork(FORM_WORK);
   if (state.failed.has(stream)) throw new PdfError(`No se pudo leer el Form XObject /${name}`);
   const geometry = knownGeometry ?? readFormGeometry(context.document, stream, name);
+  const known = state.streamBytes.get(stream);
+  if (known !== undefined) return { geometry, bytes: known };
   let bytes: Uint8Array;
   try {
     bytes = context.document.readStream(stream, MAX_FORM_BYTES - state.bytes);
@@ -278,6 +276,7 @@ function prepareFormContent(
     throw error;
   }
   state.bytes += bytes.length;
+  state.streamBytes.set(stream, bytes);
   return { geometry, bytes };
 }
 

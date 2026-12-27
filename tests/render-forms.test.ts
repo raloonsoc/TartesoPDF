@@ -244,5 +244,5 @@ test('dibuja texto de un form sin /Resources con la fuente de la página y el co
 
   expect(result.problemCount).toBe(0);
   expectPdfPixel(result.surface, 25, 25, RED);
-  expect(document.pageText(0).map((item) => item.text)).toEqual(['A']);
+  expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['A']);
 });
