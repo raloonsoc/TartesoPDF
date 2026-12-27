@@ -99,6 +99,12 @@ function drawAnnotation(
     ? multiply(fitted, counterRotation(context.page.rotation, rectangle))
     : fitted;
   context.graphics = createGraphicsState(multiply(placement, pageMatrix));
+  const { composite } = appearance;
+  if (composite !== undefined) {
+    context.graphics.fillAlpha = composite.alpha;
+    context.graphics.strokeAlpha = composite.alpha;
+    context.graphics.blendMode = composite.blendMode;
+  }
   drawFormXObject(context, appearance.stream, 'apariencia');
 }
 

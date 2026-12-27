@@ -65,7 +65,7 @@ export function selectAppearance(
 }
 
 function placed(stream: PdfStream | undefined): PlacedAppearance | undefined {
-  return stream === undefined ? undefined : { stream, rectangle: undefined };
+  return stream === undefined ? undefined : { stream, rectangle: undefined, composite: undefined };
 }
 
 function fieldKind(context: InterpreterContext, field: Field): string {

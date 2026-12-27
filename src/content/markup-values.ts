@@ -7,6 +7,8 @@ import { type BorderStyle, colorOperator, dashOperator, readBorderStyle } from '
 import type { AppearanceBuilder } from './generated-appearance.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
 
+export type Composite = { readonly alpha: number; readonly blendMode: 'normal' | 'multiply' };
+
 export type Markup = {
   readonly document: CosDocument;
   readonly annotation: PdfDictionary;
@@ -15,6 +17,7 @@ export type Markup = {
   readonly builder: AppearanceBuilder;
   readonly recorder: ProblemRecorder;
   readonly extent: Point[];
+  readonly group: { composite: Composite | undefined };
 };
 
 export function createMarkup(
@@ -30,7 +33,8 @@ export function createMarkup(
     { x: left, y: bottom },
     { x: left + width, y: bottom + height },
   ];
-  return { document, annotation, rectangle, border, builder, recorder, extent };
+  const group = { composite: undefined };
+  return { document, annotation, rectangle, border, builder, recorder, extent, group };
 }
 
 export function cover(markup: Markup, point: Point, margin = 0): void {
@@ -68,12 +72,11 @@ export function annotationColor(
 export function writeOpacity(markup: Markup, blend?: 'Multiply'): void {
   const declared = numberEntry(markup.document, markup.annotation, 'CA') ?? 1;
   const alpha = Math.min(Math.max(declared, 0), 1);
-  if (alpha === 1 && blend === undefined) return;
-  markup.builder.graphicsState([
-    ['ca', alpha],
-    ['CA', alpha],
-    ...(blend === undefined ? [] : [['BM', pdfName(blend)] as const]),
-  ]);
+  if (alpha < 1) {
+    markup.group.composite = { alpha, blendMode: blend === undefined ? 'normal' : 'multiply' };
+  } else if (blend !== undefined) {
+    markup.builder.graphicsState([['BM', pdfName(blend)]]);
+  }
 }
 
 export function writeStrokeStyle(markup: Markup, color: string): void {

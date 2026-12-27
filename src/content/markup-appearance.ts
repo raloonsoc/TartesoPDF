@@ -5,7 +5,8 @@ import type { FormBBox } from './form-geometry.ts';
 import { writeFreeText } from './free-text-appearance.ts';
 import { AppearanceBuilder, type GenerationBudget } from './generated-appearance.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
-import { createMarkup, type Markup, markupBounds } from './markup-values.ts';
+import { IDENTITY } from './matrix.ts';
+import { type Composite, createMarkup, type Markup, markupBounds } from './markup-values.ts';
 import { ICON_SIDE, writeNoteIcon } from './note-icon-appearance.ts';
 import { writeFigure, writeInk, writeLink, writeVertices } from './shape-appearance.ts';
 import { writeTextMarkup } from './text-markup-appearance.ts';
@@ -19,6 +20,7 @@ type MarkupRequest = {
 export type PlacedAppearance = {
   readonly stream: PdfStream;
   readonly rectangle: Placement | undefined;
+  readonly composite: Composite | undefined;
 };
 
 export function generateMarkupAppearance(
@@ -34,8 +36,7 @@ export function generateMarkupAppearance(
   if (write === 'note') return noteAppearance(context, markup);
   write(context, markup, request.form);
   const bounds = markupBounds(markup);
-  const stream = builder.toStream(document, boxOf(bounds));
-  return { stream, rectangle: bounds };
+  return finish(context, markup, boxOf(bounds), bounds);
 }
 
 function noteAppearance(context: InterpreterContext, markup: Markup): PlacedAppearance {
@@ -46,7 +47,19 @@ function noteAppearance(context: InterpreterContext, markup: Markup): PlacedAppe
     width > 0 && height > 0
       ? markup.rectangle
       : { left, bottom: bottom + height - ICON_SIDE, width: ICON_SIDE, height: ICON_SIDE };
-  return { stream: markup.builder.toStream(context.document, bbox), rectangle };
+  return finish(context, markup, bbox, rectangle);
+}
+
+function finish(
+  context: InterpreterContext,
+  markup: Markup,
+  bbox: FormBBox,
+  rectangle: Placement,
+): PlacedAppearance {
+  const { composite } = markup.group;
+  const grouped = composite !== undefined;
+  const stream = markup.builder.toStream(context.document, bbox, IDENTITY, grouped);
+  return { stream, rectangle, composite };
 }
 
 type Writer = (

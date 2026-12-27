@@ -13,6 +13,11 @@ const MAX_COORDINATE = 1e9;
 const HEX_RADIX = 16;
 const HEX_DIGITS = 2;
 
+const TRANSPARENCY_GROUP = pdfDictionary([
+  ['S', pdfName('Transparency')],
+  ['I', true],
+]);
+
 export type GenerationBudget = { remaining: number };
 
 export function createGenerationBudget(): GenerationBudget {
@@ -71,7 +76,12 @@ export class AppearanceBuilder {
     this.write(`/${name} gs`);
   }
 
-  toStream(document: CosDocument, bbox: FormBBox, matrix: Matrix = IDENTITY): PdfStream {
+  toStream(
+    document: CosDocument,
+    bbox: FormBBox,
+    matrix: Matrix = IDENTITY,
+    group = false,
+  ): PdfStream {
     const resources: PdfDictionary = pdfDictionary([
       ['Font', pdfDictionary([...this.fonts].map(([font, name]) => [name, font]))],
       ['ExtGState', pdfDictionary(this.states)],
@@ -82,6 +92,7 @@ export class AppearanceBuilder {
       ['BBox', { kind: 'array', items: [bbox.left, bbox.bottom, bbox.right, bbox.top] }],
       ['Matrix', { kind: 'array', items: [a, b, c, d, e, f] }],
       ['Resources', resources],
+      ...(group ? [['Group', TRANSPARENCY_GROUP] as const] : []),
     ]);
     return document.createInlineStream(dictionary, new TextEncoder().encode(this.parts.join('\n')));
   }

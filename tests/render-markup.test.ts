@@ -99,6 +99,36 @@ describe('formas', () => {
     expect(colors(annotation, [[50, 20]])[0]?.[0]).toBeCloseTo(128, -1);
   });
 
+  test.each([
+    [
+      '/Subtype /Square /C [0 0 0] /IC [0 0 0] /BS << /W 8 >>',
+      [
+        [12, 20],
+        [16, 20],
+        [50, 20],
+      ],
+    ],
+    [
+      '/Subtype /Ink /C [0 0 0] /BS << /W 8 >> /InkList [[10 20 90 20] [50 10 50 30]]',
+      [
+        [30, 20],
+        [50, 20],
+        [50, 27],
+      ],
+    ],
+  ] as const)('/CA se aplica una sola vez al conjunto: %s', (entries, points) => {
+    for (const color of colors(`${entries} ${RECT} /CA 0.5`, points)) {
+      expect(color[0]).toBeCloseTo(128, -1);
+    }
+  });
+
+  test('un resaltado translúcido sigue sin tapar lo de debajo', () => {
+    const annotation = `/Subtype /Highlight ${RECT} /C [1 0 0] /CA 0.5`;
+    const { colorAt } = renderSpec(page(annotation, { content: '40 0 20 100 re f' }));
+    expect(colorAt(50, 20)).toEqual([...BLACK]);
+    expect(colorAt(20, 20)[1]).toBeCloseTo(128, -1);
+  });
+
   test('Line traza el segmento y su punta de flecha', () => {
     const annotation =
       '/Subtype /Line /Rect [10 10 90 30] /L [10 20 90 20] /C [1 0 0] /IC [0 0 1] /LE [/None /ClosedArrow] /BS << /W 2 >>';
