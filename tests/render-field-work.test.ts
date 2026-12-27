@@ -42,6 +42,10 @@ test.each([
     }),
   ],
   [
+    'un nombre en /V',
+    fieldPage({ widget: `/FT /Btn /Rect ${FIELD_RECT} /V /${'1'.repeat(30_000)}` }),
+  ],
+  [
     '/Kids',
     fieldPage({
       widget: `/Parent 12 0 R /Rect ${FIELD_RECT}`,

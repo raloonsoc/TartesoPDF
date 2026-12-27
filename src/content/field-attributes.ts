@@ -70,7 +70,10 @@ export function fieldNumber(document: CosDocument, field: Field, key: string): n
 export function fieldTextValue(document: CosDocument, value: PdfObject): string | undefined {
   const resolved = document.resolve(value);
   if (resolved === null || typeof resolved !== 'object') return undefined;
-  if (resolved.kind === 'name') return resolved.value;
+  if (resolved.kind === 'name') {
+    document.chargeWork(resolved.value.length * VALUE_BYTE_WORK);
+    return resolved.value;
+  }
   if (resolved.kind === 'string') {
     return decodeCharged(document, resolved.bytes.subarray(0, MAX_VALUE_BYTES));
   }

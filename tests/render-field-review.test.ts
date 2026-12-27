@@ -41,6 +41,7 @@ describe('botones sin apariencia ni /AS', () => {
     ['/Ff 32768 /V /0', [true, false]],
     ['/Ff 32768 /V /Off', [false, false]],
     ['/Opt [(A) (B)] /V /1', [false, true]],
+    ['/V /1', [false, true]],
     ['/V /Yes', [true, true]],
     ['/V /Off', [false, false]],
   ])('/V es el nombre del estado: %s', (parent, expected) => {
@@ -50,6 +51,18 @@ describe('botones sin apariencia ni /AS', () => {
   test('un grupo de opciones con un /V que no es un índice avisa', () => {
     const spec = pair('/Ff 32768 /V /Yes');
     expect(renderField(spec).problems.join()).toContain('qué botón');
+  });
+
+  test('un botón ilegible no borra la selección de sus hermanos', () => {
+    const render = renderField({
+      widget: `/Parent 12 0 R /Rect ${BOX}`,
+      objects: [
+        [12, '<< /FT /Btn /Ff 32768 /V /0 /Kids [10 0 R 13 0 R] >>'],
+        [13, '<< /Subtype /Widget /Rect ['],
+      ],
+    });
+    expect(marked(render)).toBe(true);
+    expect(render.problems.join()).toContain('/Kids');
   });
 
   test('un campo propio bajo un padre no terminal no se cuenta como hermano', () => {

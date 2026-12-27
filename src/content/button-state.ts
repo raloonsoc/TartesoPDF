@@ -1,5 +1,6 @@
 import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfObject } from '../cos/objects.ts';
+import { PdfError } from '../cos/pdf-error.ts';
 import { arrayItems, ITEM_WORK, nameEntry } from './annotation-values.ts';
 import { type Field, fieldEntry, fieldTextValue } from './field-attributes.ts';
 import type { FieldCache } from './field-cache.ts';
@@ -46,7 +47,6 @@ function isOnWidget(context: ButtonContext, field: Field, value: string, radio: 
     addProblem(context.recorder, `No se puede saber qué botón de opción marca /V /${value}`);
     return false;
   }
-  if (!radio && fieldEntry(document, field, 'Opt') === null) return true;
   return kidPositions(context, kids).get(field.widget) === Number(value);
 }
 
@@ -54,13 +54,18 @@ function kidPositions(
   context: ButtonContext,
   kids: readonly PdfObject[],
 ): ReadonlyMap<PdfObject, number> {
-  const { document, cache } = context;
+  const { document, cache, recorder } = context;
   const known = cache.kids.get(kids);
   if (known !== undefined) return known;
   const positions = new Map<PdfObject, number>();
   for (const [index, kid] of kids.slice(0, MAX_KIDS).entries()) {
     document.chargeWork(ITEM_WORK);
-    positions.set(document.resolve(kid), index);
+    try {
+      positions.set(document.resolve(kid), index);
+    } catch (error) {
+      if (!(error instanceof PdfError)) throw error;
+      addProblem(recorder, `No se pudo leer un botón de /Kids: ${error.message}`);
+    }
   }
   cache.kids.set(kids, positions);
   return positions;
