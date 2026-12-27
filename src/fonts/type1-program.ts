@@ -203,12 +203,12 @@ function parsePostScript(bytes: Uint8Array, limit: number, state: ParseState): v
   }
 }
 
-function parseUnitsPerEm(matrix: readonly number[]): number {
-  if (matrix.length < 6) return DEFAULT_UNITS_PER_EM;
+function declaredUnitsPerEm(matrix: readonly number[]): number | undefined {
+  if (matrix.length < 6) return undefined;
   const scale = matrix[0] ?? 0;
-  if (!Number.isFinite(scale) || scale === 0) return DEFAULT_UNITS_PER_EM;
+  if (!Number.isFinite(scale) || scale === 0) return undefined;
   const units = Math.round(1 / Math.abs(scale));
-  if (units < MIN_UNITS_PER_EM || units > MAX_UNITS_PER_EM) return DEFAULT_UNITS_PER_EM;
+  if (units < MIN_UNITS_PER_EM || units > MAX_UNITS_PER_EM) return undefined;
   return units;
 }
 
@@ -303,7 +303,8 @@ export function readType1Program(input: Uint8Array): Type1Program {
     const glyph = glyphByName.get(name);
     if (glyph !== undefined) codeToGlyph[code] = glyph;
   }
-  const unitsPerEm = parseUnitsPerEm(state.matrix);
+  const declared = declaredUnitsPerEm(state.matrix);
+  const unitsPerEm = declared ?? DEFAULT_UNITS_PER_EM;
 
   return {
     subrs,
@@ -313,6 +314,6 @@ export function readType1Program(input: Uint8Array): Type1Program {
     encodingNames,
     codeToGlyph,
     unitsPerEm,
-    transform: parseTransform(state.matrix, unitsPerEm),
+    transform: declared === undefined ? undefined : parseTransform(state.matrix, declared),
   };
 }

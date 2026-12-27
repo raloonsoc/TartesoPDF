@@ -192,6 +192,20 @@ describe('Fuentes estándar sin incrustar: dibujo completo', () => {
     expect(last?.x).toBeCloseTo(10 + 4.44 + 2.5, 5);
   });
 
+  test('no dibuja un /.notdef explícito aunque /ToUnicode le asigne texto', () => {
+    const overrides = {
+      encoding: '<< /Type /Encoding /Differences [65 /.notdef] >>',
+      toUnicode: '1 beginbfchar <41> <0058> endbfchar',
+    };
+    const { document, result } = renderSingleFontText(
+      'Helvetica',
+      'BT /F1 40 Tf 10 25 Td (A) Tj ET',
+      overrides,
+    );
+    expect(countInk(result.surface)).toBe(0);
+    expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['X']);
+  });
+
   test('dibuja con todas las fuentes estándar en una misma página', () => {
     const lines = ['Helvetica', 'Times-Roman', 'Courier'].map(
       (_, index) =>
