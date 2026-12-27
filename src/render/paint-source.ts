@@ -23,6 +23,9 @@ import { transferPixels } from './transfer-source.ts';
 const MAX_PATTERN_TILE_DIMENSION = 2048;
 const MAX_PATTERN_TILE_PIXELS = 1 << 20;
 const MAX_PATTERN_CACHE_PIXELS = 4 * 1024 * 1024;
+const MAX_OVERLAPPING_CELLS = 4096;
+const OVERLAP_TOLERANCE = 1e-9;
+const OVERLAPPING_CELL_WORK = 1024;
 
 type Tile = {
   readonly surface: Surface;
@@ -138,6 +141,11 @@ function createTilingPixelSource(
   if (!(scaleX > 0) || !(scaleY > 0) || !Number.isFinite(scaleX) || !Number.isFinite(scaleY)) {
     throw new PdfError('La matriz de un patrón no es válida');
   }
+  const columns = overlappingCells(pattern.bbox.right - pattern.bbox.left, pattern.xStep);
+  const rows = overlappingCells(pattern.bbox.top - pattern.bbox.bottom, pattern.yStep);
+  if (!(columns * rows <= MAX_OVERLAPPING_CELLS)) {
+    throw new PdfError('Un patrón de mosaico solapa demasiadas celdas');
+  }
   const width = tileDimension(pattern.xStep * scaleX);
   const height = tileDimension(pattern.yStep * scaleY);
   const pixels = width * height;
@@ -181,7 +189,17 @@ function createTilingPixelSource(
     };
     let opaque = true;
     paintTile(surface, (target) => {
-      opaque = interpretTilingPattern(pattern, target, tileMatrix, source.baseColor);
+      for (let row = 1 - rows; row <= 0; row++) {
+        for (let column = 1 - columns; column <= 0; column++) {
+          area.charge(OVERLAPPING_CELL_WORK);
+          const matrix: Matrix = {
+            ...tileMatrix,
+            e: tileMatrix.e + tileMatrix.a * column * pattern.xStep,
+            f: tileMatrix.f + tileMatrix.d * row * pattern.yStep,
+          };
+          opaque = interpretTilingPattern(pattern, target, matrix, source.baseColor) && opaque;
+        }
+      }
     });
     if (tiles === undefined) {
       tiles = new Map();
@@ -226,6 +244,10 @@ function paintedWith(source: TilingPaintSource, cells: PixelSource, opaque: bool
   if (opaque) return transferPixels(source.transfer, cells);
   if (source.enclosing !== undefined) source.enclosing.opaque = false;
   return cells;
+}
+
+function overlappingCells(extent: number, step: number): number {
+  return Math.max(1, Math.ceil(extent / step - OVERLAP_TOLERANCE));
 }
 
 function tileDimension(extent: number): number {

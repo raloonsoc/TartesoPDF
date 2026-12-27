@@ -181,20 +181,22 @@ function compileExponentialFunction(
     c1[index] = c1Raw?.[index] ?? 1;
   }
   const exponent = requireNumber(document, dictionary, 'N', 'función exponencial');
-  if (!Number.isFinite(exponent) || exponent <= 0) {
+  const reachesZero = (domain[0] ?? 0) <= 0 && (domain[1] ?? 1) >= 0;
+  if (!Number.isFinite(exponent) || (exponent < 0 && reachesZero)) {
     throw new PdfError('El exponente /N de la función exponencial no es válido');
   }
   const range = readRange(document, dictionary, componentCount, 'función exponencial');
+  const lowestBase = Number.isInteger(exponent) ? Number.NEGATIVE_INFINITY : 0;
   return {
     inputCount: 1,
     outputCount: componentCount,
     evaluate(inputs, outputs, outputOffset) {
       const x = clamp(inputs[0] ?? 0, domain[0] ?? 0, domain[1] ?? 1);
-      const ratio = (x - (domain[0] ?? 0)) / ((domain[1] ?? 1) - (domain[0] ?? 0));
-      const factor = clamp(ratio, 0, 1) ** exponent;
+      const factor = Math.max(x, lowestBase) ** exponent;
       for (let index = 0; index < componentCount; index++) {
-        outputs[outputOffset + index] =
-          (c0[index] ?? 0) + ((c1[index] ?? 0) - (c0[index] ?? 0)) * factor;
+        const start = c0[index] ?? 0;
+        const delta = (c1[index] ?? 0) - start;
+        outputs[outputOffset + index] = delta === 0 ? start : start + delta * factor;
       }
       if (range !== undefined) clampRange(outputs, outputOffset, componentCount, range);
     },
