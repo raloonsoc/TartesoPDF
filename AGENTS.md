@@ -51,7 +51,7 @@ El objetivo es un motor que sirva para leer PDFs a diario; la arena es la forma 
 
 - **Nunca reconozcas un fichero de prueba.** Ningún código puede depender de la semilla, el nombre, el tamaño, una huella o la forma en que el generador de la arena escribe sus PDFs. Un atajo así deja fuera al lector.
 - Las rutas rápidas solo valen si comprueban sus condiciones en cualquier PDF y, cuando no se cumplen, vuelven al camino general.
-- Las ideas o el código que vengan de otro motor se acreditan en el pull request y se declaran en `parientes`, en la ficha de la arena.
+- Las ideas o el código que vengan de otro motor se acreditan en el pull request. En `parientes`, en la ficha de la arena, se declaran solo el motor, el código o las piezas de otro lector.
 
 ---
 
