@@ -21,14 +21,14 @@ La estabilidad solo vigila el tope de memoria en macOS, porque así lo hace la a
 
 ## Nota actual (2026-12-27)
 
-Apple M4 con 16 GB, Bun 1.4.5, motor de `0998f4c`.
+Apple M4 con 16 GB, Bun 1.4.5, motor de `7130c79`.
 
 | Prueba | Nota | Fallan |
 |---|---:|---|
-| Conformidad | 97 de 99 (98,0 %) | `relleno_trazo` y `bm_lista`, del grupo transparencia (19 de 21) |
+| Conformidad | 99 de 99 (100 %) | Ninguno |
 | Estabilidad | 292 de 292 (100 %) | Ninguno |
 
-El resto de grupos de conformidad (base, capas, color, estructura, filtro, fuente, JBIG2 y sombreado) está completo. La prueba de la arena no cubre todo el estándar: las tablas siguientes salen de dibujar PDFs mínimos propios y de leer el motor.
+La prueba de la arena no cubre todo el estándar: las tablas siguientes salen de dibujar PDFs mínimos propios y de leer el motor.
 
 ## Funciones que faltan
 
@@ -36,27 +36,23 @@ Los apartados son los de ISO 32000-1.
 
 | Función | Qué ve quien lee | Issue |
 |---|---|---|
-| Rellenar y trazar con transparencia como un solo objeto (§11.7.4.4): operadores `B`, `B*`, `b` y `b*`, y modos de texto 2 y 6 | La mitad interior del borde deja ver el relleno: sale un reborde de otro color | [#76](https://github.com/raloonsoc/TartesoPDF/issues/76) |
-| *Text knockout*, activo por defecto (§9.3.8) | Los glifos solapados de un texto translúcido se oscurecen entre sí | [#76](https://github.com/raloonsoc/TartesoPDF/issues/76) |
-| `/BM /Compatible`, que equivale a `Normal` (§11.3.5) | En una lista se salta y se aplica el modo siguiente; suelto, avisa de modo desconocido | [#76](https://github.com/raloonsoc/TartesoPDF/issues/76) |
-| Anotaciones y campos sin `/AP`, y `/NeedAppearances` (§12.5.5, §12.7.2, tabla 218, y §12.7.3.3) | Los valores de un formulario, los resaltados, las formas y el texto libre no salen, y no hay aviso | [#75](https://github.com/raloonsoc/TartesoPDF/issues/75) |
-| Bandera `Invisible` en anotaciones de tipo no estándar (§12.5.3) | Se dibuja una anotación que debía ocultarse | [#75](https://github.com/raloonsoc/TartesoPDF/issues/75) |
-| `NoRotate` implícito de las anotaciones de texto (§12.5.6.4) | En una página girada, el icono de la nota sale girado | [#75](https://github.com/raloonsoc/TartesoPDF/issues/75) |
-| Fuentes CJK sin incrustar con ordenación `Identity` y `ToUnicode` | El texto desaparece entero, sin aviso | [#77](https://github.com/raloonsoc/TartesoPDF/issues/77) |
-| Wingdings, Webdings y Marlett sin incrustar | Casillas y viñetas en blanco, con aviso | [#77](https://github.com/raloonsoc/TartesoPDF/issues/77) |
-| Negrita y serif al sustituir fuentes CJK | Todo sale en palo seco regular | [#77](https://github.com/raloonsoc/TartesoPDF/issues/77) |
-| JPEG progresivo de más de 2²⁶ coeficientes (un A4 en color a 600 ppp sin submuestreo) | La imagen no sale | [#78](https://github.com/raloonsoc/TartesoPDF/issues/78) |
-| JPX que supera 640 MB de trabajo en memoria (12608 × 16806 en RGB) | La imagen no sale | [#78](https://github.com/raloonsoc/TartesoPDF/issues/78) |
+| Serif al sustituir fuentes CJK | Mincho, Song, Ming y Batang salen en palo seco | [#77](https://github.com/raloonsoc/TartesoPDF/issues/77) |
 | Imagen de más de 256 MB descomprimidos (un A0 en gris a 600 ppp) | La imagen no sale | [#34](https://github.com/raloonsoc/TartesoPDF/issues/34) |
 | Imagen que supera el trabajo de dibujo (un A0 de un bit a 600 ppp dibujado a 8000 px) | «Trabajo de dibujo de imagen excesivo» y la imagen no sale | [#34](https://github.com/raloonsoc/TartesoPDF/issues/34) |
-| Reconstruir un documento cifrado roto | El documento no se abre | [#79](https://github.com/raloonsoc/TartesoPDF/issues/79) |
-| `/Intent` de las capas (§8.11.2.3) | Una capa apagada de intención `Design` oculta contenido que debe verse | [#80](https://github.com/raloonsoc/TartesoPDF/issues/80) |
-| Funciones muestreadas con `/Order 3` (§7.10.2) | El degradado o el color que la usa no sale | [#80](https://github.com/raloonsoc/TartesoPDF/issues/80) |
-| Type 3 en el modo de texto 7: solo el modo 3 debe afectarle (§9.3.6) | El texto no sale | [#80](https://github.com/raloonsoc/TartesoPDF/issues/80) |
-| `/SMask` en una ImageMask (tabla 89) | La plantilla se pinta opaca; si cuelga de `/Mask`, la imagen entera no sale | [#80](https://github.com/raloonsoc/TartesoPDF/issues/80) |
-| JPX en CIELab (§7.4.9) | La imagen no sale, aunque declare `/ColorSpace` | [#80](https://github.com/raloonsoc/TartesoPDF/issues/80) |
-| Funciones de transferencia `/TR` y `/TR2` del estado gráfico (§10.4) | Los colores que alteran salen sin cambiar | [#80](https://github.com/raloonsoc/TartesoPDF/issues/80) |
-| Perfiles ICC, `/DefaultGray`, `/DefaultRGB` y `/DefaultCMYK` (§8.6.5) | Los colores de Adobe RGB u otros perfiles amplios salen apagados o desviados | [#81](https://github.com/raloonsoc/TartesoPDF/issues/81) |
+
+## Límites conocidos
+
+Detalles que faltan en funciones que sí se dibujan. No tienen issue: se abrirá si se notan en documentos normales.
+
+| Función | Qué ve quien lee |
+|---|---|
+| Perfiles ICC de tabla, habituales en CMYK (§8.6.5.5) | Se usa el espacio alternativo del PDF, y los colores pueden desviarse |
+| Imagen reducida porque no cabe entera | Sale borrosa al ampliarla mucho, y los bordes de su máscara pierden precisión |
+| Imagen JPEG o JPX enorme con `Indexed` o máscara por color | La imagen no sale, con aviso |
+| *Text knockout* con glifos Type 3 (§9.3.8) | Los glifos translúcidos solapados se oscurecen entre sí |
+| `/TR` bajo un objeto translúcido (§11.7.5.2) | El color de debajo conserva la transferencia, cuando debería volver a la de la página |
+| Texto enriquecido `/RV`, bordes nubosos `/BE`, líneas guía `/LL` e iconos de pulsador `/MK /I` sin apariencia | Se ve la versión sencilla: sin formato, borde recto, sin guías o sin icono |
+| Texto árabe o hebreo en un campo sin apariencia | Los caracteres salen sin reordenar |
 
 ## Lo que no se va a hacer
 
