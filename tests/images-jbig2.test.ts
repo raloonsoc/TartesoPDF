@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { ArithmeticDecoder } from '../src/images/jbig2-arithmetic.ts';
 import { decodeJbig2 } from '../src/images/jbig2.ts';
 import { fromBase64, NOISE_G4, packRows } from './ccitt-fixtures.ts';
-import { ANNEX_H_DATASTREAM } from './jbig2-annex-h.ts';
+import { ANNEX_H_DATASTREAM, ANNEX_H_PAGE, ANNEX_H_TEXT } from './jbig2-annex-h.ts';
 import { ArithmeticEncoder, type Contexts, encodeMmr } from './jbig2-coders.ts';
 import { DRAWING, expectDrawing, HEIGHT, WIDTH } from './jbig2-drawing.ts';
 import {
@@ -116,21 +116,27 @@ describe('secuencia de ejemplo del anexo H de la T.88', () => {
     );
   const decode = (page: number, height: number) => decodeJbig2(join(page), join(0), 64, height);
 
-  test('las páginas de Huffman y MMR y las aritméticas dan el mismo dibujo', () => {
-    const huffman = decode(1, 56);
-    const arithmetic = decode(2, 56);
+  const art = (page: number, height: number) => {
+    const result = decode(page, height);
+    expect(result.problem).toBeUndefined();
+    return Array.from({ length: height }, (_, y) =>
+      [...result.bitmap.data.subarray(y * 8, y * 8 + 8)]
+        .map((byte) => byte.toString(2).padStart(8, '0'))
+        .join('')
+        .replaceAll('0', '.')
+        .replaceAll('1', '#'),
+    );
+  };
 
-    expect(huffman.problem).toBeUndefined();
-    expect(arithmetic.problem).toBeUndefined();
-    expect([...arithmetic.bitmap.data]).toEqual([...huffman.bitmap.data]);
-    expect(huffman.bitmap.data.some((byte) => byte !== 0)).toBe(true);
+  test.each([
+    ['Huffman y MMR', 1],
+    ['codificación aritmética', 2],
+  ])('la página con %s dibuja la figura H.1', (_name, page) => {
+    expect(art(page, 56)).toEqual(ANNEX_H_PAGE);
   });
 
-  test('decodifica los símbolos refinados y agregados de la tercera página', () => {
-    const result = decode(3, 37);
-
-    expect(result.problem).toBeUndefined();
-    expect(result.bitmap.data.some((byte) => byte !== 0)).toBe(true);
+  test('la tercera página dibuja «capac» con símbolos refinados y agregados', () => {
+    expect(art(3, 37)).toEqual(ANNEX_H_TEXT);
   });
 });
 
