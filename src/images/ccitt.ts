@@ -1,3 +1,4 @@
+import type { ChargeWork } from './charge-work.ts';
 import { type Bitmap, createBitmap, fillSpan } from './bitmap.ts';
 import { alignToByte, type BitReader, bitsLeft, createBitReader, readBit } from './bit-reader.ts';
 import {
@@ -39,6 +40,7 @@ export function decodeCcitt(
   data: Uint8Array,
   parameters: CcittParameters,
   height: number,
+  chargeWork?: ChargeWork,
   maxColumns = MAX_IMAGE_DIMENSION,
 ): CcittImage {
   const { columns } = parameters;
@@ -66,6 +68,7 @@ export function decodeCcitt(
       }
       break;
     }
+    chargeWork?.(columns);
     const twoDimensional = parameters.k < 0 || (parameters.k > 0 && start.tag === 0);
     const decoded = twoDimensional
       ? decodeTwoDimensional(reader, lines.current, lines.previous, columns)
@@ -96,10 +99,11 @@ export function decodeCcittSamples(
   data: Uint8Array,
   parameters: CcittParameters,
   byteLength: number,
+  chargeWork?: ChargeWork,
 ): { readonly data: Uint8Array; readonly problem: string | undefined } {
   const stride = Math.ceil(parameters.columns / 8);
   const height = stride > 0 ? Math.ceil(byteLength / stride) : 0;
-  const { bitmap, problem } = decodeCcitt(data, parameters, height);
+  const { bitmap, problem } = decodeCcitt(data, parameters, height, chargeWork);
   const samples = bitmap.data;
   if (!parameters.blackIs1) {
     for (let index = 0; index < samples.length; index++) samples[index] = ~(samples[index] ?? 0);

@@ -1,3 +1,4 @@
+import type { ChargeWork } from './charge-work.ts';
 import { type Bitmap, combineBitmap, createBitmap, fillSpan } from './bitmap.ts';
 import { ImageError } from './image-error.ts';
 import { MAX_JBIG2_SEGMENTS } from './image-limits.ts';
@@ -58,11 +59,12 @@ export function decodeJbig2(
   globals: Uint8Array | undefined,
   width: number,
   height: number,
+  chargeWork?: ChargeWork,
 ): Jbig2Image {
   const page: Page = {
     bitmap: createBitmap(width, height),
     results: new Map(),
-    budget: createBudget(),
+    budget: createBudget(chargeWork),
     problems: [],
     segments: 0,
   };
@@ -109,7 +111,10 @@ function decodeSegment(page: Page, segment: Segment): void {
   const { type, data, number } = segment;
   const { budget, results } = page;
   if (type === PAGE_INFORMATION) {
-    if (((data[PAGE_FLAGS_OFFSET] ?? 0) & PAGE_DEFAULT_PIXEL) !== 0) blacken(page.bitmap);
+    if (((data[PAGE_FLAGS_OFFSET] ?? 0) & PAGE_DEFAULT_PIXEL) !== 0) {
+      spendWork(budget, page.bitmap.width * page.bitmap.height);
+      blacken(page.bitmap);
+    }
     return;
   }
   if (type === TABLES) {
@@ -155,7 +160,7 @@ function decodeRegion(page: Page, segment: Segment): void {
 function referred(page: Page, segment: Segment) {
   const dictionaries: Dictionary[] = [];
   const tables: HuffmanTable[] = [];
-  const patterns: Bitmap[] = [];
+  let patterns: readonly Bitmap[] | undefined;
   spendWork(page.budget, segment.references.length);
   for (const number of segment.references) {
     const result = page.results.get(number);
@@ -164,9 +169,9 @@ function referred(page: Page, segment: Segment) {
     }
     if (result.kind === 'symbols') dictionaries.push(result.dictionary);
     if (result.kind === 'table') tables.push(result.table);
-    if (result.kind === 'patterns') patterns.push(...result.patterns);
+    if (result.kind === 'patterns') patterns ??= result.patterns;
   }
-  return { dictionaries, tables, patterns };
+  return { dictionaries, tables, patterns: patterns ?? [] };
 }
 
 function referenceBitmap(page: Page, segment: Segment, info: RegionInfo): Bitmap {

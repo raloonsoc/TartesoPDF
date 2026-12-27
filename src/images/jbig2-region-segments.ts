@@ -1,7 +1,7 @@
 import type { Bitmap, CombinationOperator } from './bitmap.ts';
 import { ImageError } from './image-error.ts';
 import { ArithmeticDecoder } from './jbig2-arithmetic.ts';
-import type { Budget } from './jbig2-budget.ts';
+import { type Budget, spendWork } from './jbig2-budget.ts';
 import {
   type AdaptivePixel,
   decodeGeneric,
@@ -62,7 +62,10 @@ export function decodeGenericSegment(
     height = Math.min(height, rows);
     data = data.subarray(0, data.length - ROW_COUNT_BYTES);
   }
-  if (mmr) return decodeMmr(data, info.width, height);
+  if (mmr) {
+    spendWork(budget, info.width * height);
+    return decodeMmr(data, info.width, height);
+  }
   return decodeGeneric(
     new ArithmeticDecoder(data),
     new Uint8Array(genericContextSize(template)),

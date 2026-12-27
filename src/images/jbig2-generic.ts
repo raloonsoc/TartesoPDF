@@ -24,6 +24,8 @@ type Template = {
   readonly nominal: readonly AdaptivePixel[];
 };
 
+const MOVED_PIXELS_PER_COST = 4;
+
 const at = (x: number, y: number): AdaptivePixel => ({ x, y });
 
 const TEMPLATES: readonly Template[] = [
@@ -76,9 +78,10 @@ export function decodeGeneric(
 ): Bitmap {
   const { width, height, skip } = parameters;
   const template = templateOf(parameters.template);
-  spendWork(budget, width * height + height);
-  const bitmap = createBitmap(width, height);
   const moved = movedPixels(template, parameters);
+  const pixelCost = 1 + Math.ceil(moved.length / MOVED_PIXELS_PER_COST);
+  spendWork(budget, width * height * pixelCost + height);
+  const bitmap = createBitmap(width, height);
   const movedMask = moved.reduce((mask, pixel) => mask | (1 << pixel.bit), 0);
   const [rightAbove, rightPrevious] = template.rights;
   const [bitsAbove, bitsPrevious, bitsCurrent] = template.bits;

@@ -3,7 +3,7 @@ import type { Bitmap } from './bitmap.ts';
 import { ImageError } from './image-error.ts';
 import { MAX_JBIG2_SYMBOL_ARRAY } from './image-limits.ts';
 import { ArithmeticDecoder } from './jbig2-arithmetic.ts';
-import type { Budget } from './jbig2-budget.ts';
+import { type Budget, spendWork } from './jbig2-budget.ts';
 import {
   buildHuffmanTable,
   checkData,
@@ -93,7 +93,7 @@ export function decodeSymbolSegment(
       refinementAdaptive,
       exported,
       added,
-      inputs: concatenate(referred),
+      inputs: concatenate(referred, budget),
       contexts: reused,
     },
     budget,
@@ -102,10 +102,16 @@ export function decodeSymbolSegment(
   return { symbols: decoded.symbols, contexts: retained ? decoded.contexts : undefined };
 }
 
-function concatenate(referred: readonly Dictionary[]): readonly Bitmap[] {
-  const total = referred.reduce((sum, dictionary) => sum + dictionary.symbols.length, 0);
-  if (total > MAX_JBIG2_SYMBOL_ARRAY) throw new ImageError(`JBIG2: demasiados símbolos: ${total}`);
-  return referred.flatMap((dictionary) => dictionary.symbols);
+function concatenate(referred: readonly Dictionary[], budget: Budget): readonly Bitmap[] {
+  const symbols: Bitmap[] = [];
+  for (const dictionary of referred) {
+    spendWork(budget, dictionary.symbols.length);
+    if (symbols.length + dictionary.symbols.length > MAX_JBIG2_SYMBOL_ARRAY) {
+      throw new ImageError('JBIG2: demasiados símbolos');
+    }
+    for (const symbol of dictionary.symbols) symbols.push(symbol);
+  }
+  return symbols;
 }
 
 export function decodeTextSegment(
@@ -128,7 +134,7 @@ export function decodeTextSegment(
     budget,
   };
   const instances = cursor.u32();
-  const symbols = concatenate(referred);
+  const symbols = concatenate(referred, budget);
   const length = symbols.length > 1 ? Math.ceil(Math.log2(symbols.length)) : 0;
   let coding: TextCoding;
   if (huffman) {

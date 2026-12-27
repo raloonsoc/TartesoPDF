@@ -20,6 +20,7 @@ export function decodeMmr(data: Uint8Array, width: number, height: number): MmrB
       damagedRowsBeforeError: 0,
     },
     height,
+    undefined,
     MAX_BITMAP_WIDTH,
   );
   if (image.problem !== undefined)

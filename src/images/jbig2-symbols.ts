@@ -275,11 +275,13 @@ function exportSymbols(decoding: Decoding, total: number): readonly Bitmap[] {
     if (run < 0 || index + run > total || emptyRuns > 1) {
       throw new ImageError('JBIG2: lista de símbolos exportados no válida');
     }
-    if (flag) exported.push(...symbols.slice(index, index + run));
+    if (flag) {
+      spendWork(budget, run * SYMBOL_COST);
+      for (const symbol of symbols.slice(index, index + run)) exported.push(symbol);
+    }
     index += run;
     flag = !flag;
   }
-  spendWork(budget, exported.length * SYMBOL_COST);
   if (exported.length !== parameters.exported) {
     throw new ImageError('JBIG2: el número de símbolos exportados no coincide');
   }
