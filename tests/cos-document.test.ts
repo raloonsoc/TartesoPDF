@@ -642,9 +642,9 @@ test('rechaza al leer un objeto cuyo desplazamiento está fuera del fichero', ()
   expect(() => document.resolve(reference(1))).toThrow(/fuera del fichero/);
 });
 
-test('rechaza un documento cifrado antes de cargar objetos', () => {
+test('rechaza un documento con diccionario de cifrado inválido', () => {
   const pdf = buildClassicPdf(new Map([[1, 'contenido roto']]), '/Encrypt 1 0 R');
-  expect(() => CosDocument.open(pdf)).toThrow(/documentos cifrados/);
+  expect(() => CosDocument.open(pdf)).toThrow(/Diccionario de cifrado/);
 });
 
 test('un objeto comprimido roto se analiza bajo demanda y deja disponibles los demás', () => {

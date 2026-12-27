@@ -1,3 +1,8 @@
+import {
+  type DocumentEncryption,
+  type OpenedEncryption,
+  openDocumentEncryption,
+} from './encryption.ts';
 import { Lexer } from './lexer.ts';
 import { ObjectParser } from './object-parser.ts';
 import { type ObjectStream, readCompressedObject, readObjectStream } from './object-stream.ts';
@@ -15,36 +20,55 @@ const MAX_OBJECT_STREAM_BYTES = 512 * 1024 * 1024;
 type CachedObjectStream =
   { kind: 'decoded'; stream: ObjectStream } | { kind: 'error'; error: PdfError };
 
+type StreamContext = {
+  readonly objectNumber: number;
+  readonly generation: number;
+  readonly decrypt: boolean;
+};
+
 export class CosDocument {
   private readonly objects = new Map<number, PdfObject>();
   private readonly loading = new Set<number>();
   private readonly streamBytes = new WeakMap<PdfStream, Uint8Array>();
+  private readonly rawStreamBytes = new WeakMap<PdfStream, Uint8Array>();
+  private readonly streamContexts = new WeakMap<PdfStream, StreamContext>();
   private readonly objectStreams = new Map<number, CachedObjectStream>();
   private sortedObjectOffsets: readonly number[] | undefined = undefined;
   private remainingObjectStreamBytes = MAX_OBJECT_STREAM_BYTES;
+  private readonly encryption: DocumentEncryption | undefined;
+  private readonly encryptedObjectNumber: number | undefined;
 
   private constructor(
     private readonly bytes: Uint8Array,
     private readonly entries: ReadonlyMap<number, XrefEntry>,
     readonly trailer: PdfDictionary,
-  ) {}
+    encryption: OpenedEncryption | undefined,
+  ) {
+    this.encryption = encryption?.handler;
+    this.encryptedObjectNumber = encryption?.encryptObjectNumber;
+  }
 
   static open(bytes: Uint8Array): CosDocument {
+    let entries: ReadonlyMap<number, XrefEntry>;
+    let trailer: PdfDictionary;
     try {
-      const { entries, trailer } = readXref(bytes);
-      return new CosDocument(bytes, entries, trailer);
+      const xref = readXref(bytes);
+      entries = xref.entries;
+      trailer = xref.trailer;
     } catch (error) {
       if (!(error instanceof PdfError) || error instanceof PdfUnrecoverableError) throw error;
       const rebuilt = CosDocument.openRebuilt(bytes);
       if (rebuilt === undefined) throw error;
       return rebuilt;
     }
+    const encryption = openDocumentEncryption(bytes, entries, trailer);
+    return new CosDocument(bytes, entries, trailer, encryption);
   }
 
   static openRebuilt(bytes: Uint8Array): CosDocument | undefined {
     const rebuilt = rebuildXref(bytes);
     if (rebuilt === undefined) return undefined;
-    return new CosDocument(bytes, rebuilt.entries, rebuilt.trailer);
+    return new CosDocument(bytes, rebuilt.entries, rebuilt.trailer, undefined);
   }
 
   resolve(object: PdfObject): PdfObject {
@@ -75,11 +99,12 @@ export class CosDocument {
       stream.dictionary,
       (object) => this.resolve(object),
       MAX_DECODED_STREAM_BYTES,
+      this.encryption !== undefined,
     );
   }
 
-  private readEncodedStream(stream: PdfStream): Uint8Array {
-    const cached = this.streamBytes.get(stream);
+  private readRawStream(stream: PdfStream): Uint8Array {
+    const cached = this.rawStreamBytes.get(stream);
     if (cached !== undefined) return cached;
     const length = this.resolve(stream.dictionary.entries.get('Length') ?? null);
     const data = readStreamData(
@@ -88,6 +113,28 @@ export class CosDocument {
       length,
       this.streamSearchLimit(stream.dataStart),
     );
+    this.rawStreamBytes.set(stream, data);
+    return data;
+  }
+
+  private readEncodedStream(stream: PdfStream): Uint8Array {
+    const cached = this.streamBytes.get(stream);
+    if (cached !== undefined) return cached;
+    let data = this.readRawStream(stream);
+    const context = this.streamContexts.get(stream);
+    if (
+      context?.decrypt === true &&
+      this.encryption !== undefined &&
+      this.encryptedObjectNumber !== context.objectNumber
+    ) {
+      data = this.encryption.decryptStream(
+        stream.dictionary,
+        data,
+        context.objectNumber,
+        context.generation,
+        (object) => this.resolve(object),
+      );
+    }
     this.streamBytes.set(stream, data);
     return data;
   }
@@ -151,7 +198,13 @@ export class CosDocument {
     const first = this.resolve(dictionary.entries.get('First') ?? null);
     const data = this.readEncodedStream(value);
     const limit = Math.min(MAX_DECODED_STREAM_BYTES, this.remainingObjectStreamBytes);
-    const bytes = decodeStream(data, dictionary, (object) => this.resolve(object), limit);
+    const bytes = decodeStream(
+      data,
+      dictionary,
+      (object) => this.resolve(object),
+      limit,
+      this.encryption !== undefined,
+    );
     if (bytes.length > this.remainingObjectStreamBytes) {
       throw new PdfError('Presupuesto de bytes de streams de objetos superado');
     }
@@ -178,8 +231,23 @@ export class CosDocument {
       );
     }
     const { value } = object;
-    if (typeof value === 'object' && value?.kind === 'stream') this.readEncodedStream(value);
-    return value;
+    const excluded = number === this.encryptedObjectNumber || isXrefStream(value);
+    const encryption = this.encryption;
+    const result =
+      !excluded && encryption !== undefined
+        ? decryptObjectStrings(value, (bytes) =>
+            encryption.decryptString(bytes, number, generation),
+          )
+        : value;
+    if (isStreamObject(result)) {
+      this.streamContexts.set(result, {
+        objectNumber: number,
+        generation,
+        decrypt: !excluded && encryption !== undefined,
+      });
+      this.readRawStream(result);
+    }
+    return result;
   }
 
   private whileLoading<T>(number: number, read: () => T): T {
@@ -194,4 +262,51 @@ export class CosDocument {
       this.loading.delete(number);
     }
   }
+}
+
+function isStreamObject(value: PdfObject): value is PdfStream {
+  return typeof value === 'object' && value !== null && value.kind === 'stream';
+}
+
+function isXrefStream(value: PdfObject): boolean {
+  if (!isStreamObject(value)) return false;
+  const type = value.dictionary.entries.get('Type');
+  return typeof type === 'object' && type !== null && type.kind === 'name' && type.value === 'XRef';
+}
+
+function decryptObjectStrings(
+  value: PdfObject,
+  decrypt: (bytes: Uint8Array) => Uint8Array,
+): PdfObject {
+  if (value === null || typeof value !== 'object') return value;
+  switch (value.kind) {
+    case 'string':
+      return { kind: 'string', bytes: decrypt(value.bytes) };
+    case 'array': {
+      const items: PdfObject[] = [];
+      for (const item of value.items) items.push(decryptObjectStrings(item, decrypt));
+      return { kind: 'array', items };
+    }
+    case 'dictionary':
+      return decryptDictionary(value, decrypt);
+    case 'stream':
+      return {
+        kind: 'stream',
+        dictionary: decryptDictionary(value.dictionary, decrypt),
+        dataStart: value.dataStart,
+      };
+    default:
+      return value;
+  }
+}
+
+function decryptDictionary(
+  dictionary: PdfDictionary,
+  decrypt: (bytes: Uint8Array) => Uint8Array,
+): PdfDictionary {
+  const entries = new Map<string, PdfObject>();
+  for (const [key, item] of dictionary.entries) {
+    entries.set(key, decryptObjectStrings(item, decrypt));
+  }
+  return { kind: 'dictionary', entries };
 }

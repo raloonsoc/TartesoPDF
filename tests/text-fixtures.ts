@@ -93,6 +93,7 @@ export type TextPdfSpec = {
   readonly pageExtra?: string;
   readonly resourcesExtra?: string;
   readonly extraObjects?: readonly (readonly [number, PdfFixture])[];
+  readonly finish?: (objects: Map<number, PdfFixture>) => Uint8Array;
 };
 
 export function fontObjectNumber(index: number): number {
@@ -206,7 +207,7 @@ export function buildTextPdf(spec: TextPdfSpec): Uint8Array {
     data: typeof spec.content === 'string' ? encoder.encode(spec.content) : spec.content,
   });
   for (const [number, object] of spec.extraObjects ?? []) objects.set(number, object);
-  return buildClassicPdf(objects, '/Root 1 0 R');
+  return spec.finish === undefined ? buildClassicPdf(objects, '/Root 1 0 R') : spec.finish(objects);
 }
 
 export function openTextPage(bytes: Uint8Array): {
