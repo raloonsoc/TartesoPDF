@@ -1,3 +1,4 @@
+import type { PaintOptions } from './composite.ts';
 import type { Clip } from './clip-region.ts';
 import { fillEdges } from './coverage.ts';
 import { buildPathEdges } from './edges.ts';
@@ -13,6 +14,7 @@ export function fillPath(
   rule: FillRule,
   color: Color,
   clip?: Clip,
+  paint?: PaintOptions,
 ): void {
   validateColor(color);
   if (rule !== 'nonzero' && rule !== 'even-odd') {
@@ -20,5 +22,5 @@ export function fillPath(
   }
   const edges = buildPathEdges(path, surface.height);
   if (edges.count === 0) return;
-  fillEdges(surface, edges, rule === 'even-odd', color, clip);
+  fillEdges(surface, edges, rule === 'even-odd', color, clip, paint);
 }

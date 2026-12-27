@@ -1,43 +1,119 @@
-import type { DrawTarget } from '../content/draw-target.ts';
+import type { DrawTarget, SoftMaskHandle, SoftMaskOptions } from '../content/draw-target.ts';
 import { type Matrix, multiply } from '../content/matrix.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { ImageError } from '../images/image-error.ts';
-import {
-  MAX_CLIP_OPERATIONS,
-  type ClipBudget,
-  createClipBudget,
-  intersectPathClip,
-} from '../raster/clip.ts';
-import { type Clip, emptyClip, isEmptyClip } from '../raster/clip-region.ts';
-import { drawImage } from '../raster/draw-image.ts';
-import { fillPath } from '../raster/fill.ts';
-import { MAX_IMAGE_DRAW_WORK } from '../raster/image-draw-types.ts';
+import { MAX_CLIP_OPERATIONS, intersectPathClip } from '../raster/clip.ts';
+import { clipCoverageAt, emptyClip, isEmptyClip } from '../raster/clip-region.ts';
+import { drawImage as drawRasterImage } from '../raster/draw-image.ts';
+import { fillPath as fillRasterPath } from '../raster/fill.ts';
 import { transformPath } from '../raster/path.ts';
 import { RasterError } from '../raster/raster-error.ts';
-import { strokePath } from '../raster/stroke.ts';
-import type { Surface } from '../raster/surface.ts';
+import { createSurface, createTransparentSurface, type Surface } from '../raster/surface.ts';
+import { strokePath as strokeRasterPath } from '../raster/stroke.ts';
+import {
+  chargeTransparencyBudget,
+  type TransparencyBudget,
+  validateTransparencyLayer,
+} from '../raster/transparency.ts';
+import {
+  beginTransparencyGroup,
+  clampUnit,
+  createRootFrame,
+  createSharedRenderState,
+  currentFrame,
+  endTransparencyGroup,
+  rasterFailure,
+  resolvePaintOptions,
+  type SharedRenderState,
+  type TargetState,
+  translateMatrix,
+} from './raster-transparency.ts';
+
+const CHANNELS = 4;
+const MAX_CHANNEL = 255;
+const LUMINANCE_RED = 0.3;
+const LUMINANCE_GREEN = 0.59;
+const LUMINANCE_BLUE = 0.11;
 
 export function createRasterTarget(surface: Surface): DrawTarget {
-  const imageBudget = { remaining: MAX_IMAGE_DRAW_WORK };
-  const clipBudget: ClipBudget = createClipBudget();
-  const clipStack: { clip: Clip | undefined; remainingMaskBytes: number }[] = [];
-  let clip: Clip | undefined;
-  let clipOperations = 0;
+  return createTargetState(surface, 0, 0, createSharedRenderState()).target;
+}
 
+function createTargetState(
+  surface: Surface,
+  originX: number,
+  originY: number,
+  state: SharedRenderState,
+): TargetState {
+  const frames = [createRootFrame(surface, originX, originY)];
+  const target = createTarget(frames, state);
+  return { target, frames };
+}
+
+function createTarget(frames: TargetState['frames'], state: SharedRenderState): DrawTarget {
   return {
-    fillPath(path, rule, matrix, color) {
-      if (isEmptyClip(clip)) return;
-      fillPath(surface, transformPath(path, matrix), rule, color, clip);
+    fillPath(path, rule, matrix, color, paint) {
+      const frame = currentFrame(frames);
+      if (frame.surface === undefined || isEmptyClip(frame.clip)) return;
+      const localMatrix = translateMatrix(matrix, frame.originX, frame.originY);
+      const options = resolvePaintOptions(
+        state,
+        frame,
+        paint?.alpha ?? 1,
+        paint?.blendMode ?? 'normal',
+        paint?.softMask,
+      );
+      try {
+        fillRasterPath(
+          frame.surface,
+          transformPath(path, localMatrix),
+          rule,
+          color,
+          frame.clip,
+          options,
+        );
+      } catch (error) {
+        throw rasterFailure(error, 'No se pudo rellenar el trazado');
+      }
     },
-    strokePath(path, style, matrix, color) {
-      if (isEmptyClip(clip)) return;
-      strokePath(surface, path, style, matrix, color, clip);
+    strokePath(path, style, matrix, color, paint) {
+      const frame = currentFrame(frames);
+      if (frame.surface === undefined || isEmptyClip(frame.clip)) return;
+      const localMatrix = translateMatrix(matrix, frame.originX, frame.originY);
+      const options = resolvePaintOptions(
+        state,
+        frame,
+        paint?.alpha ?? 1,
+        paint?.blendMode ?? 'normal',
+        paint?.softMask,
+      );
+      try {
+        strokeRasterPath(frame.surface, path, style, localMatrix, color, frame.clip, options);
+      } catch (error) {
+        throw rasterFailure(error, 'No se pudo trazar el contorno');
+      }
     },
     showGlyphs(run) {
-      if (isEmptyClip(clip)) return;
+      const frame = currentFrame(frames);
+      if (frame.surface === undefined || isEmptyClip(frame.clip)) return;
       if (run.fill === undefined && run.stroke === undefined) return;
       const { font, codes, codeLengths, offsets, yOffsets, fontSize, horizontalScale, rise } = run;
-      const { textMatrix, matrix } = run;
+      const { textMatrix } = run;
+      const matrix = translateMatrix(run.matrix, frame.originX, frame.originY);
+      const fillPaint = resolvePaintOptions(
+        state,
+        frame,
+        run.fillAlpha ?? 1,
+        run.blendMode ?? 'normal',
+        run.softMask,
+      );
+      const strokePaint = resolvePaintOptions(
+        state,
+        frame,
+        run.strokeAlpha ?? 1,
+        run.blendMode ?? 'normal',
+        run.softMask,
+      );
       for (let index = 0; index < codes.length; index++) {
         const code = codes[index];
         if (code === undefined) continue;
@@ -57,18 +133,50 @@ export function createRasterTarget(surface: Surface): DrawTarget {
         const glyphMatrix = multiply(local, textMatrix);
         if (run.fill !== undefined) {
           const pixelMatrix = multiply(glyphMatrix, matrix);
-          fillPath(surface, transformPath(outline, pixelMatrix), 'nonzero', run.fill, clip);
+          try {
+            fillRasterPath(
+              frame.surface,
+              transformPath(outline, pixelMatrix),
+              'nonzero',
+              run.fill,
+              frame.clip,
+              fillPaint,
+            );
+          } catch (error) {
+            throw rasterFailure(error, 'No se pudo rellenar un glifo');
+          }
         }
         if (run.stroke !== undefined) {
           const userPath = transformPath(outline, glyphMatrix);
-          strokePath(surface, userPath, run.stroke.style, matrix, run.stroke.color, clip);
+          try {
+            strokeRasterPath(
+              frame.surface,
+              userPath,
+              run.stroke.style,
+              matrix,
+              run.stroke.color,
+              frame.clip,
+              strokePaint,
+            );
+          } catch (error) {
+            throw rasterFailure(error, 'No se pudo trazar un glifo');
+          }
         }
       }
     },
-    drawImage(image, matrix) {
-      if (isEmptyClip(clip)) return;
+    drawImage(image, matrix, paint) {
+      const frame = currentFrame(frames);
+      if (frame.surface === undefined || isEmptyClip(frame.clip)) return;
+      const localMatrix = translateMatrix(matrix, frame.originX, frame.originY);
+      const options = resolvePaintOptions(
+        state,
+        frame,
+        paint?.alpha ?? 1,
+        paint?.blendMode ?? 'normal',
+        paint?.softMask,
+      );
       try {
-        drawImage(surface, image, matrix, imageBudget, clip);
+        drawRasterImage(frame.surface, image, localMatrix, state.imageBudget, frame.clip, options);
       } catch (error) {
         if (error instanceof ImageError || error instanceof RasterError) {
           throw new PdfError(`No se pudo dibujar la imagen: ${error.message}`, undefined, {
@@ -79,18 +187,27 @@ export function createRasterTarget(surface: Surface): DrawTarget {
       }
     },
     clipPath(path, rule, matrix) {
-      clipOperations += 1;
-      if (clipOperations > MAX_CLIP_OPERATIONS) {
-        clip = emptyClip();
+      const frame = currentFrame(frames);
+      if (frame.surface === undefined) return;
+      state.clipOperations += 1;
+      if (state.clipOperations > MAX_CLIP_OPERATIONS) {
+        frame.clip = emptyClip();
         throw new PdfError(`La página supera el tope de ${MAX_CLIP_OPERATIONS} recortes`);
       }
-      if (isEmptyClip(clip)) return;
+      if (isEmptyClip(frame.clip)) return;
+      const localMatrix = translateMatrix(matrix, frame.originX, frame.originY);
       try {
-        const devicePath = isIdentityMatrix(matrix) ? path : transformPath(path, matrix);
-        clip = intersectPathClip(surface, clip, devicePath, rule, clipBudget);
+        const devicePath = isIdentityMatrix(localMatrix) ? path : transformPath(path, localMatrix);
+        frame.clip = intersectPathClip(
+          frame.surface,
+          frame.clip,
+          devicePath,
+          rule,
+          state.clipBudget,
+        );
       } catch (error) {
         if (error instanceof RasterError) {
-          clip = emptyClip();
+          frame.clip = emptyClip();
           throw new PdfError(`No se pudo aplicar el recorte: ${error.message}`, undefined, {
             cause: error,
           });
@@ -99,15 +216,118 @@ export function createRasterTarget(surface: Surface): DrawTarget {
       }
     },
     saveClip() {
-      clipStack.push({ clip, remainingMaskBytes: clipBudget.remainingMaskBytes });
+      const frame = currentFrame(frames);
+      frame.clipStack.push({
+        clip: frame.clip,
+        remainingMaskBytes: state.clipBudget.remainingMaskBytes,
+      });
     },
     restoreClip() {
-      const saved = clipStack.pop();
+      const frame = currentFrame(frames);
+      const saved = frame.clipStack.pop();
       if (saved === undefined) return;
-      clip = saved.clip;
-      clipBudget.remainingMaskBytes = saved.remainingMaskBytes;
+      frame.clip = saved.clip;
+      state.clipBudget.remainingMaskBytes = saved.remainingMaskBytes;
+    },
+    beginTransparencyGroup(request) {
+      beginTransparencyGroup(frames, state, request);
+    },
+    endTransparencyGroup() {
+      endTransparencyGroup(frames, state);
+    },
+    setSoftMask(paintMask, options) {
+      return createSoftMask(frames, state, paintMask, options);
     },
   };
+}
+
+function createSoftMask(
+  frames: TargetState['frames'],
+  state: SharedRenderState,
+  paintMask: (target: DrawTarget) => void,
+  options: SoftMaskOptions,
+): SoftMaskHandle {
+  const frame = frames[frames.length - 1];
+  if (frame === undefined || frame.surface === undefined) return storeEmptyMask(state);
+  const bounds = options.bounds;
+  if (
+    !Number.isFinite(bounds.left) ||
+    !Number.isFinite(bounds.top) ||
+    !Number.isFinite(bounds.right) ||
+    !Number.isFinite(bounds.bottom)
+  ) {
+    throw new PdfError('Los límites de la máscara suave no son finitos');
+  }
+  const frameRight = frame.originX + frame.surface.width;
+  const frameBottom = frame.originY + frame.surface.height;
+  const left = Math.max(frame.originX, Math.floor(bounds.left));
+  const top = Math.max(frame.originY, Math.floor(bounds.top));
+  const right = Math.min(frameRight, Math.ceil(bounds.right));
+  const bottom = Math.min(frameBottom, Math.ceil(bounds.bottom));
+  if (right <= left || bottom <= top) return storeEmptyMask(state);
+  const width = right - left;
+  const height = bottom - top;
+  let maskSurface: Surface;
+  try {
+    const pixels = validateTransparencyLayer(width, height);
+    chargeMaskBudget(state.transparencyBudget, pixels);
+    maskSurface =
+      options.kind === 'alpha'
+        ? createTransparentSurface(width, height)
+        : createSurface(width, height, options.backdrop);
+  } catch (error) {
+    throw rasterFailure(error, 'No se pudo crear la máscara suave');
+  }
+  const maskTargetState = createTargetState(maskSurface, left, top, state);
+  try {
+    paintMask(maskTargetState.target);
+  } catch (error) {
+    throw rasterFailure(error, 'No se pudo dibujar la máscara suave');
+  }
+  const clip = maskTargetState.frames[0]?.clip;
+  const values = new Float32Array(width * height);
+  const pixels = maskSurface.pixels;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const index = y * width + x;
+      const offset = index * CHANNELS;
+      let value: number;
+      if (options.kind === 'alpha') {
+        value = (pixels[offset + 3] ?? 0) / MAX_CHANNEL;
+      } else {
+        const red = (pixels[offset] ?? 0) / MAX_CHANNEL;
+        const green = (pixels[offset + 1] ?? 0) / MAX_CHANNEL;
+        const blue = (pixels[offset + 2] ?? 0) / MAX_CHANNEL;
+        value = clampUnit(LUMINANCE_RED * red + LUMINANCE_GREEN * green + LUMINANCE_BLUE * blue);
+      }
+      if (clip !== undefined) value *= clipCoverageAt(clip, x, y);
+      values[index] = value;
+    }
+  }
+  const handle: SoftMaskHandle = { kind: 'soft-mask' };
+  state.masks.set(handle, { left, top, width, height, values });
+  return handle;
+}
+
+function chargeMaskBudget(budget: TransparencyBudget, pixels: number): void {
+  const bytes = pixels * CHANNELS * 2;
+  const work = pixels * 2;
+  if (!Number.isSafeInteger(bytes) || !Number.isSafeInteger(work)) {
+    throw new RasterError('La máscara suave supera el tamaño máximo');
+  }
+  chargeTransparencyBudget(budget, bytes, work);
+}
+
+function storeEmptyMask(state: SharedRenderState): SoftMaskHandle {
+  const handle: SoftMaskHandle = { kind: 'soft-mask' };
+  state.masks.set(handle, {
+    left: 0,
+    top: 0,
+    width: 0,
+    height: 0,
+    values: new Float32Array(0),
+  });
+  return handle;
 }
 
 function isIdentityMatrix(matrix: Matrix): boolean {

@@ -1,4 +1,8 @@
-import { strokeStyleFromState } from './graphics-state.ts';
+import {
+  fillPaintFromState,
+  strokePaintFromState,
+  strokeStyleFromState,
+} from './graphics-state.ts';
 import {
   type InterpreterContext,
   type OperatorHandler,
@@ -197,7 +201,13 @@ function applyPendingClip(
 
 function emitFill(context: InterpreterContext, path: Path, rule: FillRule): void {
   if (context.graphics.fillSpace === 'unsupported') return;
-  context.target.fillPath(path, rule, context.graphics.ctm, context.graphics.fillColor);
+  context.target.fillPath(
+    path,
+    rule,
+    context.graphics.ctm,
+    context.graphics.fillColor,
+    fillPaintFromState(context.graphics),
+  );
 }
 
 function emitStroke(context: InterpreterContext, path: Path): void {
@@ -207,5 +217,6 @@ function emitStroke(context: InterpreterContext, path: Path): void {
     strokeStyleFromState(context.graphics),
     context.graphics.ctm,
     context.graphics.strokeColor,
+    strokePaintFromState(context.graphics),
   );
 }

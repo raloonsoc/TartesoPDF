@@ -1,0 +1,380 @@
+import type {
+  BlendMode as ContentBlendMode,
+  DrawTarget,
+  SoftMaskHandle,
+  TransparencyGroupRequest,
+} from '../content/draw-target.ts';
+import type { Matrix } from '../content/matrix.ts';
+import { PdfError } from '../cos/pdf-error.ts';
+import type { BlendMode as RasterBlendMode } from '../raster/blend.ts';
+import { type ClipBudget, createClipBudget } from '../raster/clip.ts';
+import { type Clip, emptyClip } from '../raster/clip-region.ts';
+import type { KnockoutBackdrop, PaintOptions, RasterSoftMask } from '../raster/composite.ts';
+import { RasterError } from '../raster/raster-error.ts';
+import type { Surface } from '../raster/surface.ts';
+import {
+  allocateShapeMask,
+  allocateTransparencyLayer,
+  compositeTransparencyLayer,
+  copyTransparencyRegion,
+  createTransparencyBudget,
+  MAX_TRANSPARENCY_DEPTH,
+  type TransparencyBudget,
+  validateTransparencyLayer,
+} from '../raster/transparency.ts';
+import { MAX_IMAGE_DRAW_WORK } from '../raster/image-draw-types.ts';
+
+export type ClipFrame = {
+  readonly clip: Clip | undefined;
+  remainingMaskBytes: number;
+};
+
+export type FrameGroup = {
+  readonly isolated: boolean;
+  readonly opacity: number;
+  readonly blendMode: RasterBlendMode;
+  readonly softMask: SoftMaskHandle | undefined;
+  readonly sourceShape: Uint8ClampedArray | undefined;
+};
+
+export type Frame = {
+  readonly surface: Surface | undefined;
+  readonly originX: number;
+  readonly originY: number;
+  clip: Clip | undefined;
+  readonly clipStack: ClipFrame[];
+  readonly knockout: KnockoutBackdrop | undefined;
+  readonly shape: Uint8ClampedArray | undefined;
+  readonly coverage: Uint8ClampedArray | undefined;
+  readonly group: FrameGroup | undefined;
+};
+
+export type SharedRenderState = {
+  readonly imageBudget: { remaining: number };
+  readonly clipBudget: ClipBudget;
+  readonly transparencyBudget: TransparencyBudget;
+  readonly masks: WeakMap<SoftMaskHandle, RasterSoftMask>;
+  clipOperations: number;
+};
+
+export type TargetState = {
+  readonly target: DrawTarget;
+  readonly frames: Frame[];
+};
+
+export function createSharedRenderState(): SharedRenderState {
+  return {
+    imageBudget: { remaining: MAX_IMAGE_DRAW_WORK },
+    clipBudget: createClipBudget(),
+    transparencyBudget: createTransparencyBudget(),
+    masks: new WeakMap(),
+    clipOperations: 0,
+  };
+}
+
+export function createRootFrame(surface: Surface, originX: number, originY: number): Frame {
+  return {
+    surface,
+    originX,
+    originY,
+    clip: undefined,
+    clipStack: [],
+    knockout: undefined,
+    shape: undefined,
+    coverage: undefined,
+    group: undefined,
+  };
+}
+
+export function currentFrame(frames: Frame[]): Frame {
+  const frame = frames[frames.length - 1];
+  if (frame === undefined) throw new PdfError('No hay una capa de dibujo activa');
+  return frame;
+}
+
+export function resolvePaintOptions(
+  state: SharedRenderState,
+  frame: Frame,
+  alpha: number,
+  blendMode: ContentBlendMode,
+  softMask: SoftMaskHandle | undefined,
+): PaintOptions | undefined {
+  const opacity = clampUnit(alpha);
+  const mask = resolveSoftMask(state, softMask, frame);
+  const knockout = frame.knockout;
+  const shape = frame.shape;
+  const coverageMask = frame.coverage;
+  if (
+    opacity >= 1 &&
+    blendMode === 'normal' &&
+    mask === undefined &&
+    knockout === undefined &&
+    shape === undefined &&
+    coverageMask === undefined
+  ) {
+    return undefined;
+  }
+  const base = {
+    opacity,
+    blendMode,
+    softMask: mask,
+    knockout,
+  };
+  if (shape !== undefined && coverageMask !== undefined) {
+    return { ...base, shape, coverageMask };
+  }
+  if (shape !== undefined) return { ...base, shape };
+  if (coverageMask !== undefined) return { ...base, coverageMask };
+  return base;
+}
+
+export function beginTransparencyGroup(
+  frames: Frame[],
+  state: SharedRenderState,
+  request: TransparencyGroupRequest,
+): void {
+  const parent = currentFrame(frames);
+  if (frames.length - 1 >= MAX_TRANSPARENCY_DEPTH) {
+    throw new PdfError(
+      `La anidación de grupos de transparencia supera el tope de ${MAX_TRANSPARENCY_DEPTH}`,
+    );
+  }
+  const opacity = clampUnit(request.alpha);
+  const blendMode = request.blendMode;
+  if (parent.surface === undefined) {
+    frames.push(createEmptyGroupFrame(request, opacity, blendMode));
+    return;
+  }
+  const bounds = request.bounds;
+  if (
+    !Number.isFinite(bounds.left) ||
+    !Number.isFinite(bounds.top) ||
+    !Number.isFinite(bounds.right) ||
+    !Number.isFinite(bounds.bottom)
+  ) {
+    throw new PdfError('Los límites del grupo de transparencia no son finitos');
+  }
+  let left = Math.max(parent.originX, Math.floor(bounds.left));
+  let top = Math.max(parent.originY, Math.floor(bounds.top));
+  let right = Math.min(parent.originX + parent.surface.width, Math.ceil(bounds.right));
+  let bottom = Math.min(parent.originY + parent.surface.height, Math.ceil(bounds.bottom));
+  if (parent.clip !== undefined) {
+    left = Math.max(left, parent.clip.left + parent.originX);
+    top = Math.max(top, parent.clip.top + parent.originY);
+    right = Math.min(right, parent.clip.right + parent.originX);
+    bottom = Math.min(bottom, parent.clip.bottom + parent.originY);
+  }
+  if (right <= left || bottom <= top) {
+    frames.push(createEmptyGroupFrame(request, opacity, blendMode));
+    return;
+  }
+  const width = right - left;
+  const height = bottom - top;
+  const parentBackdrop = parent.knockout === undefined ? parent.surface : parent.knockout.surface;
+  let layer: Surface;
+  let shape: Uint8ClampedArray | undefined;
+  let coverage: Uint8ClampedArray | undefined;
+  let knockoutBackdrop: Surface | undefined;
+  let knockoutEnabled = false;
+  const needsCoverage = parent.knockout !== undefined || parent.coverage !== undefined;
+  try {
+    validateTransparencyLayer(width, height);
+    if (request.isolated) {
+      layer = allocateTransparencyLayer(width, height, state.transparencyBudget);
+    } else {
+      layer =
+        parentBackdrop === undefined
+          ? allocateTransparencyLayer(width, height, state.transparencyBudget)
+          : copyTransparencyRegion(
+              parentBackdrop,
+              left - parent.originX,
+              top - parent.originY,
+              width,
+              height,
+              state.transparencyBudget,
+            );
+      shape = allocateShapeMask(width, height, state.transparencyBudget);
+    }
+    if (needsCoverage) {
+      coverage = allocateShapeMask(width, height, state.transparencyBudget);
+    }
+    if (request.knockout) {
+      knockoutEnabled = true;
+      if (!request.isolated && parentBackdrop !== undefined) {
+        knockoutBackdrop = copyTransparencyRegion(
+          parentBackdrop,
+          left - parent.originX,
+          top - parent.originY,
+          width,
+          height,
+          state.transparencyBudget,
+        );
+      }
+    }
+  } catch (error) {
+    throw rasterFailure(error, 'No se pudo crear el grupo de transparencia');
+  }
+  const clip = translateClip(parent, left, top, width, height);
+  frames.push({
+    surface: layer,
+    originX: left,
+    originY: top,
+    clip,
+    clipStack: [],
+    knockout: knockoutEnabled ? { surface: knockoutBackdrop } : undefined,
+    shape,
+    coverage,
+    group: {
+      isolated: request.isolated,
+      opacity,
+      blendMode,
+      softMask: request.softMask,
+      sourceShape: shape,
+    },
+  });
+}
+
+export function endTransparencyGroup(frames: Frame[], state: SharedRenderState): void {
+  if (frames.length <= 1) return;
+  const child = frames.pop();
+  const parent = frames[frames.length - 1];
+  if (child === undefined || parent === undefined) return;
+  if (child.surface === undefined || parent.surface === undefined || child.group === undefined) {
+    return;
+  }
+  const group = child.group;
+  const mask = resolveSoftMask(state, group.softMask, parent);
+  const destinationLeft = child.originX - parent.originX;
+  const destinationTop = child.originY - parent.originY;
+  try {
+    compositeTransparencyLayer(
+      parent.surface,
+      destinationLeft,
+      destinationTop,
+      child.surface,
+      {
+        isolated: group.isolated,
+        opacity: group.opacity,
+        blendMode: group.blendMode,
+        softMask: mask,
+        knockout: parent.knockout,
+        sourceShape: group.sourceShape,
+        destinationShape: parent.shape,
+        sourceCoverage: child.coverage,
+        destinationCoverage: parent.coverage,
+      },
+      state.transparencyBudget,
+    );
+  } catch (error) {
+    throw rasterFailure(error, 'No se pudo componer el grupo de transparencia');
+  }
+}
+
+export function translateMatrix(matrix: Matrix, originX: number, originY: number): Matrix {
+  if (originX === 0 && originY === 0) return matrix;
+  return {
+    a: matrix.a,
+    b: matrix.b,
+    c: matrix.c,
+    d: matrix.d,
+    e: matrix.e - originX,
+    f: matrix.f - originY,
+  };
+}
+
+export function clampUnit(value: number): number {
+  if (!(value > 0)) return 0;
+  if (value > 1) return 1;
+  return value;
+}
+
+export function rasterFailure(error: unknown, context: string): unknown {
+  if (error instanceof RasterError) {
+    return new PdfError(`${context}: ${error.message}`, undefined, { cause: error });
+  }
+  return error;
+}
+
+function createEmptyGroupFrame(
+  request: TransparencyGroupRequest,
+  opacity: number,
+  blendMode: ContentBlendMode,
+): Frame {
+  return {
+    surface: undefined,
+    originX: 0,
+    originY: 0,
+    clip: undefined,
+    clipStack: [],
+    knockout: undefined,
+    shape: undefined,
+    coverage: undefined,
+    group: {
+      isolated: request.isolated,
+      opacity,
+      blendMode,
+      softMask: request.softMask,
+      sourceShape: undefined,
+    },
+  };
+}
+
+const ZERO_MASK: RasterSoftMask = {
+  left: 0,
+  top: 0,
+  width: 0,
+  height: 0,
+  values: new Float32Array(0),
+};
+
+function resolveSoftMask(
+  state: SharedRenderState,
+  handle: SoftMaskHandle | undefined,
+  frame: Frame,
+): RasterSoftMask | undefined {
+  if (handle === undefined) return undefined;
+  const mask = state.masks.get(handle) ?? ZERO_MASK;
+  if (frame.originX === 0 && frame.originY === 0) return mask;
+  return {
+    left: mask.left - frame.originX,
+    top: mask.top - frame.originY,
+    width: mask.width,
+    height: mask.height,
+    values: mask.values,
+  };
+}
+
+function translateClip(
+  parent: Frame,
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+): Clip | undefined {
+  const clip = parent.clip;
+  if (clip === undefined) return undefined;
+  const localLeft = Math.max(0, clip.left + parent.originX - left);
+  const localTop = Math.max(0, clip.top + parent.originY - top);
+  const localRight = Math.min(width, clip.right + parent.originX - left);
+  const localBottom = Math.min(height, clip.bottom + parent.originY - top);
+  if (localLeft >= localRight || localTop >= localBottom) return emptyClip();
+  if (
+    clip.mask === undefined &&
+    localLeft === 0 &&
+    localTop === 0 &&
+    localRight === width &&
+    localBottom === height
+  ) {
+    return undefined;
+  }
+  return {
+    left: localLeft,
+    top: localTop,
+    right: localRight,
+    bottom: localBottom,
+    maskLeft: clip.maskLeft + parent.originX - left,
+    maskTop: clip.maskTop + parent.originY - top,
+    maskWidth: clip.maskWidth,
+    mask: clip.mask,
+  };
+}

@@ -1,0 +1,366 @@
+import { type BlendMode, blendRgb } from './blend.ts';
+import type { Color, Surface } from './surface.ts';
+
+export type RasterSoftMask = {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+  readonly values: Float32Array;
+};
+
+export type KnockoutBackdrop = {
+  readonly surface: Surface | undefined;
+};
+
+export type PaintOptions = {
+  readonly opacity: number;
+  readonly blendMode: BlendMode;
+  readonly softMask: RasterSoftMask | undefined;
+  readonly knockout: KnockoutBackdrop | undefined;
+  readonly shape?: Uint8ClampedArray;
+  readonly coverageMask?: Uint8ClampedArray;
+};
+
+const CHANNELS = 4;
+const MAX_CHANNEL = 255;
+const FULL_ALPHA = 1;
+const BLENDED = new Float64Array(3);
+const RESULT = new Float64Array(4);
+
+export function compositePixel(
+  surface: Surface,
+  x: number,
+  y: number,
+  sourceRed: number,
+  sourceGreen: number,
+  sourceBlue: number,
+  sourceAlpha: number,
+  coverage: number,
+  paint?: PaintOptions,
+  geometryCoverage = coverage,
+): void {
+  if (!(coverage > 0) || !(sourceAlpha > 0)) return;
+  const opacity = paint?.opacity ?? FULL_ALPHA;
+  if (!(opacity > 0)) return;
+  const mask = paint?.softMask;
+  const maskValue = mask === undefined ? FULL_ALPHA : softMaskValue(mask, x, y);
+  if (!(maskValue > 0)) return;
+  const effectiveAlpha = clampUnit(coverage * sourceAlpha * opacity * maskValue);
+  if (!(effectiveAlpha > 0)) return;
+  const shapeCoverage = clampUnit(geometryCoverage * maskValue);
+  const coverageMask = paint?.coverageMask;
+  if (coverageMask !== undefined) {
+    const coverageIndex = y * surface.width + x;
+    const previousCoverage = (coverageMask[coverageIndex] ?? 0) / MAX_CHANNEL;
+    coverageMask[coverageIndex] = Math.round(
+      (shapeCoverage + previousCoverage * (1 - shapeCoverage)) * MAX_CHANNEL,
+    );
+  }
+  const knockout = paint?.knockout;
+  const retained = knockout === undefined ? 1 - effectiveAlpha : 1 - shapeCoverage;
+  const shape = paint?.shape;
+  if (shape !== undefined) {
+    const shapeIndex = y * surface.width + x;
+    const previousShape = (shape[shapeIndex] ?? 0) / MAX_CHANNEL;
+    shape[shapeIndex] = Math.round((effectiveAlpha + previousShape * retained) * MAX_CHANNEL);
+  }
+  const blendMode = paint?.blendMode ?? 'normal';
+  if (knockout !== undefined) {
+    compositeKnockoutPixel(
+      surface,
+      x,
+      y,
+      sourceRed,
+      sourceGreen,
+      sourceBlue,
+      effectiveAlpha,
+      retained,
+      blendMode,
+      knockout,
+    );
+    return;
+  }
+  if (blendMode === 'normal') {
+    const fast = compositeNormalFast(
+      surface,
+      x,
+      y,
+      sourceRed,
+      sourceGreen,
+      sourceBlue,
+      effectiveAlpha,
+    );
+    if (fast) return;
+  }
+  const offset = (y * surface.width + x) * CHANNELS;
+  const pixels = surface.pixels;
+  const backdropAlpha = (pixels[offset + 3] ?? 0) / MAX_CHANNEL;
+  const backdropRed = (pixels[offset] ?? 0) / MAX_CHANNEL;
+  const backdropGreen = (pixels[offset + 1] ?? 0) / MAX_CHANNEL;
+  const backdropBlue = (pixels[offset + 2] ?? 0) / MAX_CHANNEL;
+  compositePremultipliedInto(
+    backdropRed,
+    backdropGreen,
+    backdropBlue,
+    backdropAlpha,
+    sourceRed,
+    sourceGreen,
+    sourceBlue,
+    effectiveAlpha,
+    blendMode,
+  );
+  writePremultiplied(
+    pixels,
+    offset,
+    RESULT[0] ?? 0,
+    RESULT[1] ?? 0,
+    RESULT[2] ?? 0,
+    RESULT[3] ?? 0,
+  );
+}
+
+export function compositePremultipliedPixel(
+  surface: Surface,
+  x: number,
+  y: number,
+  premultipliedRed: number,
+  premultipliedGreen: number,
+  premultipliedBlue: number,
+  sourceAlpha: number,
+  coverage: number,
+  paint?: PaintOptions,
+): void {
+  if (!(sourceAlpha > 0)) return;
+  const inverse = 1 / sourceAlpha;
+  compositePixel(
+    surface,
+    x,
+    y,
+    clampUnit(premultipliedRed * inverse),
+    clampUnit(premultipliedGreen * inverse),
+    clampUnit(premultipliedBlue * inverse),
+    sourceAlpha,
+    coverage,
+    paint,
+    coverage * clampUnit(sourceAlpha),
+  );
+}
+
+export function softMaskValue(mask: RasterSoftMask, x: number, y: number): number {
+  if (x < mask.left || x >= mask.left + mask.width || y < mask.top || y >= mask.top + mask.height) {
+    return 0;
+  }
+  const index = (y - mask.top) * mask.width + (x - mask.left);
+  const value = mask.values[index];
+  if (value === undefined) return 0;
+  return clampUnit(value);
+}
+
+export function compositeOverPaper(surface: Surface, paper: Color): void {
+  const pixels = surface.pixels;
+  const paperRed = paper.red;
+  const paperGreen = paper.green;
+  const paperBlue = paper.blue;
+  for (let offset = 0; offset < pixels.length; offset += CHANNELS) {
+    const alphaByte = pixels[offset + 3] ?? 0;
+    if (alphaByte === MAX_CHANNEL) continue;
+    if (alphaByte === 0) {
+      pixels[offset] = paperRed;
+      pixels[offset + 1] = paperGreen;
+      pixels[offset + 2] = paperBlue;
+      pixels[offset + 3] = MAX_CHANNEL;
+      continue;
+    }
+    const alpha = alphaByte / MAX_CHANNEL;
+    const inverse = 1 - alpha;
+    pixels[offset] = clampByte(Math.round((pixels[offset] ?? 0) * alpha + paperRed * inverse));
+    pixels[offset + 1] = clampByte(
+      Math.round((pixels[offset + 1] ?? 0) * alpha + paperGreen * inverse),
+    );
+    pixels[offset + 2] = clampByte(
+      Math.round((pixels[offset + 2] ?? 0) * alpha + paperBlue * inverse),
+    );
+    pixels[offset + 3] = MAX_CHANNEL;
+  }
+}
+
+function compositeNormalFast(
+  surface: Surface,
+  x: number,
+  y: number,
+  sourceRed: number,
+  sourceGreen: number,
+  sourceBlue: number,
+  effectiveAlpha: number,
+): boolean {
+  const offset = (y * surface.width + x) * CHANNELS;
+  const pixels = surface.pixels;
+  const destinationAlpha = pixels[offset + 3] ?? 0;
+  if (effectiveAlpha >= 1) {
+    pixels[offset] = clampByte(Math.round(clampUnit(sourceRed) * MAX_CHANNEL));
+    pixels[offset + 1] = clampByte(Math.round(clampUnit(sourceGreen) * MAX_CHANNEL));
+    pixels[offset + 2] = clampByte(Math.round(clampUnit(sourceBlue) * MAX_CHANNEL));
+    pixels[offset + 3] = MAX_CHANNEL;
+    return true;
+  }
+  if (destinationAlpha === MAX_CHANNEL) {
+    const sourceByteRed = clampUnit(sourceRed) * MAX_CHANNEL;
+    const sourceByteGreen = clampUnit(sourceGreen) * MAX_CHANNEL;
+    const sourceByteBlue = clampUnit(sourceBlue) * MAX_CHANNEL;
+    pixels[offset] = clampByte(
+      Math.round((pixels[offset] ?? 0) + (sourceByteRed - (pixels[offset] ?? 0)) * effectiveAlpha),
+    );
+    pixels[offset + 1] = clampByte(
+      Math.round(
+        (pixels[offset + 1] ?? 0) + (sourceByteGreen - (pixels[offset + 1] ?? 0)) * effectiveAlpha,
+      ),
+    );
+    pixels[offset + 2] = clampByte(
+      Math.round(
+        (pixels[offset + 2] ?? 0) + (sourceByteBlue - (pixels[offset + 2] ?? 0)) * effectiveAlpha,
+      ),
+    );
+    pixels[offset + 3] = MAX_CHANNEL;
+    return true;
+  }
+  if (destinationAlpha === 0) {
+    pixels[offset] = clampByte(Math.round(clampUnit(sourceRed) * MAX_CHANNEL));
+    pixels[offset + 1] = clampByte(Math.round(clampUnit(sourceGreen) * MAX_CHANNEL));
+    pixels[offset + 2] = clampByte(Math.round(clampUnit(sourceBlue) * MAX_CHANNEL));
+    pixels[offset + 3] = clampByte(Math.round(effectiveAlpha * MAX_CHANNEL));
+    return true;
+  }
+  return false;
+}
+
+function compositeKnockoutPixel(
+  surface: Surface,
+  x: number,
+  y: number,
+  sourceRed: number,
+  sourceGreen: number,
+  sourceBlue: number,
+  sourceAlpha: number,
+  retained: number,
+  blendMode: BlendMode,
+  knockout: KnockoutBackdrop,
+): void {
+  const offset = (y * surface.width + x) * CHANNELS;
+  const pixels = surface.pixels;
+  const backdropSurface = knockout.surface;
+  let backdropAlpha = 0;
+  let backdropRed = 0;
+  let backdropGreen = 0;
+  let backdropBlue = 0;
+  if (backdropSurface !== undefined) {
+    backdropAlpha = (backdropSurface.pixels[offset + 3] ?? 0) / MAX_CHANNEL;
+    backdropRed = (backdropSurface.pixels[offset] ?? 0) / MAX_CHANNEL;
+    backdropGreen = (backdropSurface.pixels[offset + 1] ?? 0) / MAX_CHANNEL;
+    backdropBlue = (backdropSurface.pixels[offset + 2] ?? 0) / MAX_CHANNEL;
+  }
+  compositePremultipliedInto(
+    backdropRed,
+    backdropGreen,
+    backdropBlue,
+    backdropAlpha,
+    sourceRed,
+    sourceGreen,
+    sourceBlue,
+    sourceAlpha,
+    blendMode,
+  );
+  const resultAlpha = RESULT[3] ?? 0;
+  const resultRed = RESULT[0] ?? 0;
+  const resultGreen = RESULT[1] ?? 0;
+  const resultBlue = RESULT[2] ?? 0;
+  const previousAlpha = (pixels[offset + 3] ?? 0) / MAX_CHANNEL;
+  const previousRed = ((pixels[offset] ?? 0) / MAX_CHANNEL) * previousAlpha;
+  const previousGreen = ((pixels[offset + 1] ?? 0) / MAX_CHANNEL) * previousAlpha;
+  const previousBlue = ((pixels[offset + 2] ?? 0) / MAX_CHANNEL) * previousAlpha;
+  const backdropPremultipliedRed = backdropRed * backdropAlpha;
+  const backdropPremultipliedGreen = backdropGreen * backdropAlpha;
+  const backdropPremultipliedBlue = backdropBlue * backdropAlpha;
+  const finalAlpha = resultAlpha + retained * (previousAlpha - backdropAlpha);
+  const finalRed = resultRed + retained * (previousRed - backdropPremultipliedRed);
+  const finalGreen = resultGreen + retained * (previousGreen - backdropPremultipliedGreen);
+  const finalBlue = resultBlue + retained * (previousBlue - backdropPremultipliedBlue);
+  writePremultiplied(pixels, offset, finalRed, finalGreen, finalBlue, finalAlpha);
+}
+
+function compositePremultipliedInto(
+  backdropRed: number,
+  backdropGreen: number,
+  backdropBlue: number,
+  backdropAlpha: number,
+  sourceRed: number,
+  sourceGreen: number,
+  sourceBlue: number,
+  sourceAlpha: number,
+  blendMode: BlendMode,
+): void {
+  const resultAlpha = sourceAlpha + backdropAlpha * (1 - sourceAlpha);
+  if (!(resultAlpha > 0)) {
+    RESULT[0] = 0;
+    RESULT[1] = 0;
+    RESULT[2] = 0;
+    RESULT[3] = 0;
+    return;
+  }
+  blendRgb(
+    blendMode,
+    clampUnit(backdropRed),
+    clampUnit(backdropGreen),
+    clampUnit(backdropBlue),
+    clampUnit(sourceRed),
+    clampUnit(sourceGreen),
+    clampUnit(sourceBlue),
+    BLENDED,
+  );
+  const sourceWeight = sourceAlpha * (1 - backdropAlpha);
+  const blendWeight = sourceAlpha * backdropAlpha;
+  const backdropWeight = (1 - sourceAlpha) * backdropAlpha;
+  RESULT[0] =
+    sourceWeight * sourceRed + blendWeight * (BLENDED[0] ?? 0) + backdropWeight * backdropRed;
+  RESULT[1] =
+    sourceWeight * sourceGreen + blendWeight * (BLENDED[1] ?? 0) + backdropWeight * backdropGreen;
+  RESULT[2] =
+    sourceWeight * sourceBlue + blendWeight * (BLENDED[2] ?? 0) + backdropWeight * backdropBlue;
+  RESULT[3] = resultAlpha;
+}
+
+function writePremultiplied(
+  pixels: Uint8ClampedArray,
+  offset: number,
+  premultipliedRed: number,
+  premultipliedGreen: number,
+  premultipliedBlue: number,
+  alpha: number,
+): void {
+  const clampedAlpha = clampUnit(alpha);
+  const alphaByte = Math.round(clampedAlpha * MAX_CHANNEL);
+  if (alphaByte === 0) {
+    pixels[offset] = 0;
+    pixels[offset + 1] = 0;
+    pixels[offset + 2] = 0;
+    pixels[offset + 3] = 0;
+    return;
+  }
+  const inverse = 1 / clampedAlpha;
+  pixels[offset] = clampByte(Math.round(clampUnit(premultipliedRed * inverse) * MAX_CHANNEL));
+  pixels[offset + 1] = clampByte(Math.round(clampUnit(premultipliedGreen * inverse) * MAX_CHANNEL));
+  pixels[offset + 2] = clampByte(Math.round(clampUnit(premultipliedBlue * inverse) * MAX_CHANNEL));
+  pixels[offset + 3] = alphaByte;
+}
+
+function clampUnit(value: number): number {
+  if (!(value > 0)) return 0;
+  if (value > 1) return 1;
+  return value;
+}
+
+function clampByte(value: number): number {
+  if (value <= 0) return 0;
+  if (value >= MAX_CHANNEL) return MAX_CHANNEL;
+  return value;
+}
