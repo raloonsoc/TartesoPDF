@@ -1,8 +1,11 @@
 import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
-import { type StencilImage, unpackStencil } from '../images/stencil.ts';
+import type { JpxBudget } from '../images/jpx-budget.ts';
+import { unpackStencil } from '../images/stencil.ts';
+import type { ImagePlane } from './draw-target.ts';
 import type { ImageDimensions } from './image-fields.ts';
+import { isJpxStream, readJpxStencil } from './image-jpx.ts';
 import { readImageData } from './image-samples.ts';
 
 const BITS_PER_STENCIL = 1;
@@ -17,8 +20,12 @@ export function readStencil(
   stream: PdfStream,
   { width, height }: ImageDimensions,
   label: string,
-): StencilImage & { readonly problem?: string | undefined } {
+  budget: JpxBudget,
+): ImagePlane {
   const dictionary = stream.dictionary;
+  if (isJpxStream(document, dictionary)) {
+    return readJpxStencil(document, stream, readPaintedBit(document, dictionary), budget);
+  }
   const bitsEntry = dictionary.entries.get('BitsPerComponent');
   if (bitsEntry !== undefined && document.resolve(bitsEntry) !== BITS_PER_STENCIL) {
     throw new PdfError(`${label} debe tener /BitsPerComponent 1`);
@@ -29,7 +36,7 @@ export function readStencil(
     throw new PdfError(`${label} con DCTDecode no está admitida`);
   }
   const stencil = unpackStencil(streamData.data, width, height, paintedBit);
-  return { rows: () => stencil.rows(), problem: streamData.problem };
+  return { width, height, rows: () => stencil.rows(), problem: streamData.problem };
 }
 
 function readPaintedBit(document: CosDocument, dictionary: PdfDictionary): 0 | 1 {

@@ -15,8 +15,19 @@ const NEXT_LPS = Uint8Array.from([
   23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 46,
 ]);
 
-const SWITCH_STATES: ReadonlySet<number> = new Set([0, 6, 14]);
+const SWITCH_STATES: readonly number[] = [0, 6, 14];
 const MARKER_LIMIT = 0x8f;
+const STATES = QE.length * 2;
+
+const PROBABILITIES = Uint16Array.from({ length: STATES }, (_, state) => QE[state >> 1] ?? 0);
+const AFTER_MPS = Uint8Array.from(
+  { length: STATES },
+  (_, state) => ((NEXT_MPS[state >> 1] ?? 0) << 1) | (state & 1),
+);
+const AFTER_LPS = Uint8Array.from({ length: STATES }, (_, state) => {
+  const flip = SWITCH_STATES.includes(state >> 1) ? 1 : 0;
+  return ((NEXT_LPS[state >> 1] ?? 0) << 1) | ((state & 1) ^ flip);
+});
 
 export class ArithmeticDecoder {
   private readonly data: Uint8Array;
@@ -35,38 +46,31 @@ export class ArithmeticDecoder {
 
   decode(contexts: Uint8Array, index: number): number {
     const state = contexts[index] ?? 0;
-    const entry = state >> 1;
-    const likely = state & 1;
-    const qe = QE[entry] ?? 0;
-    this.interval -= qe;
-    let decision: number;
+    const qe = PROBABILITIES[state] ?? 0;
+    let interval = this.interval - qe;
+    let exchanged: boolean;
     if (this.chunk >>> 16 < qe) {
-      decision = this.interval < qe ? likely : likely ^ 1;
-      this.interval = qe;
+      exchanged = interval >= qe;
+      interval = qe;
     } else {
       this.chunk = (this.chunk - (qe << 16)) | 0;
-      if ((this.interval & 0x8000) !== 0) return likely;
-      decision = this.interval < qe ? likely ^ 1 : likely;
+      if ((interval & 0x8000) !== 0) {
+        this.interval = interval;
+        return state & 1;
+      }
+      exchanged = interval < qe;
     }
-    if (decision === likely) contexts[index] = ((NEXT_MPS[entry] ?? 0) << 1) | likely;
-    else {
-      const flipped = SWITCH_STATES.has(entry) ? likely ^ 1 : likely;
-      contexts[index] = ((NEXT_LPS[entry] ?? 0) << 1) | flipped;
+    contexts[index] = (exchanged ? AFTER_LPS[state] : AFTER_MPS[state]) ?? 0;
+    let remaining = Math.clz32(interval) - 16;
+    this.interval = interval << remaining;
+    while (remaining > this.shifts) {
+      this.chunk <<= this.shifts;
+      remaining -= this.shifts;
+      this.readByte();
     }
-    this.renormalize();
-    return decision;
-  }
-
-  private renormalize(): void {
-    let remaining = Math.clz32(this.interval) - 16;
-    this.interval <<= remaining;
-    while (remaining > 0) {
-      if (this.shifts === 0) this.readByte();
-      const step = Math.min(remaining, this.shifts);
-      this.chunk <<= step;
-      this.shifts -= step;
-      remaining -= step;
-    }
+    this.chunk <<= remaining;
+    this.shifts -= remaining;
+    return exchanged ? (state & 1) ^ 1 : state & 1;
   }
 
   private byte(position: number): number {

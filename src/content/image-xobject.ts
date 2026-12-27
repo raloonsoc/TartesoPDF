@@ -3,10 +3,12 @@ import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import { asDictionary } from '../cos/page-attributes.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { ImageError } from '../images/image-error.ts';
+import { createJpxBudget } from '../images/jpx-budget.ts';
 import { type ColorSpace, defaultDecode, withoutIccIdentity } from './color-space.ts';
 import { resolveColorSpace } from './color-space-parse.ts';
 import type { DrawImage } from './draw-target.ts';
 import { findColorKey, readColorKey } from './image-color-key.ts';
+import { isJpxStream, readJpxSource } from './image-jpx.ts';
 import { createConvertedRows } from './image-color-rows.ts';
 import {
   type ComponentRows,
@@ -71,48 +73,51 @@ export function createImageXObjectSource(
   stream: PdfStream,
   resources: PdfDictionary | undefined,
   name: string,
+  budget = createJpxBudget((units) => document.chargeWork(units)),
 ): DrawImage {
   const dictionary = stream.dictionary;
   const base = readImageHeader(document, stream, name);
   if (isStencilImage(document, dictionary)) {
-    const stencil = readStencil(document, stream, base, `La máscara de imagen /${name}`);
-    const { problem } = stencil;
-    return { ...base, format: 'stencil', problem, rows: () => stencil.rows() };
+    const stencil = readStencil(document, stream, base, `La máscara de imagen /${name}`, budget);
+    const { width, height, problem } = stencil;
+    return { width, height, format: 'stencil', problem, rows: () => stencil.rows() };
   }
-  const colorSpaceObject = dictionary.entries.get('ColorSpace');
-  if (colorSpaceObject === undefined) throw new PdfError('La imagen no tiene /ColorSpace');
-  const resolution = resolveColorSpace(document, resources, colorSpaceObject);
-  if (resolution.kind === 'unsupported') throw new PdfError(resolution.problem);
-  if (resolution.kind === 'pattern') {
-    throw new PdfError('El espacio /Pattern no se admite en imágenes');
-  }
-  const space = resolution.space;
+  const isJpx = isJpxStream(document, dictionary);
+  const declared = isJpx ? declaredSpace(document, dictionary, resources) : undefined;
+  const jpx = isJpx ? readJpxSource(document, stream, declared, budget) : undefined;
+  const size = jpx === undefined ? base : { width: jpx.width, height: jpx.height };
+  const space = jpx?.space ?? requireSpace(document, dictionary, resources);
   const components = space.components;
-  const bitsPerComponent = readBitsPerComponent(document, dictionary);
-  const decode = readDecodeArray(document, dictionary, defaultDecode(space, bitsPerComponent));
+  const bitsPerComponent = jpx?.bitsPerComponent ?? readBitsPerComponent(document, dictionary);
+  const standard = defaultDecode(space, bitsPerComponent);
+  const decode =
+    isJpx && declared === undefined ? standard : readDecodeArray(document, dictionary, standard);
   const matteComponents = space.kind === 'indexed' ? space.base.components : components;
-  const mask = readImageMasks(document, stream, dictionary, matteComponents, resources);
-  const sameGrid = mask?.width === base.width && mask.height === base.height;
+  const softMask = document.resolve(dictionary.entries.get('SMask') ?? null);
+  const inBand = softMask === null ? jpx?.opacity(matteComponents) : undefined;
+  const mask =
+    inBand ?? readImageMasks(document, stream, dictionary, matteComponents, resources, budget);
+  const sameGrid = mask?.width === size.width && mask.height === size.height;
   const masks = sameGrid ? mask : undefined;
   const coverage = sameGrid ? undefined : mask;
-  const colorKey = findColorKey(document, dictionary);
+  const colorKey = inBand === undefined ? findColorKey(document, dictionary) : undefined;
   const device = colorKey === undefined ? deviceKind(space) : undefined;
-  const layout = { ...base, components, bitsPerComponent };
+  const layout = { ...size, components, bitsPerComponent };
   if (device === undefined) {
-    const samples = createSampleRows(document, stream, layout);
+    const samples = jpx?.samples ?? createSampleRows(document, stream, layout);
     const bounds =
       colorKey === undefined
         ? undefined
         : readColorKey(document, colorKey, components, bitsPerComponent, samples.maxSample);
     const opaque = masks === undefined && bounds === undefined && space.kind !== 'none';
     return {
-      ...base,
+      ...size,
       coverage,
       format: opaque ? 'rgb' : 'rgba-premultiplied',
       problem: samples.problem ?? mask?.problem,
       rows: () =>
         createConvertedRows(
-          base.width,
+          size.width,
           space,
           decode,
           samples.rows(),
@@ -122,22 +127,48 @@ export function createImageXObjectSource(
         ),
     };
   }
-  const baseRows = createComponentRows(document, stream, { ...layout, decode });
+  const baseRows =
+    jpx?.components(decode) ?? createComponentRows(document, stream, { ...layout, decode });
   if (masks === undefined) {
     return {
-      ...base,
+      ...size,
       coverage,
       format: 'rgb',
       problem: baseRows.problem ?? mask?.problem,
-      rows: () => createRgbRows(base.width, components, device, baseRows.rows()),
+      rows: () => createRgbRows(size.width, components, device, baseRows.rows()),
     };
   }
   return {
-    ...base,
+    ...size,
     format: 'rgba-premultiplied',
     problem: baseRows.problem ?? mask?.problem,
-    rows: () => createMaskedRows(base.width, components, device, baseRows, masks),
+    rows: () => createMaskedRows(size.width, components, device, baseRows, masks),
   };
+}
+
+function declaredSpace(
+  document: CosDocument,
+  dictionary: PdfDictionary,
+  resources: PdfDictionary | undefined,
+): ColorSpace | undefined {
+  const object = dictionary.entries.get('ColorSpace');
+  if (object === undefined) return undefined;
+  const resolution = resolveColorSpace(document, resources, object);
+  if (resolution.kind === 'unsupported') throw new PdfError(resolution.problem);
+  if (resolution.kind === 'pattern') {
+    throw new PdfError('El espacio /Pattern no se admite en imágenes');
+  }
+  return resolution.space;
+}
+
+function requireSpace(
+  document: CosDocument,
+  dictionary: PdfDictionary,
+  resources: PdfDictionary | undefined,
+): ColorSpace {
+  const space = declaredSpace(document, dictionary, resources);
+  if (space === undefined) throw new PdfError('La imagen no tiene /ColorSpace');
+  return space;
 }
 
 function deviceKind(declared: ColorSpace): DeviceKind | undefined {

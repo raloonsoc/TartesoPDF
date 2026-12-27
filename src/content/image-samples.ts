@@ -1,5 +1,6 @@
 import type { CosDocument } from '../cos/document.ts';
 import type { PdfStream } from '../cos/objects.ts';
+import { PdfError } from '../cos/pdf-error.ts';
 import { decodeCcittSamples } from '../images/ccitt.ts';
 import { decodeJbig2 } from '../images/jbig2.ts';
 
@@ -15,6 +16,7 @@ export function readImageData(
 ): ImageData {
   const image = document.readImageStream(stream);
   if (image.kind === 'dct') return image;
+  if (image.kind === 'jpx') throw new PdfError('JPXDecode no se admite en este objeto');
   if (image.kind === 'decoded') return { kind: 'decoded', data: image.data, problem: undefined };
   const chargeWork = (units: number) => document.chargeWork(units);
   if (image.kind === 'jbig2') {

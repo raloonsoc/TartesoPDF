@@ -1,11 +1,13 @@
 import type { CosDocument } from '../cos/document.ts';
-import { type ColorSpace, withoutIccIdentity } from './color-space.ts';
+import { type ColorSpace, DEVICE_GRAY, withoutIccIdentity } from './color-space.ts';
 import type { PdfDictionary, PdfObject, PdfStream } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
+import type { JpxBudget } from '../images/jpx-budget.ts';
 import type { ImagePlane } from './draw-target.ts';
 import { resolveColorSpace } from './color-space-parse.ts';
 import { createComponentRows } from './image-component-rows.ts';
 import { readBitsPerComponent, readDecodeArray, readImageDimensions } from './image-fields.ts';
+import { isJpxStream, readJpxSource } from './image-jpx.ts';
 import { isStencilImage, readStencil } from './image-stencil.ts';
 
 export type ImageMaskSet = ImagePlane & {
@@ -18,14 +20,15 @@ export function readImageMasks(
   dictionary: PdfDictionary,
   baseComponents: number,
   resources: PdfDictionary | undefined,
+  budget: JpxBudget,
 ): ImageMaskSet | undefined {
   const softEntry = dictionary.entries.get('SMask');
   if (softEntry !== undefined) {
-    return readSoftMask(document, baseStream, softEntry, baseComponents, resources);
+    return readSoftMask(document, baseStream, softEntry, baseComponents, resources, budget);
   }
   const maskEntry = dictionary.entries.get('Mask');
   if (maskEntry === undefined || isColorKey(document, maskEntry)) return undefined;
-  return { ...readStencilMask(document, baseStream, maskEntry), matte: undefined };
+  return { ...readStencilMask(document, baseStream, maskEntry, budget), matte: undefined };
 }
 
 function isColorKey(document: CosDocument, entry: PdfObject): boolean {
@@ -39,6 +42,7 @@ function readSoftMask(
   entry: PdfObject,
   baseComponents: number,
   resources: PdfDictionary | undefined,
+  budget: JpxBudget,
 ): ImageMaskSet {
   const stream = resolveMaskStream(document, baseStream, entry, '/SMask');
   rejectNestedMasks(document, stream, baseStream, '/SMask', ['SMask', 'Mask']);
@@ -47,7 +51,18 @@ function readSoftMask(
   if (isStencilImage(document, dictionary)) {
     throw new PdfError('/SMask no puede ser una máscara de imagen /ImageMask');
   }
-  const { width, height } = readImageDimensions(document, dictionary, '/SMask');
+  const size = readImageDimensions(document, dictionary, '/SMask');
+  if (isJpxStream(document, dictionary)) {
+    const source = readJpxSource(document, stream, DEVICE_GRAY, budget);
+    const decode = dictionary.entries.has('ColorSpace')
+      ? readDecodeArray(document, dictionary, [0, 1])
+      : [0, 1];
+    const rows = source.components(decode);
+    const matte = readMatte(document, dictionary, baseComponents);
+    const { width, height } = source;
+    return { width, height, rows: () => rows.rows(), problem: rows.problem, matte };
+  }
+  const { width, height } = size;
   const colorSpaceObject = dictionary.entries.get('ColorSpace');
   if (colorSpaceObject === undefined) throw new PdfError('/SMask no tiene /ColorSpace');
   const colorSpace = resolveColorSpace(document, resources, colorSpaceObject);
@@ -71,6 +86,7 @@ function readStencilMask(
   document: CosDocument,
   baseStream: PdfStream,
   entry: PdfObject,
+  budget: JpxBudget,
 ): ImagePlane {
   const stream = resolveMaskStream(document, baseStream, entry, '/Mask');
   rejectNestedMasks(document, stream, baseStream, '/Mask', ['SMask']);
@@ -80,8 +96,8 @@ function readStencilMask(
     throw new PdfError('/Mask debe ser un stream de imagen con /ImageMask true');
   }
   const size = readImageDimensions(document, dictionary, '/Mask');
-  const stencil = readStencil(document, stream, size, '/Mask de imagen');
-  return { ...size, rows: () => stencil.rows(), problem: stencil.problem };
+  const stencil = readStencil(document, stream, size, '/Mask de imagen', budget);
+  return stencil;
 }
 
 function resolveMaskStream(
@@ -147,7 +163,7 @@ function validateMaskSubtype(
   }
 }
 
-function readMatte(
+export function readMatte(
   document: CosDocument,
   dictionary: PdfDictionary,
   components: number,
