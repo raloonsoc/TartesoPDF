@@ -1,10 +1,15 @@
 import { expect, test } from 'bun:test';
 import { deflateSync } from 'node:zlib';
 import { CosDocument } from '../src/cos/document.ts';
+import {
+  MAX_INDIRECT_NUMBER_CANDIDATES,
+  MAX_INDIRECT_NUMBER_CANDIDATES_PER_KEY,
+} from '../src/cos/object-scan.ts';
 import type { PdfObject, PdfReference, PdfStream } from '../src/cos/objects.ts';
-import { PdfError } from '../src/cos/pdf-error.ts';
+import { readPages } from '../src/cos/page-tree.ts';
+import { PdfError, PdfUnrecoverableError } from '../src/cos/pdf-error.ts';
 import { decodeStream } from '../src/cos/stream-decoder.ts';
-import { FilterError } from '../src/filters/filter-error.ts';
+import { FilterError, FilterLimitError } from '../src/filters/filter-error.ts';
 import { buildClassicPdf, buildCompressedPdf, type PdfFixture } from './pdf-builder.ts';
 
 const encoder = new TextEncoder();
@@ -17,6 +22,45 @@ function resolveStream(document: CosDocument, number: number): PdfStream {
   const value = document.resolve(reference(number));
   if (typeof value === 'object' && value?.kind === 'stream') return value;
   throw new Error('Se esperaba un stream para la prueba');
+}
+
+function pageObjects(): Map<number, string> {
+  return new Map([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, '<< /Type /Page /MediaBox [0 0 120 340] >>'],
+  ]);
+}
+
+function expectSinglePage(document: CosDocument): void {
+  const pages = readPages(document);
+  expect(pages).toHaveLength(1);
+  expect(pages[0]).toMatchObject({
+    kind: 'page',
+    mediaBox: { left: 0, bottom: 0, right: 120, top: 340 },
+  });
+}
+
+function concatenate(...parts: readonly Uint8Array[]): Uint8Array {
+  const total = parts.reduce((length, part) => length + part.length, 0);
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    bytes.set(part, offset);
+    offset += part.length;
+  }
+  return bytes;
+}
+
+function indexOfBytes(haystack: Uint8Array, needle: string): number {
+  const target = encoder.encode(needle);
+  outer: for (let start = 0; start <= haystack.length - target.length; start += 1) {
+    for (let offset = 0; offset < target.length; offset += 1) {
+      if (haystack[start + offset] !== target[offset]) continue outer;
+    }
+    return start;
+  }
+  return -1;
 }
 
 test('abre una tabla xref con varias subsecciones y resuelve las referencias', () => {
@@ -61,16 +105,303 @@ test('valida la longitud indirecta del stream sin confundir los datos con endstr
   expect(document.readStream(resolveStream(document, 1))).toEqual(data);
 });
 
-test('rechaza una longitud falsa solo al leer el objeto que la declara', () => {
+test.each([
+  ['corta', '/Length 2'],
+  ['larga', '/Length 300'],
+  ['que no es un número', '/Length (rota)'],
+])('tolera una longitud %s si endstream y endobj permiten verificar el final', (_name, length) => {
+  const data = Uint8Array.of(1, 2, 3);
   const bytes = buildClassicPdf(
     new Map<number, PdfFixture>([
-      [1, { data: Uint8Array.of(1, 2, 3), dictionary: '/Length 2' }],
+      [1, { data, dictionary: length }],
       [2, '42'],
     ]),
   );
   const document = CosDocument.open(bytes);
-  expect(() => document.resolve(reference(1))).toThrow(PdfError);
+  expect(document.readStream(resolveStream(document, 1))).toEqual(data);
   expect(document.resolve(reference(2))).toBe(42);
+});
+
+test('tolera una longitud falsa en el stream de objetos comprimidos', () => {
+  const bytes = buildCompressedPdf(new Map([[1, '42']]), '', '/Length 2');
+  const document = CosDocument.open(bytes);
+  expect(document.resolve(reference(1))).toBe(42);
+});
+
+test('no invade el siguiente stream al recuperar una longitud falsa sin endstream', () => {
+  const firstData = encoder.encode('abc');
+  const secondData = encoder.encode('xyz');
+  const bytes = buildClassicPdf(
+    new Map<number, PdfFixture>([
+      [1, { data: firstData, dictionary: '/Length 2' }],
+      [2, { data: secondData, dictionary: '' }],
+    ]),
+  );
+  const broken = encoder.encode(decoder.decode(bytes).replace('endstream', 'endstreaX'));
+  const document = CosDocument.open(broken);
+  expect(() => document.resolve(reference(1))).toThrow(PdfError);
+  const second = document.resolve(reference(2));
+  expect(typeof second).toBe('object');
+  if (typeof second === 'object' && second?.kind === 'stream') {
+    expect(document.readStream(second)).toEqual(secondData);
+  }
+});
+
+test('rechaza un stream sin endstream y endobj verificables aunque la longitud sea falsa', () => {
+  const bytes = buildClassicPdf(
+    new Map<number, PdfFixture>([[1, { data: encoder.encode('abc'), dictionary: '/Length 2' }]]),
+  );
+  const broken = encoder.encode(decoder.decode(bytes).replace('endstream', 'endstreaX'));
+  const document = CosDocument.open(broken);
+  expect(() => document.resolve(reference(1))).toThrow(PdfError);
+});
+
+test('reconstruye una xref desplazada y abre las páginas', () => {
+  const base = buildClassicPdf(pageObjects(), '/Root 1 0 R');
+  const shifted = concatenate(encoder.encode('basura\n'), base);
+  expectSinglePage(CosDocument.open(shifted));
+});
+
+test('reconstruye una xref ausente y abre las páginas', () => {
+  const base = decoder.decode(buildClassicPdf(pageObjects(), '/Root 1 0 R'));
+  const cut = base.indexOf('xref\n');
+  expect(cut).toBeGreaterThan(0);
+  expectSinglePage(CosDocument.open(encoder.encode(base.slice(0, cut))));
+});
+
+test('reconstruye un tráiler ausente recuperando el catálogo', () => {
+  const base = decoder.decode(buildClassicPdf(pageObjects(), '/Root 1 0 R'));
+  const trailerStart = base.indexOf('trailer\n');
+  const startxref = base.indexOf('startxref\n');
+  expect(trailerStart).toBeGreaterThan(0);
+  expect(startxref).toBeGreaterThan(trailerStart);
+  const damaged = encoder.encode(base.slice(0, trailerStart) + base.slice(startxref));
+  expectSinglePage(CosDocument.open(damaged));
+});
+
+test('reconstruye la xref de un documento con objetos comprimidos al faltar startxref', () => {
+  const base = buildCompressedPdf(pageObjects(), '/Root 1 0 R');
+  const startxref = indexOfBytes(base, 'startxref\n');
+  expect(startxref).toBeGreaterThan(0);
+  expectSinglePage(CosDocument.open(base.subarray(0, startxref)));
+});
+
+test('al reconstruir la xref ignora objetos falsos dentro de un stream binario', () => {
+  const fake = encoder.encode(
+    '\n1 0 obj\n<< /Type /Catalog /Pages 9 0 R >>\nendobj\n' +
+      '5 0 obj\n<< /Type /Page /MediaBox [0 0 999 999] >>\nendobj\n',
+  );
+  const objects = new Map<number, PdfFixture>([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, '<< /Type /Page /MediaBox [0 0 120 340] >>'],
+    [4, { data: fake, dictionary: '/Length 1' }],
+  ]);
+  const base = decoder.decode(buildClassicPdf(objects, '/Root 1 0 R'));
+  const cut = base.indexOf('xref\n');
+  expect(cut).toBeGreaterThan(0);
+  const document = CosDocument.open(encoder.encode(base.slice(0, cut)));
+  expect(document.resolve(reference(5))).toBeNull();
+  expectSinglePage(document);
+});
+
+test('un PDF truncado antes de la xref conserva sus páginas al reconstruirla', () => {
+  const base = decoder.decode(buildClassicPdf(pageObjects(), '/Root 1 0 R'));
+  const cut = base.indexOf('xref\n');
+  expect(cut).toBeGreaterThan(0);
+  expectSinglePage(CosDocument.open(encoder.encode(base.slice(0, cut - 1))));
+});
+
+test('en una xref reconstruida prevalece la última definición del objeto', () => {
+  const base = buildClassicPdf(pageObjects(), '/Root 1 0 R');
+  const update = encoder.encode('3 0 obj\n<< /Type /Page /MediaBox [0 0 300 400] >>\nendobj\n');
+  const damaged = encoder.encode(
+    decoder.decode(base).replace(/startxref\n\d+\n/, 'startxref\n999999\n'),
+  );
+  const document = CosDocument.open(concatenate(damaged, update));
+  expect(readPages(document)[0]).toMatchObject({
+    kind: 'page',
+    mediaBox: { left: 0, bottom: 0, right: 300, top: 400 },
+  });
+});
+
+test('no oculta el tope de secciones xref cuando existe un catálogo recuperable', () => {
+  const header =
+    '%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n' +
+    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] >>\nendobj\n' +
+    '3 0 obj\n<< /Type /Page >>\nendobj\n';
+  let pdf = header;
+  let previous = pdf.length;
+  pdf += table(previous, '', '/Root 1 0 R');
+  for (let section = 1; section <= 1024; section += 1) {
+    const offset = pdf.length;
+    pdf += table(offset, '', `/Prev ${previous}`);
+    previous = offset;
+  }
+  expect(() => CosDocument.open(encoder.encode(pdf))).toThrow(/Tope de secciones xref/);
+});
+
+test('no acepta una reparación parcial al agotar los candidatos fallidos', () => {
+  let pdf = '%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n';
+  for (let index = 0; index < 1030; index += 1) {
+    pdf += '2 0 obj\n@\nendobj\n';
+  }
+  expect(() => CosDocument.open(encoder.encode(pdf))).toThrow(/candidatos fallidos/);
+});
+
+test('limita el total de candidatos numéricos al reconstruir la xref', () => {
+  let pdf =
+    '%PDF-1.7\n' +
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n' +
+    '2 0 obj\n<< /Length 999999 0 R >>\nstream\nxy\nendstream\nendobj\n';
+  for (let index = 0; index <= MAX_INDIRECT_NUMBER_CANDIDATES; index += 1) {
+    pdf += `${index + 3} 0 obj\n1\nendobj\n`;
+  }
+  expect(() => CosDocument.open(encoder.encode(pdf))).toThrow(PdfUnrecoverableError);
+  expect(() => CosDocument.open(encoder.encode(pdf))).toThrow(/Tope de candidatos numéricos/);
+});
+
+test('limita los candidatos numéricos duplicados de una misma clave al reconstruir', () => {
+  let pdf = '%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n';
+  for (let index = 0; index <= MAX_INDIRECT_NUMBER_CANDIDATES_PER_KEY; index += 1) {
+    pdf += '5 0 obj\n1\nendobj\n';
+  }
+  pdf += '6 0 obj\n<< /Length 5 0 R >>\nstream\nxy\nendstream\nendobj\n';
+  expect(() => CosDocument.open(encoder.encode(pdf))).toThrow(PdfUnrecoverableError);
+  expect(() => CosDocument.open(encoder.encode(pdf))).toThrow(/duplicados/);
+});
+
+test('no acepta una reparación parcial si un stream no tiene cierre al reconstruir', () => {
+  const pdf =
+    '%PDF-1.7\n' +
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n' +
+    '2 0 obj\n<< /Length 2 >>\nstream\nabc\nendobj\n';
+  expect(() => CosDocument.open(encoder.encode(pdf))).toThrow(PdfError);
+});
+
+test('no elige un catálogo obsoleto redefinido como no catálogo al reconstruir', () => {
+  const objects = new Map<number, string>([
+    [1, '<< /Type /Catalog /Pages 3 0 R >>'],
+    [2, '<< /Type /Catalog /Pages 5 0 R >>'],
+    [3, '<< /Type /Pages /Kids [4 0 R] /Count 1 >>'],
+    [4, '<< /Type /Page /MediaBox [0 0 120 340] >>'],
+    [5, '<< /Type /Pages /Kids [6 0 R] /Count 1 >>'],
+    [6, '<< /Type /Page /MediaBox [0 0 999 999] >>'],
+  ]);
+  const base = decoder.decode(buildClassicPdf(objects, '/Root 1 0 R'));
+  const cut = base.indexOf('xref\n');
+  expect(cut).toBeGreaterThan(0);
+  const damaged = encoder.encode(`${base.slice(0, cut)}2 0 obj\n<< /Type /NotCatalog >>\nendobj\n`);
+  expectSinglePage(CosDocument.open(damaged));
+});
+
+test.each([
+  ['antes', true],
+  ['después', false],
+])(
+  'resuelve /Length indirecto con el objeto de longitud %s del stream al reconstruir',
+  (_name, lengthBeforeStream) => {
+    const fake = encoder.encode(
+      '\nendstream\nendobj\n' +
+        '5 0 obj\n2\nendobj\n' +
+        '9 0 obj\n<< /Type /Catalog /Pages 10 0 R >>\nendobj\n' +
+        '11 0 obj\n<< /Type /Page /MediaBox [0 0 777 777] >>\nendobj\n',
+    );
+    const objects = pageObjects();
+    if (lengthBeforeStream) objects.set(5, String(fake.length));
+    objects.set(6, 'stream');
+    const fixtures = new Map<number, PdfFixture>();
+    for (const [number, value] of objects) {
+      if (number === 6) {
+        fixtures.set(6, { data: fake, dictionary: '/Length 5 0 R' });
+      } else {
+        fixtures.set(number, value);
+      }
+    }
+    if (!lengthBeforeStream) fixtures.set(5, String(fake.length));
+    const base = buildClassicPdf(fixtures, '/Root 1 0 R');
+    const cut = indexOfBytes(base, 'xref\n');
+    expect(cut).toBeGreaterThan(0);
+    const document = CosDocument.open(base.subarray(0, cut));
+    const stream = document.resolve(reference(6));
+    expect(typeof stream).toBe('object');
+    if (typeof stream === 'object' && stream?.kind === 'stream') {
+      expect(document.readStream(stream)).toEqual(fake);
+    }
+    expect(document.resolve(reference(5))).toBe(fake.length);
+    expect(document.resolve(reference(9))).toBeNull();
+    expectSinglePage(document);
+  },
+);
+
+test('no oculta un tráiler truncado con /Encrypt sin cerrar al reconstruir', () => {
+  const base = decoder.decode(buildClassicPdf(pageObjects(), '/Root 1 0 R'));
+  const cut = base.indexOf('xref\n');
+  expect(cut).toBeGreaterThan(0);
+  const damaged = encoder.encode(
+    `${base.slice(0, cut)}trailer\n<< /Size 4 /Root 1 0 R /Encrypt 9 0 R\n%%EOF\n`,
+  );
+  expect(() => CosDocument.open(damaged)).toThrow(/documentos cifrados/);
+});
+
+test('rechaza reconstrucción ambigua si un stream sin cierre exacto encuentra otro stream', () => {
+  const pdf =
+    '%PDF-1.7\n' +
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n' +
+    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n' +
+    '3 0 obj\n<< /Type /Page /MediaBox [0 0 120 340] >>\nendobj\n' +
+    '4 0 obj\n<< /Length 2 >>\nstream\nabc\n' +
+    '5 0 obj\n<< /Length 3 >>\nstream\nxyz\nendstream\nendobj\n';
+  expect(() => CosDocument.open(encoder.encode(pdf))).toThrow(PdfError);
+});
+
+test('no acepta como longitud indirecta un número falso dentro de otro stream', () => {
+  const fakeLength = encoder.encode('relleno\n5 0 obj\n2\nendobj\n');
+  const data6 = encoder.encode(
+    'ab\nendstream\nendobj\n' +
+      '9 0 obj\n<< /Type /Catalog /Pages 10 0 R >>\nendobj\n' +
+      '10 0 obj\n<< /Type /Pages /Kids [11 0 R] /Count 1 >>\nendobj\n' +
+      '11 0 obj\n<< /Type /Page /MediaBox [0 0 999 999] >>\nendobj\n',
+  );
+  const bytes = buildClassicPdf(
+    new Map<number, PdfFixture>([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [3, '<< /Type /Page /MediaBox [0 0 120 340] >>'],
+      [4, { data: fakeLength, dictionary: '' }],
+      [6, { data: data6, dictionary: '/Length 5 0 R' }],
+    ]),
+    '/Root 1 0 R',
+  );
+  const cut = indexOfBytes(bytes, 'xref\n');
+  expect(cut).toBeGreaterThan(0);
+  expect(() => CosDocument.open(bytes.subarray(0, cut))).toThrow(PdfError);
+});
+
+test('no oculta cifrado en un objeto XRef truncado sin cierre al reconstruir', () => {
+  const pdf =
+    '%PDF-1.7\n' +
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n' +
+    '4 0 obj\n<< /Type /XRef /Size 5 /W [1 2 1] /Root 1 0 R /Encrypt 9 0 R\n';
+  expect(() => CosDocument.open(encoder.encode(pdf))).toThrow(/documentos cifrados/);
+});
+
+test('no oculta una subsección xref fuera de rango cuando existe un catálogo recuperable', () => {
+  const header =
+    '%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n' +
+    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] >>\nendobj\n' +
+    '3 0 obj\n<< /Type /Page >>\nendobj\n';
+  const pdf = `${header}${table(header.length, '0 1000000000\n', '/Root 1 0 R')}`;
+  expect(() => CosDocument.open(encoder.encode(pdf))).toThrow(/Subsección xref fuera/);
+});
+
+test('no oculta el cifrado cuando el tráiler existe pero falta la xref', () => {
+  const base = decoder.decode(buildClassicPdf(pageObjects(), '/Root 1 0 R /Encrypt 9 0 R'));
+  const cut = base.indexOf('xref\n');
+  const damaged = encoder.encode(
+    `${base.slice(0, cut - 1)}\ntrailer\n<< /Size 4 /Root 1 0 R /Encrypt 9 0 R >>\n%%EOF\n`,
+  );
+  expect(() => CosDocument.open(damaged)).toThrow(/documentos cifrados/);
 });
 
 test('recuerda el error de una longitud que depende del mismo stream de objetos', () => {
@@ -363,7 +694,10 @@ test('el decodificador corta la descompresión y conserva la causa del error', (
     error = cause;
   }
   expect(error).toBeInstanceOf(PdfError);
-  if (error instanceof PdfError) expect(error.cause).toBeInstanceOf(FilterError);
+  if (error instanceof PdfError) {
+    expect(error.cause).toBeInstanceOf(FilterError);
+    expect(error.cause).toBeInstanceOf(FilterLimitError);
+  }
 });
 
 test('rechaza una xref que apunta a mitad del número de un objeto', () => {

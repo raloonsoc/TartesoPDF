@@ -1,8 +1,8 @@
-import { FilterError } from '../filters/filter-error.ts';
+import { FilterError, FilterLimitError } from '../filters/filter-error.ts';
 import { decodeFlate } from '../filters/flate.ts';
 import { undoPredictor } from '../filters/predictor.ts';
 import type { PdfDictionary, PdfObject } from './objects.ts';
-import { PdfError } from './pdf-error.ts';
+import { PdfError, PdfUnrecoverableError } from './pdf-error.ts';
 
 const MAX_FILTERS = 8;
 const DEFAULT_PREDICTOR = 1;
@@ -25,7 +25,8 @@ export function decodeStream(
       : typeof filter === 'object' && filter.kind === 'array'
         ? filter.items
         : [filter];
-  if (filters.length > MAX_FILTERS) throw new PdfError('Tope de filtros por stream superado');
+  if (filters.length > MAX_FILTERS)
+    throw new PdfUnrecoverableError('Tope de filtros por stream superado');
 
   const parameters = resolve(dictionary.entries.get('DecodeParms') ?? null);
   const parameterList =
@@ -65,6 +66,9 @@ export function decodeStream(
       output = undoPredictor(decodeFlate(output, maxBytes), predictor);
     } catch (cause) {
       if (!(cause instanceof FilterError)) throw cause;
+      if (cause instanceof FilterLimitError) {
+        throw new PdfUnrecoverableError(cause.message, undefined, { cause });
+      }
       throw new PdfError(cause.message, undefined, { cause });
     }
   }
@@ -87,5 +91,7 @@ function readParameter(
 }
 
 function checkSize(length: number, maxBytes: number): void {
-  if (length > maxBytes) throw new PdfError(`El stream supera el tope de ${maxBytes} bytes`);
+  if (length > maxBytes) {
+    throw new PdfUnrecoverableError(`El stream supera el tope de ${maxBytes} bytes`);
+  }
 }

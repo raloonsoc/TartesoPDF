@@ -1,5 +1,5 @@
 import type { PdfDictionary } from './objects.ts';
-import { PdfError } from './pdf-error.ts';
+import { PdfUnrecoverableError } from './pdf-error.ts';
 
 export type XrefEntry =
   | { kind: 'free' }
@@ -19,9 +19,9 @@ export class XrefEntryBudget {
 
   reserve(start: number, count: number, size = MAX_OBJECT_NUMBER + 1): void {
     if (start > MAX_OBJECT_NUMBER || count > size - start) {
-      throw new PdfError('Subsección xref fuera del intervalo de números de objeto');
+      throw new PdfUnrecoverableError('Subsección xref fuera del intervalo de números de objeto');
     }
-    if (count > this.remaining) throw new PdfError('Tope de entradas xref superado');
+    if (count > this.remaining) throw new PdfUnrecoverableError('Tope de entradas xref superado');
     this.remaining -= count;
   }
 }

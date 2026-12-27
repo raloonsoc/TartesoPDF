@@ -2,11 +2,12 @@ import { Lexer } from './lexer.ts';
 import { ObjectParser } from './object-parser.ts';
 import { type ObjectStream, readCompressedObject, readObjectStream } from './object-stream.ts';
 import type { PdfDictionary, PdfObject, PdfStream } from './objects.ts';
-import { PdfError } from './pdf-error.ts';
+import { PdfError, PdfOffsetError, PdfUnrecoverableError } from './pdf-error.ts';
 import { MAX_DECODED_STREAM_BYTES, readStreamData } from './stream-data.ts';
 import { decodeStream } from './stream-decoder.ts';
-import type { XrefEntry } from './xref-section.ts';
 import { readXref } from './xref.ts';
+import { rebuildXref } from './xref-recovery.ts';
+import type { XrefEntry } from './xref-section.ts';
 
 const MAX_RESOLUTION_DEPTH = 32;
 const MAX_OBJECT_STREAM_BYTES = 512 * 1024 * 1024;
@@ -19,6 +20,7 @@ export class CosDocument {
   private readonly loading = new Set<number>();
   private readonly streamBytes = new WeakMap<PdfStream, Uint8Array>();
   private readonly objectStreams = new Map<number, CachedObjectStream>();
+  private sortedObjectOffsets: readonly number[] | undefined = undefined;
   private remainingObjectStreamBytes = MAX_OBJECT_STREAM_BYTES;
 
   private constructor(
@@ -28,8 +30,21 @@ export class CosDocument {
   ) {}
 
   static open(bytes: Uint8Array): CosDocument {
-    const { entries, trailer } = readXref(bytes);
-    return new CosDocument(bytes, entries, trailer);
+    try {
+      const { entries, trailer } = readXref(bytes);
+      return new CosDocument(bytes, entries, trailer);
+    } catch (error) {
+      if (!(error instanceof PdfError) || error instanceof PdfUnrecoverableError) throw error;
+      const rebuilt = CosDocument.openRebuilt(bytes);
+      if (rebuilt === undefined) throw error;
+      return rebuilt;
+    }
+  }
+
+  static openRebuilt(bytes: Uint8Array): CosDocument | undefined {
+    const rebuilt = rebuildXref(bytes);
+    if (rebuilt === undefined) return undefined;
+    return new CosDocument(bytes, rebuilt.entries, rebuilt.trailer);
   }
 
   resolve(object: PdfObject): PdfObject {
@@ -67,9 +82,38 @@ export class CosDocument {
     const cached = this.streamBytes.get(stream);
     if (cached !== undefined) return cached;
     const length = this.resolve(stream.dictionary.entries.get('Length') ?? null);
-    const data = readStreamData(this.bytes, stream, length);
+    const data = readStreamData(
+      this.bytes,
+      stream,
+      length,
+      this.streamSearchLimit(stream.dataStart),
+    );
     this.streamBytes.set(stream, data);
     return data;
+  }
+
+  private streamSearchLimit(dataStart: number): number {
+    const offsets = this.objectOffsets();
+    let low = 0;
+    let high = offsets.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      const offset = offsets[middle] ?? this.bytes.length;
+      if (offset > dataStart) high = middle;
+      else low = middle + 1;
+    }
+    return offsets[low] ?? this.bytes.length;
+  }
+
+  private objectOffsets(): readonly number[] {
+    if (this.sortedObjectOffsets !== undefined) return this.sortedObjectOffsets;
+    const offsets: number[] = [];
+    for (const entry of this.entries.values()) {
+      if (entry.kind === 'offset') offsets.push(entry.offset);
+    }
+    offsets.sort((left, right) => left - right);
+    this.sortedObjectOffsets = offsets;
+    return offsets;
   }
 
   private loadObjectStream(number: number): ObjectStream {
@@ -122,12 +166,13 @@ export class CosDocument {
     entry: Extract<XrefEntry, { kind: 'offset' }>,
   ): PdfObject {
     const { offset, generation } = entry;
-    if (offset >= this.bytes.length)
-      throw new PdfError('Objeto indirecto fuera del fichero', offset);
+    if (offset >= this.bytes.length) {
+      throw new PdfOffsetError('Objeto indirecto fuera del fichero', offset);
+    }
     const lexer = new Lexer(this.bytes, offset);
     const object = new ObjectParser(lexer).parseIndirectObject('at-offset');
     if (object.objectNumber !== number || object.generation !== generation) {
-      throw new PdfError(
+      throw new PdfOffsetError(
         `El objeto indirecto no coincide con la entrada xref de ${number}`,
         offset,
       );

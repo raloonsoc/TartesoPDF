@@ -4,31 +4,135 @@ import { PdfError } from './pdf-error.ts';
 
 export const MAX_DECODED_STREAM_BYTES = 256 * 1024 * 1024;
 
+const ENDSTREAM = 'endstream';
+const LINE_FEED = 0x0a;
+const CARRIAGE_RETURN = 0x0d;
+
+export type StreamData = {
+  readonly data: Uint8Array;
+  readonly objectEnd: number;
+  readonly exact: boolean;
+};
+
 export function readStreamData(
   bytes: Uint8Array,
   stream: PdfStream,
   length: PdfObject | undefined,
+  limit = bytes.length,
 ): Uint8Array {
+  return locateStreamData(bytes, stream, length, limit).data;
+}
+
+export function locateExactStreamData(
+  bytes: Uint8Array,
+  stream: PdfStream,
+  length: PdfObject | undefined,
+  limit = bytes.length,
+): StreamData | undefined {
   const { dataStart } = stream;
+  const searchLimit = Math.min(Math.max(limit, dataStart), bytes.length);
+  const declaredLength = validLength(length, bytes.length - dataStart);
+  if (declaredLength === undefined) return undefined;
+  const end = dataStart + declaredLength;
+  const objectEnd = verifyStreamEnd(bytes, end);
+  if (objectEnd === undefined || objectEnd > searchLimit) return undefined;
+  return { data: bytes.subarray(dataStart, end), objectEnd, exact: true };
+}
+
+export function locateStreamData(
+  bytes: Uint8Array,
+  stream: PdfStream,
+  length: PdfObject | undefined,
+  limit = bytes.length,
+): StreamData {
+  const { dataStart } = stream;
+  const searchLimit = Math.min(Math.max(limit, dataStart), bytes.length);
+  const exact = locateExactStreamData(bytes, stream, length, searchLimit);
+  if (exact !== undefined) return exact;
+
+  const located = findVerifiedEnd(bytes, dataStart, searchLimit);
+  if (located !== undefined) {
+    return {
+      data: bytes.subarray(dataStart, located.dataEnd),
+      objectEnd: located.objectEnd,
+      exact: false,
+    };
+  }
+  const declaredLength = validLength(length, bytes.length - dataStart);
+  if (declaredLength === undefined) {
+    throw new PdfError('Longitud de stream inválida', dataStart);
+  }
+  const end = dataStart + declaredLength;
+  if (verifyStreamEnd(bytes, end) !== undefined) {
+    throw new PdfError('El stream sobrepasa el límite de búsqueda', end);
+  }
+  const lexer = new Lexer(bytes, skipWhitespace(bytes, end));
+  if (!lexer.consumeKeywordAtPosition(ENDSTREAM)) {
+    throw new PdfError('Se esperaba endstream tras los bytes declarados en /Length', end);
+  }
+  throw new PdfError('Se esperaba endobj después de endstream', lexer.position);
+}
+
+function validLength(length: PdfObject | undefined, available: number): number | undefined {
   if (
     typeof length !== 'number' ||
     !Number.isSafeInteger(length) ||
     length < 0 ||
-    length > bytes.length - dataStart
+    length > available
   ) {
-    throw new PdfError('Longitud de stream inválida', dataStart);
+    return undefined;
   }
-  const end = dataStart + length;
-  let marker = end;
-  for (let byte = bytes[marker]; byte !== undefined && isWhitespace(byte); byte = bytes[marker]) {
-    marker += 1;
-  }
+  return length;
+}
+
+function verifyStreamEnd(bytes: Uint8Array, dataEnd: number): number | undefined {
+  if (dataEnd < 0 || dataEnd > bytes.length) return undefined;
+  const marker = skipWhitespace(bytes, dataEnd);
   const lexer = new Lexer(bytes, marker);
-  if (!lexer.consumeKeywordAtPosition('endstream')) {
-    throw new PdfError('Se esperaba endstream tras los bytes declarados en /Length', end);
+  if (!lexer.consumeKeywordAtPosition(ENDSTREAM)) return undefined;
+  if (!lexer.consumeKeyword('endobj')) return undefined;
+  return lexer.position;
+}
+
+function findVerifiedEnd(
+  bytes: Uint8Array,
+  dataStart: number,
+  limit: number,
+): { dataEnd: number; objectEnd: number } | undefined {
+  const lastStart = limit - ENDSTREAM.length;
+  for (let marker = dataStart; marker <= lastStart; marker += 1) {
+    if (bytes[marker] !== ENDSTREAM.charCodeAt(0)) continue;
+    if (!matchesEndstream(bytes, marker)) continue;
+    if (marker > dataStart && !isWhitespace(bytes[marker - 1] ?? -1)) continue;
+    const dataEnd = trimLineEnding(bytes, dataStart, marker);
+    const objectEnd = verifyStreamEnd(bytes, dataEnd);
+    if (objectEnd !== undefined && objectEnd <= limit) return { dataEnd, objectEnd };
   }
-  if (!lexer.consumeKeyword('endobj')) {
-    throw new PdfError('Se esperaba endobj después de endstream', lexer.position);
+  return undefined;
+}
+
+function matchesEndstream(bytes: Uint8Array, start: number): boolean {
+  for (let offset = 0; offset < ENDSTREAM.length; offset += 1) {
+    if (bytes[start + offset] !== ENDSTREAM.charCodeAt(offset)) return false;
   }
-  return bytes.subarray(dataStart, end);
+  return true;
+}
+
+function trimLineEnding(bytes: Uint8Array, dataStart: number, end: number): number {
+  if (end <= dataStart) return end;
+  if (bytes[end - 1] === LINE_FEED) {
+    const withoutLineFeed = end - 1;
+    if (withoutLineFeed > dataStart && bytes[withoutLineFeed - 1] === CARRIAGE_RETURN) {
+      return withoutLineFeed - 1;
+    }
+    return withoutLineFeed;
+  }
+  if (bytes[end - 1] === CARRIAGE_RETURN) return end - 1;
+  return end;
+}
+
+function skipWhitespace(bytes: Uint8Array, start: number): number {
+  let position = start;
+  while (position < bytes.length && isWhitespace(bytes[position] ?? -1)) position += 1;
+  return position;
 }
