@@ -15,6 +15,7 @@ import { EmbeddedProgram } from './embedded-program.ts';
 import { GlyphProblems } from './glyph-problems.ts';
 import { PictographOutlines } from './pictograph-outline.ts';
 import { substituteOutline } from './substitute-outline.ts';
+import { isBlankText } from './text-string.ts';
 import type { FontProgram } from '../fonts/font-program.ts';
 import type { Path } from './path.ts';
 import type { FontProblemReporter, PdfFont, VerticalMetrics } from './simple-font.ts';
@@ -242,15 +243,17 @@ class CompositeFont implements PdfFont {
       return this.computeFallbackOutline(code, length, program.substitute);
     }
     const glyph = this.glyphForCid(program, this.cidFor(code, length));
-    if (glyph === 0) return undefined;
+    if (glyph === undefined || (glyph === 0 && isBlankText(this.unicode(code, length)))) {
+      return undefined;
+    }
     return this.embedded.outline(program, glyph);
   }
 
-  private glyphForCid(program: FontProgram, cid: number): number {
+  private glyphForCid(program: FontProgram, cid: number): number | undefined {
     if (program.kind === 'truetype' || this.cidToGidMap.remaps()) {
       return this.cidToGidMap.glyphForCid(cid);
     }
-    if (program.font.isCidKeyed) return program.font.glyphForCid(cid) ?? 0;
+    if (program.font.isCidKeyed) return program.font.glyphForCid(cid);
     return cid;
   }
 

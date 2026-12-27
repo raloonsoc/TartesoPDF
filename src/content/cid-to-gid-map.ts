@@ -7,7 +7,7 @@ import type { FontProblemReporter } from './simple-font.ts';
 const MAX_CID_TO_GID_BYTES = 512 * 1024;
 
 export type CidToGidMap = {
-  glyphForCid(cid: number): number;
+  glyphForCid(cid: number): number | undefined;
   remaps(): boolean;
 };
 
@@ -26,16 +26,16 @@ class LazyCidToGidMap implements CidToGidMap {
     private readonly reporter: FontProblemReporter,
   ) {}
 
-  glyphForCid(cid: number): number {
-    if (!Number.isInteger(cid) || cid < 0) return 0;
+  glyphForCid(cid: number): number | undefined {
+    if (!Number.isInteger(cid) || cid < 0) return undefined;
     this.ensure();
     if (this.issue !== undefined) this.reporter.report(this.issue);
     if (this.state === 'identity') return cid;
-    if (this.state === 'invalid') return 0;
+    if (this.state === 'invalid') return undefined;
     const bytes = this.bytes;
-    if (bytes === undefined) return 0;
+    if (bytes === undefined) return undefined;
     const index = cid * 2;
-    if (!Number.isSafeInteger(index) || index + 1 >= bytes.length) return 0;
+    if (!Number.isSafeInteger(index) || index + 1 >= bytes.length) return undefined;
     return (bytes[index] ?? 0) * 256 + (bytes[index + 1] ?? 0);
   }
 

@@ -32,3 +32,7 @@ function pdfDocCharacter(byte: number): string {
   const high = PDF_DOC_HIGH[byte - PDF_DOC_HIGH_START];
   return low ?? high ?? String.fromCharCode(byte);
 }
+
+export function isBlankText(text: string | undefined): boolean {
+  return text !== undefined && text.trim() === '';
+}

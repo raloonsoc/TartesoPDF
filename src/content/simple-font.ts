@@ -12,6 +12,7 @@ import type { FallbackGlyph, StandardFallbackFont } from '../fonts/standard-font
 import { type ToUnicodeMap, parseToUnicodeMap } from '../fonts/to-unicode-map.ts';
 import { EmbeddedProgram } from './embedded-program.ts';
 import { substituteOutline } from './substitute-outline.ts';
+import { isBlankText } from './text-string.ts';
 import type { ParsedWidths } from './font-widths.ts';
 import type { Path } from './path.ts';
 import { GlyphProblems } from './glyph-problems.ts';
@@ -249,8 +250,16 @@ class SimpleFont implements PdfFont {
     if (program === undefined) return undefined;
     if (program.kind === 'substitute') return this.fallbackOutline(code, program.substitute);
     const glyph = this.glyphFor(program, code);
-    if (glyph === 0) return undefined;
+    if (glyph === 0 && !this.showsNotdef(program, code)) return undefined;
     return this.embedded.outline(program, glyph);
+  }
+
+  private showsNotdef(program: FontProgram, code: number): boolean {
+    if (program.kind !== 'truetype') return false;
+    const { widths, encoding } = this.options;
+    if (!widths.present || (widths.widths[code] ?? 0) <= 0) return false;
+    if (encoding.names?.[code] === '.notdef') return false;
+    return !isBlankText(this.mappedText(code) ?? String.fromCharCode(code));
   }
 
   private fallbackOutline(code: number, substitute: Substitute): Path | undefined {
