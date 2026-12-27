@@ -285,16 +285,14 @@ function scanObjectStream(
     if (error instanceof PdfError) return;
     throw error;
   }
-  if (state.entries.size + stream.ranges.size > MAX_REBUILT_OBJECTS) {
+  if (state.entries.size + stream.numbers.length > MAX_REBUILT_OBJECTS) {
     throw new PdfUnrecoverableError('Tope de objetos reconstruidos superado');
   }
-  let index = 0;
-  for (const number of stream.ranges.keys()) {
+  for (const [index, number] of stream.numbers.entries()) {
     state.entries.set(number, { kind: 'compressed', streamNumber, index });
-    index += 1;
     let value: PdfObject;
     try {
-      value = readCompressedObject(stream, number);
+      value = readCompressedObject(stream, number, index);
     } catch (error) {
       recordDefinition(number, 0, null, state);
       if (error instanceof PdfUnrecoverableError) throw error;

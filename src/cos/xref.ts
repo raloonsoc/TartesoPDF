@@ -1,6 +1,7 @@
 import { isWhitespace, Lexer } from './lexer.ts';
 import type { PdfDictionary, PdfObject } from './objects.ts';
 import { PdfError, PdfUnrecoverableError } from './pdf-error.ts';
+import { XrefEntries } from './xref-entries.ts';
 import { type XrefEntry, XrefEntryBudget } from './xref-section.ts';
 import { readXrefStream } from './xref-stream.ts';
 import { readXrefTable } from './xref-table.ts';
@@ -12,11 +13,11 @@ export function readXref(
   bytes: Uint8Array,
   checkDeadline: () => void = () => {},
 ): {
-  entries: ReadonlyMap<number, XrefEntry>;
+  entries: XrefEntries;
   trailer: PdfDictionary;
 } {
   const visited = new Set<number>();
-  const entries = new Map<number, XrefEntry>();
+  let entries: XrefEntries | undefined;
   const budget = new XrefEntryBudget(undefined, checkDeadline);
   let offset: number | undefined = findStartXref(bytes);
   let trailer: PdfDictionary | undefined;
@@ -30,9 +31,13 @@ export function readXref(
     const section = isTable ? readXrefTable(lexer, budget) : readXrefStream(bytes, lexer, budget);
     trailer ??= section.trailer;
     const supplemental = isTable ? section.trailer.entries.get('XRefStm') : undefined;
-    if (supplemental === undefined) {
+    if (supplemental === undefined && entries === undefined) {
+      entries = section.entries;
+    } else if (supplemental === undefined) {
+      entries ??= new XrefEntries();
       mergeEntries(entries, section.entries, budget);
     } else {
+      entries ??= new XrefEntries();
       sectionCount = nextSection(sectionCount);
       const supplementOffset = readOffset(supplemental, bytes.length, '/XRefStm');
       const stream = readXrefStream(bytes, new Lexer(bytes, supplementOffset), budget);
@@ -44,7 +49,8 @@ export function readXref(
     offset = previous === undefined ? undefined : readOffset(previous, bytes.length, '/Prev');
   }
 
-  if (trailer === undefined) throw new PdfError('Falta el tráiler del documento');
+  if (trailer === undefined || entries === undefined)
+    throw new PdfError('Falta el tráiler del documento');
   return { entries, trailer };
 }
 
@@ -75,13 +81,13 @@ function nextSection(count: number): number {
 }
 
 function mergeEntries(
-  entries: Map<number, XrefEntry>,
-  section: ReadonlyMap<number, XrefEntry>,
+  entries: XrefEntries,
+  section: XrefEntries,
   budget: XrefEntryBudget,
   kind?: XrefEntry['kind'],
 ): void {
   let visited = 0;
-  for (const [number, entry] of section) {
+  for (const [number, entry] of section.entries()) {
     budget.visit(visited);
     visited += 1;
     if ((kind === undefined || kind === entry.kind) && !entries.has(number)) {

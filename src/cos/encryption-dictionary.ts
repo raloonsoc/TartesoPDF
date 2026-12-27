@@ -20,7 +20,7 @@ import {
 } from './encryption-values.ts';
 import type { PdfDictionary, PdfObject } from './objects.ts';
 import { PdfError, PdfOffsetError, PdfPasswordError } from './pdf-error.ts';
-import type { XrefEntry } from './xref-section.ts';
+import type { XrefLookup } from './xref-section.ts';
 
 const EMPTY_PASSWORD = new Uint8Array();
 const MIN_CLASSIC_KEY_BITS = 40;
@@ -62,7 +62,7 @@ export type OpenedStandardSecurity = {
 
 export function openStandardSecurity(
   bytes: Uint8Array,
-  entries: ReadonlyMap<number, XrefEntry>,
+  entries: XrefLookup,
   trailer: PdfDictionary,
 ): OpenedStandardSecurity | undefined {
   const raw = readEncryptionDictionary(bytes, entries, trailer);
@@ -130,7 +130,7 @@ function passwordRequiredError(): PdfPasswordError {
 
 function readEncryptionDictionary(
   bytes: Uint8Array,
-  entries: ReadonlyMap<number, XrefEntry>,
+  entries: XrefLookup,
   trailer: PdfDictionary,
 ): { dictionary: PdfDictionary; objectNumber: number | undefined } | undefined {
   const value = trailer.entries.get('Encrypt');

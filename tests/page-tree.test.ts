@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 import { CosDocument } from '../src/cos/document.ts';
 import type { PdfDictionary, PdfObject } from '../src/cos/objects.ts';
-import { type Page, readPages } from '../src/cos/page-tree.ts';
+import { type Page, readPageTree } from '../src/cos/page-tree.ts';
+import { readPages } from './page-list.ts';
 import { PdfError } from '../src/cos/pdf-error.ts';
 import { buildClassicPdf, buildCompressedPdf } from './pdf-builder.ts';
 
@@ -273,4 +274,50 @@ test('las hojas repetidas o ausentes no ocupan memoria cada una', () => {
   expect(pages[3]).toBe(pages[2]);
   expect(pages[4]).toMatchObject({ mediaBox: { right: 5, top: 5 } });
   expect(pages[0]).toMatchObject({ mediaBox: { right: 9, top: 9 } });
+});
+
+test('un ciclo que pasa por un nodo directo de un array indirecto se corta', () => {
+  const objects = new Map([
+    [1, CATALOG],
+    [2, '<< /Kids 3 0 R >>'],
+    [3, '[4 0 R << /Kids 3 0 R >> 5 0 R]'],
+    [4, leaf(1)],
+    [5, leaf(2)],
+  ]);
+
+  expect(mediaWidths(objects)).toEqual([1, 1, 2, 2]);
+});
+
+test('hereda cada atributo del antecesor más cercano que lo declara', () => {
+  const pages = readClassic(
+    new Map([
+      [1, CATALOG],
+      [2, '<< /Kids [3 0 R] /MediaBox [0 0 9 9] /Rotate 90 /Resources << /ID 2 >> >>'],
+      [3, '<< /Kids [<< /Kids [4 0 R] /Rotate 180 >>] /MediaBox [0 0 7 7] /Rotate null >>'],
+      [4, '<< /Type /Page >>'],
+    ]),
+  );
+
+  expect(pages[0]).toMatchObject({
+    mediaBox: { right: 7 },
+    rotation: 180,
+    resources: { entries: new Map([['ID', 2]]) },
+  });
+});
+
+test.each([-1, 0.5, 1, Number.NaN])('no hay página en la posición %d', (index) => {
+  const tree = readPageTree(
+    CosDocument.open(
+      buildClassicPdf(
+        new Map([
+          [1, CATALOG],
+          [2, '<< /Kids [<< >>] >>'],
+        ]),
+        ROOT,
+      ),
+    ),
+  );
+
+  expect(tree.pageCount).toBe(1);
+  expect(tree.page(index)).toBeUndefined();
 });

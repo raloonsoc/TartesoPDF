@@ -1,4 +1,3 @@
-import type { PdfDictionary } from './objects.ts';
 import { PdfUnrecoverableError } from './pdf-error.ts';
 
 export type XrefEntry =
@@ -6,9 +5,9 @@ export type XrefEntry =
   | { kind: 'offset'; offset: number; generation: number }
   | { kind: 'compressed'; streamNumber: number; index: number };
 
-export type XrefSection = {
-  entries: Map<number, XrefEntry>;
-  trailer: PdfDictionary;
+export type XrefLookup = {
+  get(number: number): XrefEntry | undefined;
+  values(): Iterable<XrefEntry>;
 };
 
 export const MAX_OBJECT_NUMBER = 8_388_607;

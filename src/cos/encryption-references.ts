@@ -2,7 +2,7 @@ import { Lexer } from './lexer.ts';
 import { ObjectParser } from './object-parser.ts';
 import type { PdfObject, PdfReference } from './objects.ts';
 import { PdfError, PdfOffsetError } from './pdf-error.ts';
-import type { XrefEntry } from './xref-section.ts';
+import type { XrefLookup } from './xref-section.ts';
 
 const MAX_ENCRYPTION_REFERENCES = 64;
 const MAX_ENCRYPTION_REFERENCE_CHAIN = 16;
@@ -11,7 +11,7 @@ export type EncryptionResolver = (object: PdfObject) => PdfObject;
 
 export function readRawIndirectObject(
   bytes: Uint8Array,
-  entries: ReadonlyMap<number, XrefEntry>,
+  entries: XrefLookup,
   reference: PdfReference,
 ): PdfObject {
   const { objectNumber, generation } = reference;
@@ -54,7 +54,7 @@ export function readRawIndirectObject(
 
 export function createEncryptionResolver(
   bytes: Uint8Array,
-  entries: ReadonlyMap<number, XrefEntry>,
+  entries: XrefLookup,
 ): EncryptionResolver {
   const cache = new Map<string, PdfObject>();
   let resolved = 0;

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { PageBudget } from '../src/cos/budget.ts';
 import { CosDocument } from '../src/cos/document.ts';
-import { readPages } from '../src/cos/page-tree.ts';
+import { readPages } from './page-list.ts';
 import { interpretPage } from '../src/content/interpreter.ts';
 import { IDENTITY } from '../src/content/matrix.ts';
 import { openDocument } from '../src/render/open-document.ts';

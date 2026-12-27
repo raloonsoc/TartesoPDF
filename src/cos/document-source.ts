@@ -3,10 +3,10 @@ import type { PdfDictionary } from './objects.ts';
 import { PdfError, PdfOffsetError, PdfUnrecoverableError } from './pdf-error.ts';
 import { readXref } from './xref.ts';
 import { rebuildXref } from './xref-recovery.ts';
-import type { XrefEntry } from './xref-section.ts';
+import type { XrefLookup } from './xref-section.ts';
 
 export type DocumentSource = {
-  readonly entries: ReadonlyMap<number, XrefEntry>;
+  readonly entries: XrefLookup;
   readonly trailer: PdfDictionary;
   readonly encryption: OpenedEncryption | undefined;
 };

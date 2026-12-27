@@ -1,5 +1,6 @@
 import { CosDocument } from '../src/cos/document.ts';
-import { type Page, readPages } from '../src/cos/page-tree.ts';
+import type { Page } from '../src/cos/page-tree.ts';
+import { readPages } from './page-list.ts';
 import type {
   Color,
   DrawImage,
