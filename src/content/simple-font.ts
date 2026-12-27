@@ -9,7 +9,8 @@ import { cmapSource, glyphForOutlineCode } from '../fonts/simple-outline.ts';
 import { glyphForCode, type SimpleEncoding, unicodeThroughCmap } from '../fonts/simple-truetype.ts';
 import type { StandardFallbackFont } from '../fonts/standard-fonts.ts';
 import { type ToUnicodeMap, parseToUnicodeMap } from '../fonts/to-unicode-map.ts';
-import { EmbeddedProgram, scaleOutline } from './embedded-program.ts';
+import { EmbeddedProgram } from './embedded-program.ts';
+import { substituteOutline } from './substitute-outline.ts';
 import type { ParsedWidths } from './font-widths.ts';
 import type { Path } from './path.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
@@ -196,7 +197,8 @@ class SimpleFont implements PdfFont {
     try {
       const found = substitute.font.glyphForCode(code, substitute.encodingNames);
       if (found === undefined) return undefined;
-      return scaleOutline(found.font.unitsPerEm, found.font.outline(found.glyph));
+      const declared = this.options.widths.present ? this.advance(code, 1) : undefined;
+      return substituteOutline(found, declared);
     } catch (error) {
       if (error instanceof FontError) {
         this.reportGlyphError(code, error);

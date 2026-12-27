@@ -1,4 +1,4 @@
-# Fuentes de repuesto para las catorce estándar
+# Fuentes de repuesto
 
 Los PDFs que usan Helvetica, Times o Courier sin incrustar el programa de fuente se dibujan con fuentes libres incluidas en el ejecutable. No se consulta la fuente instalada en el sistema.
 
@@ -25,7 +25,56 @@ Las doce Liberation tienen medidas compatibles con las estándar en ASCII al mil
 
 También se reconocen alias comunes (Arial, ArialMT, Arial-BoldMT, Arial-ItalicMT, TimesNewRoman, TimesNewRomanPSMT, TimesNewRomanPS-ItalicMT, CourierNew, CourierNewPSMT, NimbusSans, NimbusRom y NimbusMon), prefijos de subconjunto como `ABCDEF+Helvetica` y los nombres propios de Liberation. El estilo se toma del nombre, de `/FontWeight` y `/ItalicAngle`, de las banderas `/ForceBold` e `/Italic` y, si el nombre no identifica a la familia, de `/FixedPitch` y `/Serif` del descriptor.
 
+## Familias de oficina
+
+Las fuentes sin programa incrustado se reconocen por el principio del nombre, sin prefijo de subconjunto, espacios ni signos (`ABCDEF+Tahoma,Bold`, `Segoe#20UI`, `PalatinoLinotype-Roman`):
+
+| Recurso | Familias |
+|---|---|
+| Liberation Sans | Tahoma, Verdana, Calibri, Carlito, Segoe, Trebuchet, Lucida Sans, Lucida Grande, Century Gothic, Comic Sans, Franklin Gothic, Gill Sans, Corbel, Candara, Aptos, Myriad, Frutiger, Univers, Open Sans, Roboto, DejaVu Sans, MS Gothic, Meiryo, Yu Gothic, SimHei, Microsoft YaHei y JhengHei, Gulim, Dotum, Malgun Gothic |
+| Liberation Serif | Cambria, Georgia, Garamond, Book Antiqua, Palatino, Century, Bookman, Constantia, Lucida Bright, Lucida Fax, Minion, DejaVu Serif, MS Mincho, Yu Mincho, SimSun, MingLiU, Batang |
+| Liberation Mono | Consolas, Lucida Console, Lucida Sans Typewriter, Monaco, Menlo, Andale Mono, DejaVu Sans Mono |
+
+El estilo se decide igual que en las estándar. Los nombres CJK de esta tabla solo sirven para fuentes simples, que se dibujan según su codificación.
+
+## Ajuste horizontal
+
+Los avances salen siempre de `/Widths`, `/W` y `/DW`. El contorno sustituto se escala en horizontal por el cociente entre el avance del PDF y el natural del glifo, limitado a entre 0,5 y 1,25: estrecha lo necesario para no solaparse y ensancha poco para no deformar. Las diferencias de hasta un 1 % no se ajustan y, en fuentes simples sin `/Widths`, no hay ajuste.
+
+## CJK
+
+Una fuente Type0 sin programa cuyo `/CIDSystemInfo` es `Adobe-Japan1`, `Adobe-GB1`, `Adobe-CNS1` o `Adobe-Korea1` se dibuja con Noto Sans CJK JP, SC, TC o KR Regular, aunque el PDF no traiga `/ToUnicode`. La misma sustituta se usa si el programa incrustado no se puede leer.
+
+El camino es código → CID (con el CMap de [`cmaps.md`](cmaps.md)) → Unicode → glifo. El Unicode es el de `/ToUnicode`; si falta, el propio código en los CMaps `Uni*-UCS2` y `Uni*-UTF16`, y en los demás la tabla CID → Unicode de la colección. Esa tabla también da el texto a las fuentes con programa incrustado que no traen `/ToUnicode`.
+
+Las tablas `src/fonts/cid-unicode/Adobe-*.bin` se generan a partir de `pdf2unicode/Adobe-*-UCS2` de [`adobe-type-tools/mapping-resources-pdf`](https://github.com/adobe-type-tools/mapping-resources-pdf), commit `2dd5e53fb74a01718b9dfd448a0d1cce6fff2aa5`, bajo la licencia BSD de tres cláusulas copiada en [`LICENSE-mapping-resources-pdf.txt`](../src/fonts/cid-unicode/LICENSE-mapping-resources-pdf.txt):
+
+```sh
+git clone https://github.com/adobe-type-tools/mapping-resources-pdf.git
+git -C mapping-resources-pdf checkout 2dd5e53fb74a01718b9dfd448a0d1cce6fff2aa5
+bun scripts/generate-cid-unicode.ts mapping-resources-pdf/pdf2unicode src/fonts/cid-unicode
+```
+
+Cada fichero es un DEFLATE sin cabecera zlib que contiene, en big-endian: `uint32` con el número de CIDs, un byte por CID con la longitud de su texto en unidades UTF-16 y, a continuación, las unidades concatenadas.
+
+| Fichero | Bytes | SHA-256 |
+|---|---:|---|
+| `Adobe-Japan1.bin` | 39681 | `8f26e71f227971775cc9242cfeb2a823c56fef218be3a8760f87769328513be5` |
+| `Adobe-GB1.bin` | 56545 | `bf57cbde599ab62fc3c47320e39d36cd599cb3a2c5c68e45d72f3afaa984c2ea` |
+| `Adobe-CNS1.bin` | 39594 | `301ddb460d84ac8dec0680ca2c91c26c1a888d9ba0f55757de4d3eb68c916204` |
+| `Adobe-Korea1.bin` | 34163 | `24904274d1a13763acf8f53c291b685cc2641c4b5dc7da4dd51f0937c6731485` |
+
 ## Procedencia y licencias
+
+Las cuatro Noto Sans CJK proceden de [`notofonts/noto-cjk`](https://github.com/notofonts/noto-cjk), commit `f8d157532fbfaeda587e826d4cd5b21a49186f7c`, carpeta `Sans/SubsetOTF`, bajo SIL Open Font License 1.1, copiada en [`LICENSE-NotoSansCJK.txt`](../src/fonts/cjk/LICENSE-NotoSansCJK.txt).
+
+| Fichero | Bytes | SHA-256 |
+|---|---:|---|
+| `NotoSansJP-Regular.otf` | 4533028 | `dff723ba59d57d136764a04b9b2d03205544f7cd785a711442d6d2d085ac5073` |
+| `NotoSansKR-Regular.otf` | 4644748 | `69975a0ac8472717870aefeab0a4d52739308d90856b9955313b2ad5e0148d68` |
+| `NotoSansSC-Regular.otf` | 8331336 | `faa6c9df652116dde789d351359f3d7e5d2285a2b2a1f04a2d7244df706d5ea9` |
+| `NotoSansTC-Regular.otf` | 5683368 | `5bab0cb3c1cf89dde07c4a95a4054b195afbcfe784d69d75c340780712237537` |
+
 
 Los doce Liberation proceden de [`go-fonts/liberation`](https://github.com/go-fonts/liberation), commit `b6a58c42ef962e0201fb4b7f932d6d96bf523e54`, bajo SIL Open Font License 1.1. La licencia está copiada en [`src/fonts/fallback/LICENSE-SIL`](../src/fonts/fallback/LICENSE-SIL).
 
@@ -59,7 +108,7 @@ Las tablas de codificación integrada de Symbol y ZapfDingbats y la corresponden
 
 ## Carga y uso
 
-`src/fonts/fallback-assets.ts` importa cada TTF con `with { type: 'file' }` y solo llama a `readFileSync` cuando hace falta un glifo o un avance. `src/fonts/standard-fonts.ts` guarda el `TrueTypeFont` ya analizado en una caché perezosa y compartida; `resolveStandardFallback` no lee ningún fichero. El binario compilado de Bun conserva los TTF incrustados igual que los CMaps.
+`src/fonts/fallback-assets.ts` importa cada TTF y OTF con `with { type: 'file' }` y solo llama a `readFileSync` cuando hace falta un glifo o un avance. `src/fonts/standard-fonts.ts` guarda el `TrueTypeFont` ya analizado en una caché perezosa y compartida; `resolveStandardFallback` no lee ningún fichero. El binario compilado de Bun conserva los TTF incrustados igual que los CMaps.
 
 Para una fuente simple no incrustada se aplica este orden:
 
@@ -67,13 +116,16 @@ Para una fuente simple no incrustada se aplica este orden:
 2. Si falta `/Widths`, se usa la métrica estándar de Symbol o ZapfDingbats cuando está disponible. En los demás casos se usa el avance del glifo de repuesto redondeado a milésimas de em.
 3. `/Encoding`, `/Differences` y `/ToUnicode`; si no hay codificación PDF se usa `StandardEncoding` para las fuentes de texto y la codificación integrada para Symbol y ZapfDingbats. Los nombres de glifo de Symbol y ZapfDingbats también funcionan en `/Differences`.
 
-Para una fuente Type0 sin programa incrustado se usa el sustituto solo si el nombre o el descriptor identifican una familia conocida y existe `/ToUnicode`. El contorno se elige por el Unicode de `/ToUnicode`; los avances siempre salen de `/W` y `/DW` del PDF. Un CMap `Identity-H` o un CID numérico no se interpretan como Unicode.
+Para una fuente Type0 sin programa incrustado que no sea de una colección CJK se usa el sustituto solo si el nombre o el descriptor identifican una familia conocida y existe `/ToUnicode`. El contorno se elige por el Unicode de `/ToUnicode`; los avances siempre salen de `/W` y `/DW` del PDF. Fuera de las colecciones CJK, un CMap `Identity-H` o un CID numérico no se interpretan como Unicode.
 
 Si faltan los anchos explícitos en Symbol y ZapfDingbats, se usan las medidas estándar de cada glifo en milésimas de em. Para obtener las dos tablas se consultaron los 256 avances de cada fuente mediante `reportlab.pdfbase.pdfmetrics.getFont(nombre).widths` en ReportLab 5.1.0. El ejecutable solo usa los valores numéricos. Si `/Differences` cambia un glifo, su avance se busca por nombre.
 
 ## Límites conocidos
 
-- Solo se sustituyen las catorce estándar, sus alias comunes y, por banderas del descriptor, las familias genéricas con `/FixedPitch` o `/Serif`. Otras fuentes sin programa incrustado siguen sin dibujarse y avisan.
+- Una familia que no está en las tablas y cuyo descriptor no marca `/FixedPitch` ni `/Serif` sigue sin dibujarse y avisa.
+- CJK solo tiene peso Regular sin serifa: no se sintetizan negrita, cursiva ni Mincho o Song.
+- En vertical se usan las formas horizontales de los glifos: no se aplican las variantes verticales de puntuación, paréntesis ni la marca de vocal larga.
+- Un CID sin Unicode conocido o un carácter que Noto no tiene queda vacío.
 - Los glifos de Symbol del área de uso privado se conservan con su Unicode estándar para el texto; al dibujarlos se usan equivalentes tipográficos modernos (por ejemplo, piezas de paréntesis, corchetes, llaves e integrales) cuando la fuente Noto no contiene el punto de código privado.
 - Un glifo Unicode que no exista en la fuente de repuesto se omite; no se sintetiza desde otro glifo ni se dibuja `.notdef` como texto.
 - En Type0 sin programa, un `/ToUnicode` que asigna varios caracteres a un solo código no se dibuja como glifo suelto; el texto recuperado se conserva.

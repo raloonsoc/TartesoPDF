@@ -1,6 +1,8 @@
 import { baseEncoding } from './encodings.ts';
 import { type FallbackAssetId, readFallbackAsset } from './fallback-assets.ts';
+import { type Family, familyFromName, styleFromName, type TextFamily } from './font-family.ts';
 import { unicodeForGlyphName } from './glyph-names.ts';
+import type { Outline } from './outline.ts';
 import { glyphForUnicodeCodePoint } from './simple-truetype.ts';
 import {
   builtInEncodingName,
@@ -12,7 +14,11 @@ import {
 } from './standard-encodings.ts';
 import { type TrueTypeFont, parseTrueType } from './truetype.ts';
 
-export type StandardFallbackFont = {
+export type UnicodeFallbackFont = {
+  glyphForUnicode(text: string): FallbackGlyph | undefined;
+};
+
+export type StandardFallbackFont = UnicodeFallbackFont & {
   readonly builtInEncoding: StandardBuiltInEncoding | undefined;
   unicodeForCode(
     code: number,
@@ -26,11 +32,17 @@ export type StandardFallbackFont = {
     code: number,
     names: readonly (string | undefined)[] | undefined,
   ): number | undefined;
-  glyphForUnicode(text: string): FallbackGlyph | undefined;
+};
+
+export type FallbackFontProgram = {
+  readonly unitsPerEm: number;
+  readonly glyphCount: number;
+  advanceWidth(glyph: number): number;
+  outline(glyph: number): Outline;
 };
 
 export type FallbackGlyph = {
-  readonly font: TrueTypeFont;
+  readonly font: FallbackFontProgram;
   readonly glyph: number;
 };
 
@@ -42,8 +54,6 @@ export type StandardFallbackRequest = {
   readonly italicAngle: number | undefined;
 };
 
-type TextFamily = 'sans' | 'serif' | 'mono';
-type Family = TextFamily | 'symbol' | 'dingbats';
 type TextStyle = 'regular' | 'bold' | 'italic' | 'boldItalic';
 
 const FLAG_FIXED_PITCH = 1;
@@ -57,8 +67,6 @@ const MAX_UNICODE = 0x10ffff;
 const SURROGATE_START = 0xd800;
 const SURROGATE_END = 0xdfff;
 const MAX_FONT_NAME_LENGTH = 256;
-const SUBSET_PREFIX = /^[A-Z]{6}\+/;
-const NON_ALPHANUMERIC = /[^a-z0-9]/g;
 
 const SYMBOL_DRAWING_ALIAS_NAMES: ReadonlyMap<string, number> = new Map([
   ['radicalex', 0x203e],
@@ -136,72 +144,8 @@ function loadTrueTypeAsset(asset: FallbackAssetId): TrueTypeFont {
   return font;
 }
 
-function stripSubsetPrefix(name: string): string {
-  return name.replace(SUBSET_PREFIX, '');
-}
-
-function compactName(name: string): string {
-  return stripSubsetPrefix(name).toLowerCase().replace(NON_ALPHANUMERIC, '');
-}
-
-function familyFromName(name: string): Family | undefined {
-  const compact = compactName(name);
-  if (
-    compact === 'symbol' ||
-    compact === 'symbolmt' ||
-    compact === 'symbolps' ||
-    compact === 'standardsymbols' ||
-    compact === 'standardsymbolsl'
-  ) {
-    return 'symbol';
-  }
-  if (
-    compact === 'zapfdingbats' ||
-    compact === 'zapfdingbatsitc' ||
-    compact === 'zapfdingbatsmt' ||
-    compact === 'dingbats'
-  ) {
-    return 'dingbats';
-  }
-  if (
-    compact.startsWith('helvetica') ||
-    compact.startsWith('arial') ||
-    compact.startsWith('liberationsans') ||
-    compact.startsWith('nimbussan')
-  ) {
-    return 'sans';
-  }
-  if (
-    compact.startsWith('times') ||
-    compact.startsWith('liberationserif') ||
-    compact.startsWith('nimbusrom')
-  ) {
-    return 'serif';
-  }
-  if (
-    compact.startsWith('courier') ||
-    compact.startsWith('liberationmono') ||
-    compact.startsWith('nimbusmon')
-  ) {
-    return 'mono';
-  }
-  return undefined;
-}
-
 function isFiniteNumber(value: number | undefined): value is number {
   return value !== undefined && Number.isFinite(value);
-}
-
-function styleFromName(name: string): { readonly bold: boolean; readonly italic: boolean } {
-  const lower = stripSubsetPrefix(name).toLowerCase();
-  return {
-    bold:
-      lower.includes('bold') ||
-      lower.includes('black') ||
-      lower.includes('heavy') ||
-      lower.includes('demi'),
-    italic: lower.includes('ital') || lower.includes('obl'),
-  };
 }
 
 function singleCodePoint(text: string): number | undefined {
