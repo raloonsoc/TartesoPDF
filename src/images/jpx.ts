@@ -78,15 +78,19 @@ function describeChannels(
       : { channel: marked.channel, premultiplied: marked.type === 2 };
   const order = new Map<number, number>();
   const defined = new Set<number>();
+  const others = new Set<number>();
   for (const { channel, type, association } of container.definitions) {
-    if (type !== 0) continue;
+    if (type !== 0) {
+      others.add(channel);
+      continue;
+    }
     defined.add(channel);
     if (association > 0) order.set(channel, association);
   }
-  const declaredColors = container.definitions.length > 0;
+  const declaredColors = defined.size > 0;
   const colors = channels
     .map((_, index) => index)
-    .filter((index) => !declaredColors || defined.has(index))
+    .filter((index) => (declaredColors ? defined.has(index) : !others.has(index)))
     .sort((left, right) => (order.get(left) ?? left + 1) - (order.get(right) ?? right + 1));
   return { colors, declaredColors, opacity, colorSpace: container.color };
 }

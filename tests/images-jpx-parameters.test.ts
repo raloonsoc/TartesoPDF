@@ -171,4 +171,11 @@ describe('canales con un cdef parcial', () => {
     expect(image.colors).toEqual([0]);
     expect(image.opacity?.channel).toBe(1);
   });
+
+  test('si solo se define la opacidad, el resto de canales es color', () => {
+    const image = decodeJpx(jp2(fromBase64(UNTRANSFORMED), channelDefinitions([2, 1, 0])));
+
+    expect(image.colors).toEqual([0, 1]);
+    expect(image.opacity?.channel).toBe(2);
+  });
 });
