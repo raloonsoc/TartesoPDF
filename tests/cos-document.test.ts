@@ -6,7 +6,7 @@ import {
   MAX_INDIRECT_NUMBER_CANDIDATES_PER_KEY,
 } from '../src/cos/object-scan.ts';
 import type { PdfObject, PdfReference, PdfStream } from '../src/cos/objects.ts';
-import { readPages } from '../src/cos/page-tree.ts';
+import { readPages } from './page-list.ts';
 import { PdfError, PdfUnrecoverableError } from '../src/cos/pdf-error.ts';
 import { decodeStream } from '../src/cos/stream-decoder.ts';
 import { FilterError, FilterLimitError } from '../src/filters/filter-error.ts';

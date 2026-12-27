@@ -1,4 +1,4 @@
-import { PageBudget, type PageLimits } from '../cos/budget.ts';
+import { PageBudget } from '../cos/budget.ts';
 import type { CosDocument } from '../cos/document.ts';
 import type { Page } from '../cos/page-tree.ts';
 import type { DrawTarget, GlyphRun } from './draw-target.ts';
@@ -22,7 +22,7 @@ export function readPageText(
   document: CosDocument,
   page: Page,
   fonts: FontCache,
-  limits?: PageLimits,
+  budget = new PageBudget(),
 ): PageText {
   const glyphs: PageTextGlyph[] = [];
   const target: DrawTarget = {
@@ -33,7 +33,6 @@ export function readPageText(
     },
     drawImage() {},
   };
-  const budget = new PageBudget(limits);
   const options = { drawImages: false, budget };
   const { completion } = interpretPage(document, page, IDENTITY, target, fonts, options);
   return { glyphs, completion };

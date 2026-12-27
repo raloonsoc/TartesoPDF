@@ -17,7 +17,7 @@ import { MAX_DECODED_STREAM_BYTES, readStreamData } from './stream-data.ts';
 import { type DecodedImageStream, decodeStream, decodeStreamForImage } from './stream-decoder.ts';
 import { decryptObjectStrings } from './string-decryption.ts';
 import { rebuildXref } from './xref-recovery.ts';
-import type { XrefEntry } from './xref-section.ts';
+import type { XrefEntry, XrefLookup } from './xref-section.ts';
 
 const MAX_RESOLUTION_DEPTH = 32;
 
@@ -29,6 +29,13 @@ type CachedObjectStream =
 export type DocumentLimits = OpenLimits & {
   readonly maxRetainedBytes?: number;
 };
+
+export type ResolvedObject = {
+  readonly value: PdfObject;
+  readonly objectNumber: number | undefined;
+};
+
+const MISSING_OBJECT: ResolvedObject = { value: null, objectNumber: undefined };
 
 type StreamContext = {
   readonly objectNumber: number;
@@ -44,7 +51,7 @@ export class CosDocument {
   private readonly rawStreamBytes = new WeakMap<PdfStream, Uint8Array>();
   private readonly streamContexts = new WeakMap<PdfStream, StreamContext>();
   private readonly objectStreams = new Map<number, CachedObjectStream>();
-  private sortedObjectOffsets: readonly number[] | undefined = undefined;
+  private sortedObjectOffsets: Float64Array | undefined = undefined;
   private remainingRetainedBytes: number;
   private remainingDecryptedBytes: number;
   private pageBudget: PageBudget | undefined = undefined;
@@ -53,7 +60,7 @@ export class CosDocument {
   private readonly encryption: DocumentEncryption | undefined;
   private readonly encryptedObjectNumber: number | undefined;
 
-  private readonly entries: ReadonlyMap<number, XrefEntry>;
+  private readonly entries: XrefLookup;
   readonly trailer: PdfDictionary;
 
   private constructor(
@@ -88,19 +95,28 @@ export class CosDocument {
 
   resolve(object: PdfObject): PdfObject {
     if (object === null || typeof object !== 'object' || object.kind !== 'reference') return object;
+    return this.follow(object, keepAlways).value;
+  }
 
+  follow(object: PdfObject, keeps: (objectNumber: number) => boolean): ResolvedObject {
+    if (object === null || typeof object !== 'object' || object.kind !== 'reference') {
+      return { value: object, objectNumber: undefined };
+    }
     const { objectNumber, generation } = object;
     const entry = this.entries.get(objectNumber);
-    if (entry === undefined || entry.kind === 'free') return null;
-    if (generation !== (entry.kind === 'offset' ? entry.generation : 0)) return null;
+    if (entry === undefined || entry.kind === 'free') return MISSING_OBJECT;
+    if (generation !== (entry.kind === 'offset' ? entry.generation : 0)) return MISSING_OBJECT;
 
     return this.whileLoading(objectNumber, () => {
       let value = this.objects.get(objectNumber);
       if (value === undefined) {
         value = this.loadObject(objectNumber, entry);
-        this.objects.set(objectNumber, value);
+        if (keeps(objectNumber)) this.objects.set(objectNumber, value);
       }
-      return this.resolve(value);
+      if (value === null || typeof value !== 'object' || value.kind !== 'reference') {
+        return { value, objectNumber };
+      }
+      return this.follow(value, keeps);
     });
   }
 
@@ -111,7 +127,7 @@ export class CosDocument {
     try {
       return entry.kind === 'offset'
         ? this.readIndirectObject(number, entry)
-        : readCompressedObject(this.loadObjectStream(entry.streamNumber), number);
+        : readCompressedObject(this.loadObjectStream(entry.streamNumber), number, entry.index);
     } catch (error) {
       if (isLasting(error)) this.failedObjects.set(number, error);
       throw error;
@@ -280,13 +296,18 @@ export class CosDocument {
     return offsets[low] ?? this.bytes.length;
   }
 
-  private objectOffsets(): readonly number[] {
+  private objectOffsets(): Float64Array {
     if (this.sortedObjectOffsets !== undefined) return this.sortedObjectOffsets;
-    const offsets: number[] = [];
+    let count = 0;
     for (const entry of this.entries.values()) {
-      if (entry.kind === 'offset') offsets.push(entry.offset);
+      if (entry.kind === 'offset') count += 1;
     }
-    offsets.sort((left, right) => left - right);
+    const offsets = new Float64Array(count);
+    let index = 0;
+    for (const entry of this.entries.values()) {
+      if (entry.kind === 'offset') offsets[index++] = entry.offset;
+    }
+    offsets.sort();
     this.sortedObjectOffsets = offsets;
     return offsets;
   }
@@ -391,6 +412,10 @@ export class CosDocument {
       this.loading.delete(number);
     }
   }
+}
+
+function keepAlways(): boolean {
+  return true;
 }
 
 function isLasting(error: unknown): error is PdfError {

@@ -1,5 +1,5 @@
 import { afterAll, expect, spyOn, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
@@ -7,14 +7,13 @@ import type { PageLimits } from '../src/cos/budget.ts';
 import { CosDocument } from '../src/cos/document.ts';
 import { openDocument } from '../src/render/open-document.ts';
 import type { RenderPageResult } from '../src/render/render-page.ts';
+import { runEngine } from './engine-run.ts';
 import { encodeAscii85, encodeLzw } from './filter-fixtures.ts';
 import { buildClassicPdf, type PdfFixture } from './pdf-builder.ts';
 import { buildTextPdf, type EmbeddedFontSpec, EMPTY_GLYPH, SQUARE_GLYPH } from './text-fixtures.ts';
 
-const MAIN = join(import.meta.dir, '../src/cli/main.ts');
 const MAX_SECONDS = 10;
 const MAX_RESIDENT_BYTES = 256 * 1024 * 1024;
-const PROBE = join(import.meta.dir, 'peak-memory-probe.ts');
 const MAX_ACCUMULATED_BYTES = 384 * 1024 * 1024;
 const BOMB_BYTES = 512 * 1024 * 1024;
 const LONG_SIDE = 100;
@@ -85,25 +84,15 @@ function expectFirstSquare(result: RenderPageResult): void {
   expect(redAt(result, 5, 5)).toEqual([255, 0, 0]);
 }
 
-function runEngine(name: string, bytes: Uint8Array) {
-  const file = join(directory, `${name}.pdf`);
-  writeFileSync(file, bytes);
-  const peakFile = join(directory, `${name}.peak`);
-  const output = join(directory, name);
-  const child = Bun.spawnSync({
-    cmd: [process.execPath, '--preload', PROBE, MAIN, file, String(LONG_SIDE), output, '1'],
-    env: { ...process.env, PEAK_MEMORY_FILE: peakFile },
-    timeout: MAX_SECONDS * 1000,
+function runFirstPage(name: string, bytes: Uint8Array) {
+  return runEngine({
+    directory,
+    name,
+    bytes,
+    longSide: LONG_SIDE,
+    page: 1,
+    maxSeconds: MAX_SECONDS,
   });
-  const residentBytes =
-    process.platform === 'linux'
-      ? Number.parseInt(readFileSync(peakFile, 'latin1'), 10) * 1024
-      : (child.resourceUsage?.maxRSS ?? Number.POSITIVE_INFINITY);
-  return {
-    exitCode: child.exitCode,
-    stderr: child.stderr.toString(),
-    residentBytes,
-  };
 }
 
 test('una bomba Flate acaba en un error dentro del tiempo y la memoria fijados', () => {
@@ -121,7 +110,7 @@ test('una bomba Flate acaba en un error dentro del tiempo y la memoria fijados',
     '/Root 1 0 R',
   );
 
-  const run = runEngine('bomba', bytes);
+  const run = runFirstPage('bomba', bytes);
 
   expect(run.stderr).toContain('tope');
   expect(run.exitCode).toBe(0);
@@ -139,7 +128,7 @@ test('las imágenes de dimensiones desmesuradas agotan el presupuesto sin reserv
     [[4, image]],
   );
 
-  const run = runEngine('imagen', bytes);
+  const run = runFirstPage('imagen', bytes);
 
   expect(run.stderr).toContain('presupuesto agotado: work');
   expect(run.residentBytes).toBeLessThan(MAX_RESIDENT_BYTES);
@@ -364,7 +353,7 @@ test('una fuente cuya lectura se corta por el plazo se vuelve a leer en otra pá
       maxMilliseconds: 10,
       now: () => {
         readings += 1;
-        return readings === 3 ? 1000 : 0;
+        return readings === 9 ? 1000 : 0;
       },
     },
   });
@@ -458,7 +447,7 @@ test('muchos content streams comprimidos que se inflan mucho no se acumulan en m
     '/Root 1 0 R',
   );
 
-  const run = runEngine('acumulado', bytes);
+  const run = runFirstPage('acumulado', bytes);
 
   expect(run.stderr).toContain('tope');
   expect(run.exitCode).toBe(0);
@@ -468,7 +457,7 @@ test('muchos content streams comprimidos que se inflan mucho no se acumulan en m
 test('un fichero sin xref con cientos de miles de trailer sin cerrar falla pronto', () => {
   const bytes = encoder.encode(`%PDF-1.7\n${'trailer('.repeat(300_000)}`);
 
-  const run = runEngine('trailers', bytes);
+  const run = runFirstPage('trailers', bytes);
 
   expect(run.exitCode).toBe(1);
 }, 30_000);
@@ -645,7 +634,7 @@ test('miles de líneas con guiones ínfimos en un solo trazo no los materializan
     '/Root 1 0 R',
   );
 
-  const run = runEngine('guiones', bytes);
+  const run = runFirstPage('guiones', bytes);
 
   expect(run.residentBytes).toBeLessThan(MAX_ACCUMULATED_BYTES);
   expect(run.exitCode).toBe(0);
@@ -671,7 +660,7 @@ test('un patrón con un paso ínfimo y ninguna celda visible termina', () => {
     [[4, pattern]],
   );
 
-  const run = runEngine('paso-infimo', bytes);
+  const run = runFirstPage('paso-infimo', bytes);
 
   expect(run.exitCode).toBe(0);
 }, 30_000);
@@ -780,7 +769,7 @@ test.each([
       '/Root 1 0 R',
     );
 
-    const run = runEngine('metricas', bytes);
+    const run = runFirstPage('metricas', bytes);
 
     expect(run.exitCode).toBe(0);
   },

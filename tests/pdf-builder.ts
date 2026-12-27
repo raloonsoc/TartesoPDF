@@ -26,6 +26,7 @@ export function buildCompressedPdf(
   trailerEntries = '',
   objectStreamEntries = '',
   compress: (data: Uint8Array) => Uint8Array = deflateSync,
+  uncompressed: ReadonlySet<number> = new Set(),
 ): Uint8Array {
   const pdf = new PdfBuilder();
   const streamNumber = highestNumber(objects.keys()) + 1;
@@ -34,7 +35,7 @@ export function buildCompressedPdf(
   let body = '';
   let bodyLength = 0;
   for (const [number, object] of objects) {
-    if (typeof object !== 'string') {
+    if (typeof object !== 'string' || uncompressed.has(number)) {
       pdf.object(number, object);
       continue;
     }

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { deflateSync } from 'node:zlib';
 import { CosDocument } from '../src/cos/document.ts';
 import type { PdfDictionary, PdfObject, PdfStream } from '../src/cos/objects.ts';
-import { readPages } from '../src/cos/page-tree.ts';
+import { readPages } from './page-list.ts';
 import { PdfError } from '../src/cos/pdf-error.ts';
 import { openDocument } from '../src/render/open-document.ts';
 import {

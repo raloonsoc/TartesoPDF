@@ -1,6 +1,6 @@
 import type { FontCache } from '../content/font-cache.ts';
 import { interpretPage, type PageCompletion } from '../content/interpreter.ts';
-import { PageBudget, type PageLimits } from '../cos/budget.ts';
+import type { PageBudget } from '../cos/budget.ts';
 import type { CosDocument } from '../cos/document.ts';
 import type { Page } from '../cos/page-tree.ts';
 import { compositeOverPaper } from '../raster/composite.ts';
@@ -24,11 +24,10 @@ export function renderPage(
   page: Page,
   longSidePixels: number,
   fonts: FontCache,
-  limits?: PageLimits,
+  budget: PageBudget,
 ): RenderPageResult {
   const geometry = computePageGeometry(page.cropBox, page.rotation, page.userUnit, longSidePixels);
   const surface = createTransparentSurface(geometry.widthPixels, geometry.heightPixels);
-  const budget = new PageBudget(limits);
   const degradations: string[] = [];
   const target = createRasterTarget(surface, budget.chargeWork, (message) => {
     degradations.push(message);

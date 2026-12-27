@@ -4,12 +4,9 @@ import type { PdfObject } from './objects.ts';
 import { PdfError } from './pdf-error.ts';
 import { MAX_DECODED_STREAM_BYTES, readStreamData } from './stream-data.ts';
 import { decodeStream } from './stream-decoder.ts';
-import {
-  MAX_OBJECT_NUMBER,
-  type XrefEntry,
-  type XrefEntryBudget,
-  type XrefSection,
-} from './xref-section.ts';
+import { XrefEntries } from './xref-entries.ts';
+import { MAX_OBJECT_NUMBER, type XrefEntryBudget } from './xref-section.ts';
+import type { XrefSection } from './xref-table.ts';
 
 const MAX_FIELD_BYTES = 8;
 const BYTE_RADIX = 256;
@@ -66,7 +63,7 @@ export function readXrefStream(
     throw new PdfError('El stream xref no contiene todas las entradas declaradas', offset);
   }
 
-  const entries = new Map<number, XrefEntry>();
+  const entries = new XrefEntries();
   let row = 0;
   for (let range = 0; range < ranges.length; range += 2) {
     const start = ranges[range];

@@ -1,10 +1,17 @@
 import type { Lexer } from './lexer.ts';
 import { ObjectParser } from './object-parser.ts';
+import type { PdfDictionary } from './objects.ts';
 import { PdfError } from './pdf-error.ts';
-import type { XrefEntry, XrefEntryBudget, XrefSection } from './xref-section.ts';
+import { XrefEntries } from './xref-entries.ts';
+import type { XrefEntryBudget } from './xref-section.ts';
+
+export type XrefSection = {
+  entries: XrefEntries;
+  trailer: PdfDictionary;
+};
 
 export function readXrefTable(lexer: Lexer, budget: XrefEntryBudget): XrefSection {
-  const entries = new Map<number, XrefEntry>();
+  const entries = new XrefEntries();
   while (!lexer.consumeKeyword('trailer')) {
     const start = readInteger(lexer);
     const count = readInteger(lexer);

@@ -5,7 +5,7 @@ import { CosDocument } from '../src/cos/document.ts';
 import type { PdfDictionary, PdfReference } from '../src/cos/objects.ts';
 import { FilterDamageError } from '../src/filters/filter-error.ts';
 import { PdfError, PdfStreamLimitError, PdfUnrecoverableError } from '../src/cos/pdf-error.ts';
-import { readPages } from '../src/cos/page-tree.ts';
+import { readPages } from './page-list.ts';
 import { decodeStream } from '../src/cos/stream-decoder.ts';
 import { DeflateWriter } from './flate-fixtures.ts';
 import { buildClassicPdf, buildCompressedPdf, type PdfFixture } from './pdf-builder.ts';

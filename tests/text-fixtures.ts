@@ -1,6 +1,6 @@
 import { CosDocument } from '../src/cos/document.ts';
 import type { Page } from '../src/cos/page-tree.ts';
-import { readPages } from '../src/cos/page-tree.ts';
+import { readPages } from './page-list.ts';
 import type { ContentReport } from '../src/content/interpreter.ts';
 import { interpretPage } from '../src/content/interpreter.ts';
 import type { DrawTarget } from '../src/content/draw-target.ts';

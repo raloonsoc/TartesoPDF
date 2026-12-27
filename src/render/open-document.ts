@@ -1,9 +1,8 @@
 import { createFontCache, type FontCache } from '../content/font-cache.ts';
 import { type PageText, readPageText } from '../content/page-text.ts';
-import type { PageLimits } from '../cos/budget.ts';
+import { BudgetExhaustedError, PageBudget, type PageLimits } from '../cos/budget.ts';
 import { CosDocument, type DocumentLimits } from '../cos/document.ts';
-import type { BrokenPage, Page } from '../cos/page-tree.ts';
-import { readPages } from '../cos/page-tree.ts';
+import { type Page, type PageTree, readPageTree } from '../cos/page-tree.ts';
 import { PdfError, PdfOffsetError } from '../cos/pdf-error.ts';
 import { RasterError } from '../raster/raster-error.ts';
 import { type RenderPageResult, renderPage } from './render-page.ts';
@@ -28,17 +27,17 @@ export class PageError extends Error {
 
 export function openDocument(bytes: Uint8Array, options: OpenOptions = {}): OpenedDocument {
   let document: CosDocument;
-  let pages: readonly (Page | BrokenPage)[];
+  let pages: PageTree;
   try {
     document = CosDocument.open(bytes, options);
     try {
-      pages = readPages(document);
+      pages = readPageTree(document);
     } catch (error) {
       if (!(error instanceof PdfOffsetError)) throw error;
       const rebuilt = CosDocument.openRebuilt(bytes, options, document.checkOpenDeadline);
       if (rebuilt === undefined) throw error;
       document = rebuilt;
-      pages = readPages(document);
+      pages = readPageTree(document);
     }
   } catch (error) {
     if (error instanceof PdfError) throw new DocumentError(error.message, { cause: error });
@@ -46,7 +45,7 @@ export function openDocument(bytes: Uint8Array, options: OpenOptions = {}): Open
   }
   const fonts = createFontCache(document);
   return {
-    pageCount: pages.length,
+    pageCount: pages.pageCount,
     renderPage(index: number, longSidePixels: number): RenderPageResult {
       return renderIndexedPage(document, pages, index, longSidePixels, fonts, options.page);
     },
@@ -56,10 +55,15 @@ export function openDocument(bytes: Uint8Array, options: OpenOptions = {}): Open
   };
 }
 
-function pageForIndex(pages: readonly (Page | BrokenPage)[], index: number): Page {
-  const page = Number.isInteger(index) ? pages[index] : undefined;
+function pageForIndex(
+  document: CosDocument,
+  pages: PageTree,
+  index: number,
+  budget: PageBudget,
+): Page {
+  const page = readWithinBudget(document, pages, index, budget);
   if (page === undefined) {
-    throw new PageError(`La página ${index + 1} no existe; el documento tiene ${pages.length}`);
+    throw new PageError(`La página ${index + 1} no existe; el documento tiene ${pages.pageCount}`);
   }
   if (page.kind === 'broken') {
     throw new PageError(page.error.message, { cause: page.error });
@@ -67,17 +71,36 @@ function pageForIndex(pages: readonly (Page | BrokenPage)[], index: number): Pag
   return page;
 }
 
+function readWithinBudget(
+  document: CosDocument,
+  pages: PageTree,
+  index: number,
+  budget: PageBudget,
+): ReturnType<PageTree['page']> {
+  try {
+    const page = document.withPageBudget(budget, () => pages.page(index));
+    budget.checkDeadline();
+    return page;
+  } catch (error) {
+    if (error instanceof BudgetExhaustedError) {
+      throw new PageError(error.message, { cause: error });
+    }
+    throw error;
+  }
+}
+
 function renderIndexedPage(
   document: CosDocument,
-  pages: readonly (Page | BrokenPage)[],
+  pages: PageTree,
   index: number,
   longSidePixels: number,
   fonts: FontCache,
   limits: PageLimits | undefined,
 ): RenderPageResult {
-  const page = pageForIndex(pages, index);
+  const budget = new PageBudget(limits);
+  const page = pageForIndex(document, pages, index, budget);
   try {
-    return renderPage(document, page, longSidePixels, fonts, limits);
+    return renderPage(document, page, longSidePixels, fonts, budget);
   } catch (error) {
     if (error instanceof PdfError || error instanceof RasterError) {
       throw new PageError(error.message, { cause: error });
@@ -88,14 +111,15 @@ function renderIndexedPage(
 
 function readIndexedPageText(
   document: CosDocument,
-  pages: readonly (Page | BrokenPage)[],
+  pages: PageTree,
   index: number,
   fonts: FontCache,
   limits: PageLimits | undefined,
 ): PageText {
-  const page = pageForIndex(pages, index);
+  const budget = new PageBudget(limits);
+  const page = pageForIndex(document, pages, index, budget);
   try {
-    return readPageText(document, page, fonts, limits);
+    return readPageText(document, page, fonts, budget);
   } catch (error) {
     if (error instanceof PdfError || error instanceof RasterError) {
       throw new PageError(error.message, { cause: error });

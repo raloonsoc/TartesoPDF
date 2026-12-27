@@ -13,7 +13,7 @@ import type { PdfDictionary, PdfObject } from './objects.ts';
 import { PdfError, PdfUnrecoverableError } from './pdf-error.ts';
 import { MAX_FILTERS } from './stream-decoder.ts';
 import { MAX_DECODED_STREAM_BYTES } from './stream-data.ts';
-import type { XrefEntry } from './xref-section.ts';
+import type { XrefLookup } from './xref-section.ts';
 
 const AES_STREAM_OVERHEAD_BYTES = 2 * AES_BLOCK_BYTES;
 
@@ -35,7 +35,7 @@ export type OpenedEncryption = {
 
 export function openDocumentEncryption(
   bytes: Uint8Array,
-  entries: ReadonlyMap<number, XrefEntry>,
+  entries: XrefLookup,
   trailer: PdfDictionary,
 ): OpenedEncryption | undefined {
   const opened = openStandardSecurity(bytes, entries, trailer);
