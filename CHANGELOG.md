@@ -12,3 +12,4 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 - Dibuja texto con fuentes TrueType incrustadas y permite recuperar su texto y posición.
 - Dibuja las fuentes estándar no incrustadas con sustitutos libres incluidos en el ejecutable.
 - Dibuja con su color los espacios ICCBased, CalGray, CalRGB, Lab, Indexed, Separation y DeviceN, evalúa las funciones PostScript de tipo 4, aplica `/TR` en las máscaras suaves y corrige los JPEG YCCK.
+- Recupera el texto de fuentes dañadas o mal declaradas: reconoce cada programa por sus bytes, omite solo los glifos ilegibles y, si no hay forma de leerlo, usa una fuente sustituta.

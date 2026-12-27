@@ -1,6 +1,7 @@
 import { baseEncoding } from './encodings.ts';
 import type { OutlineFont } from './outline-font.ts';
-import type { SimpleEncoding } from './simple-truetype.ts';
+import { type CmapGlyphSource, glyphThroughCmap, type SimpleEncoding } from './simple-truetype.ts';
+import type { CmapTable } from './cmap.ts';
 
 const MAX_CODE = 255;
 
@@ -15,7 +16,7 @@ function nameForCode(encoding: SimpleEncoding, code: number): string | undefined
   return undefined;
 }
 
-export function glyphForOutlineCode(
+function glyphFromOutline(
   font: OutlineFont,
   encoding: SimpleEncoding,
   hasEncoding: boolean,
@@ -33,4 +34,26 @@ export function glyphForOutlineCode(
   }
   const builtIn = font.glyphForEncodingCode(code);
   return Math.max(builtIn, 0);
+}
+
+export function cmapSource(font: OutlineFont, cmaps: readonly CmapTable[]): CmapGlyphSource {
+  return { cmaps, glyphCount: font.glyphCount, glyphForName: () => undefined };
+}
+
+export function glyphForOutlineCode(
+  font: OutlineFont,
+  cmaps: readonly CmapTable[],
+  encoding: SimpleEncoding,
+  hasEncoding: boolean,
+  code: number,
+): number {
+  const throughCmap =
+    cmaps.length === 0 ? 0 : glyphThroughCmap(cmapSource(font, cmaps), encoding, code);
+  const trusted = font.reliableNames && (hasEncoding || font.reliableEncoding);
+  if (trusted) return glyphFromOutline(font, encoding, hasEncoding, code) || throughCmap;
+  return (
+    throughCmap ||
+    Math.max(font.glyphForEncodingCode(code), 0) ||
+    glyphFromOutline(font, encoding, hasEncoding, code)
+  );
 }

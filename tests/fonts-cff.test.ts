@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { parseFontProgram } from '../src/fonts/font-program.ts';
 import { parseCff } from '../src/fonts/cff.ts';
 import { parseDict } from '../src/fonts/cff-index.ts';
 import { FontError } from '../src/fonts/font-error.ts';
+import type { OutlineFont } from '../src/fonts/outline-font.ts';
 import { type Outline, PathVerb } from '../src/fonts/outline.ts';
 import { runType2Charstring } from '../src/fonts/type-2-charstring.ts';
 import { buildCff, cffOp, cffProgram, wrapOtto } from './cff-builder.ts';
@@ -44,6 +46,21 @@ function type2(
     defaultWidthX: options.defaultWidthX ?? 0,
     nominalWidthX: options.nominalWidthX ?? 0,
   });
+}
+
+function expectOnlyFontErrors(bytes: Uint8Array): void {
+  try {
+    const font = parseCff(bytes);
+    for (let glyph = 0; glyph < font.glyphCount; glyph++) font.outline(glyph);
+  } catch (error) {
+    expect(error).toBeInstanceOf(FontError);
+  }
+}
+
+function parseOutline(bytes: Uint8Array): OutlineFont {
+  const program = parseFontProgram(bytes);
+  if (program.kind !== 'outline') throw new Error('Se esperaba una CFF');
+  return program.font;
 }
 
 describe('parseCff', () => {
@@ -165,15 +182,16 @@ describe('parseCff', () => {
       encoding: { kind: 'format0', codes: [65] },
     });
     const otto = wrapOtto(cff);
-    const font = parseCff(otto);
+    const font = parseOutline(otto);
     expect(font.glyphCount).toBe(2);
     expect(font.glyphForEncodingCode(65)).toBe(1);
     expect(values(font.outline(1)).points).toEqual([0, 0, 500, 0, 500, 500, 0, 500]);
     const truncatedData = wrapOtto(cff, { data: cff.subarray(0, cff.length - 4) });
-    expect(() => parseCff(truncatedData)).toThrow(FontError);
-    expect(() => parseCff(otto.subarray(0, 24))).toThrow(FontError);
-    expect(() => parseCff(wrapOtto(cff, { tag: 'glyf' }))).toThrow(FontError);
-    expect(() => parseCff(wrapOtto(cff, { declaredLength: cff.length + 100 }))).toThrow(FontError);
+    expect(parseOutline(truncatedData).damage).toContain('La Private DICT CFF está truncada');
+    expect(() => parseFontProgram(otto.subarray(0, 24))).toThrow(FontError);
+    expect(() => parseFontProgram(wrapOtto(cff, { tag: 'glyf' }))).toThrow(FontError);
+    const overlong = parseOutline(wrapOtto(cff, { declaredLength: cff.length + 100 }));
+    expect(overlong.glyphForName('A')).toBe(1);
   });
 
   test('acepta reales CFF normales y corta los que superan el tope antes de concatenar', () => {
@@ -183,8 +201,9 @@ describe('parseCff', () => {
     huge[0] = 30;
     huge.fill(0x11, 1, 999);
     huge[999] = 0xf0;
-    expect(() => parseDict(huge)).toThrow(FontError);
-    expect(() => parseDict(huge)).toThrow(/largo/);
+    const damage: string[] = [];
+    expect(parseDict(huge, damage).size).toBe(0);
+    expect(damage[0]).toMatch(/largo/);
   });
 
   test('admite ExpertEncoding y codificaciones propias con rangos', () => {
@@ -217,7 +236,7 @@ describe('parseCff', () => {
     expect(ranged.glyphForEncodingCode(67)).toBe(3);
   });
 
-  test('cada prefijo truncado de una CFF lanza FontError', () => {
+  test('cada prefijo truncado de una CFF solo lanza FontError', () => {
     const bytes = buildCff({
       glyphs: [
         { name: '.notdef', charstring: EMPTY },
@@ -227,7 +246,7 @@ describe('parseCff', () => {
       encoding: { kind: 'format0', codes: [65] },
     });
     for (let length = 0; length < bytes.length; length++) {
-      expect(() => parseCff(bytes.subarray(0, length))).toThrow(FontError);
+      expectOnlyFontErrors(bytes.subarray(0, length));
     }
     expect(parseCff(bytes).glyphForName('A')).toBe(1);
   });
@@ -246,7 +265,7 @@ describe('parseCff', () => {
     });
     const corrupted = bytes.slice();
     corrupted[corrupted.length - 1] = 0xff;
-    expect(() => parseCff(corrupted)).toThrow(FontError);
+    expect(parseCff(corrupted).damage).not.toEqual([]);
   });
 });
 
