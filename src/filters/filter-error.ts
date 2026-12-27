@@ -1,5 +1,13 @@
+type FilterErrorOptions = ErrorOptions & { readonly decodedBytes?: number };
+
 export class FilterError extends Error {
   override readonly name: string = 'FilterError';
+  readonly decodedBytes: number;
+
+  constructor(message: string, options?: FilterErrorOptions) {
+    super(message, options);
+    this.decodedBytes = options?.decodedBytes ?? 0;
+  }
 }
 
 export class FilterLimitError extends FilterError {
@@ -14,7 +22,7 @@ export class FilterDamageError extends FilterError {
     readonly salvaged: Uint8Array,
     options?: ErrorOptions,
   ) {
-    super(message, options);
+    super(message, { ...options, decodedBytes: salvaged.length });
   }
 }
 

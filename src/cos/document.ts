@@ -4,7 +4,7 @@ import {
   type OpenLimits,
   type PageBudget,
 } from './budget.ts';
-import { chargeDecodedStage, decodeForPage } from './page-decoding.ts';
+import { chargeDecodedStage, decodeForPage, paceForPage } from './page-decoding.ts';
 import {
   type DocumentEncryption,
   type OpenedEncryption,
@@ -67,7 +67,7 @@ export class CosDocument {
     private readonly entries: ReadonlyMap<number, XrefEntry>,
     readonly trailer: PdfDictionary,
     encryption: OpenedEncryption | undefined,
-    limits: DocumentLimits,
+    private readonly limits: DocumentLimits,
     readonly checkOpenDeadline: () => void,
   ) {
     this.remainingRetainedBytes = limits.maxRetainedBytes ?? MAX_DOCUMENT_RETAINED_BYTES;
@@ -170,7 +170,11 @@ export class CosDocument {
         (object) => this.resolve(object),
         limit,
         this.encryption !== undefined,
-        { charge: (bytes) => chargeDecodedStage(this.pageBudget, bytes), onDamage },
+        {
+          charge: (bytes) => chargeDecodedStage(this.pageBudget, bytes),
+          onDamage,
+          work: (units) => paceForPage(this.pageBudget, units),
+        },
       );
       return decoded;
     });
@@ -215,6 +219,7 @@ export class CosDocument {
             this.chargeWork(bytes);
             return MAX_DECODED_STREAM_BYTES;
           },
+          work: (units) => paceForPage(this.pageBudget, units),
           onDamage:
             report === undefined
               ? undefined
@@ -336,12 +341,15 @@ export class CosDocument {
     const first = this.resolve(dictionary.entries.get('First') ?? null);
     const data = this.readEncodedStream(value);
     const limit = Math.min(MAX_DECODED_STREAM_BYTES, this.remainingRetainedBytes);
+    const budget = this.pageBudget;
+    const deadline = createOpenDeadline(this.limits);
     const bytes = decodeStream(
       data,
       dictionary,
       (object) => this.resolve(object),
       limit,
       this.encryption !== undefined,
+      { work: budget === undefined ? deadline : (units) => paceForPage(budget, units) },
     );
     const stream = readObjectStream(bytes, count, first);
     this.remainingRetainedBytes -= bytes.length;

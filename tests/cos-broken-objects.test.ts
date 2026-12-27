@@ -4,7 +4,9 @@ import { BudgetExhaustedError, PageBudget } from '../src/cos/budget.ts';
 import { CosDocument } from '../src/cos/document.ts';
 import type { PdfReference } from '../src/cos/objects.ts';
 import { FilterDamageError } from '../src/filters/filter-error.ts';
-import { PdfError } from '../src/cos/pdf-error.ts';
+import { PdfError, PdfStreamLimitError } from '../src/cos/pdf-error.ts';
+import { decodeStream } from '../src/cos/stream-decoder.ts';
+import { DeflateWriter } from './flate-fixtures.ts';
 import { buildClassicPdf, buildCompressedPdf, type PdfFixture } from './pdf-builder.ts';
 
 const CATALOG = '<< /Type /Catalog >>';
@@ -112,4 +114,51 @@ test('un stream estricto dañado no guarda en el error lo que llegó a decodific
     expect(error).toBeInstanceOf(PdfError);
     expect(error instanceof Error && error.cause instanceof FilterDamageError).toBe(false);
   }
+});
+
+test('el tope y el cobro de un stream dañado son iguales en los dos modos', () => {
+  const data = Uint8Array.from(deflateSync(new Uint8Array(1000)));
+  data[data.length - 1] = (data.at(-1) ?? 0) ^ 1;
+  const dictionary = {
+    kind: 'dictionary',
+    entries: new Map([['Filter', { kind: 'name', value: 'FlateDecode' } as const]]),
+  } as const;
+  const decode = (limit: number, onDamage: (() => void) | undefined) => {
+    let charged = 0;
+    const charge = (bytes: number) => {
+      charged += bytes;
+      return limit;
+    };
+    const error = failure(() =>
+      decodeStream(data, dictionary, (object) => object, limit, false, { charge, onDamage }),
+    );
+    return { charged, error };
+  };
+
+  for (const onDamage of [undefined, () => {}]) {
+    expect(decode(500, onDamage).error).toBeInstanceOf(PdfStreamLimitError);
+  }
+  expect(decode(1000, undefined).charged).toBeGreaterThan(0);
+  expect(decode(1000, undefined).charged).toBe(decode(1000, () => {}).charged);
+});
+
+test('un stream de bloques vacíos respeta el plazo de la página', () => {
+  const writer = new DeflateWriter();
+  for (let index = 0; index < 100_000; index += 1) writer.emptyFixedBlock();
+  const document = open(
+    new Map<number, PdfFixture>([
+      [1, CATALOG],
+      [2, { dictionary: '/Filter /FlateDecode', data: writer.flush() }],
+    ]),
+  );
+  const stream = document.resolve(reference(2));
+  if (stream === null || typeof stream !== 'object' || stream.kind !== 'stream') {
+    throw new Error('Se esperaba un stream');
+  }
+  let now = 0;
+  const budget = new PageBudget({ maxMilliseconds: 10, now: () => now++ * 6 });
+
+  const error = failure(() => document.withPageBudget(budget, () => document.readStream(stream)));
+
+  expect(error).toBeInstanceOf(BudgetExhaustedError);
 });

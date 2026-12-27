@@ -238,3 +238,16 @@ test('una imagen con predictor y un byte sobrante conserva todas sus filas', () 
   expect(pixel(result, 50, 80)).toEqual(BLACK);
   expect(result.problemCount).toBe(0);
 });
+
+test('estirar una máscara de otra altura no descarta parte de una fila válida', () => {
+  const result = renderImage(
+    {
+      dictionary: `${grayImage(1, 2, '/SMask 6 0 R')} /Filter /FlateDecode`,
+      data: truncated(new Uint8Array(2), 8),
+    },
+    { dictionary: grayImage(1, 3), data: new Uint8Array(3).fill(255) },
+  );
+
+  expect(pixel(result, 50, 45)).toEqual(BLACK);
+  expect(pixel(result, 50, 55)).toEqual(WHITE);
+});

@@ -4,9 +4,13 @@ import { inflatePartial } from './inflate-partial.ts';
 
 const TOO_LARGE = 'ERR_BUFFER_TOO_LARGE';
 const ZLIB_PREFIX = 'Z_';
-const SYNC_FLUSH_MARKER = [0x00, 0x00, 0xff, 0xff];
 
-export function decodeFlate(data: Uint8Array, maxOutputBytes: number, salvage = true): Uint8Array {
+export function decodeFlate(
+  data: Uint8Array,
+  maxOutputBytes: number,
+  salvage = true,
+  work?: (units: number) => void,
+): Uint8Array {
   try {
     return inflateSync(data, { maxOutputLength: maxOutputBytes });
   } catch (cause) {
@@ -14,17 +18,13 @@ export function decodeFlate(data: Uint8Array, maxOutputBytes: number, salvage = 
     if (code === TOO_LARGE) throw tooLarge(maxOutputBytes, cause);
     if (!code.startsWith(ZLIB_PREFIX)) throw cause;
     const message = 'El stream Flate está truncado o dañado';
-    if (!salvage && !endsLikeSyncFlush(data)) throw new FilterError(message, { cause });
-    const partial = inflatePartial(data, maxOutputBytes);
+    const partial = inflatePartial(data, maxOutputBytes, work);
     if (partial.flushed) return partial.output;
-    if (!salvage) throw new FilterError(message, { cause });
+    if (!salvage) {
+      throw new FilterError(message, { cause, decodedBytes: partial.output.length });
+    }
     throw filterDamage(message, partial.output, { cause });
   }
-}
-
-function endsLikeSyncFlush(data: Uint8Array): boolean {
-  const start = data.length - SYNC_FLUSH_MARKER.length;
-  return start >= 0 && SYNC_FLUSH_MARKER.every((byte, index) => data[start + index] === byte);
 }
 
 function tooLarge(maxOutputBytes: number, cause: unknown): FilterLimitError {

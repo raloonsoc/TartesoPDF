@@ -14,6 +14,11 @@ const SYMBOL_SHIFT = 4;
 const LENGTH_MASK = 15;
 const LITERAL_CODES = 288;
 const FIXED_DISTANCE_CODES = 30;
+const MAX_WINDOW_EXPONENT = 7;
+const MAX_LITERAL_CODES = 286;
+const MAX_DISTANCE_CODES = 30;
+const WORK_PER_REPORT = 1 << 12;
+const SYMBOLS_PER_METER = 1 << 10;
 const CODE_LENGTH_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
 const LENGTH_BASE = [
   3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
@@ -47,6 +52,30 @@ type BlockTables = {
 
 class BrokenDeflate extends Error {
   override readonly name = 'BrokenDeflate';
+}
+
+class Meter {
+  private units = 0;
+  private position = 0;
+
+  constructor(private readonly work: (units: number) => void) {}
+
+  consume(position: number, units = 0): void {
+    const consumed = position - this.position;
+    this.position = position;
+    this.add(units + consumed);
+  }
+
+  add(units: number): void {
+    this.units += units;
+    if (this.units >= WORK_PER_REPORT) this.report();
+  }
+
+  report(): void {
+    const { units } = this;
+    this.units = 0;
+    this.work(units);
+  }
 }
 
 class BitReader {
@@ -92,14 +121,22 @@ class BitReader {
   }
 }
 
-export function inflatePartial(data: Uint8Array, maxOutputBytes: number): PartialInflate {
+let fixed: BlockTables | undefined;
+
+export function inflatePartial(
+  data: Uint8Array,
+  maxOutputBytes: number,
+  work: (units: number) => void = () => {},
+): PartialInflate {
   const output = new OutputBuffer('Flate', maxOutputBytes, data.length * 2);
   let flushed = false;
+  const meter = new Meter(work);
   try {
-    flushed = readBlocks(new BitReader(readZlibBody(data)), output);
+    flushed = readBlocks(new BitReader(readZlibBody(data)), output, meter);
   } catch (error) {
     if (!(error instanceof BrokenDeflate)) throw error;
   }
+  meter.report();
   return { output: output.finish(), flushed };
 }
 
@@ -109,6 +146,7 @@ function readZlibBody(data: Uint8Array): Uint8Array {
   if (
     data.length < ZLIB_HEADER_BYTES ||
     (method & LENGTH_MASK) !== DEFLATE_METHOD ||
+    method >> 4 > MAX_WINDOW_EXPONENT ||
     ((method << 8) | flags) % HEADER_CHECK !== 0 ||
     (flags & PRESET_DICTIONARY) !== 0
   ) {
@@ -117,7 +155,7 @@ function readZlibBody(data: Uint8Array): Uint8Array {
   return data.subarray(ZLIB_HEADER_BYTES);
 }
 
-function readBlocks(reader: BitReader, output: OutputBuffer): boolean {
+function readBlocks(reader: BitReader, output: OutputBuffer, meter: Meter): boolean {
   let flushed = false;
   while (!reader.exhausted) {
     const final = reader.read(1) === 1;
@@ -126,12 +164,14 @@ function readBlocks(reader: BitReader, output: OutputBuffer): boolean {
     if (type === STORED_BLOCK) {
       flushed = readStoredBlock(reader, output) === 0;
     } else if (type === FIXED_BLOCK) {
-      readCompressedBlock(reader, output, fixedTables());
+      fixed ??= fixedTables();
+      readCompressedBlock(reader, output, fixed, meter);
     } else if (type === DYNAMIC_BLOCK) {
-      readCompressedBlock(reader, output, readDynamicTables(reader));
+      readCompressedBlock(reader, output, readDynamicTables(reader, meter), meter);
     } else {
       throw new BrokenDeflate();
     }
+    meter.consume(reader.position, 1);
     if (final) return false;
   }
   return flushed;
@@ -148,8 +188,14 @@ function readStoredBlock(reader: BitReader, output: OutputBuffer): number {
   return length;
 }
 
-function readCompressedBlock(reader: BitReader, output: OutputBuffer, tables: BlockTables): void {
-  for (;;) {
+function readCompressedBlock(
+  reader: BitReader,
+  output: OutputBuffer,
+  tables: BlockTables,
+  meter: Meter,
+): void {
+  for (let symbols = 1; ; symbols += 1) {
+    if (symbols % SYMBOLS_PER_METER === 0) meter.consume(reader.position);
     const symbol = decodeSymbol(reader, tables.literals);
     if (symbol === END_OF_BLOCK) return;
     if (symbol < END_OF_BLOCK) {
@@ -213,6 +259,25 @@ function buildTable(lengths: ArrayLike<number>): HuffmanTable {
   return { entries, bits };
 }
 
+function completeTable(
+  lengths: Uint8Array,
+  singleCodeAllowed: boolean,
+  meter: Meter,
+): HuffmanTable {
+  let used = 0;
+  let longest = 0;
+  for (const length of lengths) {
+    if (length === 0) continue;
+    used += 1 << (MAX_CODE_BITS - length);
+    if (length > longest) longest = length;
+  }
+  const tolerated = longest === 0 || (singleCodeAllowed && longest === 1);
+  if (used < 1 << MAX_CODE_BITS && !tolerated) throw new BrokenDeflate();
+  const table = buildTable(lengths);
+  meter.add(table.entries.length);
+  return table;
+}
+
 function reverseBits(value: number, length: number): number {
   let reversed = 0;
   for (let bit = 0; bit < length; bit += 1) {
@@ -231,18 +296,23 @@ function fixedTables(): BlockTables {
   };
 }
 
-function readDynamicTables(reader: BitReader): BlockTables {
+function readDynamicTables(reader: BitReader, meter: Meter): BlockTables {
   const literalCount = reader.read(5) + FIRST_LENGTH_SYMBOL;
   const distanceCount = reader.read(5) + 1;
   const codeLengthCount = reader.read(4) + 4;
+  if (literalCount > MAX_LITERAL_CODES || distanceCount > MAX_DISTANCE_CODES) {
+    throw new BrokenDeflate();
+  }
   const codeLengths = new Uint8Array(CODE_LENGTH_ORDER.length);
   for (let index = 0; index < codeLengthCount; index += 1) {
     codeLengths[CODE_LENGTH_ORDER[index] ?? 0] = reader.read(3);
   }
-  const lengths = readCodeLengths(reader, buildTable(codeLengths), literalCount + distanceCount);
+  const codeLengthTable = completeTable(codeLengths, false, meter);
+  const lengths = readCodeLengths(reader, codeLengthTable, literalCount + distanceCount);
+  if (lengths[END_OF_BLOCK] === 0) throw new BrokenDeflate();
   return {
-    literals: buildTable(lengths.subarray(0, literalCount)),
-    distances: buildTable(lengths.subarray(literalCount)),
+    literals: completeTable(lengths.subarray(0, literalCount), true, meter),
+    distances: completeTable(lengths.subarray(literalCount), true, meter),
   };
 }
 

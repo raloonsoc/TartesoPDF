@@ -6,7 +6,7 @@ export function hideMissingRows(validRows: number, image: DrawImage): DrawImage 
   const { height } = image;
   if (validRows >= height) return image;
   const mask = image.coverage ?? { width: 1, height, rows: () => opaqueRows(1, height) };
-  const rows = Math.max(mask.height, height);
+  const rows = height * Math.ceil(mask.height / height);
   return {
     ...image,
     coverage: {

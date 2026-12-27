@@ -46,6 +46,7 @@ export type FilterInput = {
   readonly resolve: Resolve;
   readonly maxBytes: number;
   readonly salvage: boolean;
+  readonly work?: ((units: number) => void) | undefined;
 };
 
 type ImageFilter = {

@@ -52,7 +52,7 @@ const BYTE_FILTERS: ReadonlyMap<string, ByteFilter> = new Map<string, ByteFilter
     'FlateDecode',
     {
       predicted: true,
-      decode: (input) => decodeFlate(input.data, input.maxBytes, input.salvage),
+      decode: ({ data, maxBytes, salvage, work }) => decodeFlate(data, maxBytes, salvage, work),
       end: ({ data, maxBytes }) => flateEnd(data, maxBytes),
     },
   ],
@@ -81,6 +81,7 @@ type ByteCharge = (bytes: number) => number;
 type DecodeHooks = {
   readonly charge?: ByteCharge | undefined;
   readonly onDamage?: ((message: string) => void) | undefined;
+  readonly work?: ((units: number) => void) | undefined;
 };
 
 export function decodeStream(
@@ -123,7 +124,7 @@ function decodeStreamInternal(
   maxBytes: number,
   allowCrypt: boolean,
   stopAtImage: boolean,
-  { charge, onDamage }: DecodeHooks,
+  { charge, onDamage, work }: DecodeHooks,
 ): { readonly kind: 'data'; readonly data: Uint8Array } | EncodedImageStream {
   const filter = resolve(dictionary.entries.get('Filter') ?? null);
   const filters =
@@ -169,7 +170,7 @@ function decodeStreamInternal(
       throw new PdfError('Se esperaba un diccionario o null en /DecodeParms');
     }
     const salvage = onDamage !== undefined;
-    const input = { data: output, options, resolve, maxBytes: stageLimit, salvage };
+    const input = { data: output, options, resolve, maxBytes: stageLimit, salvage, work };
     if (imageFilter !== undefined) {
       checkSize(output.length, stageLimit);
       if (!charged) charge?.(output.length);
@@ -226,16 +227,24 @@ function runFilter(
     try {
       return filter.decode(input);
     } catch (cause) {
+      if (!(cause instanceof FilterError) || cause instanceof FilterLimitError) throw cause;
+      if (cause instanceof FilterDamageError && onDamage !== undefined) {
+        damaged = true;
+        onDamage(cause.message);
+        return cause.salvaged;
+      }
+      charge?.(cause.decodedBytes);
       if (!(cause instanceof FilterDamageError)) throw cause;
-      if (onDamage === undefined) throw new FilterError(cause.message, { cause: cause.cause });
-      damaged = true;
-      charge?.(cause.salvaged.length);
-      onDamage(cause.message);
-      return cause.salvaged;
+      throw new FilterError(cause.message, { cause: cause.cause });
     }
   });
   if (filter.predicted !== true) return output;
-  return asPdfError(() => applyPredictor(output, input, damaged));
+  try {
+    return asPdfError(() => applyPredictor(output, input, damaged));
+  } catch (error) {
+    charge?.(output.length);
+    throw error;
+  }
 }
 
 function asPdfError(run: () => Uint8Array): Uint8Array {

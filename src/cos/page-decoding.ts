@@ -8,6 +8,11 @@ export function chargeDecodedStage(budget: PageBudget | undefined, bytes: number
   return budget.remainingDecodedBytes;
 }
 
+export function paceForPage(budget: PageBudget | undefined, units: number): void {
+  budget?.chargeWork(units);
+  budget?.checkDeadline();
+}
+
 export function decodeForPage<T>(
   budget: PageBudget | undefined,
   maxBytes: number,
