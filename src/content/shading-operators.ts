@@ -1,6 +1,7 @@
 import { PdfError } from '../cos/pdf-error.ts';
 import { fillPaintFromState } from './graphics-state.ts';
 import type { InterpreterContext, OperatorHandler } from './interpreter-context.ts';
+import { isHidden } from './marked-content.ts';
 import { lastNameOperand } from './operator-reader.ts';
 import type { Operand } from './operand-parser.ts';
 import { addProblem } from './problem-report.ts';
@@ -15,6 +16,7 @@ function opShading(
   operands: readonly Operand[],
   operator: string,
 ): void {
+  if (context.colorLocked || isHidden(context)) return;
   const name = lastNameOperand(operands);
   if (name === undefined) {
     addProblem(context.recorder, `Operandos incorrectos para el operador ${operator}`);

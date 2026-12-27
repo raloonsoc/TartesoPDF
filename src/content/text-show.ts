@@ -3,6 +3,7 @@ import type { PdfObject, PdfString } from '../cos/objects.ts';
 import type { Color, GlyphRun, PaintSource } from './draw-target.ts';
 import { strokeStyleFromState } from './graphics-state.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
+import { isHidden } from './marked-content.ts';
 import { type Matrix, multiply } from './matrix.ts';
 import { fillPatternSource, strokePatternSource } from './paint-selection.ts';
 import { addProblem } from './problem-report.ts';
@@ -14,11 +15,15 @@ import {
   renderModePaintsStroke,
   translationMatrix,
 } from './text-state.ts';
+import type { Type3Program } from './type3-font.ts';
+import { paintType3Glyphs } from './type3-glyphs.ts';
 
 export const MAX_GLYPHS_PER_PAGE = 1_000_000;
 
 const SPACE_CODE = 32;
 const TJ_NUMBER_SCALE = 1000;
+const INVISIBLE_MODE = 3;
+const CLIP_ONLY_MODE = 7;
 
 export function isStringOperand(operand: PdfObject | undefined): operand is PdfString {
   return (
@@ -52,7 +57,12 @@ function emitRun(
   rise: number,
 ): void {
   const graphics = context.graphics;
-  if (renderModeClips(graphics.renderMode) && context.target.clipPath !== undefined) {
+  const type3 = font.type3;
+  if (
+    type3 === undefined &&
+    renderModeClips(graphics.renderMode) &&
+    context.target.clipPath !== undefined
+  ) {
     appendRunToTextClip(
       context.textObject.clip,
       context.recorder,
@@ -68,9 +78,15 @@ function emitRun(
       graphics.ctm,
     );
   }
+  const hidden = isHidden(context);
+  const paintsOutlines = type3 === undefined && !hidden;
   let fill: Color | undefined;
   let fillSource: PaintSource | undefined;
-  if (renderModePaintsFill(graphics.renderMode) && !paintsNothing(graphics.fillSpace)) {
+  if (
+    paintsOutlines &&
+    renderModePaintsFill(graphics.renderMode) &&
+    !paintsNothing(graphics.fillSpace)
+  ) {
     if (graphics.fillSpace.kind === 'pattern') {
       fillSource = fillPatternSource(context);
       if (fillSource !== undefined) fill = graphics.fillColor;
@@ -80,7 +96,11 @@ function emitRun(
   }
   let stroke: GlyphRun['stroke'];
   let strokeSource: PaintSource | undefined;
-  if (renderModePaintsStroke(graphics.renderMode) && !paintsNothing(graphics.strokeSpace)) {
+  if (
+    paintsOutlines &&
+    renderModePaintsStroke(graphics.renderMode) &&
+    !paintsNothing(graphics.strokeSpace)
+  ) {
     if (graphics.strokeSpace.kind === 'pattern') {
       strokeSource = strokePatternSource(context);
       if (strokeSource !== undefined) {
@@ -111,7 +131,29 @@ function emitRun(
     fillSource,
     strokeSource,
   };
+  if (hidden) return;
   context.target.showGlyphs(run);
+  if (type3 !== undefined && paintsType3(context)) paintType3Run(context, type3, run);
+}
+
+function paintsType3(context: InterpreterContext): boolean {
+  const mode = context.graphics.renderMode;
+  return context.drawImages && mode !== INVISIBLE_MODE && mode !== CLIP_ONLY_MODE;
+}
+
+function paintType3Run(context: InterpreterContext, program: Type3Program, run: GlyphRun): void {
+  const { fontSize, horizontalScale, rise, offsets, textMatrix } = run;
+  paintType3Glyphs(context, program, run.codes, (index) => {
+    const local: Matrix = {
+      a: fontSize * horizontalScale,
+      b: 0,
+      c: 0,
+      d: fontSize,
+      e: offsets[index] ?? 0,
+      f: rise,
+    };
+    return multiply(local, textMatrix);
+  });
 }
 
 type GlyphAccumulator = {
