@@ -165,9 +165,9 @@ describe('Dibujo de fuentes compuestas', () => {
         cidFontExtra: '/W [1 [500]] /DW2 [800 -1000]',
       },
     };
-    const { result } = render(font, 'BT /F1 100 Tf 20 50 Td <0001> Tj ET', '[0 0 300 300]', 300);
+    const { result } = render(font, 'BT /F1 100 Tf 70 210 Td <0001> Tj ET', '[0 0 300 300]', 300);
     expect(result.problemCount).toBe(0);
-    // Origen vertical: x = 20 + 0.25*100 = 45, y = 50 + 0.8*100 = 130.
+    // Origen del glifo: x = 70 - 0.25*100 = 45, y = 210 - 0.8*100 = 130.
     expect(pixel(result.surface, 60, 150)).toEqual(BLACK);
     expect(pixel(result.surface, 30, 220)).toEqual(WHITE);
   });

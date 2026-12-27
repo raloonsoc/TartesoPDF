@@ -15,6 +15,12 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 - Las imágenes cuentan como trabajo y no como memoria acumulada, los filtros en cadena y las funciones de tipo 4 cargan lo que descomprimen y ejecutan, y los trazos con cientos de miles de guiones ya no reservan gigabytes: a partir de 524.288 guiones en un trazo, se dibuja continuo.
 - Cierran cuelgues y rutas que se saltaban el presupuesto: patrones con pasos ínfimos, métricas CID fuera de rango, content streams releídos, xref enormes, cadenas de filtros y dibujo de imágenes. Los patrones grandes ya no dejan costuras, `/XStep` y `/YStep` negativos se admiten y la extracción de texto indica si está completa.
 - Dibuja con su color los espacios ICCBased, CalGray, CalRGB, Lab, Indexed, Separation y DeviceN, evalúa las funciones PostScript de tipo 4, aplica `/TR` en las máscaras suaves y corrige los JPEG YCCK.
-- Dibuja las máscaras de imagen de un bit con el color o patrón activo, también en línea, aplica `/Mask` por rango de color y admite `/SMask` y `/Mask` de tamaño distinto al de la imagen.
+- Dibuja sin fuentes del sistema las familias de oficina (Tahoma, Verdana, Calibri, Cambria y otras) y el japonés, chino y coreano sin programa incrustado, también en vertical con sus formas propias, y recupera su texto.
+- Dibuja con una sans las fuentes sin programa de nombre desconocido, salvo las simbólicas de las que no se pueden saber los caracteres.
 - Recupera el texto de fuentes dañadas o mal declaradas: reconoce cada programa por sus bytes, omite solo los glifos ilegibles y, si no hay forma de leerlo, usa una fuente sustituta.
+- Dibuja las máscaras de imagen de un bit con el color o patrón activo, también en línea, aplica `/Mask` por rango de color y admite `/SMask` y `/Mask` de tamaño distinto al de la imagen.
 - Dibuja los degradados de malla (sombreados de tipo 4 a 7: triángulos, retículas y parches de Coons y tensoriales), tanto con `sh` como en patrones.
+
+### Corregido
+
+- Coloca el texto vertical en su sitio: el vector de origen de `/W2` y `/DW2` se aplicaba con el signo invertido.

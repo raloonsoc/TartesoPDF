@@ -11,6 +11,7 @@ import {
   SQUARE_GLYPH,
   TRIANGLE_GLYPH,
 } from './text-fixtures.ts';
+import { inkBounds } from './surface-ink.ts';
 
 const BLACK = [0, 0, 0, 255] as const;
 const WHITE = [255, 255, 255, 255] as const;
@@ -73,6 +74,8 @@ function textOf(document: ReturnType<typeof openDocument>): {
   const items = document.pageText(0).glyphs;
   return { text: items.map((item) => item.text), items };
 }
+
+const SUBSTITUTE_GLYPH_BOX = { left: 45, right: 70, top: 30, bottom: 55 };
 
 describe('Dibujo de texto con TrueType incrustado', () => {
   test('coloca cada glifo según /Widths y no según los avances de la fuente', () => {
@@ -419,11 +422,11 @@ describe('Rescates de fuentes', () => {
     expect(result.problems[0]).toBeString();
     expect(pixel(result.surface, 20, 80)).toEqual(RED);
     expect(pixel(result.surface, 70, 80)).toEqual(GREEN);
-    expect(pixel(result.surface, 55, 45)).toEqual(WHITE);
+    expect(inkBounds(result.surface, SUBSTITUTE_GLYPH_BOX)).toBeDefined();
     expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['A', 'B', 'A']);
   });
 
-  test('una fuente sin programa incrustado avanza y conserva Unicode pero no se dibuja', () => {
+  test('una fuente sin programa y de nombre desconocido avanza, conserva Unicode y se dibuja', () => {
     const font: EmbeddedFontSpec = {
       name: 'NoProgramFont',
       programEntry: 'none',
@@ -438,8 +441,9 @@ describe('Rescates de fuentes', () => {
       buildTextPdf({ fonts: [font], content, mediaBox: '[0 0 100 100]' }),
     );
     const result = document.renderPage(0, 100);
-    expect(result.problemCount).toBe(1);
-    expect(pixel(result.surface, 50, 50)).toEqual(WHITE);
+    expect(result.problemCount).toBe(0);
+    const box = { left: 10, right: 20, top: 35, bottom: 55 };
+    expect(inkBounds(result.surface, box)).toBeDefined();
     const items = document.pageText(0).glyphs;
     expect(items).toHaveLength(200);
     expect(items[0]).toMatchObject({ text: 'A', x: 10 });
@@ -484,7 +488,8 @@ describe('Rescates de fuentes', () => {
     const font: EmbeddedFontSpec = {
       name: 'NoProgramFont',
       programEntry: 'none',
-      encoding: '/WinAnsiEncoding',
+      encoding: null,
+      flags: 4,
       firstChar: 0,
       lastChar: 255,
       defaultWidth: 500,
@@ -504,8 +509,8 @@ describe('Errores de pageText', () => {
   test('una página inexistente o un índice no entero da PageError', () => {
     const document = openDocument(buildTextPdf({ fonts: [BASE_FONT], content: '' }));
     expect(() => document.pageText(1).glyphs).toThrow(PageError);
-    expect(() => document.pageText(-1)).toThrow(PageError);
-    expect(() => document.pageText(0.5)).toThrow(PageError);
+    expect(() => document.pageText(-1).glyphs).toThrow(PageError);
+    expect(() => document.pageText(0.5).glyphs).toThrow(PageError);
   });
 
   test('una página rota da PageError con la causa original', () => {

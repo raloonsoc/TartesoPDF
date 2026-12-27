@@ -4,12 +4,15 @@ import { asDictionary } from '../cos/page-attributes.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import type { CharacterMap } from '../fonts/character-map.ts';
 import { FontError } from '../fonts/font-error.ts';
-import { resolveStandardFallback, type StandardFallbackFont } from '../fonts/standard-fonts.ts';
-import { type ToUnicodeMap, parseToUnicodeMap } from '../fonts/to-unicode-map.ts';
+import { resolveCjkFallback } from '../fonts/cjk-fallback.ts';
+import type { CidCollection } from '../fonts/cid-unicode.ts';
+import { resolveStandardFallback, type UnicodeFallbackFont } from '../fonts/standard-fonts.ts';
 import { parseCidMetrics, type CidMetrics } from './cid-metrics.ts';
+import { CidTextSource, readCidCollection } from './cid-text.ts';
 import { createCidToGidMap, type CidToGidMap } from './cid-to-gid-map.ts';
 import { loadCompositeEncoding } from './composite-encoding.ts';
-import { EmbeddedProgram, scaleOutline } from './embedded-program.ts';
+import { EmbeddedProgram } from './embedded-program.ts';
+import { substituteOutline } from './substitute-outline.ts';
 import type { FontProgram } from '../fonts/font-program.ts';
 import type { Path } from './path.ts';
 import type { FontProblemReporter, PdfFont, VerticalMetrics } from './simple-font.ts';
@@ -119,17 +122,14 @@ class CompositeFont implements PdfFont {
   private readonly outlines = new Map<number, Path | undefined>();
   private readonly unicodeCache = new Map<number, string | undefined>();
   private readonly cids = new Map<number, number>();
-  private readonly document: CosDocument;
   private readonly name: string;
   private readonly encoding: CharacterMap;
   private readonly metrics: CidMetrics;
   private readonly reporter: FontProblemReporter;
-  private readonly embedded: EmbeddedProgram<StandardFallbackFont> | undefined;
+  private readonly embedded: EmbeddedProgram<UnicodeFallbackFont> | undefined;
   private readonly cidToGidMap: CidToGidMap;
-  private readonly toUnicodeObject: PdfObject | undefined;
-  private readonly fallback: StandardFallbackFont | undefined;
-  private toUnicodeChecked = false;
-  private toUnicodeMap: ToUnicodeMap | undefined;
+  private readonly fallback: UnicodeFallbackFont | undefined;
+  private readonly texts: CidTextSource;
 
   constructor(options: {
     readonly document: CosDocument;
@@ -138,12 +138,12 @@ class CompositeFont implements PdfFont {
     readonly metrics: CidMetrics;
     readonly reporter: FontProblemReporter;
     readonly programObject: PdfObject | undefined;
-    readonly substitute: () => StandardFallbackFont | undefined;
+    readonly substitute: () => UnicodeFallbackFont | undefined;
     readonly cidToGidMap: CidToGidMap;
     readonly toUnicodeObject: PdfObject | undefined;
-    readonly fallback: StandardFallbackFont | undefined;
+    readonly fallback: UnicodeFallbackFont | undefined;
+    readonly collection: CidCollection | undefined;
   }) {
-    this.document = options.document;
     this.name = options.name;
     this.encoding = options.encoding;
     this.metrics = options.metrics;
@@ -158,8 +158,8 @@ class CompositeFont implements PdfFont {
       });
     }
     this.cidToGidMap = options.cidToGidMap;
-    this.toUnicodeObject = options.toUnicodeObject;
     this.fallback = options.fallback;
+    this.texts = new CidTextSource({ ...options, cmapName: options.encoding.name });
     this.vertical = options.encoding.wMode;
   }
 
@@ -205,7 +205,7 @@ class CompositeFont implements PdfFont {
     }
     const key = codeKey(code, length);
     if (this.unicodeCache.has(key)) return this.unicodeCache.get(key);
-    const value = this.computeUnicode(code, length);
+    const value = this.texts.text(code, length, this.cidFor(code, length));
     this.unicodeCache.set(key, value);
     return value;
   }
@@ -244,15 +244,18 @@ class CompositeFont implements PdfFont {
   private computeFallbackOutline(
     code: number,
     length: number,
-    fallback: StandardFallbackFont | undefined,
+    fallback: UnicodeFallbackFont | undefined,
   ): Path | undefined {
     if (fallback === undefined) return undefined;
     try {
       const text = this.unicode(code, length);
-      if (text === undefined) return undefined;
-      const found = fallback.glyphForUnicode(text);
+      let found = text === undefined ? undefined : fallback.glyphForUnicode(text);
+      if (found === undefined) {
+        const other = this.texts.collectionText(code, length, this.cidFor(code, length));
+        found = other === undefined ? undefined : fallback.glyphForUnicode(other);
+      }
       if (found === undefined) return undefined;
-      return scaleOutline(found.font.unitsPerEm, found.font.outline(found.glyph));
+      return substituteOutline(found, this.advance(code, length));
     } catch (error) {
       if (error instanceof FontError) {
         this.reporter.report(
@@ -261,41 +264,6 @@ class CompositeFont implements PdfFont {
         return undefined;
       }
       throw error;
-    }
-  }
-
-  private computeUnicode(code: number, length: number): string | undefined {
-    this.ensureToUnicode();
-    return this.toUnicodeMap?.lookup(code, length);
-  }
-
-  private ensureToUnicode(): void {
-    if (this.toUnicodeChecked) return;
-    this.toUnicodeChecked = true;
-    const object = this.toUnicodeObject;
-    if (object === undefined) return;
-    try {
-      const value = this.document.resolve(object);
-      if (value === null || typeof value !== 'object' || value.kind !== 'stream') {
-        throw new FontError('El /ToUnicode no es un stream');
-      }
-      const bytes = this.document.readRetainedStream(value);
-      const result = parseToUnicodeMap(bytes);
-      this.toUnicodeMap = result.map;
-      if (result.error !== undefined) {
-        this.reporter.report(
-          `No se pudo leer /ToUnicode de la fuente /${this.name}: ${result.error}`,
-        );
-      }
-    } catch (error) {
-      if (error instanceof PdfError || error instanceof FontError) {
-        this.reporter.report(
-          `No se pudo leer /ToUnicode de la fuente /${this.name}: ${error.message}`,
-        );
-      } else {
-        this.toUnicodeChecked = false;
-        throw error;
-      }
     }
   }
 }
@@ -345,6 +313,7 @@ export function createCompositeFont(
       dictionary.entries.get('ToUnicode') ?? descendant.entries.get('ToUnicode');
     const resolveFallback = () =>
       resolveStandardFallback({
+        readable: toUnicodeObject !== undefined,
         names: [name, readEntryName(document, descendant, 'BaseFont')],
         descriptorName:
           descriptor === undefined ? undefined : readEntryName(document, descriptor, 'FontName'),
@@ -352,9 +321,14 @@ export function createCompositeFont(
         fontWeight: readNumber(document, descriptor, 'FontWeight'),
         italicAngle: readNumber(document, descriptor, 'ItalicAngle'),
       });
-    const substitute = () => (toUnicodeObject === undefined ? undefined : resolveFallback());
-    const fallback = programObject === undefined ? resolveFallback() : undefined;
-    if (programObject === undefined && (fallback === undefined || toUnicodeObject === undefined)) {
+    const collection = readCidCollection(document, descendant);
+    const cjk =
+      collection === undefined ? undefined : resolveCjkFallback(collection, encoding.wMode);
+    const substitute = () => cjk ?? (toUnicodeObject === undefined ? undefined : resolveFallback());
+    const fallback = programObject === undefined ? (cjk ?? resolveFallback()) : undefined;
+    const unresolved =
+      cjk === undefined && (fallback === undefined || toUnicodeObject === undefined);
+    if (programObject === undefined && unresolved) {
       issues.push(
         `La fuente /${name} no tiene un programa de fuente incrustado (/FontFile2 o /FontFile3)`,
       );
@@ -376,6 +350,7 @@ export function createCompositeFont(
       cidToGidMap,
       toUnicodeObject,
       fallback,
+      collection,
     });
     return { font, issues };
   } catch (error) {

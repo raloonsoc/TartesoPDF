@@ -319,8 +319,8 @@ describe('Fuentes Type0 en contenido: CFF CID-keyed y métricas verticales', () 
     expect(run.vertical).toBe(true);
     expect([...run.codes]).toEqual([1, 2, 3]);
     expect([...run.codeLengths]).toEqual([2, 2, 2]);
-    expect([...run.offsets]).toEqual([1, 1.2, 2]);
-    expect([...run.yOffsets]).toEqual([9, -3.5, -15]);
+    expect([...run.offsets]).toEqual([-1, -1.2, -2]);
+    expect([...run.yOffsets]).toEqual([-9, -20.5, -31]);
     expect(run.textMatrix).toEqual({ a: 1, b: 0, c: 0, d: 1, e: 20, f: 30 });
     expect(recording.runs[1]?.textMatrix).toEqual({ a: 1, b: 0, c: 0, d: 1, e: 20, f: -2 });
   });
@@ -342,8 +342,8 @@ describe('Fuentes Type0 en contenido: CFF CID-keyed y métricas verticales', () 
     expect(recording.runs).toHaveLength(2);
     const run = firstRun(recording);
     expect(run.vertical).toBe(true);
-    expect([...run.offsets]).toEqual([1, 1.2]);
-    expect([...run.yOffsets]).toEqual([9, -8.5]);
+    expect([...run.offsets]).toEqual([-1, -1.2]);
+    expect([...run.yOffsets]).toEqual([-9, -25.5]);
     expect(run.textMatrix.f).toBe(0);
     expect(recording.runs[1]?.textMatrix.f).toBe(-28);
   });
@@ -370,8 +370,8 @@ describe('Fuentes Type0 en contenido: CFF CID-keyed y métricas verticales', () 
     expect(recording.runs).toHaveLength(2);
     const run = firstRun(recording);
     expect(run.vertical).toBe(true);
-    expect([...run.offsets]).toEqual([0.5, 0.5]);
-    expect([...run.yOffsets]).toEqual([8, 1]);
+    expect([...run.offsets]).toEqual([-0.5, -0.5]);
+    expect([...run.yOffsets]).toEqual([-8, -15]);
     expect(recording.runs[1]?.textMatrix.f).toBe(-14);
   });
 });
@@ -513,11 +513,11 @@ describe('Fuentes Type0 en contenido: robustez y carga perezosa', () => {
     );
     expect(vertical.report.problemCount).toBe(0);
     const verticalRun = onlyRun(vertical.recording);
-    expect([...verticalRun.offsets]).toEqual([0, 0, 1, 1, 0]);
-    expect([...verticalRun.yOffsets]).toEqual([0, -10, -12, -24, -44]);
+    expect([...verticalRun.offsets]).toEqual([0, 0, -1, -1, 0]);
+    expect([...verticalRun.yOffsets]).toEqual([0, -10, -28, -40, -44]);
   });
 
-  test('sin programa incrustado conserva avances y texto pero no dibuja', () => {
+  test('sin programa incrustado conserva avances y texto y dibuja con la sustituta', () => {
     const { recording, report } = interpret(
       mixedTrueTypeFont({
         descendant: {
@@ -528,10 +528,10 @@ describe('Fuentes Type0 en contenido: robustez y carga perezosa', () => {
       }),
       'BT /F1 10 Tf <418140> Tj ET',
     );
-    expect(report.problemCount).toBe(1);
+    expect(report.problemCount).toBe(0);
     const run = onlyRun(recording);
     expect([...run.offsets]).toEqual([0, 6]);
-    expect(run.font.outline(0x41, 1)).toBeUndefined();
+    expect(run.font.outline(0x41, 1)?.verbs.length).toBeGreaterThan(0);
     expect(run.font.unicode(0x41, 1)).toBe('A');
   });
 
@@ -569,8 +569,8 @@ describe('Fuentes Type0 en contenido: robustez y carga perezosa', () => {
     expect(report.problemCount).toBe(0);
     const run = onlyRun(recording);
     expect(run.vertical).toBe(true);
-    expect([...run.offsets]).toEqual([2.5]);
-    expect([...run.yOffsets]).toEqual([8.8]);
+    expect([...run.offsets]).toEqual([-2.5]);
+    expect([...run.yOffsets]).toEqual([-8.8]);
   });
 
   test('un CMap incrustado usa usecmap predefinido y hereda su codespace', () => {
