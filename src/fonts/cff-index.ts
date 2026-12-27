@@ -59,12 +59,7 @@ function noteDamage(damage: string[] | undefined, note: string): void {
   if (damage !== undefined && damage.length < MAX_DAMAGE_NOTES) damage.push(note);
 }
 
-export function parseIndex(
-  data: Uint8Array,
-  start: number,
-  damage?: string[],
-  nonEmpty = false,
-): CffIndex {
+export function parseIndex(data: Uint8Array, start: number, damage?: string[]): CffIndex {
   if (!Number.isInteger(start) || start < 0 || start + INDEX_COUNT_SIZE > data.length) {
     throw new FontError(`Índice CFF fuera de los límites en el desplazamiento ${start}`);
   }
@@ -96,19 +91,16 @@ export function parseIndex(
   const declaredEnd = offsets[count] ?? 0;
   const { doubtful, highest } = checkOffsets(offsets, limit);
   const entries: Uint8Array[] = [];
-  let previousEmpty = false;
   let lost = 0;
   for (let index = 0; index < count; index++) {
     const begin = offsets[index] ?? 0;
     const end = offsets[index + 1] ?? 0;
-    const unreliable = doubtful[index] === 1 || doubtful[index + 1] === 1;
-    if (unreliable || previousEmpty) {
+    if (doubtful[index] === 1 || doubtful[index + 1] === 1) {
       entries.push(data.subarray(dataStart, dataStart));
       lost++;
     } else {
       entries.push(data.subarray(base + begin, base + end));
     }
-    previousEmpty = nonEmpty && !unreliable && begin === end;
   }
   if (lost > 0) noteDamage(damage, `${lost} entradas perdidas en un INDEX`);
   const usableEnd = declaredEnd >= 1 && declaredEnd <= limit ? declaredEnd : highest;

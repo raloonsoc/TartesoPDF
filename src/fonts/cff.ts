@@ -108,7 +108,7 @@ function parseCffData(bytes: Uint8Array): CffData {
   const charStringsOffset = requireOffset(top, TOP_CHARSTRINGS, 'CharStrings');
   if (charStringsOffset >= bytes.length)
     throw new FontError('Los CharStrings CFF se salen del fichero');
-  const charStrings = parseIndex(bytes, charStringsOffset, damage, true).entries;
+  const charStrings = parseIndex(bytes, charStringsOffset, damage).entries;
   if (charStrings.length === 0 || charStrings.length > MAX_GLYPHS) {
     throw new FontError(`La fuente CFF tiene un número de glifos inválido: ${charStrings.length}`);
   }

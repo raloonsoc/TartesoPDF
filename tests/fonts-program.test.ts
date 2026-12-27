@@ -221,11 +221,18 @@ describe('CFF dañado', () => {
     expect(points(font, 3)).toEqual(SQUARE_POINTS);
   });
 
-  test('tras un charstring vacío se descarta el siguiente', () => {
-    const font = withOffset(2, offsets[1] ?? 0);
+  test('un glifo sin charstring no se lleva el siguiente', () => {
+    const font = damaged(
+      buildCff({
+        glyphs: [
+          { name: '.notdef', charstring: EMPTY },
+          { name: 'A', charstring: new Uint8Array(0) },
+          { name: 'B', charstring: TRIANGLE },
+        ],
+      }),
+    );
     expect(() => font.outline(1)).toThrow(FontError);
-    expect(() => font.outline(2)).toThrow(FontError);
-    expect(points(font, 3)).toEqual(SQUARE_POINTS);
+    expect(points(font, 2)).toEqual(TRIANGLE_POINTS);
   });
 
   test('distingue un charset dañado de uno ausente', () => {
