@@ -104,3 +104,14 @@ test('rows puede recorrerse directamente con next', () => {
   expect([...(iterator.next().value ?? [])]).toEqual([255, 0, 128]);
   expect(iterator.next().done).toBe(true);
 });
+
+test('desempaqueta filas de 1 bit más anchas que un byte con un Decode invertido', () => {
+  const image = unpackSamples(Uint8Array.of(0b10110011, 0b01000000), {
+    width: 11,
+    height: 1,
+    bitsPerComponent: 1,
+    components: 1,
+    decode: [1, 0],
+  });
+  expect(allRows(image)).toEqual([[0, 255, 0, 0, 255, 255, 0, 0, 255, 0, 255]]);
+});

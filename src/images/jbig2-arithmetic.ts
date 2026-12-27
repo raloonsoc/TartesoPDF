@@ -27,9 +27,9 @@ export class ArithmeticDecoder {
 
   constructor(data: Uint8Array) {
     this.data = data;
-    this.chunk = (this.byte(0) << 16) >>> 0;
+    this.chunk = this.byte(0) << 16;
     this.readByte();
-    this.chunk = (this.chunk << 7) >>> 0;
+    this.chunk <<= 7;
     this.shifts -= 7;
   }
 
@@ -44,7 +44,7 @@ export class ArithmeticDecoder {
       decision = this.interval < qe ? likely : likely ^ 1;
       this.interval = qe;
     } else {
-      this.chunk = (this.chunk - qe * 0x10000) >>> 0;
+      this.chunk = (this.chunk - (qe << 16)) | 0;
       if ((this.interval & 0x8000) !== 0) return likely;
       decision = this.interval < qe ? likely ^ 1 : likely;
     }
@@ -58,12 +58,15 @@ export class ArithmeticDecoder {
   }
 
   private renormalize(): void {
-    do {
+    let remaining = Math.clz32(this.interval) - 16;
+    this.interval <<= remaining;
+    while (remaining > 0) {
       if (this.shifts === 0) this.readByte();
-      this.interval <<= 1;
-      this.chunk = (this.chunk << 1) >>> 0;
-      this.shifts -= 1;
-    } while ((this.interval & 0x8000) === 0);
+      const step = Math.min(remaining, this.shifts);
+      this.chunk <<= step;
+      this.shifts -= step;
+      remaining -= step;
+    }
   }
 
   private byte(position: number): number {
@@ -73,17 +76,17 @@ export class ArithmeticDecoder {
   private readByte(): void {
     if (this.byte(this.position) !== 0xff) {
       this.position += 1;
-      this.chunk = (this.chunk + (this.byte(this.position) << 8)) >>> 0;
+      this.chunk = (this.chunk + (this.byte(this.position) << 8)) | 0;
       this.shifts = 8;
       return;
     }
     if (this.byte(this.position + 1) > MARKER_LIMIT) {
-      this.chunk = (this.chunk + 0xff00) >>> 0;
+      this.chunk = (this.chunk + 0xff00) | 0;
       this.shifts = 8;
       return;
     }
     this.position += 1;
-    this.chunk = (this.chunk + (this.byte(this.position) << 9)) >>> 0;
+    this.chunk = (this.chunk + (this.byte(this.position) << 9)) | 0;
     this.shifts = 7;
   }
 }
