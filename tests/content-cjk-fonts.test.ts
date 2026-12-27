@@ -162,3 +162,76 @@ describe('Fuentes CJK sin programa incrustado', () => {
     expect(inkBounds(result.surface, box)).toBeDefined();
   });
 });
+
+describe('Formas verticales de la sustituta CJK', () => {
+  function glyph(ordering: string, encoding: string, character: string) {
+    const hex = character.charCodeAt(0).toString(16).padStart(4, '0');
+    const { result, items } = render(
+      cjkFont(ordering, encoding),
+      `BT /F1 200 Tf 100 200 Td <${hex}> Tj ET`,
+    );
+    const item = items[0];
+    if (item === undefined) throw new Error('Falta el glifo');
+    const page = { left: 0, right: PAGE_WIDTH, top: 0, bottom: PAGE_HEIGHT };
+    const bounds = inkBounds(result.surface, page);
+    if (bounds === undefined) throw new Error(`Sin tinta: ${character}`);
+    return {
+      text: item.text,
+      width: bounds.right - bounds.left,
+      height: bounds.bottom - bounds.top,
+      left: bounds.left - item.x,
+      top: bounds.top - (PAGE_HEIGHT - item.y),
+    };
+  }
+
+  const horizontal = (character: string) => glyph('Japan1', 'UniJIS-UCS2-H', character);
+  const vertical = (character: string) => glyph('Japan1', 'UniJIS-UCS2-V', character);
+
+  for (const character of ['ー', '〜']) {
+    test(`${character} se dibuja girada y conserva su texto`, () => {
+      const flat = horizontal(character);
+      const upright = vertical(character);
+      expect(flat.width).toBeGreaterThan(flat.height * 2);
+      expect(upright.height).toBeGreaterThan(upright.width * 2);
+      expect(upright.text).toBe(character);
+    });
+  }
+
+  test('la coma y el punto pasan a la esquina superior derecha de la celda', () => {
+    for (const character of ['、', '。']) {
+      const inCell = vertical(character);
+      expect(inCell.left).toBeGreaterThan(-4);
+      expect(inCell.top).toBeLessThan(-100);
+      expect(inCell.text).toBe(character);
+    }
+  });
+
+  test('los paréntesis y corchetes se dibujan tumbados', () => {
+    for (const character of ['「', '（', '【', '《', '｛']) {
+      const flat = horizontal(character);
+      const upright = vertical(character);
+      expect(flat.height).toBeGreaterThan(flat.width);
+      expect(upright.width).toBeGreaterThan(upright.height);
+      expect(upright.text).toBe(character);
+    }
+  });
+
+  test('cada colección aplica sus formas verticales', () => {
+    for (const [ordering, prefix] of [
+      ['GB1', 'UniGB'],
+      ['CNS1', 'UniCNS'],
+      ['Korea1', 'UniKS'],
+    ] as const) {
+      const upright = glyph(ordering, `${prefix}-UCS2-V`, '「');
+      expect(upright.width).toBeGreaterThan(upright.height);
+    }
+  });
+
+  test('con 90ms-RKSJ-V el texto sigue siendo el original', () => {
+    const { items } = render(
+      cjkFont('Japan1', '90ms-RKSJ-V'),
+      'BT /F1 50 Tf 200 350 Td <81418142815B81758176> Tj ET',
+    );
+    expect(items.map((item) => item.text).join('')).toBe('、。ー「」');
+  });
+});

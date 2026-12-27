@@ -517,7 +517,7 @@ describe('Fuentes Type0 en contenido: robustez y carga perezosa', () => {
     expect([...verticalRun.yOffsets]).toEqual([0, -10, -28, -40, -44]);
   });
 
-  test('sin programa incrustado conserva avances y texto pero no dibuja', () => {
+  test('sin programa incrustado conserva avances y texto y dibuja con la sustituta', () => {
     const { recording, report } = interpret(
       mixedTrueTypeFont({
         descendant: {
@@ -528,10 +528,10 @@ describe('Fuentes Type0 en contenido: robustez y carga perezosa', () => {
       }),
       'BT /F1 10 Tf <418140> Tj ET',
     );
-    expect(report.problemCount).toBe(1);
+    expect(report.problemCount).toBe(0);
     const run = onlyRun(recording);
     expect([...run.offsets]).toEqual([0, 6]);
-    expect(run.font.outline(0x41, 1)).toBeUndefined();
+    expect(run.font.outline(0x41, 1)?.verbs.length).toBeGreaterThan(0);
     expect(run.font.unicode(0x41, 1)).toBe('A');
   });
 

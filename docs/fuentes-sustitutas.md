@@ -37,6 +37,10 @@ Las fuentes sin programa incrustado se reconocen por el principio del nombre, si
 
 El estilo se decide igual que en las estándar. Los nombres CJK de esta tabla solo sirven para fuentes simples, que se dibujan según su codificación.
 
+## Nombres desconocidos
+
+Una fuente cuyo nombre no está en las tablas se dibuja con Liberation Mono si `/Flags` marca `/FixedPitch`, con Liberation Serif si marca `/Serif` y con Liberation Sans en los demás casos. No se sustituye, y avisa, si es simbólica y no trae `/Encoding` ni `/ToUnicode`, porque no se puede saber qué caracteres muestra. Una simbólica sin `/Encoding` elige cada glifo solo por `/ToUnicode`. Una Type0 de fuera de las colecciones CJK necesita `/ToUnicode`.
+
 ## Ajuste horizontal
 
 Los avances salen siempre de `/Widths`, `/W` y `/DW`. El contorno sustituto se escala en horizontal por el cociente entre el avance del PDF y el natural del glifo, limitado a entre 0,5 y 1,25: estrecha lo necesario para no solaparse y ensancha poco para no deformar. Las diferencias de hasta un 1 % no se ajustan y, en fuentes simples sin `/Widths`, no hay ajuste.
@@ -63,6 +67,8 @@ Cada fichero es un DEFLATE sin cabecera zlib que contiene, en big-endian: `uint3
 | `Adobe-GB1.bin` | 56545 | `bf57cbde599ab62fc3c47320e39d36cd599cb3a2c5c68e45d72f3afaa984c2ea` |
 | `Adobe-CNS1.bin` | 39594 | `301ddb460d84ac8dec0680ca2c91c26c1a888d9ba0f55757de4d3eb68c916204` |
 | `Adobe-Korea1.bin` | 34163 | `24904274d1a13763acf8f53c291b685cc2641c4b5dc7da4dd51f0937c6731485` |
+
+Con un CMap vertical, la sustituta CJK aplica a cada glifo la característica `vert` de su tabla GSUB (sustituciones simples): así se giran `ー`, `〜`, paréntesis y corchetes, y la coma y el punto pasan a su esquina. El texto devuelto es el original.
 
 ## Procedencia y licencias
 
@@ -116,15 +122,13 @@ Para una fuente simple no incrustada se aplica este orden:
 2. Si falta `/Widths`, se usa la métrica estándar de Symbol o ZapfDingbats cuando está disponible. En los demás casos se usa el avance del glifo de repuesto redondeado a milésimas de em.
 3. `/Encoding`, `/Differences` y `/ToUnicode`; si no hay codificación PDF se usa `StandardEncoding` para las fuentes de texto y la codificación integrada para Symbol y ZapfDingbats. Los nombres de glifo de Symbol y ZapfDingbats también funcionan en `/Differences`.
 
-Para una fuente Type0 sin programa incrustado que no sea de una colección CJK se usa el sustituto solo si el nombre o el descriptor identifican una familia conocida y existe `/ToUnicode`. El contorno se elige por el Unicode de `/ToUnicode`; los avances siempre salen de `/W` y `/DW` del PDF. Fuera de las colecciones CJK, un CMap `Identity-H` o un CID numérico no se interpretan como Unicode.
+Para una fuente Type0 sin programa incrustado que no sea de una colección CJK se usa un sustituto Liberation solo si existe `/ToUnicode`. El contorno se elige por el Unicode de `/ToUnicode`; los avances siempre salen de `/W` y `/DW` del PDF. Fuera de las colecciones CJK, un CMap `Identity-H` o un CID numérico no se interpretan como Unicode.
 
 Si faltan los anchos explícitos en Symbol y ZapfDingbats, se usan las medidas estándar de cada glifo en milésimas de em. Para obtener las dos tablas se consultaron los 256 avances de cada fuente mediante `reportlab.pdfbase.pdfmetrics.getFont(nombre).widths` en ReportLab 5.1.0. El ejecutable solo usa los valores numéricos. Si `/Differences` cambia un glifo, su avance se busca por nombre.
 
 ## Límites conocidos
 
-- Una familia que no está en las tablas y cuyo descriptor no marca `/FixedPitch` ni `/Serif` sigue sin dibujarse y avisa.
 - CJK solo tiene peso Regular sin serifa: no se sintetizan negrita, cursiva ni Mincho o Song.
-- En vertical se usan las formas horizontales de los glifos: no se aplican las variantes verticales de puntuación, paréntesis ni la marca de vocal larga.
 - Un CID sin Unicode conocido o un carácter que Noto no tiene queda vacío.
 - Los glifos de Symbol del área de uso privado se conservan con su Unicode estándar para el texto; al dibujarlos se usan equivalentes tipográficos modernos (por ejemplo, piezas de paréntesis, corchetes, llaves e integrales) cuando la fuente Noto no contiene el punto de código privado.
 - Un glifo Unicode que no exista en la fuente de repuesto se omite; no se sintetiza desde otro glifo ni se dibuja `.notdef` como texto.

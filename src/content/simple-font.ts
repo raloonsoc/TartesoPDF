@@ -7,7 +7,7 @@ import type { FontProgram } from '../fonts/font-program.ts';
 import { unicodeForGlyphName } from '../fonts/glyph-names.ts';
 import { cmapSource, glyphForOutlineCode } from '../fonts/simple-outline.ts';
 import { glyphForCode, type SimpleEncoding, unicodeThroughCmap } from '../fonts/simple-truetype.ts';
-import type { StandardFallbackFont } from '../fonts/standard-fonts.ts';
+import type { FallbackGlyph, StandardFallbackFont } from '../fonts/standard-fonts.ts';
 import { type ToUnicodeMap, parseToUnicodeMap } from '../fonts/to-unicode-map.ts';
 import { EmbeddedProgram } from './embedded-program.ts';
 import { substituteOutline } from './substitute-outline.ts';
@@ -75,6 +75,7 @@ export type SimpleFontOptions = {
 };
 
 const SIMPLE_CODE_COUNT = 256;
+const WIDTH_UNITS = 1000;
 
 export function createSimpleFont(options: SimpleFontOptions): PdfFont {
   return new SimpleFont(options);
@@ -166,7 +167,13 @@ class SimpleFont implements PdfFont {
     const missingWidth = this.options.widths.missingWidth;
     if (code >= SIMPLE_CODE_COUNT || missingWidth > 0) return missingWidth;
     try {
-      return substitute.font.advanceForCode(code, substitute.encodingNames) ?? missingWidth;
+      if (!this.readsOnlyToUnicode(substitute.font)) {
+        return substitute.font.advanceForCode(code, substitute.encodingNames) ?? missingWidth;
+      }
+      const found = this.fallbackGlyph(code, substitute);
+      if (found === undefined) return missingWidth;
+      const units = found.font.advanceWidth(found.glyph) / found.font.unitsPerEm;
+      return Math.round(units * WIDTH_UNITS) / WIDTH_UNITS;
     } catch (error) {
       if (error instanceof FontError) {
         this.reportGlyphError(code, error);
@@ -174,6 +181,20 @@ class SimpleFont implements PdfFont {
       }
       throw error;
     }
+  }
+
+  private fallbackGlyph(code: number, substitute: Substitute): FallbackGlyph | undefined {
+    const { font, encodingNames } = substitute;
+    if (font.builtInEncoding !== undefined) return font.glyphForCode(code, encodingNames);
+    this.ensureToUnicode();
+    const text = this.toUnicodeMap?.lookup(code, 1);
+    const byText = text === undefined ? undefined : font.glyphForUnicode(text);
+    if (this.readsOnlyToUnicode(font)) return byText;
+    return font.glyphForCode(code, encodingNames) ?? byText;
+  }
+
+  private readsOnlyToUnicode(font: StandardFallbackFont): boolean {
+    return font.builtInEncoding === undefined && this.options.symbolic && !this.options.hasEncoding;
   }
 
   private computeOutline(code: number): Path | undefined {
@@ -195,7 +216,7 @@ class SimpleFont implements PdfFont {
 
   private fallbackOutline(code: number, substitute: Substitute): Path | undefined {
     try {
-      const found = substitute.font.glyphForCode(code, substitute.encodingNames);
+      const found = this.fallbackGlyph(code, substitute);
       if (found === undefined) return undefined;
       const declared = this.options.widths.present ? this.advance(code, 1) : undefined;
       return substituteOutline(found, declared);
@@ -238,7 +259,9 @@ class SimpleFont implements PdfFont {
     const mapped = this.toUnicodeMap?.lookup(code, 1);
     if (mapped !== undefined) return mapped;
     const fallback = this.options.fallback;
-    if (fallback !== undefined) return fallback.unicodeForCode(code, this.options.encodingNames);
+    if (fallback !== undefined && !this.readsOnlyToUnicode(fallback)) {
+      return fallback.unicodeForCode(code, this.options.encodingNames);
+    }
     const names = this.options.encodingNames;
     let name = names?.[code];
     if (name === undefined && !this.options.hasEncoding) {

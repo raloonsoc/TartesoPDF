@@ -52,12 +52,15 @@ export type StandardFallbackRequest = {
   readonly flags: number | undefined;
   readonly fontWeight: number | undefined;
   readonly italicAngle: number | undefined;
+  readonly readable: boolean;
 };
 
 type TextStyle = 'regular' | 'bold' | 'italic' | 'boldItalic';
 
 const FLAG_FIXED_PITCH = 1;
 const FLAG_SERIF = 2;
+const FLAG_SYMBOLIC = 4;
+const FLAG_NONSYMBOLIC = 32;
 const FLAG_ITALIC = 64;
 const FLAG_FORCE_BOLD = 1 << 18;
 const BOLD_WEIGHT_THRESHOLD = 600;
@@ -294,6 +297,14 @@ function createStandardFallback(
   };
 }
 
+function genericFamily(flags: number | undefined, readable: boolean): TextFamily | undefined {
+  if (flags === undefined) return 'sans';
+  if ((flags & FLAG_FIXED_PITCH) !== 0) return 'mono';
+  if ((flags & FLAG_SERIF) !== 0) return 'serif';
+  const symbolic = (flags & FLAG_SYMBOLIC) !== 0 && (flags & FLAG_NONSYMBOLIC) === 0;
+  return symbolic && !readable ? undefined : 'sans';
+}
+
 export function resolveStandardFallback(
   request: StandardFallbackRequest,
 ): StandardFallbackFont | undefined {
@@ -312,10 +323,7 @@ export function resolveStandardFallback(
     }
   }
   const flags = isFiniteNumber(request.flags) ? request.flags : undefined;
-  if (family === undefined && flags !== undefined) {
-    if ((flags & FLAG_FIXED_PITCH) !== 0) family = 'mono';
-    else if ((flags & FLAG_SERIF) !== 0) family = 'serif';
-  }
+  family ??= genericFamily(flags, request.readable);
   if (family === undefined) return undefined;
 
   if (family === 'symbol') return createStandardFallback(SYMBOL_CHAIN, 'Symbol');

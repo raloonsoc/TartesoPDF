@@ -313,6 +313,7 @@ export function createCompositeFont(
       dictionary.entries.get('ToUnicode') ?? descendant.entries.get('ToUnicode');
     const resolveFallback = () =>
       resolveStandardFallback({
+        readable: toUnicodeObject !== undefined,
         names: [name, readEntryName(document, descendant, 'BaseFont')],
         descriptorName:
           descriptor === undefined ? undefined : readEntryName(document, descriptor, 'FontName'),
@@ -321,7 +322,8 @@ export function createCompositeFont(
         italicAngle: readNumber(document, descriptor, 'ItalicAngle'),
       });
     const collection = readCidCollection(document, descendant);
-    const cjk = collection === undefined ? undefined : resolveCjkFallback(collection);
+    const cjk =
+      collection === undefined ? undefined : resolveCjkFallback(collection, encoding.wMode);
     const substitute = () => cjk ?? (toUnicodeObject === undefined ? undefined : resolveFallback());
     const fallback = programObject === undefined ? (cjk ?? resolveFallback()) : undefined;
     const unresolved =

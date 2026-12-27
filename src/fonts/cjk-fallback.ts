@@ -2,6 +2,8 @@ import type { CidCollection } from './cid-unicode.ts';
 import { type FallbackAssetId, readFallbackAsset } from './fallback-assets.ts';
 import { FontError } from './font-error.ts';
 import { parseFontProgram } from './font-program.ts';
+import { parseVerticalSubstitutions } from './gsub-vertical.ts';
+import { readSfntTables } from './sfnt.ts';
 import { cmapSource } from './simple-outline.ts';
 import { glyphForUnicodeCodePoint } from './simple-truetype.ts';
 import type { UnicodeFallbackFont } from './standard-fonts.ts';
@@ -15,15 +17,25 @@ const ASSETS: Readonly<Record<CidCollection, FallbackAssetId>> = {
 
 const SUPPLEMENTARY_START = 0x10000;
 
-const fonts = new Map<CidCollection, UnicodeFallbackFont>();
+type CjkProgram = {
+  readonly bytes: Uint8Array;
+  readonly horizontal: UnicodeFallbackFont;
+};
 
-function loadFont(asset: FallbackAssetId): UnicodeFallbackFont {
-  const program = parseFontProgram(readFallbackAsset(asset));
+const programs = new Map<CidCollection, CjkProgram>();
+const verticals = new Map<CidCollection, UnicodeFallbackFont>();
+
+function loadProgram(collection: CidCollection): CjkProgram {
+  const cached = programs.get(collection);
+  if (cached !== undefined) return cached;
+  const asset = ASSETS[collection];
+  const bytes = readFallbackAsset(asset);
+  const program = parseFontProgram(bytes);
   if (program.kind !== 'outline') {
     throw new FontError(`La fuente de repuesto ${asset} no tiene contornos CFF`);
   }
   const source = cmapSource(program.font, program.cmaps);
-  return {
+  const horizontal: UnicodeFallbackFont = {
     glyphForUnicode(text) {
       const codePoint = text.codePointAt(0);
       if (codePoint === undefined) return undefined;
@@ -32,19 +44,36 @@ function loadFont(asset: FallbackAssetId): UnicodeFallbackFont {
       return glyph === 0 ? undefined : { font: program.font, glyph };
     },
   };
+  const loaded = { bytes, horizontal };
+  programs.set(collection, loaded);
+  return loaded;
 }
 
-export function resolveCjkFallback(collection: CidCollection): UnicodeFallbackFont {
-  const cached = fonts.get(collection);
+function loadVertical(collection: CidCollection): UnicodeFallbackFont {
+  const cached = verticals.get(collection);
   if (cached !== undefined) return cached;
-  const asset = ASSETS[collection];
-  let font: UnicodeFallbackFont | undefined;
-  const deferred: UnicodeFallbackFont = {
+  const { bytes, horizontal } = loadProgram(collection);
+  const table = readSfntTables(bytes).get('GSUB');
+  const substitute = table === undefined ? undefined : parseVerticalSubstitutions(table);
+  const font: UnicodeFallbackFont = {
     glyphForUnicode(text) {
-      font ??= loadFont(asset);
+      const found = horizontal.glyphForUnicode(text);
+      if (found === undefined || substitute === undefined) return found;
+      return { font: found.font, glyph: substitute(found.glyph) };
+    },
+  };
+  verticals.set(collection, font);
+  return font;
+}
+
+export function resolveCjkFallback(
+  collection: CidCollection,
+  vertical: boolean,
+): UnicodeFallbackFont {
+  return {
+    glyphForUnicode(text) {
+      const font = vertical ? loadVertical(collection) : loadProgram(collection).horizontal;
       return font.glyphForUnicode(text);
     },
   };
-  fonts.set(collection, deferred);
-  return deferred;
 }

@@ -685,20 +685,20 @@ describe('Type0 sin programa incrustado', () => {
   });
 
   test('sin programa, sin /ToUnicode y con nombre desconocido conserva avances y texto', () => {
-    const font = buildFallbackType0({
+    const font: Type0FontSpec = {
       name: 'FuenteDesconocida',
-      toUnicode: '1 beginbfchar <0001> <0041> endbfchar',
+      encoding: 'Identity-H',
       descendant: {
         subtype: 'CIDFontType2',
         program: { entry: 'none' },
         cidFontExtra: '/W [1 [600]]',
       },
-    });
+    };
     const { document, result } = renderType0(font, 'BT /F1 10 Tf 20 20 Td <0001> Tj ET');
     expect(result.problemCount).toBe(1);
     expect(countInk(result.surface)).toBe(0);
     const items = document.pageText(0);
-    expect(items[0]).toMatchObject({ text: 'A', x: 20, width: 6 });
+    expect(items[0]).toMatchObject({ text: undefined, x: 20, width: 6 });
   });
 });
 
@@ -718,7 +718,7 @@ describe('Entradas hostiles con fuentes sin incrustar', () => {
     expect(document.pageText(0)[0]).toMatchObject({ text: 'A', x: 10, width: 13.34 });
   });
 
-  test('un nombre enorme desconocido no provoca excepciones ni dibujo', () => {
+  test('un nombre enorme desconocido no provoca excepciones y usa la sans', () => {
     const name = 'Desconocida'.repeat(2000);
     const { document, result } = renderSingleFontText(
       name,
@@ -726,11 +726,11 @@ describe('Entradas hostiles con fuentes sin incrustar', () => {
       {},
       { mediaBox: '[0 0 100 100]', longSide: 100 },
     );
-    expect(result.problemCount).toBe(1);
-    expect(countInk(result.surface)).toBe(0);
+    expect(result.problemCount).toBe(0);
+    expect(countInk(result.surface)).toBeGreaterThan(0);
     const items = document.pageText(0);
     expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ text: 'A', width: 0 });
+    expect(items[0]).toMatchObject({ text: 'A', width: 13.34 });
   });
 
   test('un código sin glifo en Symbol no dibuja ni lanza', () => {

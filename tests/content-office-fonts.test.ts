@@ -130,3 +130,43 @@ describe('Ajuste horizontal de la sustituta', () => {
     expect(stretched / natural).toBeLessThan(1.35);
   });
 });
+
+describe('Fuentes desconocidas sin programa incrustado', () => {
+  const SYMBOLIC = 4;
+  const TO_UNICODE = '1 beginbfchar <01> <0041> endbfchar';
+
+  test('se dibujan con Liberation Sans y sin problemas', () => {
+    const sans = pixelsOf('Helvetica');
+    expect(pixelsOf('NombreRaro').equals(sans)).toBe(true);
+    expect(pixelsOf('NombreRaro', { omitDescriptor: true }).equals(sans)).toBe(true);
+    expect(renderLine(officeFont('NombreRaro')).result.problemCount).toBe(0);
+  });
+
+  test('una simbólica con codificación se dibuja', () => {
+    expect(pixelsOf('NombreRaro', { flags: SYMBOLIC }).equals(pixelsOf('Helvetica'))).toBe(true);
+  });
+
+  test('una simbólica sin codificación ni /ToUnicode no se dibuja y avisa', () => {
+    const { result } = renderLine(officeFont('NombreRaro', { flags: SYMBOLIC, encoding: null }));
+    expect(result.problemCount).toBe(1);
+    const box = { left: 0, right: PAGE_WIDTH, top: 0, bottom: PAGE_HEIGHT };
+    expect(inkBounds(result.surface, box)).toBeUndefined();
+  });
+
+  test('sin codificación, el glifo sale del carácter que declara /ToUnicode', () => {
+    const font = officeFont('NombreRaro', {
+      flags: SYMBOLIC,
+      encoding: null,
+      toUnicode: TO_UNICODE,
+      firstChar: 1,
+      lastChar: 1,
+      widths: { 1: UNIFORM_WIDTH },
+    });
+    const { result, items } = renderLine(font, '\\001');
+    expect(result.problemCount).toBe(0);
+    expect(items.map((item) => item.text)).toEqual(['A']);
+    expect(Buffer.from(result.surface.pixels)).toEqual(
+      Buffer.from(renderLine(officeFont('Helvetica'), 'A').result.surface.pixels),
+    );
+  });
+});

@@ -129,6 +129,7 @@ export class FontCache {
       const program = fontFile2 ?? fontFile ?? fontFile3;
       const resolveFallback = () =>
         resolveStandardFallback({
+          readable: dictionary.entries.has('Encoding') || toUnicode !== undefined,
           names: [baseName],
           descriptorName:
             descriptor === undefined

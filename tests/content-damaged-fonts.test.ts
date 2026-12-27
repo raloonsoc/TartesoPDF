@@ -197,12 +197,21 @@ describe('programas irrecuperables', () => {
     expect(shown.problems[0]).not.toContain('sustituta');
   });
 
-  test('sin sustitución posible conserva el texto y avisa', () => {
+  test('una simbólica sin codificación ni /ToUnicode no se sustituye y avisa', () => {
+    const shown = showSimple(
+      { name: 'Rarísima', flags: 4, encoding: null, programBytes: garbage },
+      text('(AC)'),
+    );
+    expect(shown.drawn).toEqual([false, false]);
+    expect(shown.problems).toHaveLength(1);
+  });
+
+  test('con un nombre desconocido se sustituye, conserva el texto y avisa', () => {
     const shown = showSimple(
       { name: 'Rarísima', flags: 32, programBytes: garbage, toUnicode: TO_UNICODE },
       text('(AC)'),
     );
-    expect(shown.drawn).toEqual([false, false]);
+    expect(shown.drawn).toEqual([true, true]);
     expect(shown.text).toBe('AC');
     expect(shown.problems).toHaveLength(1);
   });
