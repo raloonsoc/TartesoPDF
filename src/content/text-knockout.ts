@@ -85,7 +85,7 @@ function isTransparentState(context: InterpreterContext, state: PdfDictionary): 
 
 function isBlending(context: InterpreterContext, mode: PdfObject): boolean {
   if (mode === null || typeof mode !== 'object') return false;
-  if (mode.kind === 'name') return blendModeFromName(mode.value) !== 'normal';
+  if (mode.kind === 'name') return (blendModeFromName(mode.value) ?? 'normal') !== 'normal';
   if (mode.kind !== 'array') return false;
   const { document } = context;
   const recognized = firstBlendMode(document, mode.items, () =>

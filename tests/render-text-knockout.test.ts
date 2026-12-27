@@ -150,6 +150,10 @@ describe('coste del text knockout', () => {
     expect(declared('[/Inventado /Multiply]')).toBe(1);
   });
 
+  test('un nombre de /BM desconocido cuenta como Normal, como al pintar', () => {
+    expect(countTextObjects(`BT ${OVERLAPPING} ET`, '/BM /Inventado')).toBe(0);
+  });
+
   test('un texto translúcido abre uno solo por objeto de texto', () => {
     expect(countTextObjects(`/GS gs BT ${OVERLAPPING} (A) Tj ET`)).toBe(1);
   });
