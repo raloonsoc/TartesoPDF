@@ -88,3 +88,27 @@ test('un espacio /Indexed se expande al espacio base antes de interpolar', () =>
   expect(result.problems).toEqual([]);
   expectRgb(result.surface, 50, 20, [126, 0, 129]);
 });
+
+test('una máscara de imagen se pinta con un patrón de malla', () => {
+  const red = [bits(RED), bits(RED), bits(RED), bits(RED)];
+  const result = renderMesh({
+    dictionary: meshDictionary(6),
+    data: packRecords([patch(0, rectangleBoundary(0, 0, 33), red)]),
+    content: '/Pattern cs /P1 scn q 80 0 0 80 10 10 cm /Im Do Q',
+    resources:
+      '<< /Pattern << /P1 << /PatternType 2 /Shading 10 0 R >> >> /XObject << /Im 11 0 R >> >>',
+    objects: [
+      [
+        11,
+        {
+          dictionary: '/Type /XObject /Subtype /Image /Width 2 /Height 1 /ImageMask true',
+          data: new Uint8Array([0x40]),
+        },
+      ],
+    ],
+  });
+  expect(result.problems).toEqual([]);
+  expectRgb(result.surface, 30, 50, RED);
+  expectRgb(result.surface, 70, 50, WHITE);
+  expectRgb(result.surface, 5, 50, WHITE);
+});

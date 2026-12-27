@@ -4,6 +4,7 @@ import type {
   DrawTarget,
   PaintSource,
   ShadingPaintSource,
+  StencilPaint,
   TilingPaintSource,
 } from '../content/draw-target.ts';
 import { interpretTilingPattern } from '../content/interpreter.ts';
@@ -11,6 +12,7 @@ import { invert, type Matrix } from '../content/matrix.ts';
 import { sampleShading } from '../content/parametric-shading.ts';
 import type { ParametricShading } from '../content/shading.ts';
 import { chargeWork, type PixelWindow } from '../raster/mesh.ts';
+import type { StencilInk } from '../raster/image-draw-pixels.ts';
 import type { PixelSource } from '../raster/paint-source.ts';
 import { createTransparentSurface, type Surface } from '../raster/surface.ts';
 import { createMeshCache, createMeshPixelSource, type MeshCache } from './mesh-source.ts';
@@ -54,6 +56,26 @@ export function createPixelSource(
     return createShadingPixelSource(shading, allowBackground, localMatrix);
   }
   return createTilingPixelSource(source, localMatrix, cache, createTileTarget);
+}
+
+export function createStencilInk(
+  stencil: StencilPaint,
+  originX: number,
+  originY: number,
+  cache: PaintSourceCache,
+  createTileTarget: (surface: Surface) => DrawTarget,
+  bounds: PixelWindow,
+): StencilInk {
+  if (stencil.source === undefined) return { kind: 'color', color: stencil.color };
+  const source = createPixelSource(
+    stencil.source,
+    originX,
+    originY,
+    cache,
+    createTileTarget,
+    bounds,
+  );
+  return { kind: 'source', source };
 }
 
 function createShadingPixelSource(

@@ -111,7 +111,6 @@ describe('imágenes en línea', () => {
   });
 
   test.each([
-    ['una máscara', '/W 8 /H 1 /IM true'],
     ['menos datos que los declarados', '/W 80 /H 80 /CS /G /BPC 8'],
     ['sin /H', '/W 1 /CS /G /BPC 8'],
     ['dimensiones desmesuradas', '/W 100000000 /H 100000000 /CS /G /BPC 8'],
