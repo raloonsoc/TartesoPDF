@@ -2,10 +2,11 @@ import { describe, expect, test } from 'bun:test';
 import { decodeJpx, type JpxImage } from '../src/images/jpx.ts';
 import { createJpxBudget, JpxMemoryError } from '../src/images/jpx-budget.ts';
 import { fromBase64 } from './ccitt-fixtures.ts';
+import { buildFlatJpx } from './jpx-flat.ts';
 import {
+  OFFSET_SUBSAMPLED,
   RAMP_COMPONENT_LEVELS,
   RAMP_IRREVERSIBLE,
-  OFFSET_SUBSAMPLED,
   RAMP_LAYERS,
   RAMP_SUBSAMPLED,
   RAMP_TILE_LEVELS,
@@ -178,6 +179,24 @@ describe('decodificación de JPEG 2000 a escala', () => {
     const image = reducedWithin(RAMP_LAYERS, 1024);
 
     expect(image.extent?.width).toBe(WIDTH / 8);
+  });
+
+  test('una imagen reducida no ocupa más de la mitad del presupuesto de memoria', () => {
+    const budget = createJpxBudget();
+    const capacity = budget.retained;
+    const data = buildFlatJpx({ width: 12_608, height: 16_806, components: 3, levels: 5 });
+
+    const image = decodeJpx(data, undefined, { budget, reducible: true });
+
+    expect(scaleOf(image)).toBe(4);
+    expect(capacity - budget.retained).toBeLessThanOrEqual(capacity / 2);
+  });
+
+  test('en el último nivel usa todo el presupuesto antes que perder la imagen', () => {
+    const budget = createJpxBudget();
+    const data = buildFlatJpx({ width: 12_608, height: 16_806, components: 3, levels: 1 });
+
+    expect(scaleOf(decodeJpx(data, undefined, { budget, reducible: true }))).toBe(2);
   });
 
   test('si cabe entera entrega los mismos píxeles que sin permiso para reducir', () => {

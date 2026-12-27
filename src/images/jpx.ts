@@ -1,4 +1,6 @@
 import type { ChargeWork } from './charge-work.ts';
+import type { ImageExtent } from './image-extent.ts';
+import { MAX_JPX_REDUCED_BYTES } from './image-limits.ts';
 import { type JpxColorSpace, readContainer } from './jpx-boxes.ts';
 import {
   createJpxBudget,
@@ -8,7 +10,6 @@ import {
   spendMemory,
 } from './jpx-budget.ts';
 import { assembleChannels, type Channel, createRows } from './jpx-channels.ts';
-import type { ImageExtent } from './image-extent.ts';
 import { type Codestream, readCodestream } from './jpx-codestream.ts';
 import type { Plane } from './jpx-plane.ts';
 import { createPlanes, maxHalvings, reducedFrame } from './jpx-reduction.ts';
@@ -50,11 +51,15 @@ export function decodeJpx(
   const limit = reducible ? maxHalvings(codestream) : 0;
   const { retained, work } = budget;
   for (let halvings = 0; ; halvings++) {
+    const reserved =
+      halvings > 0 && halvings < limit ? Math.max(0, retained - MAX_JPX_REDUCED_BYTES) : 0;
+    budget.retained = retained - reserved;
     try {
-      return decodeReduced(container, codestream, halvings, budget, chargeWork, options);
+      const image = decodeReduced(container, codestream, halvings, budget, chargeWork, options);
+      budget.retained += reserved;
+      return image;
     } catch (error) {
       if (!(error instanceof JpxMemoryError) || halvings >= limit) throw error;
-      budget.retained = retained;
       budget.work = work;
     }
   }
