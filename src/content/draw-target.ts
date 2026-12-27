@@ -67,6 +67,7 @@ export type SoftMaskOptions = {
   readonly kind: 'alpha' | 'luminosity';
   readonly backdrop: Color;
   readonly bounds: DeviceBounds;
+  readonly transfer: Float32Array | undefined;
 };
 
 export type TransparencyGroupRequest = {
@@ -108,14 +109,23 @@ export type GlyphRun = {
   readonly strokeSource?: PaintSource | undefined;
 };
 
-export type ImageFormat = 'rgb' | 'rgba-premultiplied';
+export type ImageFormat = 'rgb' | 'rgba-premultiplied' | 'stencil';
 
-export type DrawImage = {
+export type StencilPaint = {
+  readonly color: Color;
+  readonly source?: PaintSource | undefined;
+};
+
+export type ImagePlane = {
   readonly width: number;
   readonly height: number;
-  readonly format: ImageFormat;
   readonly problem?: string | undefined;
   rows(): Iterator<Uint8Array>;
+};
+
+export type DrawImage = ImagePlane & {
+  readonly format: ImageFormat;
+  readonly coverage?: ImagePlane | undefined;
 };
 
 export type DrawTarget = {
@@ -136,7 +146,7 @@ export type DrawTarget = {
     source?: PaintSource,
   ): void;
   showGlyphs(run: GlyphRun): void;
-  drawImage(image: DrawImage, matrix: Matrix, paint?: PaintState): void;
+  drawImage(image: DrawImage, matrix: Matrix, paint?: PaintState, stencil?: StencilPaint): void;
   paintShading?(source: ShadingPaintSource, paint?: PaintState): void;
   clipPath?(path: Path, rule: FillRule, matrix: Matrix): void;
   saveClip?(): void;

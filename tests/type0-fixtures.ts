@@ -25,6 +25,7 @@ export type Type0DescendantSpec = {
   readonly cidFontExtra?: string;
   readonly descriptorExtra?: string;
   readonly omitDescriptor?: boolean;
+  readonly ordering?: string;
 };
 
 export type Type0FontSpec = {
@@ -85,7 +86,7 @@ function addFont(objects: Map<number, PdfFixture>, spec: Type0FontSpec, index: n
     '/Type /Font',
     `/Subtype /${subtype}`,
     `/BaseFont /${name}-CID`,
-    '/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >>',
+    `/CIDSystemInfo << /Registry (Adobe) /Ordering (${descendant.ordering ?? 'Identity'}) /Supplement 0 >>`,
   ];
   if (descendant.omitDescriptor !== true) {
     const descriptorParts: string[] = ['/Type /FontDescriptor', `/FontName /${name}`, '/Flags 4'];

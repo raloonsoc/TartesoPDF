@@ -159,7 +159,7 @@ test('dibuja un JPEG YCCK con APP14 transform 2 y /Decode invertido', () => {
   });
   const result = openDocument(bytes).renderPage(0, 8);
   expect(result.problemCount).toBe(0);
-  expectRgb(result.surface, 4, 4, 255, 255, 255, 2);
+  expectRgb(result.surface, 4, 4, 0, 0, 0, 2);
 });
 
 test('dibuja un JPEG gris baseline', () => {

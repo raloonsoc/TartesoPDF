@@ -1,5 +1,5 @@
 import { baseEncoding } from './encodings.ts';
-import { FontError } from './font-error.ts';
+import { BrokenCharstringError, FontError } from './font-error.ts';
 import type { Outline } from './outline.ts';
 import type { OutlineFont } from './outline-font.ts';
 import { runType1Charstring } from './type-1-charstring.ts';
@@ -68,6 +68,9 @@ export function parseType1(input: Uint8Array): OutlineFont {
     unitsPerEm,
     glyphCount: charStrings.length,
     isCidKeyed: false,
+    damage: [],
+    reliableNames: true,
+    reliableEncoding: true,
     glyphForName(name: string): number | undefined {
       return glyphByName.get(name);
     },
@@ -90,7 +93,12 @@ export function parseType1(input: Uint8Array): OutlineFont {
     },
     advanceWidth(glyph: number): number {
       if (!glyphIsValid(glyph)) return 0;
-      return runGlyph(glyph, 0).advanceWidth;
+      try {
+        return runGlyph(glyph, 0).advanceWidth;
+      } catch (error) {
+        if (error instanceof BrokenCharstringError) return error.advanceWidth;
+        throw error;
+      }
     },
     outline(glyph: number): Outline {
       if (!glyphIsValid(glyph)) return EMPTY_OUTLINE;

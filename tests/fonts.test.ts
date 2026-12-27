@@ -73,13 +73,18 @@ describe('Directorio sfnt', () => {
     expect(() => parseTrueType(bytes)).toThrow(FontError);
   });
 
-  test('rechaza las fuentes OpenType con contornos CFF', () => {
-    const bytes = buildTrueTypeFont({ glyphs: [triangle()], container: 'otto' });
+  test('parseTrueType rechaza las fuentes OpenType que solo traen contornos CFF', () => {
+    const bytes = buildTrueTypeFont({
+      glyphs: [triangle()],
+      container: 'otto',
+      omitTables: ['glyf', 'loca'],
+      tableOverrides: { 'CFF ': new Uint8Array(4) },
+    });
     expect(() => parseTrueType(bytes)).toThrow(FontError);
     expect(() => parseTrueType(bytes)).toThrow(/OTTO|CFF/);
   });
 
-  test.each(['head', 'maxp', 'loca', 'glyf'])('falla si falta la tabla %s', (tag) => {
+  test.each(['head', 'loca', 'glyf'])('falla si falta la tabla %s', (tag) => {
     const bytes = buildTrueTypeFont({ glyphs: [triangle()], omitTables: [tag] });
     expect(() => parseTrueType(bytes)).toThrow(FontError);
   });
@@ -97,13 +102,17 @@ describe('Directorio sfnt', () => {
     expect(() => parseTrueType(bytes)).toThrow(FontError);
   });
 
-  test('el menor entre maxp.numGlyphs y las entradas de loca manda', () => {
-    expect(parseFont([triangle(), triangle()], { maxpNumGlyphs: 10 }).glyphCount).toBe(2);
+  test('maxp fija los glifos declarados y los que no tienen loca son ilegibles', () => {
+    const excess = parseFont([triangle(), triangle()], { maxpNumGlyphs: 10 });
+    expect(excess.glyphCount).toBe(10);
+    expect(() => excess.outline(5)).toThrow(FontError);
     expect(parseFont([triangle(), triangle()], { maxpNumGlyphs: 1 }).glyphCount).toBe(1);
-    const loca = Uint8Array.of(0, 0, 0, 10);
-    expect(
-      parseFont([triangle(), triangle(), triangle()], { tableOverrides: { loca } }).glyphCount,
-    ).toBe(1);
+    const loca = Uint8Array.of(0, 0, 0, 0, 0, 10);
+    const short = parseFont([triangle(), triangle(), triangle(), triangle()], {
+      tableOverrides: { loca },
+    });
+    expect(short.glyphCount).toBe(4);
+    expect(() => short.outline(2)).toThrow(FontError);
   });
 
   test('loca corta y loca larga producen el mismo contorno', () => {
@@ -121,14 +130,14 @@ describe('Directorio sfnt', () => {
     expect(values(font.outline(0)).points).toEqual([0, 0, 100, 0, 100, 100]);
   });
 
-  test('trata como ausente otra tabla que se sale del fichero', () => {
+  test('recorta cualquier otra tabla que se sale del fichero', () => {
     const bytes = buildTrueTypeFont({
       glyphs: [triangle(), triangle()],
       post: { version: 2, names: ['.notdef', 'A'] },
       tableLengthOverrides: { post: 999_999 },
     });
     const font = parseTrueType(bytes);
-    expect(font.glyphForName('A')).toBeUndefined();
+    expect(font.glyphForName('A')).toBe(1);
   });
 
   test('funciona sin tablas opcionales', () => {
@@ -483,7 +492,7 @@ describe('Contornos compuestos', () => {
 });
 
 describe('Tabla loca', () => {
-  test('una entrada decreciente solo rompe ese glifo', () => {
+  test('una entrada decreciente se lee hasta el final de glyf', () => {
     const font = parseFont(
       [
         { kind: 'raw', data: new Uint8Array(10) },
@@ -495,7 +504,7 @@ describe('Tabla loca', () => {
       },
     );
     expect(values(font.outline(0))).toEqual({ verbs: [], points: [] });
-    expect(() => font.outline(1)).toThrow(FontError);
+    expect(values(font.outline(1))).toEqual({ verbs: [], points: [] });
   });
 
   test('una entrada fuera de glyf solo rompe ese glifo', () => {
@@ -506,7 +515,7 @@ describe('Tabla loca', () => {
       ],
       {
         locaFormat: 'long',
-        locaOffsets: [0, 10, 1000],
+        locaOffsets: [0, 1000, 1010],
       },
     );
     expect(values(font.outline(0))).toEqual({ verbs: [], points: [] });

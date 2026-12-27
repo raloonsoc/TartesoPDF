@@ -7,7 +7,7 @@ import {
   type RasterMatrix,
   imageChannels,
 } from './image-draw-types.ts';
-import { blendPixel, resampleAlignedRow } from './image-draw-pixels.ts';
+import { blendPixel, resampleAlignedRow, type StencilInk } from './image-draw-pixels.ts';
 import { RasterError } from './raster-error.ts';
 import type { Surface } from './surface.ts';
 
@@ -34,6 +34,7 @@ export function drawAligned(
   budget?: ImageDrawBudget,
   clip?: Clip,
   paint?: PaintOptions,
+  ink?: StencilInk,
 ): void {
   const width = image.width;
   const height = image.height;
@@ -159,6 +160,7 @@ export function drawAligned(
       accumulator,
       clip,
       paint,
+      ink,
     );
   }
 }
@@ -246,6 +248,7 @@ function writeAccumulatedLine(
   accumulator: Float32Array,
   clip: Clip | undefined,
   paint: PaintOptions | undefined,
+  ink: StencilInk | undefined,
 ): void {
   for (let index = 0; index < innerCount; index++) {
     const inner = innerCoverage[index] ?? 0;
@@ -270,6 +273,7 @@ function writeAccumulatedLine(
       accumulator[offset + 3] ?? 0,
       coverage,
       paint,
+      ink,
     );
   }
 }

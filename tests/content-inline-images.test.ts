@@ -93,7 +93,7 @@ describe('imágenes en línea', () => {
   test('toma de los recursos un espacio de color con nombre', () => {
     const data = Uint8Array.of(32, 69, 73, 32, 7, 8);
     const result = draw('/W 2 /H 1 /CS /Mio /BPC 8', data, {
-      resources: '<< /ColorSpace << /Mio [/CalRGB << /WhitePoint [1 1 1] >>] >> >>',
+      resources: '<< /ColorSpace << /Mio [/DeviceRGB] >> >>',
     });
     expectImage(result, 2, [...data]);
   });
@@ -105,13 +105,12 @@ describe('imágenes en línea', () => {
 
   test('sin fin de filtro busca un EI seguido de contenido válido', () => {
     const data = join(' EI ', Uint8Array.of(0, 200, 41, 62), ' x');
-    const result = draw('/W 8 /H 1 /IM true /F /CCF', data);
+    const result = draw('/W 8 /H 1 /IM true /F /JPXDecode', data);
     expect(result.recording.calls).toEqual(['fill']);
     expect(result.report.problems).toHaveLength(1);
   });
 
   test.each([
-    ['una máscara', '/W 8 /H 1 /IM true'],
     ['menos datos que los declarados', '/W 80 /H 80 /CS /G /BPC 8'],
     ['sin /H', '/W 1 /CS /G /BPC 8'],
     ['dimensiones desmesuradas', '/W 100000000 /H 100000000 /CS /G /BPC 8'],

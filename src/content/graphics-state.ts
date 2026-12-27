@@ -1,4 +1,4 @@
-import { BLACK_COLOR, type ActiveColorSpace, type SupportedColorSpace } from './color-space.ts';
+import { type ActiveColorSpace, BLACK_COLOR, DEVICE_GRAY } from './color-space.ts';
 import type { Matrix } from './matrix.ts';
 import type { SelectedPattern } from './pattern.ts';
 import type { BlendMode, Color, PaintState, SoftMaskHandle, StrokeStyle } from './draw-target.ts';
@@ -24,11 +24,9 @@ export type GraphicsState = {
   fillSpace: ActiveColorSpace;
   fillColor: Color;
   fillPattern: SelectedPattern | undefined;
-  fillPatternBase: SupportedColorSpace | undefined;
   strokeSpace: ActiveColorSpace;
   strokeColor: Color;
   strokePattern: SelectedPattern | undefined;
-  strokePatternBase: SupportedColorSpace | undefined;
   fillAlpha: number;
   strokeAlpha: number;
   blendMode: BlendMode;
@@ -55,14 +53,12 @@ export function createGraphicsState(initialMatrix: Matrix): GraphicsState {
     miterLimit: DEFAULT_MITER_LIMIT,
     dashLengths: [],
     dashPhase: 0,
-    fillSpace: 'gray',
+    fillSpace: DEVICE_GRAY,
     fillColor: BLACK_COLOR,
     fillPattern: undefined,
-    fillPatternBase: undefined,
-    strokeSpace: 'gray',
+    strokeSpace: DEVICE_GRAY,
     strokeColor: BLACK_COLOR,
     strokePattern: undefined,
-    strokePatternBase: undefined,
     fillAlpha: 1,
     strokeAlpha: 1,
     blendMode: 'normal',

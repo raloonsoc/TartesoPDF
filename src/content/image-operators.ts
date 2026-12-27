@@ -1,5 +1,6 @@
 import { declaredComponentCount } from './color-component-count.ts';
-import type { DrawImage } from './draw-target.ts';
+import { paintsNothing } from './color-space.ts';
+import type { DrawImage, PaintState } from './draw-target.ts';
 import { drawFormXObject, readXObjectSubtype } from './form-xobject.ts';
 import { fillPaintFromState } from './graphics-state.ts';
 import { loadInlineImage, loadPageImage } from './image-cache.ts';
@@ -9,6 +10,7 @@ import type { InterpreterContext, OperatorHandler } from './interpreter-context.
 import { type Matrix, multiply } from './matrix.ts';
 import { lastNameOperand } from './operator-reader.ts';
 import type { Operand } from './operand-parser.ts';
+import { fillPatternSource } from './paint-selection.ts';
 import { addProblem } from './problem-report.ts';
 
 export const IMAGE_HANDLERS: readonly (readonly [string, OperatorHandler])[] = [
@@ -65,10 +67,32 @@ function paintImage(context: InterpreterContext, image: DrawImage, ownSoftMask: 
     f: 1,
   };
   if (image.problem !== undefined) addProblem(context.recorder, image.problem);
+  const matrix = multiply(unitMatrix, context.graphics.ctm);
   const paint = fillPaintFromState(context.graphics);
+  if (image.format === 'stencil') {
+    paintStencil(context, image, matrix, paint);
+    return;
+  }
   context.target.drawImage(
     image,
-    multiply(unitMatrix, context.graphics.ctm),
+    matrix,
     ownSoftMask && paint?.softMask !== undefined ? { ...paint, softMask: undefined } : paint,
   );
+}
+
+function paintStencil(
+  context: InterpreterContext,
+  image: DrawImage,
+  matrix: Matrix,
+  paint: PaintState | undefined,
+): void {
+  const { fillSpace, fillColor } = context.graphics;
+  if (paintsNothing(fillSpace)) return;
+  if (fillSpace.kind !== 'pattern') {
+    context.target.drawImage(image, matrix, paint, { color: fillColor });
+    return;
+  }
+  const source = fillPatternSource(context);
+  if (source === undefined) return;
+  context.target.drawImage(image, matrix, paint, { color: fillColor, source });
 }

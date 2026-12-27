@@ -20,6 +20,7 @@ export type Type1State = {
   readonly builder: OutlineBuilder;
   readonly stack: number[];
   width: number;
+  widthSeen: boolean;
   ended: boolean;
   operations: number;
   readonly activeSubrs: Set<number>;

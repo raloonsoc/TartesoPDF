@@ -3,15 +3,25 @@ import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import { asDictionary } from '../cos/page-attributes.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { ImageError } from '../images/image-error.ts';
-import { resolveImageColorSpace, type SupportedColorSpace } from './color-space.ts';
+import { type ColorSpace, defaultDecode, withoutIccIdentity } from './color-space.ts';
+import { resolveColorSpace } from './color-space-parse.ts';
 import type { DrawImage } from './draw-target.ts';
-import { createComponentRows, type ComponentRows } from './image-component-rows.ts';
+import { findColorKey, readColorKey } from './image-color-key.ts';
+import { createConvertedRows } from './image-color-rows.ts';
+import {
+  type ComponentRows,
+  createComponentRows,
+  createSampleRows,
+} from './image-component-rows.ts';
 import { readBitsPerComponent, readDecodeArray, readImageDimensions } from './image-fields.ts';
 import { type ImageMaskSet, readImageMasks } from './image-mask.ts';
+import { isStencilImage, readStencil } from './image-stencil.ts';
 
 const MAX_COMPONENT_VALUE = 255;
 const CHANNELS = 3;
 const RGBA_CHANNELS = 4;
+
+type DeviceKind = 'gray' | 'rgb' | 'cmyk';
 
 export type ImageHeader = {
   readonly width: number;
@@ -52,10 +62,6 @@ export function readImageHeader(
   ) {
     throw new PdfError(`El XObject /${name} no es una imagen`);
   }
-  const maskObject = dictionary.entries.get('ImageMask');
-  if (maskObject !== undefined && document.resolve(maskObject) === true) {
-    throw new PdfError('Las máscaras de imagen directas todavía no se admiten');
-  }
   const dimensions = readImageDimensions(document, dictionary, `Imagen /${name}`);
   return dimensions;
 }
@@ -67,44 +73,83 @@ export function createImageXObjectSource(
   name: string,
 ): DrawImage {
   const dictionary = stream.dictionary;
-  const { width, height } = readImageHeader(document, stream, name);
+  const base = readImageHeader(document, stream, name);
+  if (isStencilImage(document, dictionary)) {
+    const stencil = readStencil(document, stream, base, `La máscara de imagen /${name}`);
+    const { problem } = stencil;
+    return { ...base, format: 'stencil', problem, rows: () => stencil.rows() };
+  }
   const colorSpaceObject = dictionary.entries.get('ColorSpace');
   if (colorSpaceObject === undefined) throw new PdfError('La imagen no tiene /ColorSpace');
-  const colorSpace = resolveImageColorSpace(document, resources, colorSpaceObject);
-  if (colorSpace.kind === 'unsupported') throw new PdfError(colorSpace.problem);
-  const components = colorSpace.components;
-  const decode = readDecodeArray(document, dictionary, components);
+  const resolution = resolveColorSpace(document, resources, colorSpaceObject);
+  if (resolution.kind === 'unsupported') throw new PdfError(resolution.problem);
+  if (resolution.kind === 'pattern') {
+    throw new PdfError('El espacio /Pattern no se admite en imágenes');
+  }
+  const space = resolution.space;
+  const components = space.components;
   const bitsPerComponent = readBitsPerComponent(document, dictionary);
-  const masks = readImageMasks(document, stream, dictionary, width, height, components, resources);
-  const baseRows = createComponentRows(document, stream, {
-    width,
-    height,
-    components,
-    bitsPerComponent,
-    decode,
-  });
+  const decode = readDecodeArray(document, dictionary, defaultDecode(space, bitsPerComponent));
+  const matteComponents = space.kind === 'indexed' ? space.base.components : components;
+  const mask = readImageMasks(document, stream, dictionary, matteComponents, resources);
+  const sameGrid = mask?.width === base.width && mask.height === base.height;
+  const masks = sameGrid ? mask : undefined;
+  const coverage = sameGrid ? undefined : mask;
+  const colorKey = findColorKey(document, dictionary);
+  const device = colorKey === undefined ? deviceKind(space) : undefined;
+  const layout = { ...base, components, bitsPerComponent };
+  if (device === undefined) {
+    const samples = createSampleRows(document, stream, layout);
+    const bounds =
+      colorKey === undefined
+        ? undefined
+        : readColorKey(document, colorKey, components, bitsPerComponent, samples.maxSample);
+    const opaque = masks === undefined && bounds === undefined && space.kind !== 'none';
+    return {
+      ...base,
+      coverage,
+      format: opaque ? 'rgb' : 'rgba-premultiplied',
+      problem: samples.problem ?? mask?.problem,
+      rows: () =>
+        createConvertedRows(
+          base.width,
+          space,
+          decode,
+          samples.rows(),
+          masks,
+          samples.maxSample,
+          bounds,
+        ),
+    };
+  }
+  const baseRows = createComponentRows(document, stream, { ...layout, decode });
   if (masks === undefined) {
     return {
-      width,
-      height,
+      ...base,
+      coverage,
       format: 'rgb',
-      problem: baseRows.problem,
-      rows: () => createRgbRows(width, components, colorSpace.space, baseRows.rows()),
+      problem: baseRows.problem ?? mask?.problem,
+      rows: () => createRgbRows(base.width, components, device, baseRows.rows()),
     };
   }
   return {
-    width,
-    height,
+    ...base,
     format: 'rgba-premultiplied',
-    problem: baseRows.problem,
-    rows: () => createMaskedRows(width, components, colorSpace.space, baseRows, masks),
+    problem: baseRows.problem ?? mask?.problem,
+    rows: () => createMaskedRows(base.width, components, device, baseRows, masks),
   };
+}
+
+function deviceKind(declared: ColorSpace): DeviceKind | undefined {
+  const space = withoutIccIdentity(declared);
+  if (space.kind === 'gray' || space.kind === 'rgb' || space.kind === 'cmyk') return space.kind;
+  return undefined;
 }
 
 function createRgbRows(
   width: number,
   components: number,
-  space: SupportedColorSpace,
+  space: DeviceKind,
   rows: Iterator<Uint8Array>,
 ): Iterator<Uint8Array> {
   return {
@@ -148,7 +193,7 @@ function createRgbRows(
 function createMaskedRows(
   width: number,
   components: number,
-  space: SupportedColorSpace,
+  space: DeviceKind,
   baseRows: ComponentRows,
   masks: ImageMaskSet,
 ): Iterator<Uint8Array> {

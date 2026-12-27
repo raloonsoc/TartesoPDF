@@ -1,3 +1,4 @@
+import { DEVICE_RGB, MAX_COLOR_COMPONENTS } from './color-space.ts';
 import type { CosDocument } from '../cos/document.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import type { PdfStream } from '../cos/objects.ts';
@@ -39,8 +40,6 @@ export type InterpretOptions = {
   readonly drawImages?: boolean;
 };
 
-const MAX_NUMERIC_OPERANDS = 6;
-
 const IGNORED_OPERATORS: readonly string[] = ['BMC', 'BDC', 'EMC', 'MP', 'DP', 'd0', 'd1'];
 
 export function interpretPage(
@@ -67,7 +66,7 @@ export function interpretPage(
     recorder,
     stack: createGraphicsStateStack(),
     path: createPathState(recorder),
-    numbers: new Float64Array(MAX_NUMERIC_OPERANDS),
+    numbers: new Float64Array(MAX_COLOR_COMPONENTS),
     fonts: fonts ?? createFontCache(document),
     textObject: createTextObjectState(),
     imageState: createPageImageState(),
@@ -189,8 +188,8 @@ export function interpretTilingPattern(
   state.invocations += 1;
   const graphics = createGraphicsState(tileMatrix);
   if (pattern.paintType === 2 && baseColor !== undefined) {
-    graphics.fillSpace = 'rgb';
-    graphics.strokeSpace = 'rgb';
+    graphics.fillSpace = DEVICE_RGB;
+    graphics.strokeSpace = DEVICE_RGB;
     graphics.fillColor = baseColor;
     graphics.strokeColor = baseColor;
   }
@@ -201,7 +200,7 @@ export function interpretTilingPattern(
     recorder,
     stack: createGraphicsStateStack(),
     path: createPathState(recorder),
-    numbers: new Float64Array(MAX_NUMERIC_OPERANDS),
+    numbers: new Float64Array(MAX_COLOR_COMPONENTS),
     fonts: runtime.fonts,
     textObject: createTextObjectState(),
     imageState: runtime.imageState,

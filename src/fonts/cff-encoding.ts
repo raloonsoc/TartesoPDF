@@ -249,16 +249,33 @@ function readEncoding(
   return codeToGlyph;
 }
 
+function describeCharset(
+  sids: readonly number[],
+  stringEntries: readonly Uint8Array[],
+): CffCharsetData {
+  const strings: string[] = [...standardStrings(), ...stringEntries.map(decodeString)];
+  const names = buildCharsetNames(sids, strings);
+  return { names, nameToGlyph: buildNameMap(names), sidToGlyph: buildSidMap(sids) };
+}
+
 export function readCffCharset(
   bytes: Uint8Array,
   offset: number,
   glyphCount: number,
   stringEntries: readonly Uint8Array[],
 ): CffCharsetData {
-  const strings: string[] = [...standardStrings(), ...stringEntries.map(decodeString)];
-  const sids = readCharsetOffset(bytes, offset, glyphCount);
-  const names = buildCharsetNames(sids, strings);
-  return { names, nameToGlyph: buildNameMap(names), sidToGlyph: buildSidMap(sids) };
+  return describeCharset(readCharsetOffset(bytes, offset, glyphCount), stringEntries);
+}
+
+export function identityCffCharset(
+  glyphCount: number,
+  stringEntries: readonly Uint8Array[],
+): CffCharsetData {
+  return describeCharset(identitySids(glyphCount), stringEntries);
+}
+
+export function identitySids(glyphCount: number): number[] {
+  return Array.from({ length: glyphCount }, (_, glyph) => glyph);
 }
 
 export function readCffEncoding(

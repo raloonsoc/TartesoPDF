@@ -7,7 +7,12 @@ import { createCompositeFont } from './composite-font.ts';
 import { parseFontEncoding } from './font-encoding.ts';
 import { parseFontWidths } from './font-widths.ts';
 import type { ProblemRecorder } from './problem-report.ts';
-import { createSimpleFont, FontProblemReporter, type PdfFont } from './simple-font.ts';
+import {
+  createSimpleFont,
+  FontProblemReporter,
+  type PdfFont,
+  type Substitute,
+} from './simple-font.ts';
 
 export type LoadedFont = {
   readonly font: PdfFont;
@@ -121,20 +126,10 @@ export class FontCache {
       const fontFile3 = findFontFile(dictionary, descriptor, FONTFILE3_KEY);
       const toUnicode = dictionary.entries.get('ToUnicode') ?? undefined;
       const staticIssues: string[] = [];
-      let truetypeProgram: PdfObject | undefined;
-      let type1Program: PdfObject | undefined;
-      let cffProgram: PdfObject | undefined;
-      let fallback: StandardFallbackFont | undefined;
-      if (subtype === TYPE3_SUBTYPE) {
-        staticIssues.push(`La fuente /${baseName} es Type3 y no está admitida`);
-      } else if (fontFile2 !== undefined) {
-        truetypeProgram = fontFile2;
-      } else if (fontFile !== undefined) {
-        type1Program = fontFile;
-      } else if (fontFile3 !== undefined) {
-        cffProgram = fontFile3;
-      } else {
-        fallback = resolveStandardFallback({
+      const program = fontFile2 ?? fontFile ?? fontFile3;
+      const resolveFallback = () =>
+        resolveStandardFallback({
+          readable: dictionary.entries.has('Encoding') || toUnicode !== undefined,
           names: [baseName],
           descriptorName:
             descriptor === undefined
@@ -144,6 +139,18 @@ export class FontCache {
           fontWeight: readNumber(this.document, descriptor, 'FontWeight'),
           italicAngle: readNumber(this.document, descriptor, 'ItalicAngle'),
         });
+      const substitute = (): Substitute | undefined => {
+        const font = resolveFallback();
+        if (font === undefined) return undefined;
+        const builtIn = font.builtInEncoding !== undefined;
+        const { names } = parseFontEncoding(this.document, dictionary, builtIn);
+        return { font, encodingNames: names };
+      };
+      let fallback: StandardFallbackFont | undefined;
+      if (subtype === TYPE3_SUBTYPE) {
+        staticIssues.push(`La fuente /${baseName} es Type3 y no está admitida`);
+      } else if (program === undefined) {
+        fallback = resolveFallback();
         if (fallback === undefined) {
           staticIssues.push(
             `La fuente /${baseName} no tiene un programa de fuente incrustado (/FontFile2, /FontFile3 o /FontFile)`,
@@ -161,9 +168,8 @@ export class FontCache {
         hasEncoding: parsedEncoding.hasEncoding,
         symbolic,
         widths,
-        fontFile2: truetypeProgram,
-        fontFile3: cffProgram,
-        fontFile: type1Program,
+        program: subtype === TYPE3_SUBTYPE ? undefined : program,
+        substitute,
         toUnicode,
         fallback,
         reporter,
