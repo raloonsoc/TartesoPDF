@@ -249,6 +249,11 @@ function glyphCountOf(file: string): number {
   return parseFontProgram(new Uint8Array(bytes)).font.glyphCount;
 }
 
+function exitCodeOfCheck(check: string): number {
+  return Bun.spawnSync({ cmd: [process.execPath, 'test', check], cwd: `${import.meta.dir}/..` })
+    .exitCode;
+}
+
 function faceGlyphCount(name: string, text = 'A'): number | undefined {
   return requireFallback(request([name])).glyphForUnicode(text)?.font.glyphCount;
 }
@@ -280,6 +285,10 @@ describe('Sustituta de Times', () => {
       glyphCountOf('LiberationSerif-Italic.ttf'),
     );
     expect(faceGlyphCount('Times-Roman', '\u2260')).toBe(glyphCountOf('XITS-Regular.otf'));
+  });
+
+  test('con /Widths no analiza las medidas de Liberation Serif', () => {
+    expect(exitCodeOfCheck('./tests/fallback-reads.check.ts')).toBe(0);
   });
 
   test('conserva los avances estándar donde XITS mide otra cosa', () => {

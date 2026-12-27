@@ -50,11 +50,14 @@ function withStandardAdvance(
   standardGlyph: (face: FallbackFace) => number | undefined,
 ): FallbackGlyph {
   if (metrics === undefined) return found;
-  const face = loadFallbackFace(metrics);
-  if (face === found.font) return found;
-  const glyph = standardGlyph(face);
-  if (glyph === undefined || glyph === 0) return found;
-  return { ...found, advance: face.advanceWidth(glyph) / face.unitsPerEm };
+  const standardAdvance = () => {
+    const face = loadFallbackFace(metrics);
+    if (face === found.font) return undefined;
+    const glyph = standardGlyph(face);
+    if (glyph === undefined || glyph === 0) return undefined;
+    return face.advanceWidth(glyph) / face.unitsPerEm;
+  };
+  return { ...found, standardAdvance };
 }
 
 export function glyphFromChain(

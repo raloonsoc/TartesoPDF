@@ -52,7 +52,7 @@ export type FallbackGlyph = {
   readonly font: FallbackFontProgram;
   readonly glyph: number;
   readonly emboldening?: number;
-  readonly advance?: number;
+  readonly standardAdvance?: () => number | undefined;
 };
 
 export type StandardFallbackRequest = {
@@ -283,7 +283,7 @@ function createStandardFallback(
     let width: number | undefined;
     if (glyph !== undefined) {
       const natural = glyph.font.advanceWidth(glyph.glyph) / glyph.font.unitsPerEm;
-      width = Math.round((glyph.advance ?? natural) * WIDTH_UNITS) / WIDTH_UNITS;
+      width = Math.round((glyph.standardAdvance?.() ?? natural) * WIDTH_UNITS) / WIDTH_UNITS;
     }
     advanceCache.set(code, width);
     return width;
