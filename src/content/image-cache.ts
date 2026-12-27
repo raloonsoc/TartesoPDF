@@ -18,7 +18,7 @@ export type PageImageState = {
   cachedBytes: number;
   readonly decoded: Set<PdfStream>;
   lastLarge: LargeImage | undefined;
-  readonly inline: Map<PdfString, DrawImage>;
+  readonly inline: Map<PdfDictionary | undefined, Map<PdfString, DrawImage>>;
 };
 
 type LargeImage = {
@@ -83,13 +83,18 @@ export function loadReplayedInlineImage(
   dictionary: PdfDictionary,
   state: PageImageState,
 ): DrawImage {
-  const cached = state.inline.get(data);
+  let byData = state.inline.get(resources);
+  const cached = byData?.get(data);
   if (cached !== undefined) return cached;
   const stream = document.createInlineStream(dictionary, data.bytes);
   const built = buildImage(document, resources, stream, 'en línea', state.cachedBytes);
   if (built.kind === 'cacheable') {
     state.cachedBytes += built.bytes;
-    state.inline.set(data, built.image);
+    if (byData === undefined) {
+      byData = new Map();
+      state.inline.set(resources, byData);
+    }
+    byData.set(data, built.image);
   }
   return built.image;
 }

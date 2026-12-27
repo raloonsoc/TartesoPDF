@@ -148,6 +148,10 @@ export function createImageXObjectSource(
           masks,
           samples.maxSample,
           bounds,
+          {
+            pixels: size.width * size.height,
+            chargeWork: (units) => document.chargeWork(units),
+          },
         ),
     });
   }

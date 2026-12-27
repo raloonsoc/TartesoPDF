@@ -67,6 +67,7 @@ export function applyExtGState(
     dashLengths = dash.lengths;
     dashPhase = dash.phase;
   }
+  const textKnockout = readTextKnockout(document, extGState, name, recorder);
   fillAlpha = readAlpha(document, extGState, 'ca', name, recorder, fillAlpha);
   strokeAlpha = readAlpha(document, extGState, 'CA', name, recorder, strokeAlpha);
   const mode = readBlendMode(document, extGState, name, recorder);
@@ -85,7 +86,22 @@ export function applyExtGState(
   state.strokeAlpha = strokeAlpha;
   state.blendMode = blendMode;
   state.softMask = softMask;
+  if (textKnockout !== undefined) state.textKnockout = textKnockout;
   applyExtGStateFont(document, extGState, name, state, recorder, fonts);
+}
+
+function readTextKnockout(
+  document: CosDocument,
+  dictionary: PdfDictionary,
+  name: string,
+  recorder: ProblemRecorder,
+): boolean | undefined {
+  const entry = dictionary.entries.get('TK');
+  if (entry === undefined) return undefined;
+  const value = document.resolve(entry);
+  if (typeof value === 'boolean') return value;
+  addProblem(recorder, `Valor inválido para /TK en el estado gráfico /${name}`);
+  return undefined;
 }
 
 function readAlpha(
@@ -124,16 +140,8 @@ function readBlendMode(
     return 'normal';
   }
   if (value !== null && typeof value === 'object' && value.kind === 'array') {
-    let malformed = false;
-    for (const item of value.items) {
-      const resolved = document.resolve(item);
-      if (resolved === null || typeof resolved !== 'object' || resolved.kind !== 'name') {
-        malformed = true;
-        continue;
-      }
-      const mode = blendModeFromName(resolved.value);
-      if (mode !== undefined) return mode;
-    }
+    const { mode, malformed } = firstBlendMode(document, value.items);
+    if (mode !== undefined) return mode;
     addProblem(
       recorder,
       malformed
@@ -146,9 +154,29 @@ function readBlendMode(
   return 'normal';
 }
 
-function blendModeFromName(name: string): BlendMode | undefined {
+export function firstBlendMode(
+  document: CosDocument,
+  items: readonly PdfObject[],
+  visit?: () => void,
+): { readonly mode: BlendMode | undefined; readonly malformed: boolean } {
+  let malformed = false;
+  for (const item of items) {
+    visit?.();
+    const resolved = document.resolve(item);
+    if (resolved === null || typeof resolved !== 'object' || resolved.kind !== 'name') {
+      malformed = true;
+      continue;
+    }
+    const mode = blendModeFromName(resolved.value);
+    if (mode !== undefined) return { mode, malformed };
+  }
+  return { mode: undefined, malformed };
+}
+
+export function blendModeFromName(name: string): BlendMode | undefined {
   switch (name) {
     case 'Normal':
+    case 'Compatible':
       return 'normal';
     case 'Multiply':
       return 'multiply';

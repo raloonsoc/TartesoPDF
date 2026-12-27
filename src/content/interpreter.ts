@@ -7,6 +7,7 @@ import type { Page } from '../cos/page-tree.ts';
 import { drawAnnotations, readAnnotations } from './annotations.ts';
 import { COLOR_HANDLERS } from './color-operators.ts';
 import { readContentBytes } from './content-stream.ts';
+import { applyInitialColorSpace } from './default-color-spaces.ts';
 import type { DrawTarget, Color } from './draw-target.ts';
 import { type FontCache, createFontCache } from './font-cache.ts';
 import { createBBoxPath } from './form-geometry.ts';
@@ -21,6 +22,7 @@ import { createOperatorBudget, readContentOperators } from './operator-reader.ts
 import type { Operand } from './operand-parser.ts';
 import { createOptionalContent } from './optional-content.ts';
 import { PATH_HANDLERS } from './path-operators.ts';
+import { runInPageScope } from './page-scope.ts';
 import { createPathState } from './path-builder.ts';
 import {
   createPatternState,
@@ -33,6 +35,7 @@ import { addProblem, createProblemRecorder } from './problem-report.ts';
 import { SHADING_HANDLERS } from './shading-operators.ts';
 import { STATE_HANDLERS } from './state-operators.ts';
 import { TEXT_HANDLERS } from './text-operators.ts';
+import { endTextKnockout } from './text-knockout.ts';
 import { createTextObjectState } from './text-state.ts';
 import { createGlyphState, GLYPH_HANDLERS } from './type3-glyphs.ts';
 
@@ -109,15 +112,21 @@ export function interpretPage(
       completion = { kind: 'partial', exhausted: error.resource };
     }
   };
-  document.withPageBudget(budget, interpret, (message) => addProblem(recorder, message));
+  const report = (message: string): void => addProblem(recorder, message);
+  runInPageScope(document, report, () => document.withPageBudget(budget, interpret, report));
   return { problems: recorder.problems, problemCount: recorder.problemCount, completion };
 }
 
 function interpretPageContent(context: InterpreterContext, pageMatrix: Matrix): void {
   const bytes = readContentBytes(context.document, context.page, context.recorder);
+  applyInitialColorSpace(context.document, context.resources, context.graphics);
   const annotations = readAnnotations(context);
   if (annotations.length === 0) {
-    context.interpretContent(bytes);
+    try {
+      context.interpretContent(bytes);
+    } finally {
+      endTextKnockout(context.textObject, context.target);
+    }
     return;
   }
   runNestedContent(context, { graphics: context.graphics, resources: context.resources }, () => {
@@ -266,12 +275,16 @@ export function interpretTilingPattern(
   const guardsClips = target.saveClip !== undefined && target.restoreClip !== undefined;
   if (guardsClips) target.saveClip?.();
   try {
+    if (pattern.paintType === 1) {
+      applyInitialColorSpace(context.document, context.resources, context.graphics);
+    }
     target.clipPath?.(createBBoxPath(pattern.bbox), 'nonzero', tileMatrix);
     context.interpretContent(bytes);
   } catch (error) {
     if (error instanceof PdfError) addProblem(recorder, error.message);
     else throw error;
   } finally {
+    endTextKnockout(context.textObject, target);
     state.active.delete(pattern.object);
     if (guardsClips) {
       for (let index = 0; index <= context.stack.saved.length; index += 1) target.restoreClip?.();

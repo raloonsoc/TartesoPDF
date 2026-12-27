@@ -1,6 +1,7 @@
 import { labToXyzRatio, type WhitePoint, writeSrgb } from './cie-color.ts';
 import type { Color } from './draw-target.ts';
 import type { CompiledFunction } from './pdf-function.ts';
+import { type ProfileTransform, writeProfileRgb } from './profile-transform.ts';
 
 type ColorSpaceShape = {
   readonly components: number;
@@ -38,6 +39,7 @@ export type ColorSpace = ColorSpaceShape &
       }
     | { readonly kind: 'none' }
     | { readonly kind: 'icc'; readonly alternate: ColorSpace; readonly clipped: Float64Array }
+    | { readonly kind: 'profile'; readonly profile: ProfileTransform }
   );
 
 export type ActiveColorSpace =
@@ -83,6 +85,7 @@ export function initialColor(space: ColorSpace): Color {
 }
 
 const scratch = new Float64Array(3);
+const profileValues = new Float64Array(3);
 
 export function colorFromComponents(space: ColorSpace, components: Float64Array): Color {
   writeRgb(space, components, scratch);
@@ -126,7 +129,10 @@ export function writeRgb(space: ColorSpace, components: Float64Array, rgb: Float
 }
 
 function writeDerivedRgb(
-  space: Extract<ColorSpace, { kind: 'cal-rgb' | 'lab' | 'indexed' | 'tint' | 'none' | 'icc' }>,
+  space: Extract<
+    ColorSpace,
+    { kind: 'cal-rgb' | 'lab' | 'indexed' | 'tint' | 'none' | 'icc' | 'profile' }
+  >,
   components: Float64Array,
   rgb: Float64Array,
 ): void {
@@ -178,6 +184,12 @@ function writeDerivedRgb(
         space.clipped[index] = component(space, components, index);
       }
       writeRgb(space.alternate, space.clipped, rgb);
+      return;
+    case 'profile':
+      for (let index = 0; index < space.components; index++) {
+        profileValues[index] = component(space, components, index);
+      }
+      writeProfileRgb(space.profile, profileValues, rgb);
   }
 }
 

@@ -2,7 +2,7 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfArray, PdfDictionary, PdfObject } from '../cos/objects.ts';
 import { asDictionary } from '../cos/page-attributes.ts';
 import { PdfError } from '../cos/pdf-error.ts';
-import { adaptationToSrgb, type WhitePoint } from './cie-color.ts';
+import { parseCalGray, parseCalRgb, parseLab } from './cie-space-parse.ts';
 import {
   type ColorSpace,
   DEVICE_CMYK,
@@ -11,9 +11,10 @@ import {
   MAX_COLOR_COMPONENTS,
   unitRanges,
 } from './color-space.ts';
-import { readNumbersArray } from './function-values.ts';
+import { iccColorSpace } from './icc-space.ts';
 import { createIndexedSpace } from './indexed-color-space.ts';
 import { compileFunction } from './pdf-function.ts';
+import { pageScope, reportPageProblem } from './page-scope.ts';
 
 export type ColorSpaceResolution =
   | { readonly kind: 'supported'; readonly space: ColorSpace }
@@ -26,29 +27,28 @@ type ParseState = {
   readonly document: CosDocument;
   readonly resources: PdfDictionary | undefined;
   readonly active: Set<PdfArray>;
+  readonly remap: boolean;
 };
 
 type CachedSpace = {
   readonly resources: PdfDictionary | undefined;
+  readonly remap: boolean;
   readonly outcome: Parsed | PdfError;
 };
 
 const MAX_COLOR_SPACE_DEPTH = 8;
 const NAMED_DEPTH = 1;
-const D50_WHITE: WhitePoint = [0.9642, 1, 0.8249];
-const DEFAULT_LAB_RANGE: readonly number[] = [-100, 100, -100, 100];
-const LAB_LIGHTNESS_RANGE: readonly number[] = [0, 100];
-const IDENTITY_MATRIX: readonly number[] = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
-const cache = new WeakMap<PdfArray, CachedSpace>();
+const caches = new WeakMap<object, WeakMap<PdfArray, CachedSpace>>();
 
 export function resolveColorSpace(
   document: CosDocument,
   resources: PdfDictionary | undefined,
   object: PdfObject,
+  remap = true,
 ): ColorSpaceResolution {
   try {
-    return parse({ document, resources, active: new Set() }, object, 0);
+    return parse({ document, resources, active: new Set(), remap }, object, 0);
   } catch (error) {
     if (!(error instanceof PdfError)) throw error;
     return { kind: 'unsupported', problem: error.message };
@@ -64,8 +64,13 @@ function parse(state: ParseState, object: PdfObject, depth: number): Parsed {
     return parseName(state, value.value, depth);
   }
   if (!isArray(value)) throw new PdfError('El espacio de color no es válido');
+  const cache = scopedCache(state.document);
   const cached = cache.get(value);
-  if (cached !== undefined && cached.resources === state.resources) {
+  if (
+    cached !== undefined &&
+    cached.resources === state.resources &&
+    cached.remap === state.remap
+  ) {
     if (cached.outcome instanceof PdfError) throw cached.outcome;
     return cached.outcome;
   }
@@ -73,11 +78,11 @@ function parse(state: ParseState, object: PdfObject, depth: number): Parsed {
   state.active.add(value);
   try {
     const parsed = parseArray(state, value, depth);
-    cache.set(value, { resources: state.resources, outcome: parsed });
+    cache.set(value, { resources: state.resources, remap: state.remap, outcome: parsed });
     return parsed;
   } catch (error) {
     if (error instanceof PdfError && depth <= NAMED_DEPTH) {
-      cache.set(value, { resources: state.resources, outcome: error });
+      cache.set(value, { resources: state.resources, remap: state.remap, outcome: error });
     }
     throw error;
   } finally {
@@ -85,9 +90,19 @@ function parse(state: ParseState, object: PdfObject, depth: number): Parsed {
   }
 }
 
+function scopedCache(document: CosDocument): WeakMap<PdfArray, CachedSpace> {
+  const scope = pageScope(document);
+  let cache = caches.get(scope);
+  if (cache === undefined) {
+    cache = new WeakMap();
+    caches.set(scope, cache);
+  }
+  return cache;
+}
+
 function parseName(state: ParseState, name: string, depth: number): Parsed {
   const device = deviceColorSpace(name);
-  if (device !== undefined) return supported(device);
+  if (device !== undefined) return supported(remapDevice(state, name, device, depth));
   if (name === 'Pattern') return { kind: 'pattern', base: undefined };
   const missing = `No se encontró el espacio de color /${name} en los recursos`;
   const entry = state.resources?.entries.get('ColorSpace');
@@ -101,6 +116,49 @@ function parseName(state: ParseState, name: string, depth: number): Parsed {
   return parse(state, named, depth + 1);
 }
 
+function remapDevice(
+  state: ParseState,
+  name: string,
+  device: ColorSpace,
+  depth: number,
+): ColorSpace {
+  if (!state.remap) return device;
+  const key = `Default${name.slice('Device'.length)}`;
+  let problem: string;
+  try {
+    const listed = state.resources?.entries.get('ColorSpace') ?? null;
+    const entry = asDictionary(state.document.resolve(listed))?.entries.get(key);
+    if (entry === undefined) return device;
+    const parsed = parse({ ...state, remap: false }, entry, depth + 1);
+    if (parsed.kind === 'supported' && canReplace(parsed.space, device)) {
+      return passingDeviceValues(parsed.space);
+    }
+    problem = 'no es compatible con el espacio de dispositivo';
+  } catch (error) {
+    if (!(error instanceof PdfError)) throw error;
+    problem = error.message;
+  }
+  reportPageProblem(state.document, `Se ignora /${key}: ${problem}`);
+  return device;
+}
+
+function canReplace(space: ColorSpace, device: ColorSpace): boolean {
+  if (space.kind === 'lab' || space.kind === 'indexed') return false;
+  return space.components === device.components;
+}
+
+function passingDeviceValues(space: ColorSpace): ColorSpace {
+  if (space.ranges.every((bound, index) => bound === index % 2)) return space;
+  const { components } = space;
+  return {
+    kind: 'icc',
+    components,
+    ranges: unitRanges(components),
+    alternate: space,
+    clipped: new Float64Array(components),
+  };
+}
+
 function parseArray(state: ParseState, array: PdfArray, depth: number): Parsed {
   const familyItem = array.items[0];
   if (familyItem === undefined) throw new PdfError('El espacio de color está vacío');
@@ -110,7 +168,7 @@ function parseArray(state: ParseState, array: PdfArray, depth: number): Parsed {
   }
   if (family.value === 'Pattern') return parsePattern(state, array, depth);
   const device = deviceColorSpace(family.value);
-  if (device !== undefined) return supported(device);
+  if (device !== undefined) return supported(remapDevice(state, family.value, device, depth));
   switch (family.value) {
     case 'CalGray':
       return supported(parseCalGray(state.document, array.items[1]));
@@ -166,58 +224,6 @@ function parseSpace(state: ParseState, object: PdfObject | undefined, depth: num
   return parsed.space;
 }
 
-function parseCalGray(document: CosDocument, object: PdfObject | undefined): ColorSpace {
-  const dictionary = readDictionary(document, object);
-  const white = readWhitePoint(document, dictionary);
-  if (dictionary === undefined || white === undefined) return DEVICE_GRAY;
-  const entry = dictionary.entries.get('Gamma');
-  const gamma = entry === undefined ? 1 : document.resolve(entry);
-  return {
-    kind: 'cal-gray',
-    components: 1,
-    ranges: unitRanges(1),
-    gamma: typeof gamma === 'number' && gamma > 0 ? gamma : 1,
-    white,
-    toLinear: adaptationToSrgb(white),
-  };
-}
-
-function parseCalRgb(document: CosDocument, object: PdfObject | undefined): ColorSpace {
-  const dictionary = readDictionary(document, object);
-  const white = readWhitePoint(document, dictionary);
-  if (dictionary === undefined || white === undefined) return DEVICE_RGB;
-  const gamma = readOptionalEntry(document, dictionary, 'Gamma', 3) ?? [1, 1, 1];
-  const matrix = readOptionalEntry(document, dictionary, 'Matrix', 9) ?? IDENTITY_MATRIX;
-  return {
-    kind: 'cal-rgb',
-    components: 3,
-    ranges: unitRanges(3),
-    gamma: Float64Array.from(gamma, (value) => (value > 0 ? value : 1)),
-    matrix: Float64Array.from(matrix),
-    toLinear: adaptationToSrgb(white),
-  };
-}
-
-function parseLab(document: CosDocument, object: PdfObject | undefined): ColorSpace {
-  const dictionary = readDictionary(document, object);
-  const white = readWhitePoint(document, dictionary) ?? D50_WHITE;
-  const range =
-    dictionary === undefined
-      ? undefined
-      : readOptionalEntry(document, dictionary, 'Range', DEFAULT_LAB_RANGE.length);
-  return labSpace(white, range ?? DEFAULT_LAB_RANGE);
-}
-
-function labSpace(white: WhitePoint, range: readonly number[]): ColorSpace {
-  return {
-    kind: 'lab',
-    components: 3,
-    ranges: Float64Array.from([...LAB_LIGHTNESS_RANGE, ...range]),
-    white,
-    toLinear: adaptationToSrgb(white),
-  };
-}
-
 function parseIccBased(
   state: ParseState,
   object: PdfObject | undefined,
@@ -236,26 +242,12 @@ function parseIccBased(
   const declared = readIccAlternate(state, dictionary, depth);
   const matches = device === undefined || declared?.components === count;
   const alternate = (matches ? declared : undefined) ?? device;
-  if (alternate !== undefined) return iccSpace(state.document, dictionary, alternate);
+  if (alternate !== undefined) {
+    return iccColorSpace(state.document, profile, dictionary, alternate);
+  }
   if (entry === undefined) throw new PdfError('Falta /N en el perfil de /ICCBased');
   if (typeof count !== 'number') throw new PdfError('/N del perfil de /ICCBased no es un número');
   throw new PdfError(`/ICCBased con /N ${count} no admitido`);
-}
-
-function iccSpace(
-  document: CosDocument,
-  dictionary: PdfDictionary,
-  alternate: ColorSpace,
-): ColorSpace {
-  const components = alternate.components;
-  const range = readOptionalEntry(document, dictionary, 'Range', components * 2);
-  return {
-    kind: 'icc',
-    components,
-    ranges: range === undefined ? alternate.ranges : Float64Array.from(range),
-    alternate,
-    clipped: new Float64Array(components),
-  };
 }
 
 function readIccAlternate(
@@ -267,7 +259,7 @@ function readIccAlternate(
   if (entry === undefined) return undefined;
   let space: ColorSpace;
   try {
-    space = parseSpace(state, entry, depth);
+    space = parseSpace({ ...state, remap: false }, entry, depth);
   } catch (error) {
     if (!(error instanceof PdfError)) throw error;
     return undefined;
@@ -326,40 +318,6 @@ function readColorants(document: CosDocument, object: PdfObject | undefined): st
     }
     return name.value;
   });
-}
-
-function readDictionary(
-  document: CosDocument,
-  object: PdfObject | undefined,
-): PdfDictionary | undefined {
-  return object === undefined ? undefined : asDictionary(document.resolve(object));
-}
-
-function readWhitePoint(
-  document: CosDocument,
-  dictionary: PdfDictionary | undefined,
-): WhitePoint | undefined {
-  if (dictionary === undefined) return undefined;
-  const [x, y, z] = readOptionalEntry(document, dictionary, 'WhitePoint', 3) ?? [];
-  if (x === undefined || y === undefined || z === undefined) return undefined;
-  return x > 0 && y > 0 && z > 0 ? [x, y, z] : undefined;
-}
-
-function readOptionalEntry(
-  document: CosDocument,
-  dictionary: PdfDictionary,
-  key: string,
-  length: number,
-): number[] | undefined {
-  const entry = dictionary.entries.get(key);
-  if (entry === undefined) return undefined;
-  try {
-    const numbers = readNumbersArray(document, entry, `/${key}`);
-    return numbers.length === length ? numbers : undefined;
-  } catch (error) {
-    if (!(error instanceof PdfError)) throw error;
-    return undefined;
-  }
 }
 
 function deviceColorSpace(name: string): ColorSpace | undefined {
