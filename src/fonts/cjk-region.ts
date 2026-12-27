@@ -99,7 +99,7 @@ const NAME_PREFIXES: readonly (readonly [CidCollection, readonly string[]])[] = 
 const NATIVE_NAMES: NativeWords<CidCollection> = [
   ['Japan1', ['明朝', 'ゴシック']],
   ['Korea1', ['바탕', '명조', '고딕', '돋움', '굴림', '궁서', '맑은']],
-  ['CNS1', ['明體', '宋體', '黑體', '標楷', '正黑']],
+  ['CNS1', ['明體', '宋體', '黑體', '標楷']],
   ['GB1', ['宋体', '黑体', '楷体', '雅黑', '等线']],
 ];
 

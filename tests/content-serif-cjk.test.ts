@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { fileURLToPath } from 'node:url';
 import { regionFromName } from '../src/fonts/cjk-region.ts';
 import { cjkStyleFromNames } from '../src/fonts/cjk-style.ts';
+import { fontNameWords } from '../src/fonts/font-family.ts';
 import { draw, identityDocument } from './cjk-substitute-fixtures.ts';
 
 const SERIF = '/Flags 6';
@@ -239,6 +240,10 @@ describe('Nombres de fuentes CJK', () => {
     expect(cjkStyleFromNames([name])).toBeUndefined();
   });
 
+  test('un nombre desmesurado no se parte entero en palabras', () => {
+    expect(fontNameWords('Aa'.repeat(100_000)).length).toBeLessThanOrEqual(128);
+  });
+
   test('un nombre que no dice nada deja decidir a la bandera', () => {
     expect(cjkStyleFromNames(['FuenteSinIncrustar', undefined])).toBeUndefined();
     expect(cjkStyleFromNames(['FuenteCJK', 'SimSun'])).toBe('serif');
@@ -273,6 +278,14 @@ describe('Región por el nombre', () => {
 
   test.each(native)('%s en sus bytes nativos es de la región %#', (_text, bytes, region) => {
     expect(regionFromName([`ABCDEF+${bytes},Bold`])).toBe(region);
+  });
+
+  test('方正黑体 es de SC aunque contenga 正黑', () => {
+    expect(regionFromName(['\xb7\xbd\xd5\xfd\xba\xda\xcc\xe5'])).toBe('GB1');
+  });
+
+  test('微軟正黑體 es de TC', () => {
+    expect(regionFromName([Buffer.from('微軟正黑體').toString('latin1')])).toBe('CNS1');
   });
 
   test('仿宋 no distingue la región', () => {

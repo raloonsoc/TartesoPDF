@@ -4,6 +4,7 @@ export type Family = TextFamily | 'symbol' | 'dingbats' | 'pictographs';
 const SUBSET_PREFIX = /^[A-Z]{6}\+/;
 const NON_ALPHANUMERIC = /[^a-z0-9]/g;
 const NAME_WORD = /[A-Z]+(?![a-z])|[A-Z]?[a-z]+/g;
+const MAX_WORD_SPLIT_LENGTH = 128;
 
 const SYMBOL_NAMES: ReadonlySet<string> = new Set([
   'symbol',
@@ -131,8 +132,8 @@ export function compactFontName(name: string): string {
 }
 
 export function fontNameWords(name: string): string[] {
-  const words = name.replace(SUBSET_PREFIX, '').match(NAME_WORD) ?? [];
-  return words.map((word) => word.toLowerCase());
+  const family = name.slice(0, MAX_WORD_SPLIT_LENGTH).replace(SUBSET_PREFIX, '');
+  return (family.match(NAME_WORD) ?? []).map((word) => word.toLowerCase());
 }
 
 export function familyFromName(name: string): Family | undefined {
