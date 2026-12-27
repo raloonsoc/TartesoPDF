@@ -114,6 +114,26 @@ function longInt(value: number): Uint8Array {
   );
 }
 
+function realNumber(value: number): number[] {
+  const nibbles = [...String(value)].map((digit) => {
+    if (digit === '.') return 0xa;
+    if (digit === '-') return 0xe;
+    return Number(digit);
+  });
+  nibbles.push(0xf);
+  if (nibbles.length % 2 === 1) nibbles.push(0xf);
+  const bytes = [30];
+  for (let index = 0; index < nibbles.length; index += 2) {
+    bytes.push(((nibbles[index] ?? 0) << 4) | (nibbles[index + 1] ?? 0));
+  }
+  return bytes;
+}
+
+function fontMatrix(scale: number | undefined): number[] {
+  if (scale === undefined) return [];
+  return [scale, 0, 0, scale, 0, 0].flatMap(realNumber).concat(12, 7);
+}
+
 function encodeDict(entries: readonly (readonly [number, readonly number[]])[]): Uint8Array {
   const parts: number[] = [];
   for (const [operator, operands] of entries) {
@@ -204,9 +224,11 @@ export type CidCffFontDictSpec = {
   readonly localSubrs?: readonly Uint8Array[];
   readonly defaultWidthX?: number;
   readonly nominalWidthX?: number;
+  readonly matrixScale?: number;
 };
 
 export type BuildCidCffOptions = {
+  readonly topMatrixScale?: number;
   readonly glyphs: readonly Uint8Array[];
   readonly cids: readonly number[];
   readonly fdSelect: readonly number[];
@@ -286,13 +308,17 @@ export function buildCidCff(options: BuildCidCffOptions): Uint8Array {
   const charset = encodeCharset(options.cids, options.charsetFormat ?? 0);
   const fdSelect = encodeFdSelect(options.fdSelect, options.fdSelectFormat ?? 0, glyphCount);
 
+  const topMatrix = Uint8Array.from(fontMatrix(options.topMatrixScale));
   const topPlaceholder = encodeIndex([
-    encodeDict([
-      [1230, [0, 0, 0]],
-      [17, [0]],
-      [15, [0]],
-      [1236, [0]],
-      [1237, [0]],
+    concat([
+      encodeDict([
+        [1230, [0, 0, 0]],
+        [17, [0]],
+        [15, [0]],
+        [1236, [0]],
+        [1237, [0]],
+      ]),
+      topMatrix,
     ]),
   ]);
   const charStringsOffset =
@@ -300,7 +326,9 @@ export function buildCidCff(options: BuildCidCffOptions): Uint8Array {
   const charsetOffset = charStringsOffset + charStrings.length;
   const fdSelectOffset = charsetOffset + charset.length;
   const fdArrayOffset = fdSelectOffset + fdSelect.length;
-  const fontDictPlaceholders = options.fontDicts.map(() => encodeDict([[18, [0, 0]]]));
+  const fontDictPlaceholders = options.fontDicts.map((fontDict) =>
+    concat([encodeDict([[18, [0, 0]]]), Uint8Array.from(fontMatrix(fontDict.matrixScale))]),
+  );
   const fdArrayPlaceholder = encodeIndex(fontDictPlaceholders);
   let privateCursor = fdArrayOffset + fdArrayPlaceholder.length;
   const privateBlocks: Uint8Array[] = [];
@@ -323,7 +351,12 @@ export function buildCidCff(options: BuildCidCffOptions): Uint8Array {
       throw new Error('El Private DICT CFF de prueba cambió de tamaño');
     }
     const privateSize = privateDict.length + localSubrs.length;
-    fontDictEntries.push(encodeDict([[18, [privateSize, privateCursor]]]));
+    fontDictEntries.push(
+      concat([
+        encodeDict([[18, [privateSize, privateCursor]]]),
+        Uint8Array.from(fontMatrix(fontDict.matrixScale)),
+      ]),
+    );
     privateBlocks.push(concat([privateDict, localSubrs]));
     privateCursor += privateSize;
   }
@@ -338,7 +371,7 @@ export function buildCidCff(options: BuildCidCffOptions): Uint8Array {
     [1236, [fdArrayOffset]],
     [1237, [fdSelectOffset]],
   ]);
-  const topIndex = encodeIndex([topDict]);
+  const topIndex = encodeIndex([concat([topDict, topMatrix])]);
   if (topIndex.length !== topPlaceholder.length) {
     throw new Error('El Top DICT CFF CID de prueba cambió de tamaño');
   }

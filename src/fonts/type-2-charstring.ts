@@ -128,6 +128,7 @@ function handleMove(
   operator: 'rmoveto' | 'hmoveto' | 'vmoveto',
 ): void {
   const normal = operator === 'rmoveto' ? 2 : 1;
+  if (state.widthSeen && state.stack.length === normal + 1) state.stack.shift();
   consumeWidth(state, context, normal);
   if (state.stack.length !== normal) {
     throw new FontError(`El operador ${operator} necesita ${normal} operandos`);

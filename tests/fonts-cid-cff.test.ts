@@ -103,3 +103,46 @@ describe('CFF CID-keyed con ROS, FDArray, FDSelect y Subrs locales', () => {
     expect(() => font.outline(1)).toThrow(FontError);
   });
 });
+
+describe('FontMatrix de una CFF CID-keyed', () => {
+  const SIDE = cffProgram([0, 0, cffOp(21), 1000, 0, cffOp(5), cffOp(14)]);
+
+  function emWidths(options: { top?: number; dicts: readonly (number | undefined)[] }): number[] {
+    const font = parseCff(
+      buildCidCff({
+        glyphs: [EMPTY, SIDE, SIDE],
+        cids: [0, 1, 2],
+        fdSelect: [0, 0, options.dicts.length - 1],
+        ...(options.top === undefined ? {} : { topMatrixScale: options.top }),
+        fontDicts: options.dicts.map((matrixScale) => ({
+          defaultWidthX: 1000,
+          ...(matrixScale === undefined ? {} : { matrixScale }),
+        })),
+      }),
+    );
+    return [1, 2].flatMap((glyph) => [
+      (font.outline(glyph).points[2] ?? 0) / font.unitsPerEm,
+      font.advanceWidth(glyph) / font.unitsPerEm,
+    ]);
+  }
+
+  test('sin matriz en el Top DICT manda la del Font DICT', () => {
+    expect(emWidths({ dicts: [0.0005] })).toEqual([0.5, 0.5, 0.5, 0.5]);
+  });
+
+  test('cada Font DICT escala sus propios glifos', () => {
+    expect(emWidths({ dicts: [0.001, 0.0005] })).toEqual([1, 1, 0.5, 0.5]);
+  });
+
+  test('una matriz identidad en el Top DICT se combina con la del Font DICT', () => {
+    expect(emWidths({ top: 1, dicts: [0.0005] })).toEqual([0.5, 0.5, 0.5, 0.5]);
+  });
+
+  test('la misma matriz repetida en los dos diccionarios no se aplica dos veces', () => {
+    expect(emWidths({ top: 0.001, dicts: [0.001] })).toEqual([1, 1, 1, 1]);
+  });
+
+  test('sin ninguna matriz la fuente tiene mil unidades por em', () => {
+    expect(emWidths({ dicts: [undefined] })).toEqual([1, 1, 1, 1]);
+  });
+});

@@ -18,6 +18,7 @@ export type CffFontDict = {
   readonly reliableWidths: boolean;
   readonly defaultWidthX: number;
   readonly nominalWidthX: number;
+  readonly matrixScale?: number | undefined;
 };
 
 export type PrivateReader = (top: CffDict) => CffFontDict;

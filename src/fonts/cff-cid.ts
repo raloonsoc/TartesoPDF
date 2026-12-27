@@ -1,4 +1,5 @@
 import { type CffDict, parseDict, parseIndex, readU16, requireOffset } from './cff-index.ts';
+import { readMatrixScale } from './cff-matrix.ts';
 import type { CffFontDict, PrivateReader } from './cff-private.ts';
 import { FontError } from './font-error.ts';
 
@@ -83,5 +84,8 @@ export function readCidFontDicts(
   if (fdArray.length === 0 || fdArray.length > MAX_FONT_DICTS) {
     throw new FontError(`La fuente CFF CID-keyed tiene un FDArray inválido: ${fdArray.length}`);
   }
-  return fdArray.map((entry) => readPrivate(parseDict(entry, damage)));
+  return fdArray.map((entry) => {
+    const fontDict = parseDict(entry, damage);
+    return { ...readPrivate(fontDict), matrixScale: readMatrixScale(fontDict) };
+  });
 }
