@@ -19,6 +19,7 @@ const UTF16_UNIT_SIZE = 2;
 
 export type ToUnicodeMap = {
   lookup(code: number, length: number): string | undefined;
+  targets(): Iterable<string>;
 };
 
 export type ParsedToUnicodeMap = {
@@ -339,6 +340,18 @@ function createMap(
       const delta = code - bestRange.start;
       const incremented = (value.lastUnit + delta) % CODE_UNIT_MODULUS;
       return value.prefix + String.fromCharCode(incremented);
+    },
+    *targets(): Iterable<string> {
+      for (const single of singles.values()) yield single.text;
+      for (const group of rangesByLength) {
+        for (const { value } of group ?? []) {
+          if (value.kind === 'increment') {
+            yield value.prefix + String.fromCharCode(value.lastUnit);
+            continue;
+          }
+          for (const text of value.values) if (text !== undefined) yield text;
+        }
+      }
     },
   };
 }

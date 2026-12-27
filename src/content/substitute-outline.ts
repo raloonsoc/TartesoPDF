@@ -1,3 +1,4 @@
+import { emboldenOutline } from '../fonts/embolden.ts';
 import type { FallbackGlyph } from '../fonts/standard-fonts.ts';
 import { scaleOutline } from './embedded-program.ts';
 import type { Path } from './path.ts';
@@ -20,7 +21,13 @@ export function substituteOutline(
 ): Path | undefined {
   const path = scaleOutline(found.font.unitsPerEm, found.font.outline(found.glyph));
   if (path === undefined) return undefined;
-  const stretch = stretchFor(found, pdfAdvance);
+  const stretched = stretchOutline(path, stretchFor(found, pdfAdvance));
+  return found.emboldening === undefined
+    ? stretched
+    : emboldenOutline(stretched, found.emboldening);
+}
+
+function stretchOutline(path: Path, stretch: number): Path {
   if (stretch === 1) return path;
   const points = path.points.slice();
   for (let index = 0; index < points.length; index += 2) {

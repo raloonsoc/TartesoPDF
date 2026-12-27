@@ -25,6 +25,7 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 - Dibuja las fuentes Type 3, oculta las capas de contenido opcional apagadas y dibuja la apariencia de las anotaciones: sellos, firmas y campos de formulario.
 - Dibuja las imágenes escaneadas en blanco y negro comprimidas con CCITTFaxDecode (Grupo 3 y Grupo 4) y JBIG2Decode, incluidos los segmentos compartidos de /JBIG2Globals.
 - TartesoPDF estrena logo, icono y guía de marca, con una cara tallada en piedra inspirada en la civilización tartésica.
+- Dibuja el texto CJK de las fuentes `Identity` sin incrustar y los símbolos de Wingdings, Webdings y Marlett, y distingue la negrita al sustituir fuentes CJK.
 
 ### Corregido
 

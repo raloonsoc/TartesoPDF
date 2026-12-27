@@ -1,4 +1,5 @@
 import type { CidCollection } from './cid-unicode.ts';
+import { isCjkText, regionFromName, regionFromTexts } from './cjk-region.ts';
 import { type FallbackAssetId, readFallbackAsset } from './fallback-assets.ts';
 import { FontError } from './font-error.ts';
 import { parseFontProgram } from './font-program.ts';
@@ -69,11 +70,39 @@ function loadVertical(collection: CidCollection): UnicodeFallbackFont {
 export function resolveCjkFallback(
   collection: CidCollection,
   vertical: boolean,
+  emboldening: number,
 ): UnicodeFallbackFont {
   return {
     glyphForUnicode(text) {
       const font = vertical ? loadVertical(collection) : loadProgram(collection).horizontal;
-      return font.glyphForUnicode(text);
+      const found = font.glyphForUnicode(text);
+      return found === undefined || emboldening === 0 ? found : { ...found, emboldening };
+    },
+  };
+}
+
+export type ExtendedFallbackOptions = {
+  readonly latin: UnicodeFallbackFont | undefined;
+  readonly names: readonly (string | undefined)[];
+  readonly texts: () => Iterable<string>;
+  readonly vertical: boolean;
+  readonly emboldening: number;
+};
+
+export function extendWithCjk(options: ExtendedFallbackOptions): UnicodeFallbackFont {
+  const named = regionFromName(options.names);
+  let fromTexts: CidCollection | undefined;
+  function inRegion(region: CidCollection, text: string) {
+    return resolveCjkFallback(region, options.vertical, options.emboldening).glyphForUnicode(text);
+  }
+  return {
+    glyphForUnicode(text) {
+      const latin = options.latin?.glyphForUnicode(text);
+      if (latin !== undefined || !isCjkText(text)) return latin;
+      const preferred = named === undefined ? undefined : inRegion(named, text);
+      if (preferred !== undefined) return preferred;
+      fromTexts ??= regionFromTexts(options.texts());
+      return inRegion(fromTexts, text);
     },
   };
 }
