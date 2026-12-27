@@ -34,6 +34,34 @@ export function loadPageImage(
   let byStream = state.entries.get(resourceKey);
   const cached = byStream?.get(stream);
   if (cached !== undefined) return cached;
+  const source = buildImage(document, resources, stream, name, state);
+  if (source.kind === 'large') return source.image;
+  if (byStream === undefined) {
+    byStream = new Map();
+    state.entries.set(resourceKey, byStream);
+  }
+  byStream.set(stream, source.image);
+  return source.image;
+}
+
+export function loadInlineImage(
+  document: CosDocument,
+  resources: PdfDictionary | undefined,
+  stream: PdfStream,
+  state: PageImageState,
+): DrawImage {
+  return buildImage(document, resources, stream, 'en línea', state).image;
+}
+
+type BuiltImage = { readonly kind: 'cacheable' | 'large'; readonly image: DrawImage };
+
+function buildImage(
+  document: CosDocument,
+  resources: PdfDictionary | undefined,
+  stream: PdfStream,
+  name: string,
+  state: PageImageState,
+): BuiltImage {
   try {
     const header = readImageHeader(document, stream, name);
     const work = header.width * header.height;
@@ -52,14 +80,9 @@ export function loadPageImage(
     ) {
       const materialized = materializeImage(source);
       state.cachedBytes += bytes;
-      if (byStream === undefined) {
-        byStream = new Map();
-        state.entries.set(resourceKey, byStream);
-      }
-      byStream.set(stream, materialized);
-      return materialized;
+      return { kind: 'cacheable', image: materialized };
     }
-    return source;
+    return { kind: 'large', image: source };
   } catch (error) {
     if (error instanceof ImageError) {
       throw new PdfError(`Imagen /${name} inválida: ${error.message}`, undefined, {
