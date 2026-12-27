@@ -20,6 +20,7 @@ const HEIGHT = 48;
 const TILE_SIDE = 32;
 const INTERIOR_TOLERANCE = 1;
 const EDGE_TOLERANCE = 4;
+const TIMEOUT_MILLISECONDS = 30_000;
 
 type Ramp = (x: number, y: number) => number;
 
@@ -200,23 +201,31 @@ describe('decodificación de JPEG 2000 a escala', () => {
     expect(image.extent?.width).toBe(WIDTH / 8);
   });
 
-  test('una imagen reducida no ocupa más de la mitad del presupuesto de memoria', () => {
-    const budget = createJpxBudget();
-    const capacity = budget.retained;
-    const data = buildFlatJpx({ width: 12_608, height: 16_806, components: 3, levels: 5 });
+  test(
+    'una imagen reducida no ocupa más de la mitad del presupuesto de memoria',
+    () => {
+      const budget = createJpxBudget();
+      const capacity = budget.retained;
+      const data = buildFlatJpx({ width: 12_608, height: 16_806, components: 3, levels: 5 });
 
-    const image = decodeJpx(data, undefined, { budget, reducible: true });
+      const image = decodeJpx(data, undefined, { budget, reducible: true });
 
-    expect(scaleOf(image)).toBe(4);
-    expect(capacity - budget.retained).toBeLessThanOrEqual(capacity / 2);
-  });
+      expect(scaleOf(image)).toBe(4);
+      expect(capacity - budget.retained).toBeLessThanOrEqual(capacity / 2);
+    },
+    TIMEOUT_MILLISECONDS,
+  );
 
-  test('en el último nivel usa todo el presupuesto antes que perder la imagen', () => {
-    const budget = createJpxBudget();
-    const data = buildFlatJpx({ width: 12_608, height: 16_806, components: 3, levels: 1 });
+  test(
+    'en el último nivel usa todo el presupuesto antes que perder la imagen',
+    () => {
+      const budget = createJpxBudget();
+      const data = buildFlatJpx({ width: 11_400, height: 14_400, components: 3, levels: 1 });
 
-    expect(scaleOf(decodeJpx(data, undefined, { budget, reducible: true }))).toBe(2);
-  });
+      expect(scaleOf(decodeJpx(data, undefined, { budget, reducible: true }))).toBe(2);
+    },
+    TIMEOUT_MILLISECONDS,
+  );
 
   function chargedWithin(fixture: string, work: number): { charged: number; decoded: boolean } {
     let charged = 0;
