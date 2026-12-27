@@ -1,5 +1,7 @@
 # TartesoPDF
 
+![Logo de TartesoPDF: una cara tallada en piedra, con tocado y pendientes](docs/brand/readme-header.png)
+
 **Un motor de PDF escrito desde cero en TypeScript, sobre Bun.**
 
 *En sus comienzos: ya abre PDFs bien formados y sin cifrar y cuenta sus páginas, pero todavía no las dibuja.*
