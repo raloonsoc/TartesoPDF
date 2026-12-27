@@ -140,9 +140,11 @@ export function glyphThroughCmap(
     ? glyphByName(font, encoding, code)
     : glyphBySymbolCmap(font, encoding.symbolic, code);
   if (primary !== 0) return primary;
-  return namesPrimary
+  const secondary = namesPrimary
     ? glyphBySymbolCmap(font, encoding.symbolic, code)
     : glyphByName(font, encoding, code);
+  if (secondary !== 0 || encoding.names !== undefined) return secondary;
+  return lookupCmap(font, PLATFORM_WINDOWS, UNICODE_ENCODING, code);
 }
 
 export function unicodeThroughCmap(

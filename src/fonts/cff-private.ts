@@ -4,9 +4,9 @@ import {
   dictOperands,
   parseDict,
   parseIndex,
+  isDiscarded,
   tolerate,
 } from './cff-index.ts';
-import { FontError } from './font-error.ts';
 
 const TOP_PRIVATE = 18;
 const PRIVATE_SUBRS = 19;
@@ -15,6 +15,7 @@ const PRIVATE_NOMINAL_WIDTH = 21;
 
 export type CffFontDict = {
   readonly localSubrs: readonly Uint8Array[];
+  readonly reliableWidths: boolean;
   readonly defaultWidthX: number;
   readonly nominalWidthX: number;
 };
@@ -25,7 +26,10 @@ export const DEFAULT_FONT_DICT: CffFontDict = {
   defaultWidthX: 0,
   nominalWidthX: 0,
   localSubrs: [],
+  reliableWidths: true,
 };
+
+export const DAMAGED_FONT_DICT: CffFontDict = { ...DEFAULT_FONT_DICT, reliableWidths: false };
 
 function readLocalSubrs(
   bytes: Uint8Array,
@@ -35,16 +39,15 @@ function readLocalSubrs(
   subrs: Map<number, readonly Uint8Array[]>,
 ): readonly Uint8Array[] {
   if (subrsOffset === undefined) return [];
+  if (!Number.isInteger(subrsOffset) || subrsOffset < 0) {
+    damage.push('La entrada Subrs de la Private DICT CFF no es válida');
+    return [];
+  }
   const known = subrs.get(offset + subrsOffset);
   if (known !== undefined) return known;
   const entries = tolerate<readonly Uint8Array[]>(
     damage,
-    () => {
-      if (!Number.isInteger(subrsOffset) || subrsOffset < 0) {
-        throw new FontError('La entrada Subrs de la Private DICT CFF no es válida');
-      }
-      return parseIndex(bytes, offset + subrsOffset, damage, true).entries;
-    },
+    () => parseIndex(bytes, offset + subrsOffset, damage).entries,
     () => [],
   );
   subrs.set(offset + subrsOffset, entries);
@@ -72,9 +75,10 @@ function readPrivate(
     offset > bytes.length
   ) {
     damage.push('La entrada Private del Dict CFF no es válida');
-    return DEFAULT_FONT_DICT;
+    return DAMAGED_FONT_DICT;
   }
-  if (offset + size > bytes.length) damage.push('La Private DICT CFF está truncada');
+  const truncated = offset + size > bytes.length;
+  if (truncated) damage.push('La Private DICT CFF está truncada');
   if (size === 0) return DEFAULT_FONT_DICT;
   const key = `${offset}:${size}`;
   const known = dicts.get(key);
@@ -83,6 +87,10 @@ function readPrivate(
   const font = {
     defaultWidthX: dictNumber(privateDict, PRIVATE_DEFAULT_WIDTH) ?? 0,
     nominalWidthX: dictNumber(privateDict, PRIVATE_NOMINAL_WIDTH) ?? 0,
+    reliableWidths:
+      !truncated &&
+      !isDiscarded(privateDict, PRIVATE_DEFAULT_WIDTH) &&
+      !isDiscarded(privateDict, PRIVATE_NOMINAL_WIDTH),
     localSubrs: readLocalSubrs(
       bytes,
       offset,

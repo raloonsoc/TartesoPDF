@@ -7,11 +7,18 @@ const MAX_FONT_DICTS = 256;
 const FD_SELECT_FORMAT_0 = 0;
 const FD_SELECT_FORMAT_3 = 3;
 
+function checkedFontDict(fd: number, fontDictCount: number, damage: string[]): number {
+  if (fd < fontDictCount) return fd;
+  damage.push(`El FDSelect CFF apunta a un Font DICT fuera de rango: ${fd}`);
+  return fontDictCount;
+}
+
 export function readFdSelect(
   bytes: Uint8Array,
   offset: number,
   glyphCount: number,
   fontDictCount: number,
+  damage: string[],
 ): Uint16Array {
   if (!Number.isInteger(offset) || offset < 0 || offset >= bytes.length) {
     throw new FontError('El FDSelect CFF apunta fuera del fichero');
@@ -24,10 +31,7 @@ export function readFdSelect(
     }
     for (let glyph = 0; glyph < glyphCount; glyph++) {
       const fd = bytes[offset + 1 + glyph] ?? 0;
-      if (fd >= fontDictCount) {
-        throw new FontError(`El FDSelect CFF apunta a un Font DICT fuera de rango: ${fd}`);
-      }
-      select[glyph] = fd;
+      select[glyph] = checkedFontDict(fd, fontDictCount, damage);
     }
     return select;
   }
@@ -47,10 +51,7 @@ export function readFdSelect(
   for (let index = 0; index < rangeCount; index++) {
     const rangeOffset = rangesStart + index * 3;
     const first = readU16(bytes, rangeOffset);
-    const fd = bytes[rangeOffset + 2] ?? 0;
-    if (fd >= fontDictCount) {
-      throw new FontError(`El FDSelect CFF apunta a un Font DICT fuera de rango: ${fd}`);
-    }
+    const fd = checkedFontDict(bytes[rangeOffset + 2] ?? 0, fontDictCount, damage);
     if (index === 0 && first !== 0) {
       throw new FontError('El FDSelect CFF formato 3 no empieza en el glifo 0');
     }

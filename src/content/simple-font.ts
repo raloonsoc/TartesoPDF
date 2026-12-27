@@ -246,7 +246,9 @@ class SimpleFont implements PdfFont {
       }
       if (program?.kind === 'outline') name = program.font.encodingNameForCode(code);
       else if (names === undefined && !this.options.symbolic) {
-        name = baseEncoding('StandardEncoding')[code];
+        const standard = baseEncoding('StandardEncoding')[code];
+        const fallbackText = standard === undefined ? undefined : unicodeForGlyphName(standard);
+        return this.unicodeFromCmap(code) ?? fallbackText;
       }
     }
     const named = name === undefined || name.length === 0 ? undefined : unicodeForGlyphName(name);

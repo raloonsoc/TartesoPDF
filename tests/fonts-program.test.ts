@@ -10,6 +10,7 @@ import { buildType1, type1Op, type1Program } from './type1-builder.ts';
 
 const EMPTY = cffProgram([cffOp(14)]);
 const SQUARE = cffProgram([500, 0, 0, cffOp(21), 500, 0, cffOp(5), 0, 500, cffOp(5), cffOp(14)]);
+const SQUARE_POINTS = [0, 0, 500, 0, 500, 500];
 const CFF = buildCff({
   glyphs: [
     { name: '.notdef', charstring: EMPTY },
@@ -17,7 +18,15 @@ const CFF = buildCff({
   ],
 });
 
-const TRIANGLE = cffProgram([600, 0, 0, cffOp(21), 500, 0, cffOp(5), 0, 500, cffOp(5), cffOp(14)]);
+const TRIANGLE = cffProgram([600, 0, 0, cffOp(21), 300, 0, cffOp(5), 0, 900, cffOp(5), cffOp(14)]);
+const TRIANGLE_POINTS = [0, 0, 300, 0, 300, 900];
+
+function withDamagedOperand(bytes: Uint8Array, operator: number): Uint8Array {
+  const output = bytes.slice();
+  const start = output.findIndex((byte, index) => byte === 29 && output[index + 5] === operator);
+  output.set([22, 139, 139, 139, 139], start);
+  return output;
+}
 
 function charsetOperand(bytes: Uint8Array): number[] {
   const start = bytes.findIndex((byte, index) => byte === 29 && bytes[index + 5] === 15);
@@ -189,25 +198,94 @@ describe('CFF dañado', () => {
     1 + EMPTY.length + 2 * SQUARE.length + TRIANGLE.length,
   ];
 
-  test('un desplazamiento disparado cuesta una sola entrada', () => {
-    const broken = offsets.map((offset, index) => (index === 2 ? 250 : offset));
-    const font = damaged(patch(distinct, offsets, broken));
-    expect(font.outline(1).points).toHaveLength(6);
+  function points(font: ReturnType<typeof damaged>, glyph: number): number[] {
+    return [...font.outline(glyph).points];
+  }
+
+  function withOffset(index: number, value: number) {
+    const broken = offsets.map((offset, position) => (position === index ? value : offset));
+    return damaged(patch(distinct, offsets, broken));
+  }
+
+  test('un desplazamiento disparado cuesta sus dos entradas vecinas', () => {
+    const font = withOffset(2, 250);
+    expect(() => font.outline(1)).toThrow(FontError);
     expect(() => font.outline(2)).toThrow(FontError);
-    expect(font.outline(3).points).toHaveLength(6);
+    expect(points(font, 3)).toEqual(SQUARE_POINTS);
   });
 
   test('un desplazamiento hundido no dibuja el glifo de otra entrada', () => {
-    const broken = offsets.map((offset, index) => (index === 2 ? 1 : offset));
-    const font = damaged(patch(distinct, offsets, broken));
+    const font = withOffset(2, 1);
     expect(() => font.outline(2)).toThrow(FontError);
-    expect(font.outline(3).points).toHaveLength(6);
+    expect(() => font.outline(1)).toThrow(FontError);
+    expect(points(font, 3)).toEqual(SQUARE_POINTS);
+  });
+
+  test('tras un charstring vacío se descarta el siguiente', () => {
+    const font = withOffset(2, offsets[1] ?? 0);
+    expect(() => font.outline(1)).toThrow(FontError);
+    expect(() => font.outline(2)).toThrow(FontError);
+    expect(points(font, 3)).toEqual(SQUARE_POINTS);
+  });
+
+  test('distingue un charset dañado de uno ausente', () => {
+    const font = damaged(withDamagedOperand(CFF, 15));
+    expect(font.reliableNames).toBe(false);
+    expect(font.encodingNameForCode(65)).toBeUndefined();
+  });
+
+  test('distingue una codificación dañada de una ausente', () => {
+    expect(damaged(withDamagedOperand(CFF, 16)).reliableEncoding).toBe(false);
+  });
+
+  test('no se fía de los anchos de un Private dañado', () => {
+    const font = damaged(patch(CFF, [29, 0, 0, 0, 0, 21], [22, 139, 139, 139, 139, 21]));
+    expect(() => font.advanceWidth(1)).toThrow(FontError);
+    expect(points(font, 1)).toEqual(SQUARE_POINTS);
+  });
+
+  test('una entrada de FDSelect fuera de rango solo cuesta su glifo', () => {
+    const bytes = buildCidCff({
+      glyphs: [EMPTY, SQUARE, EMPTY, EMPTY],
+      cids: [0, 1, 2, 3],
+      fdSelect: [0, 0, 1, 1],
+      fontDicts: [{ defaultWidthX: 500 }, { defaultWidthX: 600 }],
+    });
+    const font = damaged(patch(bytes, [0, 0, 0, 1, 1], [0, 0, 7, 1, 1]));
+    expect(font.advanceWidth(3)).toBe(600);
+    expect(() => font.outline(1)).toThrow(FontError);
+  });
+
+  test('un Subrs inválido no lee las subrutinas compartidas de otro Font DICT', () => {
+    const subr = cffProgram([500, 0, cffOp(5), cffOp(11)]);
+    const caller = cffProgram([0, 0, cffOp(21), -107, cffOp(10), cffOp(14)]);
+    const bytes = buildCidCff({
+      glyphs: [EMPTY, caller, caller],
+      cids: [0, 1, 2],
+      fdSelect: [0, 0, 1],
+      fontDicts: [{ localSubrs: [subr] }, {}],
+    });
+    const view = new DataView(bytes.buffer);
+    const privates: number[] = [];
+    for (let index = 0; index < bytes.length - 11; index++) {
+      if (bytes[index] === 29 && bytes[index + 5] === 29 && bytes[index + 10] === 18) {
+        privates.push(view.getUint32(index + 6));
+      }
+    }
+    const [first = 0, second = 0] = privates;
+    const subrsValue = (offset: number) => offset + 13;
+    const target = first + view.getInt32(subrsValue(first));
+    view.setInt32(subrsValue(second), target - second);
+    const font = damaged(bytes);
+    expect(points(font, 1).length).toBeGreaterThan(0);
+    expect(() => font.outline(2)).toThrow(FontError);
   });
 
   test('un primer desplazamiento corrupto se repone', () => {
     const broken = offsets.map((offset, index) => (index === 0 ? 0 : offset));
     const font = damaged(patch(distinct, offsets, broken));
-    expect(font.outline(1).points).toHaveLength(6);
+    expect(points(font, 1)).toEqual(SQUARE_POINTS);
+    expect(points(font, 2)).toEqual(TRIANGLE_POINTS);
   });
 
   test('lee una sola vez el Private que comparten varios Font DICT', () => {

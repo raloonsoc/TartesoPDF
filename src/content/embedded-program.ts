@@ -53,35 +53,35 @@ export class EmbeddedProgram<Substitute> {
   }
 
   outline(program: FontProgram, glyph: number): Path | undefined {
-    return this.readGlyph(glyph, () =>
-      scaleOutline(program.font.unitsPerEm, program.font.outline(glyph)),
-    );
-  }
-
-  advance(program: FontProgram, glyph: number): number | undefined {
-    if (this.advances.has(glyph)) return this.advances.get(glyph);
-    const advance = this.readGlyph(
-      glyph,
-      () => program.font.advanceWidth(glyph) / program.font.unitsPerEm,
-    );
-    this.advances.set(glyph, advance);
-    return advance;
-  }
-
-  private readGlyph<Value>(glyph: number, read: () => Value): Value | undefined {
     if (this.brokenGlyphs.has(glyph)) {
       this.reportProblems();
       return undefined;
     }
     try {
-      return read();
+      return scaleOutline(program.font.unitsPerEm, program.font.outline(glyph));
     } catch (error) {
-      if (!(error instanceof FontError)) throw error;
+      this.noteBrokenGlyph(glyph, error);
       this.brokenGlyphs.add(glyph);
-      this.glyphIssue ??= `La fuente /${this.options.name} tiene glifos ilegibles que se omiten (el primero, el ${glyph}: ${error.message})`;
-      this.reportProblems();
       return undefined;
     }
+  }
+
+  advance(program: FontProgram, glyph: number): number | undefined {
+    if (this.advances.has(glyph)) return this.advances.get(glyph);
+    let advance: number | undefined;
+    try {
+      advance = program.font.advanceWidth(glyph) / program.font.unitsPerEm;
+    } catch (error) {
+      this.noteBrokenGlyph(glyph, error);
+    }
+    this.advances.set(glyph, advance);
+    return advance;
+  }
+
+  private noteBrokenGlyph(glyph: number, error: unknown): void {
+    if (!(error instanceof FontError)) throw error;
+    this.glyphIssue ??= `La fuente /${this.options.name} tiene glifos ilegibles que se omiten (el primero, el ${glyph}: ${error.message})`;
+    this.reportProblems();
   }
 
   private read(): LoadedProgram<Substitute> {

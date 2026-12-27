@@ -13,14 +13,14 @@ import {
   parseDict,
   parseIndex,
   requireOffset,
+  requireReadable,
   tolerate,
 } from './cff-index.ts';
-import { type CffFontDict, createPrivateReader, DEFAULT_FONT_DICT } from './cff-private.ts';
+import { type CffFontDict, createPrivateReader, DAMAGED_FONT_DICT } from './cff-private.ts';
 import { baseEncoding } from './encodings.ts';
 import { BrokenCharstringError, FontError } from './font-error.ts';
 import type { Outline } from './outline.ts';
 import type { OutlineFont } from './outline-font.ts';
-import { readSfntTables } from './sfnt.ts';
 import { runType2Charstring, type Type2Context } from './type-2-charstring.ts';
 
 const HEADER_MIN_SIZE = 4;
@@ -39,7 +39,6 @@ const MAX_UNITS_PER_EM = 16_384;
 const BYTE_LIMIT = 256;
 const MAX_SEAC_DEPTH = 8;
 const MAX_OUTLINE_VERBS = 200_000;
-const OTTO_BYTES = [0x4f, 0x54, 0x54, 0x4f] as const;
 const EMPTY_OUTLINE: Outline = { verbs: new Uint8Array(0), points: new Float64Array(0) };
 
 type GlyphResult = {
@@ -95,7 +94,7 @@ function parseCffData(bytes: Uint8Array): CffData {
   cursor = stringIndex.next;
   const globalSubrs = tolerate<readonly Uint8Array[]>(
     damage,
-    () => parseIndex(bytes, cursor, damage, true).entries,
+    () => parseIndex(bytes, cursor, damage).entries,
     () => [],
   );
   const topBytes = topIndex.entries[0];
@@ -123,19 +122,22 @@ function parseCffData(bytes: Uint8Array): CffData {
     const fonts = tolerate(
       damage,
       () => readCidFontDicts(bytes, top, damage, readPrivate),
-      () => [DEFAULT_FONT_DICT],
+      () => [DAMAGED_FONT_DICT],
     );
     const fdSelect = tolerate(
       damage,
       () => {
         const offset = requireOffset(top, TOP_FDSELECT, 'FDSelect');
-        return readFdSelect(bytes, offset, charStrings.length, fonts.length);
+        return readFdSelect(bytes, offset, charStrings.length, fonts.length, damage);
       },
       () => new Uint16Array(charStrings.length),
     );
     const cids = tolerate(
       damage,
-      () => readCffCidCharset(bytes, charsetOffset, charStrings.length),
+      () => {
+        requireReadable(top, TOP_CHARSET, 'charset');
+        return readCffCidCharset(bytes, charsetOffset, charStrings.length);
+      },
       () => identitySids(charStrings.length),
     );
     const cidToGlyph = new Map<number, number>();
@@ -162,7 +164,10 @@ function parseCffData(bytes: Uint8Array): CffData {
   let reliableEncoding = true;
   const charset = tolerate(
     damage,
-    () => readCffCharset(bytes, charsetOffset, charStrings.length, stringIndex.entries),
+    () => {
+      requireReadable(top, TOP_CHARSET, 'charset');
+      return readCffCharset(bytes, charsetOffset, charStrings.length, stringIndex.entries);
+    },
     () => {
       reliableNames = false;
       return identityCffCharset(charStrings.length, stringIndex.entries);
@@ -170,7 +175,10 @@ function parseCffData(bytes: Uint8Array): CffData {
   );
   const codeToGlyph = tolerate(
     damage,
-    () => readCffEncoding(bytes, dictNumber(top, TOP_ENCODING) ?? 0, charset),
+    () => {
+      requireReadable(top, TOP_ENCODING, 'Encoding');
+      return readCffEncoding(bytes, dictNumber(top, TOP_ENCODING) ?? 0, charset);
+    },
     () => {
       reliableEncoding = false;
       return readCffEncoding(bytes, 0, charset);
@@ -192,17 +200,7 @@ function parseCffData(bytes: Uint8Array): CffData {
   };
 }
 
-function hasOttoHeader(bytes: Uint8Array): boolean {
-  if (bytes.length < OTTO_BYTES.length) return false;
-  for (let index = 0; index < OTTO_BYTES.length; index++) {
-    if (bytes[index] !== OTTO_BYTES[index]) return false;
-  }
-  return true;
-}
-
-export function parseCff(input: Uint8Array): OutlineFont {
-  const bytes = hasOttoHeader(input) ? readSfntTables(input).get('CFF ') : input;
-  if (bytes === undefined) throw new FontError("La fuente OpenType no contiene la tabla 'CFF '");
+export function parseCff(bytes: Uint8Array): OutlineFont {
   const data = parseCffData(bytes);
   const cache = new Map<number, GlyphResult>();
   const activeGlyphs = new Set<number>();
@@ -293,6 +291,8 @@ export function parseCff(input: Uint8Array): OutlineFont {
     },
     advanceWidth(glyph: number): number {
       if (!glyphIsValid(glyph)) return 0;
+      const fontDict = data.fonts[data.fdSelect?.[glyph] ?? 0];
+      if (fontDict?.reliableWidths === false) throw new FontError('Los anchos CFF no son fiables');
       try {
         return runGlyph(glyph, 0).advanceWidth;
       } catch (error) {

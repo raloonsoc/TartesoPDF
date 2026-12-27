@@ -1,6 +1,6 @@
 import { ByteReader } from './byte-reader.ts';
 
-export type AdvanceWidths = (glyph: number) => number;
+export type AdvanceWidths = (glyph: number) => number | undefined;
 
 const HHEA_MIN_LENGTH = 36;
 const HHEA_NUMBER_OF_METRICS_OFFSET = 34;
@@ -28,8 +28,8 @@ export function parseHorizontalMetrics(
   const numberOfMetrics = Math.min(declared, Math.floor(hmtx.length / METRIC_SIZE));
   if (numberOfMetrics === 0) return undefined;
   const metrics = new ByteReader(hmtx);
-  return (glyph: number): number => {
-    if (!Number.isInteger(glyph) || glyph < 0 || glyph >= glyphCount) return 0;
+  return (glyph: number): number | undefined => {
+    if (!Number.isInteger(glyph) || glyph < 0 || glyph >= glyphCount) return undefined;
     const metricIndex = glyph < numberOfMetrics ? glyph : numberOfMetrics - 1;
     return metrics.u16At(metricIndex * METRIC_SIZE);
   };

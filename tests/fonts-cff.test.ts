@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { parseFontProgram } from '../src/fonts/font-program.ts';
 import { parseCff } from '../src/fonts/cff.ts';
 import { parseDict } from '../src/fonts/cff-index.ts';
 import { FontError } from '../src/fonts/font-error.ts';
+import type { OutlineFont } from '../src/fonts/outline-font.ts';
 import { type Outline, PathVerb } from '../src/fonts/outline.ts';
 import { runType2Charstring } from '../src/fonts/type-2-charstring.ts';
 import { buildCff, cffOp, cffProgram, wrapOtto } from './cff-builder.ts';
@@ -53,6 +55,12 @@ function expectOnlyFontErrors(bytes: Uint8Array): void {
   } catch (error) {
     expect(error).toBeInstanceOf(FontError);
   }
+}
+
+function parseOutline(bytes: Uint8Array): OutlineFont {
+  const program = parseFontProgram(bytes);
+  if (program.kind !== 'outline') throw new Error('Se esperaba una CFF');
+  return program.font;
 }
 
 describe('parseCff', () => {
@@ -174,15 +182,15 @@ describe('parseCff', () => {
       encoding: { kind: 'format0', codes: [65] },
     });
     const otto = wrapOtto(cff);
-    const font = parseCff(otto);
+    const font = parseOutline(otto);
     expect(font.glyphCount).toBe(2);
     expect(font.glyphForEncodingCode(65)).toBe(1);
     expect(values(font.outline(1)).points).toEqual([0, 0, 500, 0, 500, 500, 0, 500]);
     const truncatedData = wrapOtto(cff, { data: cff.subarray(0, cff.length - 4) });
-    expect(parseCff(truncatedData).damage).toContain('La Private DICT CFF está truncada');
-    expect(() => parseCff(otto.subarray(0, 24))).toThrow(FontError);
-    expect(() => parseCff(wrapOtto(cff, { tag: 'glyf' }))).toThrow(FontError);
-    const overlong = parseCff(wrapOtto(cff, { declaredLength: cff.length + 100 }));
+    expect(parseOutline(truncatedData).damage).toContain('La Private DICT CFF está truncada');
+    expect(() => parseFontProgram(otto.subarray(0, 24))).toThrow(FontError);
+    expect(() => parseFontProgram(wrapOtto(cff, { tag: 'glyf' }))).toThrow(FontError);
+    const overlong = parseOutline(wrapOtto(cff, { declaredLength: cff.length + 100 }));
     expect(overlong.glyphForName('A')).toBe(1);
   });
 

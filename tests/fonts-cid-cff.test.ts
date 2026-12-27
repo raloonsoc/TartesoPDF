@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { parseFontProgram } from '../src/fonts/font-program.ts';
 import { parseCff } from '../src/fonts/cff.ts';
 import { FontError } from '../src/fonts/font-error.ts';
 import { type Outline, PathVerb } from '../src/fonts/outline.ts';
@@ -68,7 +69,9 @@ describe('CFF CID-keyed con ROS, FDArray, FDSelect y Subrs locales', () => {
   });
 
   test('lee una CFF CID-keyed envuelta en un contenedor OpenType OTTO', () => {
-    const font = parseCff(wrapOtto(cidCff()));
+    const program = parseFontProgram(wrapOtto(cidCff()));
+    if (program.kind !== 'outline') throw new Error('Se esperaba una CFF');
+    const { font } = program;
     expect(font.isCidKeyed).toBe(true);
     expect(font.glyphForCid(9)).toBe(2);
     expect(values(font.outline(2)).points).toEqual([0, 0, 500, 0, 250, 500]);

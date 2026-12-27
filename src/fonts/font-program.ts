@@ -40,7 +40,7 @@ function withFallbackAdvances(font: OutlineFont, metrics: AdvanceWidths): Outlin
       } catch (error) {
         if (!(error instanceof FontError)) throw error;
         const advance = metrics(glyph);
-        if (advance > 0) return advance;
+        if (advance !== undefined) return advance;
       }
       return font.advanceWidth(glyph);
     },

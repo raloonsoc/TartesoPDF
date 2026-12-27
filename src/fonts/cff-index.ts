@@ -63,7 +63,7 @@ export function parseIndex(
   data: Uint8Array,
   start: number,
   damage?: string[],
-  selfDelimiting = false,
+  nonEmpty = false,
 ): CffIndex {
   if (!Number.isInteger(start) || start < 0 || start + INDEX_COUNT_SIZE > data.length) {
     throw new FontError(`Índice CFF fuera de los límites en el desplazamiento ${start}`);
@@ -92,24 +92,23 @@ export function parseIndex(
   for (let index = 0; index <= count; index++) {
     offsets[index] = readOffset(data, offsetsStart + index * offSize, offSize);
   }
+  offsets[0] = 1;
   const declaredEnd = offsets[count] ?? 0;
-  const { reliable, highest } = checkOffsets(offsets, limit);
+  const { doubtful, highest } = checkOffsets(offsets, limit);
   const entries: Uint8Array[] = [];
-  let following = 0;
+  let previousEmpty = false;
   let lost = 0;
   for (let index = 0; index < count; index++) {
     const begin = offsets[index] ?? 0;
-    following = Math.max(following, index + 1);
-    while (following <= count && reliable[following] !== 1) following++;
-    const bounded = following === index + 1;
-    if (reliable[index] !== 1 || (!bounded && !selfDelimiting)) {
+    const end = offsets[index + 1] ?? 0;
+    const unreliable = doubtful[index] === 1 || doubtful[index + 1] === 1;
+    if (unreliable || previousEmpty) {
       entries.push(data.subarray(dataStart, dataStart));
       lost++;
-      continue;
+    } else {
+      entries.push(data.subarray(base + begin, base + end));
     }
-    const end = following <= count ? (offsets[following] ?? limit) : limit;
-    entries.push(data.subarray(base + begin, base + end));
-    if (!bounded) noteDamage(damage, 'Una entrada de un INDEX no tiene un final fiable');
+    previousEmpty = nonEmpty && !unreliable && begin === end;
   }
   if (lost > 0) noteDamage(damage, `${lost} entradas perdidas en un INDEX`);
   const usableEnd = declaredEnd >= 1 && declaredEnd <= limit ? declaredEnd : highest;
@@ -119,26 +118,23 @@ export function parseIndex(
 function checkOffsets(
   offsets: Uint32Array,
   limit: number,
-): { reliable: Uint8Array; highest: number } {
-  const reliable = new Uint8Array(offsets.length);
+): { doubtful: Uint8Array; highest: number } {
+  const doubtful = new Uint8Array(offsets.length);
   let highest = 1;
   for (let index = 0; index < offsets.length; index++) {
     const offset = offsets[index] ?? 0;
-    if (offset < highest || offset > limit) continue;
-    const next = offsets[index + 1];
-    if (next !== undefined && next >= highest && offset > next) {
-      const afterNext = offsets[index + 2];
-      if (afterNext === undefined || offset <= afterNext) index++;
+    if (offset < highest || offset > limit) {
+      doubtful[index] = 1;
       continue;
     }
-    reliable[index] = 1;
-    highest = offset;
+    const next = offsets[index + 1];
+    if (next !== undefined && next >= 1 && next <= limit && offset > next) {
+      doubtful[index] = 1;
+      doubtful[index + 1] = 1;
+    }
+    if (doubtful[index] !== 1) highest = offset;
   }
-  if (reliable[0] !== 1) {
-    offsets[0] = 1;
-    reliable[0] = 1;
-  }
-  return { reliable, highest };
+  return { doubtful, highest };
 }
 
 function readReal(data: Uint8Array, start: number): { value: number; next: number } {
@@ -264,8 +260,8 @@ export function parseDict(data: Uint8Array, damage?: string[]): CffDict {
         position++;
         key = ESCAPED_OPERATOR_BASE + second;
       }
-      if (problem === undefined) result.set(key, operands.slice());
-      else noteDamage(damage, problem);
+      result.set(key, problem === undefined ? operands.slice() : []);
+      if (problem !== undefined) noteDamage(damage, problem);
       operands.length = 0;
       problem = undefined;
       continue;
@@ -309,4 +305,12 @@ export function requireOffset(dict: CffDict, key: number, label: string): number
     throw new FontError(`La fuente CFF no declara un ${label} válido`);
   }
   return value;
+}
+
+export function isDiscarded(dict: CffDict, key: number): boolean {
+  return dict.get(key)?.length === 0;
+}
+
+export function requireReadable(dict: CffDict, key: number, label: string): void {
+  if (isDiscarded(dict, key)) throw new FontError(`La entrada ${label} del Dict CFF está dañada`);
 }
