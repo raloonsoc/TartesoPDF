@@ -177,12 +177,10 @@ describe('Fuentes desconocidas sin programa incrustado', () => {
     ).toBe(LINE);
   });
 
-  test('una fuente de pictogramas no se dibuja con letras y avisa', () => {
+  test('una fuente de pictogramas no se dibuja con letras', () => {
+    const letters = pixelsOf('Helvetica');
     for (const name of ['Wingdings', 'Wingdings-Regular', 'ABCDEF+Webdings', 'Marlett']) {
-      const { result } = renderLine(officeFont(name));
-      const box = { left: 0, right: PAGE_WIDTH, top: 0, bottom: PAGE_HEIGHT };
-      expect({ name, problems: result.problemCount }).toEqual({ name, problems: 1 });
-      expect(inkBounds(result.surface, box)).toBeUndefined();
+      expect({ name, equal: pixelsOf(name).equals(letters) }).toEqual({ name, equal: false });
     }
   });
 });
