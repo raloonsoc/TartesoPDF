@@ -12,7 +12,7 @@ const MIN_REDUCED_PIXELS = 1 << 20;
 const SAMPLES_PER_DEVICE_PIXEL = 16;
 const SAMPLES_PER_IMAGE_PIXEL = 16;
 
-const reductions = new WeakMap<ImagePlane, ImagePlane>();
+const planeReductions = new WeakMap<ImagePlane, ImagePlane>();
 
 export function reducePlane(
   plane: ImagePlane,
@@ -26,13 +26,13 @@ export function reducePlane(
   const height = reducedSize(plane.height, image.height, deviceHeight);
   if (width === plane.width && height === plane.height) return plane;
   if (width * height > MAX_BUFFERED_SOURCE_BYTES) return plane;
-  const known = reductions.get(plane);
+  const known = planeReductions.get(plane);
   if (known?.width === width && known.height === height) return known;
   const work = plane.width * plane.height;
   checkImageWork(work);
   charge?.(work);
   const reduced = averagePlane(plane, width, height);
-  reductions.set(plane, reduced);
+  planeReductions.set(plane, reduced);
   return reduced;
 }
 
@@ -59,17 +59,17 @@ export type Reduction = {
   readonly validRows: number;
 };
 
-const imageReductions = new WeakMap<RasterImage, Reduction>();
+const imageReductions: ReductionCache = new WeakMap();
 
 export function reduceImage(
   image: RasterImage,
   width: number,
   height: number,
   charge?: WorkCharge,
+  channels = imageChannels(image),
 ): Reduction {
-  const known = imageReductions.get(image);
-  if (known?.image.width === width && known.image.height === height) return known;
-  const channels = imageChannels(image);
+  const known = knownReduction(imageReductions, image, width, height);
+  if (known !== undefined) return known;
   const { data, sourceRows } = averageRows(image, width, height, channels, charge);
   const rowBytes = width * channels;
   const reduction: Reduction = {
@@ -81,8 +81,34 @@ export function reduceImage(
     },
     validRows: (sourceRows * height) / image.height,
   };
-  imageReductions.set(image, reduction);
+  rememberReduction(imageReductions, image, reduction);
   return reduction;
+}
+
+export type ReductionCache = WeakMap<RasterImage, Map<string, Reduction>>;
+
+export function knownReduction(
+  cache: ReductionCache,
+  source: RasterImage,
+  width: number,
+  height: number,
+): Reduction | undefined {
+  return cache.get(source)?.get(`${width}x${height}`);
+}
+
+export function rememberReduction(
+  cache: ReductionCache,
+  source: RasterImage,
+  reduction: Reduction,
+): void {
+  const bySize = cache.get(source) ?? new Map<string, Reduction>();
+  let kept = 0;
+  for (const { image } of [reduction, ...bySize.values()]) {
+    kept += image.width * image.height * imageChannels(image);
+  }
+  if (kept > MAX_BUFFERED_SOURCE_BYTES) bySize.clear();
+  bySize.set(`${reduction.image.width}x${reduction.image.height}`, reduction);
+  cache.set(source, bySize);
 }
 
 function averageRows(
@@ -180,6 +206,10 @@ function addRow(
   }
 }
 
-function* planeRows(data: Uint8Array, rowBytes: number, height: number): Generator<Uint8Array> {
+export function* planeRows(
+  data: Uint8Array,
+  rowBytes: number,
+  height: number,
+): Generator<Uint8Array> {
   for (let y = 0; y < height; y++) yield data.subarray(y * rowBytes, (y + 1) * rowBytes);
 }

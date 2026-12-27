@@ -1,3 +1,5 @@
+import { type ImagePlane, imageExtent } from './image-draw-types.ts';
+
 export type MergedAxis = {
   readonly count: number;
   readonly edges: Float64Array;
@@ -80,4 +82,28 @@ export function lastSegment(axis: MergedAxis, end: number): number {
     else low = middle + 1;
   }
   return low;
+}
+
+export function mergeGrids(
+  image: ImagePlane,
+  plane: ImagePlane,
+): { readonly columns: MergedAxis; readonly rows: MergedAxis } {
+  if (image.extent === undefined && plane.extent === undefined) {
+    return {
+      columns: mergeAxes(image.width, plane.width),
+      rows: mergeAxes(image.height, plane.height),
+    };
+  }
+  const first = imageExtent(image);
+  const second = imageExtent(plane);
+  return {
+    columns: mergeWindows(
+      { size: image.width, start: first.left, length: first.width },
+      { size: plane.width, start: second.left, length: second.width },
+    ),
+    rows: mergeWindows(
+      { size: image.height, start: first.top, length: first.height },
+      { size: plane.height, start: second.top, length: second.height },
+    ),
+  };
 }

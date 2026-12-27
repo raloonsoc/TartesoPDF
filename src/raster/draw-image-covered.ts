@@ -12,16 +12,11 @@ import {
   imageExtent,
   MAX_BUFFERED_SOURCE_BYTES,
   MAX_IMAGE_DRAW_WORK,
+  type Orientation,
   type RasterImage,
   type RasterMatrix,
 } from './image-draw-types.ts';
-import {
-  firstSegment,
-  lastSegment,
-  type MergedAxis,
-  mergeAxes,
-  mergeWindows,
-} from './image-grid.ts';
+import { firstSegment, lastSegment, type MergedAxis, mergeGrids } from './image-grid.ts';
 import { RasterError } from './raster-error.ts';
 import { reducePlane } from './reduce-plane.ts';
 import type { Surface } from './surface.ts';
@@ -29,8 +24,6 @@ import type { Surface } from './surface.ts';
 const MAX_CHANNEL = 255;
 const FULL_COVERAGE = 1 - 1e-9;
 const SPAN_EPSILON = 1e-12;
-
-export type Orientation = 'straight' | 'swapped' | 'oblique';
 
 type Sampler = {
   readonly columns: MergedAxis;
@@ -122,30 +115,6 @@ export function drawCovered(
     return;
   }
   drawStraight(target, sampler, placed, orientation === 'swapped');
-}
-
-function mergeGrids(
-  image: ImagePlane,
-  plane: ImagePlane,
-): { readonly columns: MergedAxis; readonly rows: MergedAxis } {
-  if (image.extent === undefined && plane.extent === undefined) {
-    return {
-      columns: mergeAxes(image.width, plane.width),
-      rows: mergeAxes(image.height, plane.height),
-    };
-  }
-  const first = imageExtent(image);
-  const second = imageExtent(plane);
-  return {
-    columns: mergeWindows(
-      { size: image.width, start: first.left, length: first.width },
-      { size: plane.width, start: second.left, length: second.width },
-    ),
-    rows: mergeWindows(
-      { size: image.height, start: first.top, length: first.height },
-      { size: plane.height, start: second.top, length: second.height },
-    ),
-  };
 }
 
 function loadPlanes(sampler: Sampler, samplingWork: number): void {

@@ -315,3 +315,37 @@ describe('imágenes que caben enteras', () => {
     TIMEOUT_MILLISECONDS,
   );
 });
+
+describe('imágenes muy reducidas dibujadas giradas', () => {
+  const SIDE = 2048;
+  const CHECKER = 2;
+  const PALETTE = '[/Indexed /DeviceRGB 2 <000000 FF0000 FFFFFF>]';
+
+  function checker(index: number): Uint8Array {
+    const data = new Uint8Array(SIDE * SIDE);
+    for (let y = 0; y < SIDE; y++) {
+      for (let x = 0; x < SIDE; x++) {
+        const odd = (Math.floor(x / CHECKER) + Math.floor(y / CHECKER)) % 2 === 1;
+        data[y * SIDE + x] = odd ? index : 0;
+      }
+    }
+    return data;
+  }
+
+  test.each([
+    ['promedia los colores de la paleta y nunca los índices', 2, ''],
+    ['no tiñe con los píxeles que quita la máscara por color', 1, '/Mask [1 1]'],
+  ])('%s', (_name, index, mask) => {
+    const { colorAt, problems } = render(
+      {
+        image: `/Width ${SIDE} /Height ${SIDE} /ColorSpace ${PALETTE} /BitsPerComponent 8 ${mask}`,
+        data: checker(index),
+        content: '400 300 -300 400 300 0 cm /Im Do',
+      },
+      160,
+    );
+
+    expect(problems).toEqual([]);
+    expectColor(colorAt(0.5, 0.5), [128, 128, 128]);
+  });
+});
