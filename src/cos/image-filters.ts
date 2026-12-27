@@ -33,7 +33,12 @@ type Jbig2Stream = {
   readonly globals: PdfObject;
 };
 
-export type EncodedImageStream = DctStream | CcittStream | Jbig2Stream;
+type JpxStream = {
+  readonly kind: 'jpx';
+  readonly data: Uint8Array;
+};
+
+export type EncodedImageStream = DctStream | CcittStream | Jbig2Stream | JpxStream;
 
 export type FilterInput = {
   readonly data: Uint8Array;
@@ -71,6 +76,7 @@ export const IMAGE_FILTERS: ReadonlyMap<string, ImageFilter> = new Map<string, I
       end: () => undefined,
     },
   ],
+  ['JPXDecode', { decode: ({ data }) => ({ kind: 'jpx', data }), end: () => undefined }],
 ]);
 
 export function readCcittParameters(
