@@ -72,6 +72,7 @@ export function drawCovered(
   if (bounds.minimumX >= bounds.maximumX || bounds.minimumY >= bounds.maximumY) return;
   const plane = reducePlane(
     source,
+    image,
     Math.hypot(matrix.a, matrix.b) * image.width,
     Math.hypot(matrix.c, matrix.d) * image.height,
     charge,
