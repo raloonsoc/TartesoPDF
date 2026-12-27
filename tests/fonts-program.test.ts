@@ -1,8 +1,9 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, test, spyOn } from 'bun:test';
 import { parseDict, parseIndex } from '../src/fonts/cff-index.ts';
 import { FontError } from '../src/fonts/font-error.ts';
 import { type FontProgram, parseFontProgram } from '../src/fonts/font-program.ts';
 import { glyphForOutlineCode } from '../src/fonts/simple-outline.ts';
+import { parseCff } from '../src/fonts/cff.ts';
 import { buildCff, buildCidCff, cffOp, cffProgram, wrapOtto } from './cff-builder.ts';
 import { EMPTY_GLYPH, SQUARE_GLYPH, TRIANGLE_GLYPH } from './text-fixtures.ts';
 import { buildTrueTypeFont, type BuildTrueTypeOptions } from './truetype-builder.ts';
@@ -372,5 +373,32 @@ describe('límites de la tolerancia CFF', () => {
     const dict = parseDict(data, damage);
     expect(damage.length).toBeLessThanOrEqual(16);
     expect(dict.has(21)).toBe(false);
+  });
+});
+
+describe('nombres de glifo de un CFF', () => {
+  const GLYPHS = 512;
+  const NAME_BYTES = 4096;
+
+  test('un nombre que comparten muchos glifos se decodifica una sola vez', () => {
+    const name = 'x'.repeat(NAME_BYTES);
+    const font = parseCff(
+      buildCff({
+        glyphs: [
+          { name: '.notdef', charstring: EMPTY },
+          ...Array.from({ length: GLYPHS }, () => ({ name, charstring: SQUARE })),
+        ],
+      }),
+    );
+    const decoded = spyOn(String, 'fromCharCode');
+    try {
+      expect(font.glyphForName('A')).toBeUndefined();
+      expect(font.glyphForName(name)).toBe(1);
+      expect(font.glyphName(1)).toBe(name);
+      expect(font.glyphName(GLYPHS)).toBe(name);
+      expect(decoded.mock.calls.length).toBeLessThanOrEqual(NAME_BYTES);
+    } finally {
+      decoded.mockRestore();
+    }
   });
 });

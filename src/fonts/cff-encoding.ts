@@ -239,11 +239,17 @@ function describeCharset(
 ): CffCharsetData {
   let nameToGlyph: ReadonlyMap<string, number> | undefined;
   let sidToGlyph: ReadonlyMap<number, number> | undefined;
+  const decodedNames = new Map<number, string>();
   function nameForSid(sid: number): string | undefined {
     const standard = standardStrings();
     if (sid < standard.length) return standard[sid];
+    const known = decodedNames.get(sid);
+    if (known !== undefined) return known;
     const entry = stringEntries[sid - standard.length];
-    return entry === undefined ? undefined : decodeString(entry);
+    if (entry === undefined) return undefined;
+    const name = decodeString(entry);
+    decodedNames.set(sid, name);
+    return name;
   }
   const charset: CffCharsetData = {
     nameOf(glyph) {

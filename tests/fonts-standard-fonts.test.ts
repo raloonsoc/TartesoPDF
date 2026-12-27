@@ -6,6 +6,8 @@ import {
   builtInEncodingUnicodeForName,
 } from '../src/fonts/standard-encodings.ts';
 import { parseFontProgram } from '../src/fonts/font-program.ts';
+import { cmapSource } from '../src/fonts/simple-outline.ts';
+import { glyphForUnicodeCodePoint } from '../src/fonts/simple-truetype.ts';
 import {
   resolveStandardFallback,
   type StandardFallbackFont,
@@ -257,6 +259,48 @@ function exitCodeOfCheck(check: string): number {
 function faceGlyphCount(name: string, text = 'A'): number | undefined {
   return requireFallback(request([name])).glyphForUnicode(text)?.font.glyphCount;
 }
+
+function outlineOfFile(file: string): number[] {
+  const bytes = readFileSync(new URL(`../src/fonts/fallback/${file}`, import.meta.url));
+  const program = parseFontProgram(new Uint8Array(bytes));
+  const source =
+    program.kind === 'truetype' ? program.font : cmapSource(program.font, program.cmaps);
+  return [...program.font.outline(glyphForUnicodeCodePoint(source, 0x52)).points];
+}
+
+function faceOutline(name: string): number[] {
+  const found = requireFallback(request([name])).glyphForUnicode('R');
+  return found === undefined ? [] : [...found.font.outline(found.glyph).points];
+}
+
+describe('Estilos abreviados de las Nimbus', () => {
+  test('cada abreviatura elige su estilo', () => {
+    const cases = [
+      ['NimbusRomNo9L-Regu', 'XITS-Regular.otf'],
+      ['NimbusRomNo9L-ReguItal', 'XITS-Italic.otf'],
+      ['NimbusRomNo9L-Medi', 'XITS-Bold.otf'],
+      ['ABCDEF+NimbusRomNo9L-MediItal', 'XITS-BoldItalic.otf'],
+      ['NimbusSanL-Regu', 'LiberationSans-Regular.ttf'],
+      ['NimbusSanL-ReguItal', 'LiberationSans-Italic.ttf'],
+      ['NimbusSanL-Bold', 'LiberationSans-Bold.ttf'],
+      ['NimbusSanL-BoldItal', 'LiberationSans-BoldItalic.ttf'],
+      ['NimbusMonL-ReguObli', 'LiberationMono-Italic.ttf'],
+      ['NimbusMonL-Bold', 'LiberationMono-Bold.ttf'],
+      ['NimbusMonL-BoldObli', 'LiberationMono-BoldItalic.ttf'],
+    ] as const;
+    for (const [name, file] of cases) {
+      expect({ name, outline: faceOutline(name) }).toEqual({ name, outline: outlineOfFile(file) });
+    }
+  });
+
+  test('Medium no es negrita y la abreviatura Medi solo vale en las Nimbus', () => {
+    expect(faceOutline('NimbusRoman-Medium')).toEqual(outlineOfFile('XITS-Regular.otf'));
+    for (const name of ['Univers-Medium', 'Roboto-MediumItalic', 'Helvetica-Medi']) {
+      const file = name.endsWith('Italic') ? 'Italic' : 'Regular';
+      expect(faceOutline(name)).toEqual(outlineOfFile(`LiberationSans-${file}.ttf`));
+    }
+  });
+});
 
 describe('Sustituta de Times', () => {
   test('los cuatro estilos de Times y NimbusRom se dibujan con XITS', () => {
