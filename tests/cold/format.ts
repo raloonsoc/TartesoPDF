@@ -261,11 +261,11 @@ function ceilingTable(report: ColdReport): string {
   );
 }
 
-export function documentsWithoutProfile(
+export function documentsWithoutMeasurement(
   documents: readonly DocumentMeasurement[],
 ): readonly string[] {
   return documents
-    .filter((document) => document.profiles.valid === 0)
+    .filter((document) => document.runs.length === 0 || document.profiles.valid === 0)
     .map((document) => document.label);
 }
 
@@ -309,7 +309,7 @@ export function formatColdReport(report: ColdReport): string {
     '',
     'Reparto de una ejecución en frío, en ms:',
     splitTable(report),
-    'Cada fila descompone una sola ejecución, la de pared mediana. Pared y apertura son suyas; arranque es la mediana del proceso sin PDF, que es otra ejecución.',
+    'Cada fila descompone una sola ejecución, la de pared mediana (la inferior de las dos centrales si son pares). Pared y apertura son suyas; arranque es la mediana del proceso sin PDF, que es otra ejecución.',
     `* Estimado: el tiempo de «página» de esa ejecución repartido según hasta ${report.profileRuns} perfiles de un binario compilado con mapa de fuentes.`,
     'La interpretación incluye el color por píxel que calcula content (degradados y muestras de imagen).',
     '** Derivado: pared − apertura − página − arranque; incluye leer argumentos, escribir el PPM y salir.',

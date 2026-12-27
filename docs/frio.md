@@ -43,7 +43,7 @@ El motor no conoce estos documentos ni depende de ellos.
 - **Estimado**: el protocolo de la arena no separa la interpretación de los píxeles. La orden compila en `dist/`, en una carpeta que borra al acabar, el mismo código con mapa de fuentes y sin acortar los nombres, lo ejecuta con `BUN_OPTIONS=--cpu-prof` (el binario compilado de Bun 1.4.5 lo admite) y agrupa las muestras tomadas dentro de `render-page.ts` por el fichero de `src/` más cercano de la pila. Esa proporción reparte el tiempo de `pagina`. Los tiempos del binario perfilado no se usan.
 - **Derivado**: escritura y resto es lo que queda de la pared tras quitar apertura, página y arranque.
 
-La tabla del reparto descompone una sola ejecución por documento, la de pared mediana, para no sumar medianas de ejecuciones distintas. El arranque es la excepción: se mide en otro proceso.
+La tabla del reparto descompone una sola ejecución por documento, la de pared mediana (la inferior de las dos centrales si son pares), para no sumar medianas de ejecuciones distintas. El arranque es la excepción: se mide en otro proceso.
 
 Un dibujo que agota su presupuesto sale con código 0 pero a medias, así que no cuenta: ni sus tiempos ni su perfil. La salida lo avisa y dice cuántos perfiles válidos quedan por documento. Un perfil sin muestras de la página tampoco vale; si un documento se queda sin ninguno, la orden imprime el informe y sale con error.
 
@@ -83,7 +83,7 @@ transparencia   123.8      20.1       1.0             19.6        0.0      81.3 
 degradado        67.5      20.1       1.1             19.2        0.0      24.1          0.0                  3.0
 pesada         1463.2      20.1       1.1             46.5        0.0    1391.7          0.0                  3.7
 postscript      251.6      20.1       1.0            216.8        0.0      10.0          0.0                  3.7
-Cada fila descompone una sola ejecución, la de pared mediana. Pared y apertura son suyas; arranque es la mediana del proceso sin PDF, que es otra ejecución.
+Cada fila descompone una sola ejecución, la de pared mediana (la inferior de las dos centrales si son pares). Pared y apertura son suyas; arranque es la mediana del proceso sin PDF, que es otra ejecución.
 * Estimado: el tiempo de «página» de esa ejecución repartido según hasta 5 perfiles de un binario compilado con mapa de fuentes.
 La interpretación incluye el color por píxel que calcula content (degradados y muestras de imagen).
 ** Derivado: pared − apertura − página − arranque; incluye leer argumentos, escribir el PPM y salir.

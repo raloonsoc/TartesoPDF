@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { parseColdArguments } from './cold/arguments.ts';
 import {
   type DocumentMeasurement,
-  documentsWithoutProfile,
+  documentsWithoutMeasurement,
   formatColdReport,
 } from './cold/format.ts';
 import type { ProfileTotals } from './cold/profile.ts';
@@ -124,7 +124,13 @@ describe('informe en frío', () => {
     expect(text).toMatch(/texto\s+200\.0\s+10\.0\s+20\.0\s+—\s+—\s+—\s+—\s+70\.0/);
     expect(text).toContain('Aviso: texto no tiene ningún perfil utilizable');
     expect(text).toContain('0 de 5');
-    expect(documentsWithoutProfile([TEXT, lost])).toEqual(['texto']);
+    expect(documentsWithoutMeasurement([TEXT, lost])).toEqual(['texto']);
+  });
+
+  test('un documento sin ninguna ejecución válida también hace fallar la orden', () => {
+    const lost = { ...TEXT, label: 'roto', runs: [], failures: 21 };
+
+    expect(documentsWithoutMeasurement([TEXT, lost])).toEqual(['roto']);
   });
 
   test('dice de forma visible que un documento sale dibujado en parte', () => {

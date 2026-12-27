@@ -17,7 +17,7 @@ import { classifyDraw, type ColdRun } from './draw.ts';
 import {
   type DocumentMeasurement,
   type DocumentSet,
-  documentsWithoutProfile,
+  documentsWithoutMeasurement,
   formatColdReport,
 } from './format.ts';
 import { type CpuProfile, groupProfiles, isUsableProfile, parseCpuProfile } from './profile.ts';
@@ -172,9 +172,9 @@ async function measure(session: Session, profilingDirectory: string): Promise<vo
       documents,
     }),
   );
-  const lost = documentsWithoutProfile(documents);
+  const lost = documentsWithoutMeasurement(documents);
   if (lost.length > 0) {
-    throw new ColdError(`sin ningún perfil utilizable: ${lost.join(', ')}`);
+    throw new ColdError(`sin ejecuciones o perfiles utilizables: ${lost.join(', ')}`);
   }
 }
 
