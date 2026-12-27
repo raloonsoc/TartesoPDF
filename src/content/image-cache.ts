@@ -17,10 +17,17 @@ export type PageImageState = {
   readonly entries: Map<PdfDictionary | undefined, Map<PdfStream, DrawImage>>;
   cachedBytes: number;
   readonly decoded: Set<PdfStream>;
+  lastLarge: LargeImage | undefined;
+};
+
+type LargeImage = {
+  readonly resources: PdfDictionary | undefined;
+  readonly stream: PdfStream;
+  readonly image: DrawImage;
 };
 
 export function createPageImageState(): PageImageState {
-  return { entries: new Map(), cachedBytes: 0, decoded: new Set() };
+  return { entries: new Map(), cachedBytes: 0, decoded: new Set(), lastLarge: undefined };
 }
 
 export function loadPageImage(
@@ -34,8 +41,16 @@ export function loadPageImage(
   let byStream = state.entries.get(resourceKey);
   const cached = byStream?.get(stream);
   if (cached !== undefined) return cached;
+  const { lastLarge } = state;
+  if (lastLarge?.stream === stream && lastLarge.resources === resources) return lastLarge.image;
+  state.lastLarge = undefined;
   const source = buildImage(document, resources, stream, name, state.cachedBytes, state);
-  if (source.kind === 'large') return source.image;
+  if (source.kind === 'large') {
+    if (source.bytes > MAX_CACHED_IMAGE_BYTES) {
+      state.lastLarge = { resources, stream, image: source.image };
+    }
+    return source.image;
+  }
   state.cachedBytes += source.bytes;
   if (byStream === undefined) {
     byStream = new Map();
@@ -56,7 +71,7 @@ export function loadInlineImage(
 
 type BuiltImage =
   | { readonly kind: 'cacheable'; readonly image: DrawImage; readonly bytes: number }
-  | { readonly kind: 'large'; readonly image: DrawImage };
+  | { readonly kind: 'large'; readonly image: DrawImage; readonly bytes: number };
 
 function buildImage(
   document: CosDocument,
@@ -85,7 +100,7 @@ function buildImage(
     ) {
       return { kind: 'cacheable', image: materializeImage(source), bytes };
     }
-    return { kind: 'large', image: source };
+    return { kind: 'large', image: source, bytes };
   } catch (error) {
     if (error instanceof ImageError) {
       throw new PdfError(`Imagen /${name} inválida: ${error.message}`, undefined, {

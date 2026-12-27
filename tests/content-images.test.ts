@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { deflateSync } from 'node:zlib';
 import { interpretPage } from '../src/content/interpreter.ts';
 import { IDENTITY } from '../src/content/matrix.ts';
 import { PageBudget } from '../src/cos/budget.ts';
@@ -66,6 +67,27 @@ test('Do repetido de una imagen pequeña reutiliza la caché de página', () => 
   expect(first?.done).toBe(false);
   expect(second?.done).toBe(false);
   expect([...(first?.value ?? [])]).toEqual([...(second?.value ?? [])]);
+});
+
+test('Do repetido de una imagen que no cabe en la caché no la vuelve a preparar', () => {
+  const side = 12_000;
+  const { recording, report } = interpretContent({
+    contents: '/Im Do /Im Do /Im Do',
+    resources: '<< /XObject << /Im 4 0 R >> >>',
+    extraObjects: [
+      [
+        4,
+        {
+          dictionary: `/Type /XObject /Subtype /Image /Width ${side} /Height ${side} /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /FlateDecode`,
+          data: deflateSync(new Uint8Array((side / 8) * side)),
+        },
+      ],
+    ],
+  });
+  expect(report.problemCount).toBe(0);
+  expect(recording.images).toHaveLength(3);
+  expect(recording.images[1]?.image).toBe(recording.images[0]?.image);
+  expect(recording.images[2]?.image).toBe(recording.images[0]?.image);
 });
 
 test('decodificar una imagen grande se carga al presupuesto de trabajo de la página', () => {

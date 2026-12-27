@@ -16,6 +16,7 @@ import {
 } from './image-draw-types.ts';
 import { firstSegment, lastSegment, type MergedAxis, mergeAxes } from './image-grid.ts';
 import { RasterError } from './raster-error.ts';
+import { reducePlane } from './reduce-plane.ts';
 import type { Surface } from './surface.ts';
 
 const MAX_CHANNEL = 255;
@@ -60,7 +61,7 @@ type Target = {
 export function drawCovered(
   surface: Surface,
   image: RasterImage,
-  plane: ImagePlane,
+  source: ImagePlane,
   matrix: RasterMatrix,
   orientation: Orientation,
   charge?: WorkCharge,
@@ -69,6 +70,12 @@ export function drawCovered(
 ): void {
   const bounds = deviceBounds(surface, image.width, image.height, matrix, clip);
   if (bounds.minimumX >= bounds.maximumX || bounds.minimumY >= bounds.maximumY) return;
+  const plane = reducePlane(
+    source,
+    Math.hypot(matrix.a, matrix.b) * image.width,
+    Math.hypot(matrix.c, matrix.d) * image.height,
+    charge,
+  );
   const axisWork = image.width + plane.width + image.height + plane.height;
   checkImageWork(axisWork);
   charge?.(axisWork);
