@@ -2,7 +2,7 @@ import { PageBudget, type PageLimits } from '../cos/budget.ts';
 import type { CosDocument } from '../cos/document.ts';
 import type { Page } from '../cos/page-tree.ts';
 import type { DrawTarget, GlyphRun } from './draw-target.ts';
-import { interpretPage } from './interpreter.ts';
+import { interpretPage, type PageCompletion } from './interpreter.ts';
 import { IDENTITY, type Matrix, multiply } from './matrix.ts';
 import type { FontCache } from './font-cache.ts';
 
@@ -13,12 +13,17 @@ export type PageTextGlyph = {
   readonly width: number;
 };
 
+export type PageText = {
+  readonly glyphs: readonly PageTextGlyph[];
+  readonly completion: PageCompletion;
+};
+
 export function readPageText(
   document: CosDocument,
   page: Page,
   fonts: FontCache,
   limits?: PageLimits,
-): PageTextGlyph[] {
+): PageText {
   const glyphs: PageTextGlyph[] = [];
   const target: DrawTarget = {
     fillPath() {},
@@ -29,8 +34,9 @@ export function readPageText(
     drawImage() {},
   };
   const budget = new PageBudget(limits);
-  interpretPage(document, page, IDENTITY, target, fonts, { drawImages: false, budget });
-  return glyphs;
+  const options = { drawImages: false, budget };
+  const { completion } = interpretPage(document, page, IDENTITY, target, fonts, options);
+  return { glyphs, completion };
 }
 
 function collectRun(run: GlyphRun, glyphs: PageTextGlyph[]): void {

@@ -99,7 +99,7 @@ function surfaceHash(surface: Surface): number {
 }
 
 function pageText(fonts: readonly EmbeddedFontSpec[], content: string) {
-  return openDocument(buildTextPdf({ fonts, content })).pageText(0);
+  return openDocument(buildTextPdf({ fonts, content })).pageText(0).glyphs;
 }
 
 function singleAdvance(name: string, character: string, overrides: Partial<EmbeddedFontSpec> = {}) {
@@ -148,7 +148,7 @@ describe('Fuentes estándar sin incrustar: dibujo completo', () => {
       expect(result.problemCount).toBe(0);
       expect(result.surface.width).toBe(1200);
       expect(result.surface.height).toBe(100);
-      const items = document.pageText(0);
+      const items = document.pageText(0).glyphs;
       expect(items).toHaveLength(95);
       expect(items.map((item) => item.text).join('')).toBe(ASCII_TEXT);
       for (const [index, item] of items.entries()) {
@@ -170,7 +170,7 @@ describe('Fuentes estándar sin incrustar: dibujo completo', () => {
     ];
     for (const [name, xs, widths] of cases) {
       const { document } = renderSingleFontText(name, 'BT /F1 10 Tf 10 50 Td (Hello) Tj ET');
-      const items = document.pageText(0);
+      const items = document.pageText(0).glyphs;
       expect(items.map((item) => item.text).join('')).toBe('Hello');
       for (const [index, item] of items.entries()) {
         expect(item.x).toBeCloseTo(xs[index] ?? Number.NaN, 5);
@@ -190,7 +190,7 @@ describe('Fuentes estándar sin incrustar: dibujo completo', () => {
       { mediaBox: '[0 0 300 400]', longSide: 400 },
     );
     expect(result.problemCount).toBe(0);
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items.map((item) => item.text).join('')).toBe(
       'Sin incrustar 0Sin incrustar 1Sin incrustar 2',
     );
@@ -243,7 +243,7 @@ describe('Métricas explícitas y sustitutas', () => {
       },
     );
     expect(result.problemCount).toBe(0);
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items[0]).toMatchObject({ text: 'A', x: 10, width: 10 });
     expect(items[1]).toMatchObject({ text: 'B', x: 20, width: 3 });
   });
@@ -256,7 +256,7 @@ describe('Métricas explícitas y sustitutas', () => {
       widths: { 65: 500 },
       missingWidth: 1000,
     });
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items[0]).toMatchObject({ text: 'A', x: 0, width: 5 });
     expect(items[1]).toMatchObject({ text: 'B', x: 5, width: 10 });
   });
@@ -268,7 +268,7 @@ describe('Métricas explícitas y sustitutas', () => {
       { missingWidth: 1000 },
     );
     expect(result.problemCount).toBe(0);
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items[0]).toMatchObject({ text: 'H', x: 0, width: 10 });
     expect(items[1]).toMatchObject({ text: 'i', x: 10, width: 10 });
   });
@@ -279,7 +279,7 @@ describe('Métricas explícitas y sustitutas', () => {
       'BT /F1 10 Tf 0 20 Td (AiW) Tj ET',
     );
     expect(result.problemCount).toBe(0);
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items.map((item) => item.width)).toEqual([6.67, 2.22, 9.44]);
     expect(items[1]?.x).toBeCloseTo(6.67);
     expect(items[2]?.x).toBeCloseTo(8.89);
@@ -386,7 +386,7 @@ describe('Alias, estilos y descriptor', () => {
       longSide: 200,
     });
     expect(result.problemCount).toBe(0);
-    expect(document.pageText(0)[0]).toMatchObject({ text: 'A', x: 20, width: 50 });
+    expect(document.pageText(0).glyphs[0]).toMatchObject({ text: 'A', x: 20, width: 50 });
     const pixel = (x: number, y: number) => {
       const index = (y * result.surface.width + x) * 4;
       return [
@@ -409,7 +409,7 @@ describe('Codificaciones, Differences y ToUnicode', () => {
       { mediaBox: '[0 0 200 100]', longSide: 200 },
     );
     expect(result.problemCount).toBe(0);
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items.map((item) => item.text)).toEqual([
       String.fromCodePoint(0x20ac),
       String.fromCodePoint(0x00e9),
@@ -436,7 +436,7 @@ describe('Codificaciones, Differences y ToUnicode', () => {
       { mediaBox: '[0 0 100 100]', longSide: 100 },
     );
     expect(differences.result.problemCount).toBe(0);
-    expect(differences.document.pageText(0).map((item) => item.text)).toEqual(['B']);
+    expect(differences.document.pageText(0).glyphs.map((item) => item.text)).toEqual(['B']);
     expect(surfaceHash(differences.result.surface)).toBe(surfaceHash(control.result.surface));
   });
 
@@ -448,7 +448,7 @@ describe('Codificaciones, Differences y ToUnicode', () => {
       { mediaBox: '[0 0 200 100]', longSide: 200 },
     );
     expect(result.problemCount).toBe(0);
-    expect(document.pageText(0).map((item) => item.text)).toEqual([
+    expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual([
       String.fromCodePoint(0x2019),
       String.fromCodePoint(0x2018),
     ]);
@@ -471,7 +471,7 @@ describe('Codificaciones, Differences y ToUnicode', () => {
       { mediaBox: '[0 0 100 100]', longSide: 100 },
     );
     expect(mapped.result.problemCount).toBe(0);
-    expect(mapped.document.pageText(0).map((item) => item.text)).toEqual(['X']);
+    expect(mapped.document.pageText(0).glyphs.map((item) => item.text)).toEqual(['X']);
     expect(surfaceHash(mapped.result.surface)).toBe(surfaceHash(control.result.surface));
   });
 
@@ -486,7 +486,7 @@ describe('Codificaciones, Differences y ToUnicode', () => {
     );
     expect(result.problemCount).toBe(0);
     expect(countInk(result.surface)).toBe(0);
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ text: undefined, width: 0 });
   });
@@ -501,7 +501,7 @@ describe('Symbol y ZapfDingbats sin incrustar', () => {
       { mediaBox: '[0 0 300 100]', longSide: 300 },
     );
     expect(result.problemCount).toBe(0);
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     const expected = String.fromCodePoint(0x0391, 0x0392, 0x03b1, 0x03b2, 0x20ac);
     expect(items.map((item) => item.text).join('')).toBe(expected);
     for (const [index, item] of items.entries()) {
@@ -529,7 +529,7 @@ describe('Symbol y ZapfDingbats sin incrustar', () => {
       { mediaBox: '[0 0 100 100]', longSide: 100 },
     );
     expect(differences.result.problemCount).toBe(0);
-    expect(differences.document.pageText(0).map((item) => item.text)).toEqual([
+    expect(differences.document.pageText(0).glyphs.map((item) => item.text)).toEqual([
       String.fromCodePoint(0x03b1),
     ]);
     expect(surfaceHash(differences.result.surface)).toBe(surfaceHash(control.result.surface));
@@ -541,7 +541,7 @@ describe('Symbol y ZapfDingbats sin incrustar', () => {
       { mediaBox: '[0 0 100 100]', longSide: 100 },
     );
     expect(winAnsi.result.problemCount).toBe(0);
-    expect(winAnsi.document.pageText(0).map((item) => item.text)).toEqual(['A']);
+    expect(winAnsi.document.pageText(0).glyphs.map((item) => item.text)).toEqual(['A']);
     expect(countInk(winAnsi.result.surface)).toBeGreaterThan(0);
   });
 
@@ -553,7 +553,7 @@ describe('Symbol y ZapfDingbats sin incrustar', () => {
       { mediaBox: '[0 0 300 100]', longSide: 300 },
     );
     expect(result.problemCount).toBe(0);
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items.map((item) => item.text).join('')).toBe(
       String.fromCodePoint(0x2701, 0x2702, 0x2703, 0x2704, 0x260e),
     );
@@ -578,7 +578,7 @@ describe('Symbol y ZapfDingbats sin incrustar', () => {
       { mediaBox: '[0 0 100 100]', longSide: 100 },
     );
     expect(differences.result.problemCount).toBe(0);
-    expect(differences.document.pageText(0).map((item) => item.text)).toEqual([
+    expect(differences.document.pageText(0).glyphs.map((item) => item.text)).toEqual([
       String.fromCodePoint(0x260e),
     ]);
     expect(surfaceHash(differences.result.surface)).toBe(surfaceHash(control.result.surface));
@@ -607,7 +607,7 @@ describe('Type0 sin programa incrustado', () => {
     const font = buildFallbackType0();
     const { document, result } = renderType0(font, 'BT /F1 40 Tf 20 20 Td <00010002> Tj ET');
     expect(result.problemCount).toBe(0);
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items.map((item) => item.text)).toEqual(['A', 'B']);
     expect(items[0]).toMatchObject({ x: 20, width: 20 });
     expect(items[1]).toMatchObject({ x: 40, width: 32 });
@@ -625,8 +625,8 @@ describe('Type0 sin programa incrustado', () => {
     });
     const dw = renderType0(dwFont, 'BT /F1 10 Tf 20 20 Td <00010002> Tj ET');
     expect(dw.result.problemCount).toBe(0);
-    expect(dw.document.pageText(0).map((item) => item.width)).toEqual([7, 7]);
-    expect(dw.document.pageText(0).map((item) => item.x)).toEqual([20, 27]);
+    expect(dw.document.pageText(0).glyphs.map((item) => item.width)).toEqual([7, 7]);
+    expect(dw.document.pageText(0).glyphs.map((item) => item.x)).toEqual([20, 27]);
 
     const defaultDw = buildFallbackType0({
       descendant: {
@@ -636,8 +636,8 @@ describe('Type0 sin programa incrustado', () => {
     });
     const deFault = renderType0(defaultDw, 'BT /F1 10 Tf 20 20 Td <00010002> Tj ET');
     expect(deFault.result.problemCount).toBe(0);
-    expect(deFault.document.pageText(0).map((item) => item.width)).toEqual([10, 10]);
-    expect(deFault.document.pageText(0).map((item) => item.x)).toEqual([20, 30]);
+    expect(deFault.document.pageText(0).glyphs.map((item) => item.width)).toEqual([10, 10]);
+    expect(deFault.document.pageText(0).glyphs.map((item) => item.x)).toEqual([20, 30]);
   });
 
   test('sin /ToUnicode no inventa CID=Unicode ni dibuja', () => {
@@ -653,7 +653,7 @@ describe('Type0 sin programa incrustado', () => {
     const { document, result } = renderType0(font, 'BT /F1 80 Tf 20 20 Td <0041> Tj ET');
     expect(result.problemCount).toBe(1);
     expect(countInk(result.surface)).toBe(0);
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items).toHaveLength(1);
     expect(items[0]?.text).toBeUndefined();
   });
@@ -665,7 +665,7 @@ describe('Type0 sin programa incrustado', () => {
     const { document, result } = renderType0(font, 'BT /F1 80 Tf 20 20 Td <0001> Tj ET');
     expect(result.problemCount).toBe(0);
     expect(countInk(result.surface)).toBe(0);
-    expect(document.pageText(0).map((item) => item.text)).toEqual(['fi']);
+    expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['fi']);
   });
 
   test('un /ToUnicode roto aísla el problema y el resto de la página se dibuja', () => {
@@ -681,7 +681,7 @@ describe('Type0 sin programa incrustado', () => {
     expect(result.problemCount).toBe(1);
     const index = (80 * result.surface.width + 20) * 4;
     expect([result.surface.pixels[index], result.surface.pixels[index + 1]]).toEqual([255, 0]);
-    expect(document.pageText(0).map((item) => item.text)).toEqual([undefined]);
+    expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual([undefined]);
   });
 
   test('sin programa, sin /ToUnicode y con nombre desconocido conserva avances y texto', () => {
@@ -697,7 +697,7 @@ describe('Type0 sin programa incrustado', () => {
     const { document, result } = renderType0(font, 'BT /F1 10 Tf 20 20 Td <0001> Tj ET');
     expect(result.problemCount).toBe(1);
     expect(countInk(result.surface)).toBe(0);
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items[0]).toMatchObject({ text: 'A', x: 20, width: 6 });
   });
 });
@@ -715,7 +715,7 @@ describe('Entradas hostiles con fuentes sin incrustar', () => {
     );
     expect(result.problemCount).toBe(0);
     expect(countInk(result.surface)).toBeGreaterThan(0);
-    expect(document.pageText(0)[0]).toMatchObject({ text: 'A', x: 10, width: 13.34 });
+    expect(document.pageText(0).glyphs[0]).toMatchObject({ text: 'A', x: 10, width: 13.34 });
   });
 
   test('un nombre enorme desconocido no provoca excepciones ni dibujo', () => {
@@ -728,7 +728,7 @@ describe('Entradas hostiles con fuentes sin incrustar', () => {
     );
     expect(result.problemCount).toBe(1);
     expect(countInk(result.surface)).toBe(0);
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ text: 'A', width: 0 });
   });
@@ -742,7 +742,7 @@ describe('Entradas hostiles con fuentes sin incrustar', () => {
     );
     expect(result.problemCount).toBe(0);
     expect(countInk(result.surface)).toBe(0);
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ text: undefined, width: 0 });
   });
@@ -757,7 +757,7 @@ describe('Entradas hostiles con fuentes sin incrustar', () => {
       { mediaBox: '[0 0 200 100]', longSide: 200 },
     );
     expect(result.problemCount).toBe(0);
-    expect(document.pageText(0).map((item) => item.text)).toEqual(['C', 'C']);
+    expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['C', 'C']);
     expect(countInk(result.surface)).toBeGreaterThan(0);
   });
 

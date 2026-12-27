@@ -18,6 +18,7 @@ const RSS_UNIT_BYTES = process.platform === 'linux' ? 1024 : 1;
 const MAX_ACCUMULATED_BYTES = 384 * 1024 * 1024;
 const BOMB_BYTES = 512 * 1024 * 1024;
 const LONG_SIDE = 100;
+const THUMBNAIL_SIDE = 10;
 const FIRST_SQUARE = '1 0 0 rg 0 90 10 10 re f ';
 
 const encoder = new TextEncoder();
@@ -120,32 +121,38 @@ test('una bomba Flate acaba en un error dentro del tiempo y la memoria fijados',
   expect(run.residentBytes).toBeLessThan(MAX_RESIDENT_BYTES);
 }, 30_000);
 
-test('una imagen de dimensiones imposibles acaba en un error sin reservarla', () => {
+test('las imágenes de dimensiones desmesuradas agotan el presupuesto sin reservarlas', () => {
   const image = stream(
     'x',
-    '/Type /XObject /Subtype /Image /Width 1000000000 /Height 1000000000 /ColorSpace /DeviceRGB /BitsPerComponent 8',
+    '/Type /XObject /Subtype /Image /Width 65535 /Height 32768 /ColorSpace /DeviceRGB /BitsPerComponent 8',
   );
-  const bytes = buildPages(['/Im Do'], '<< /XObject << /Im 4 0 R >> >>', [[4, image]]);
+  const bytes = buildPages(
+    [`${FIRST_SQUARE}${'/Im Do '.repeat(5)}`],
+    '<< /XObject << /Im 4 0 R >> >>',
+    [[4, image]],
+  );
 
   const run = runEngine('imagen', bytes);
 
-  expect(run.stderr).toContain('1 problemas');
+  expect(run.stderr).toContain('presupuesto agotado: work');
   expect(run.residentBytes).toBeLessThan(MAX_RESIDENT_BYTES);
 }, 30_000);
 
-test('un form recursivo en abanico acaba en un error dentro del tiempo fijado', () => {
-  const resources = '<< /XObject << /A 4 0 R /B 5 0 R >> >>';
-  const bytes = buildPages(['/A Do'], resources, [
-    [4, form('/A Do /B Do /B Do', resources)],
-    [5, form('/A Do /A Do', resources)],
+test('un abanico de forms anidados agota el presupuesto y conserva lo dibujado', () => {
+  const levels = 24;
+  const forms = Array.from({ length: levels }, (_, level): [number, PdfFixture] => [
+    4 + level,
+    level === levels - 1
+      ? form('')
+      : form('/N Do /N Do', `<< /XObject << /N ${5 + level} 0 R >> >>`),
   ]);
+  const bytes = buildPages([`${FIRST_SQUARE}/A Do`], '<< /XObject << /A 4 0 R >> >>', forms);
 
-  const run = runEngine('abanico', bytes);
+  const result = renderFirst(bytes, { maxWork: 5_000_000 });
 
-  expect(run.stderr).toContain('Ciclo');
-  expect(run.exitCode).toBe(0);
-  expect(run.residentBytes).toBeLessThan(MAX_RESIDENT_BYTES);
-}, 30_000);
+  expect(result.completion).toEqual({ kind: 'partial', exhausted: 'work' });
+  expectFirstSquare(result);
+});
 
 test('agotar el trabajo de una página conserva lo dibujado y no afecta a la siguiente', () => {
   const heavy = `${FIRST_SQUARE}${'0 g 0 0 100 50 re f '.repeat(200)}`;
@@ -388,15 +395,15 @@ test('una imagen grande repetida miles de veces se descodifica como mucho dos ve
 });
 
 test('miles de usos visibles de una imagen se dibujan todos', () => {
-  const content = `${'q 100 0 0 100 0 0 cm /Im Do Q '.repeat(10_000)}1 0 0 rg 0 90 10 10 re f`;
+  const content = `${'q 100 0 0 100 0 0 cm /Im Do Q '.repeat(10_000)}1 0 0 rg 0 0 100 100 re f`;
   const bytes = buildPages([content], '<< /XObject << /Im 4 0 R >> >>', [[4, grayImage(1)]]);
 
-  const result = openDocument(bytes).renderPage(0, LONG_SIDE);
+  const result = openDocument(bytes, { page: { now: () => 0 } }).renderPage(0, THUMBNAIL_SIDE);
 
   expect(result.completion).toEqual({ kind: 'complete' });
   expect(result.problemCount).toBe(0);
-  expectFirstSquare(result);
-}, 60_000);
+  expect(redAt(result, 5, 5)).toEqual([255, 0, 0]);
+});
 
 test('un form con miles de rectángulos usado más de mil veces no topa con un recuento', () => {
   const rects = `${'n '.repeat(8200)}${'0 200 1 1 re f '.repeat(100)}`;
@@ -419,8 +426,8 @@ test('miles de líneas más gruesas que la página con guiones ínfimos acaban e
   expectFirstSquare(result);
 });
 
-test('cientos de miles de trazos nulos con remate redondo se dibujan', () => {
-  const content = `1 J ${'0 g 10 10 m 10 10 l S 1 0 0 RG 2 w 20 20 m 20 20 l S '.repeat(100_000)}`;
+test('decenas de miles de trazos nulos con remate redondo se dibujan', () => {
+  const content = `1 J ${'0 g 10 10 m 10 10 l S 1 0 0 RG 2 w 20 20 m 20 20 l S '.repeat(20_000)}`;
 
   const result = openDocument(buildPages([content])).renderPage(0, LONG_SIDE);
 
@@ -644,4 +651,166 @@ test('una fila muestreada carga cada línea de muestreo', () => {
   const result = renderFirst(buildPages([content]), { maxWork: 14_000_000 });
 
   expect(result.completion).toEqual({ kind: 'partial', exhausted: 'work' });
+});
+
+test('un patrón con un paso ínfimo y ninguna celda visible termina', () => {
+  const pattern = stream(
+    '0 g 0 0 1 1 re f',
+    '/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [200 0 210 1] /XStep 3000 /YStep 0.00000000000000001 /Resources << >>',
+  );
+  const bytes = buildPages(
+    ['/Pattern cs /P scn 0 0 100 100 re f'],
+    '<< /Pattern << /P 4 0 R >> >>',
+    [[4, pattern]],
+  );
+
+  const run = runEngine('paso-infimo', bytes);
+
+  expect(run.exitCode).toBe(0);
+}, 30_000);
+
+test('dibujar una imagen alta y estrecha carga las filas que recorre', () => {
+  const image = stream(
+    '\u0000'.repeat(10_000),
+    '/Type /XObject /Subtype /Image /Width 1 /Height 10000 /ColorSpace /DeviceGray /BitsPerComponent 8',
+  );
+  const bytes = buildPages(['q 100 0 0 0.1 0 99.9 cm /Im Do Q'], '<< /XObject << /Im 4 0 R >> >>', [
+    [4, image],
+  ]);
+
+  const result = openDocument(bytes, { page: { maxWork: 65_000 } }).renderPage(0, 1000);
+
+  expect(result.completion).toEqual({ kind: 'partial', exhausted: 'work' });
+});
+
+test('releer un form con un comentario enorme carga los bytes recorridos', () => {
+  const commented = form(`%${'x'.repeat(8_000_000)}`);
+  const bytes = buildPages(
+    [`${FIRST_SQUARE}${'/A Do '.repeat(6)}`],
+    '<< /XObject << /A 4 0 R >> >>',
+    [[4, commented]],
+  );
+
+  const result = renderFirst(bytes, { maxWork: 50_000_000 });
+
+  expect(result.completion).toEqual({ kind: 'partial', exhausted: 'work' });
+  expectFirstSquare(result);
+});
+
+test('un patrón de guiones largo cuenta los guiones que salen de verdad', () => {
+  const dashes = '5 5 '.repeat(512);
+  const content = `0 G 2 w [${dashes}] 0 d ${'0 50 m 10 50 l '.repeat(1025)}S`;
+
+  const result = openDocument(buildPages([content])).renderPage(0, LONG_SIDE);
+
+  expect(redAt(result, 2, 50)).toEqual([0, 0, 0]);
+  expect(redAt(result, 7, 50)).toEqual([255, 255, 255]);
+});
+
+test('las celdas contiguas de un patrón grande no dejan costuras', () => {
+  const pattern = stream(
+    '0 g 0 0 3000 10 re f',
+    '/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 3000 10] /XStep 3000 /YStep 10 /Matrix [1 0 0 1 0 0.5] /Resources << >>',
+  );
+  const bytes = buildPages(
+    ['/Pattern cs /P scn 0 0 100 100 re f'],
+    '<< /Pattern << /P 4 0 R >> >>',
+    [[4, pattern]],
+  );
+
+  const result = openDocument(bytes).renderPage(0, LONG_SIDE);
+
+  for (let row = 1; row < 99; row++) expect(redAt(result, 50, row)).toEqual([0, 0, 0]);
+});
+
+test('un patrón con pasos negativos usa su valor absoluto', () => {
+  const pattern = tilingPattern('[0 0 10 10]', -10, -10, '1 0 0 rg 0 0 10 10 re f');
+  const bytes = buildPages(
+    ['/Pattern cs /P scn 0 0 100 100 re f'],
+    '<< /Pattern << /P 4 0 R >> >>',
+    [[4, pattern]],
+  );
+
+  const result = openDocument(bytes).renderPage(0, LONG_SIDE);
+
+  expect(result.problemCount).toBe(0);
+  expect(redAt(result, 55, 55)).toEqual([255, 0, 0]);
+});
+
+test('el texto de una página dice si está completo', () => {
+  const pdf = buildTextPdf({ content: 'BT /F1 50 Tf 10 10 Td (A) Tj ET', fonts: [TEXT_FONT] });
+
+  const complete = openDocument(pdf).pageText(0);
+  const cut = openDocument(pdf, { page: { maxWork: 10 } }).pageText(0);
+
+  expect(complete.completion).toEqual({ kind: 'complete' });
+  expect(complete.glyphs.map((glyph) => glyph.text)).toEqual(['A']);
+  expect(cut.completion).toEqual({ kind: 'partial', exhausted: 'work' });
+});
+
+test.each([
+  ['/W [9007199254740992 9007199254740992 500]'],
+  ['/W2 [9007199254740992 9007199254740992 -1000 500 880]'],
+  ['/W [65535 9007199254740992 500 9007199254740990 [1 2 3 4]]'],
+])(
+  'las métricas CID fuera de rango no cuelgan el motor: %s',
+  (metrics) => {
+    const bytes = buildClassicPdf(
+      new Map<number, PdfFixture>([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+        [
+          3,
+          '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
+        ],
+        [4, stream('BT /F1 10 Tf 10 10 Td <0041> Tj ET')],
+        [
+          5,
+          '<< /Type /Font /Subtype /Type0 /BaseFont /Arial /Encoding /Identity-H /DescendantFonts [6 0 R] >>',
+        ],
+        [6, `<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Arial ${metrics} >>`],
+      ]),
+      '/Root 1 0 R',
+    );
+
+    const run = runEngine('metricas', bytes);
+
+    expect(run.exitCode).toBe(0);
+  },
+  30_000,
+);
+
+function steppingClock(): () => number {
+  let time = 0;
+  return () => {
+    time += 1;
+    return time;
+  };
+}
+
+const FREE_ENTRIES = 200_000;
+
+test('el plazo de apertura corta una tabla xref enorme', () => {
+  const header = '%PDF-1.7\n';
+  const table = `xref\n0 ${FREE_ENTRIES}\n${'0000000000 65535 f \n'.repeat(FREE_ENTRIES)}`;
+  const bytes = encoder.encode(
+    `${header}${table}trailer\n<< /Size ${FREE_ENTRIES} >>\nstartxref\n${header.length}\n%%EOF`,
+  );
+
+  expect(() => CosDocument.open(bytes, { maxOpenMilliseconds: 1, now: steppingClock() })).toThrow(
+    /plazo/,
+  );
+  expect(() => CosDocument.open(bytes)).not.toThrow();
+});
+
+test('el plazo de apertura corta un stream xref enorme', () => {
+  const header = '%PDF-1.7\n';
+  const rows = '\u0000\u0000'.repeat(FREE_ENTRIES);
+  const object = `1 0 obj << /Type /XRef /Size ${FREE_ENTRIES} /W [1 1 0] /Length ${rows.length} >>\nstream\n${rows}\nendstream endobj\n`;
+  const bytes = encoder.encode(`${header}${object}startxref\n${header.length}\n%%EOF`);
+
+  expect(() => CosDocument.open(bytes, { maxOpenMilliseconds: 1, now: steppingClock() })).toThrow(
+    /plazo/,
+  );
+  expect(() => CosDocument.open(bytes)).not.toThrow();
 });

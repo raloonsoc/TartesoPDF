@@ -73,6 +73,7 @@ export function readXrefStream(
       throw new PdfError('Intervalo inválido en /Index', offset);
     }
     for (let number = start; number < start + count; number += 1) {
+      budget.visit(number);
       const kind = typeWidth === 0 ? 1 : readField(data, row, typeWidth);
       const first = readField(data, row + typeWidth, firstWidth);
       const second = readField(data, row + typeWidth + firstWidth, secondWidth);

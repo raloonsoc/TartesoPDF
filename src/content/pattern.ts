@@ -151,8 +151,8 @@ function resolveTilingPattern(
   const paintKind: 1 | 2 = paintType === 1 ? 1 : 2;
   const tilingKind: 1 | 2 | 3 = tilingType === 1 ? 1 : tilingType === 2 ? 2 : 3;
   const bbox = readBBox(document, dictionary, `patrón /${name}`);
-  const xStep = requirePositive(document, dictionary, 'XStep', `patrón /${name}`);
-  const yStep = requirePositive(document, dictionary, 'YStep', `patrón /${name}`);
+  const xStep = requireStep(document, dictionary, 'XStep', `patrón /${name}`);
+  const yStep = requireStep(document, dictionary, 'YStep', `patrón /${name}`);
   const matrix = readMatrix(document, dictionary, `patrón /${name}`);
   const resourcesEntry = dictionary.entries.get('Resources');
   let resources: PdfDictionary | undefined;
@@ -244,15 +244,15 @@ function readFixedNumbers(
   return numbers;
 }
 
-function requirePositive(
+function requireStep(
   document: CosDocument,
   dictionary: PdfDictionary,
   key: string,
   what: string,
 ): number {
   const value = requireNumber(document, dictionary, key, what);
-  if (!(value > 0)) throw new PdfError(`/${key} del ${what} debe ser positivo`);
-  return value;
+  if (value === 0) throw new PdfError(`/${key} del ${what} no puede ser cero`);
+  return Math.abs(value);
 }
 
 function requireNumber(

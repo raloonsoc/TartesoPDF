@@ -43,10 +43,25 @@ export function dashSubpaths(
 function exceedsStrokeDashes(subpaths: readonly Subpath[], prepared: PreparedPattern): boolean {
   let dashes = 0;
   for (const subpath of subpaths) {
-    dashes += Math.ceil(polylineLength(subpath) / prepared.total) * prepared.onCount;
+    dashes += countDashes(polylineLength(subpath), prepared);
     if (dashes > MAX_DASHES_PER_STROKE) return true;
   }
   return false;
+}
+
+function countDashes(length: number, prepared: PreparedPattern): number {
+  const { pattern, total, onCount, startIndex, startRemaining } = prepared;
+  let dashes = Math.floor(length / total) * onCount;
+  let left = length % total;
+  let index = startIndex;
+  let remaining = startRemaining;
+  for (let step = 0; step <= pattern.length && left > 0; step++) {
+    if (index % 2 === 0) dashes++;
+    left -= remaining;
+    index = (index + 1) % pattern.length;
+    remaining = pattern[index] ?? 0;
+  }
+  return dashes;
 }
 
 function polylineLength({ points, closed }: Subpath): number {
@@ -148,8 +163,7 @@ function dashOneSubpath(subpath: Subpath, prepared: PreparedPattern): Subpath[] 
     segEndSmooth.push(vertices.smooth[endVertex] ?? 0);
   }
 
-  const cycles = Math.floor(pathLength / prepared.total) + 2;
-  if (!(cycles * prepared.onCount <= MAX_DASHES)) return null;
+  if (!(countDashes(pathLength, prepared) <= MAX_DASHES)) return null;
 
   const pattern = prepared.pattern;
   let stateIndex = prepared.startIndex;

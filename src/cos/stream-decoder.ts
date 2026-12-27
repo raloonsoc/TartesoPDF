@@ -97,7 +97,7 @@ const IMAGE_FILTERS: ReadonlyMap<string, ImageFilter> = new Map<string, ImageFil
   ['DCTDecode', { decode: readDct, end: ({ data }) => jpegEnd(data) }],
 ]);
 
-type ByteCharge = (bytes: number) => void;
+type ByteCharge = (bytes: number) => number;
 
 export function decodeStream(
   data: Uint8Array,
@@ -171,6 +171,7 @@ function decodeStreamInternal(
 
   let output = data;
   let charged = false;
+  let stageLimit = maxBytes;
   for (const [index, item] of filters.entries()) {
     const nameObject = resolve(item);
     if (typeof nameObject !== 'object' || nameObject?.kind !== 'name') {
@@ -191,16 +192,16 @@ function decodeStreamInternal(
     if (options !== null && (typeof options !== 'object' || options.kind !== 'dictionary')) {
       throw new PdfError('Se esperaba un diccionario o null en /DecodeParms');
     }
-    const input = { data: output, options, resolve, maxBytes };
+    const input = { data: output, options, resolve, maxBytes: stageLimit };
     if (imageFilter !== undefined) {
-      checkSize(output.length, maxBytes);
+      checkSize(output.length, stageLimit);
       if (!charged) charge?.(output.length);
       return imageFilter.decode(input);
     }
     if (byteFilter === undefined) continue;
-    checkSize(1, maxBytes);
+    checkSize(1, stageLimit);
     output = runFilter(byteFilter, input);
-    charge?.(output.length);
+    if (charge !== undefined) stageLimit = Math.min(maxBytes, charge(output.length));
     charged = true;
   }
   checkSize(output.length, maxBytes);

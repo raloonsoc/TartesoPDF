@@ -73,7 +73,7 @@ export class CosDocument {
     let entries: ReadonlyMap<number, XrefEntry>;
     let trailer: PdfDictionary;
     try {
-      const xref = readXref(bytes);
+      const xref = readXref(bytes, checkDeadline);
       entries = xref.entries;
       trailer = xref.trailer;
     } catch (error) {
@@ -143,7 +143,7 @@ export class CosDocument {
         (object) => this.resolve(object),
         limit,
         this.encryption !== undefined,
-        (bytes) => this.pageBudget?.chargeDecodedBytes(bytes),
+        (bytes) => this.chargeDecodedStage(bytes),
       );
       return decoded;
     });
@@ -180,12 +180,22 @@ export class CosDocument {
         (object) => this.resolve(object),
         MAX_DECODED_STREAM_BYTES,
         this.encryption !== undefined,
-        (bytes) => this.chargeWork(bytes),
+        (bytes) => {
+          this.chargeWork(bytes);
+          return MAX_DECODED_STREAM_BYTES;
+        },
       );
     } catch (error) {
       if (error instanceof PdfStreamLimitError) this.chargeWork(MAX_DECODED_STREAM_BYTES);
       throw error;
     }
+  }
+
+  private chargeDecodedStage(bytes: number): number {
+    const budget = this.pageBudget;
+    if (budget === undefined) return MAX_DECODED_STREAM_BYTES;
+    budget.chargeDecodedBytes(bytes);
+    return budget.remainingDecodedBytes;
   }
 
   private decodeForPage<T>(maxBytes: number, decode: (limit: number) => T): T {
@@ -197,7 +207,7 @@ export class CosDocument {
       return decode(limit);
     } catch (error) {
       if (!(error instanceof PdfStreamLimitError)) throw error;
-      if (limit < maxBytes) budget.exhaust('decoded-bytes');
+      if (budget.remainingDecodedBytes < maxBytes) budget.exhaust('decoded-bytes');
       budget.chargeDecodedBytes(limit);
       throw error;
     }

@@ -338,7 +338,7 @@ describe('Recortes de texto Tr 4 a 7', () => {
       expect(result.problemCount).toBe(0);
       expectPdfRgb(result.surface, 45, 125, BLUE);
       expectPdfRgb(result.surface, 100, 125, WHITE);
-      expect(document.pageText(0).map((item) => item.text)).toEqual(['A']);
+      expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['A']);
     },
   );
 

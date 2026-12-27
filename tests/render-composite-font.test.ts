@@ -84,7 +84,7 @@ describe('Dibujo de fuentes compuestas', () => {
     expect(pixel(result.surface, 90, 75)).toEqual(BLACK);
     expect(pixel(result.surface, 100, 55)).toEqual(BLACK);
     expect(pixel(result.surface, 145, 55)).toEqual(WHITE);
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items.map((item) => item.text)).toEqual(['A', 'B']);
     expect(items[0]?.x).toBeCloseTo(20);
     expect(items[0]?.width).toBeCloseTo(60);
@@ -122,7 +122,7 @@ describe('Dibujo de fuentes compuestas', () => {
     };
     const { document, result } = render(font, 'BT /F1 10 Tf 50 100 Td <41814042> Tj ET');
     expect(result.problemCount).toBe(0);
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items.map((item) => item.text)).toEqual(['A', '中', 'fi']);
     expect(items.map((item) => item.x)).toEqual([50, 56, 63]);
     expect(items.map((item) => item.y)).toEqual([100, 100, 100]);
@@ -144,7 +144,7 @@ describe('Dibujo de fuentes compuestas', () => {
     expect(result.problemCount).toBe(0);
     expect(pixel(result.surface, 45, 75)).toEqual(BLACK);
     expect(pixel(result.surface, 72, 90)).toEqual(WHITE);
-    const items = document.pageText(0);
+    const items = document.pageText(0).glyphs;
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ text: 'X', x: 20, y: 100, width: 50 });
   });
@@ -200,6 +200,6 @@ describe('Dibujo de fuentes compuestas', () => {
     expect(result.problemCount).toBe(1);
     expect(pixel(result.surface, 20, 80)).toEqual([255, 0, 0, 255]);
     expect(pixel(result.surface, 55, 45)).toEqual(WHITE);
-    expect(document.pageText(0).map((item) => item.text)).toEqual(['A']);
+    expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['A']);
   });
 });

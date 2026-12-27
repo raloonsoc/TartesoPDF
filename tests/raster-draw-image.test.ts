@@ -346,3 +346,19 @@ test('una imagen inclinada con máscara cubre la superficie con ampliaciones eno
     for (let x = 0; x < 4; x++) expect(pixel(surface, x, y)).toEqual([0, 0, 0]);
   }
 });
+
+test('el dibujo de una imagen se cobra por filas', () => {
+  const surface = createSurface(100, 100, WHITE);
+  const image = solidImage(10, 1000, 0, 0, 0);
+
+  for (const matrix of [
+    { a: 10, b: 0, c: 0, d: 0.1, e: 0, f: 0 },
+    { a: 7, b: 7, c: -0.05, d: 0.05, e: 50, f: 0 },
+  ]) {
+    const charges: number[] = [];
+    drawImage(surface, image, matrix, (units) => charges.push(units));
+    const total = charges.reduce((sum, units) => sum + units, 0);
+
+    expect(Math.max(...charges)).toBeLessThan(total / 5);
+  }
+});

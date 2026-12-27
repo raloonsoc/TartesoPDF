@@ -22,7 +22,9 @@ const MAX_PATTERN_TILE_DIMENSION = 2048;
 const MAX_PATTERN_TILE_PIXELS = 1 << 20;
 const MAX_PATTERN_CACHE_PIXELS = 4 * 1024 * 1024;
 const PATTERN_CELL_WORK = 1024;
+const PATTERN_ROW_WORK = 64;
 const WINDOW_PIXEL_WORK = 4;
+const STEP_TOLERANCE = 1e-9;
 const CHANNELS = 4;
 const MAX_CHANNEL = 255;
 
@@ -278,22 +280,70 @@ function paintPatternCells(
   const lastColumn = Math.ceil((maxU - bbox.left) / xStep) - 1;
   const firstRow = Math.floor((minV - bbox.top) / yStep) + 1;
   const lastRow = Math.ceil((maxV - bbox.bottom) / yStep) - 1;
+  if (lastColumn < firstColumn || lastRow < firstRow) return;
+  if (![firstColumn, lastColumn, firstRow, lastRow].every(Number.isSafeInteger)) {
+    throw new PdfError('El paso de un patrón es demasiado pequeño para recorrer sus celdas');
+  }
+  const origin: Matrix = {
+    ...localMatrix,
+    e: localMatrix.e - window.left,
+    f: localMatrix.f - window.top,
+  };
   for (let row = firstRow; row <= lastRow; row++) {
+    charge(PATTERN_ROW_WORK);
     for (let column = firstColumn; column <= lastColumn; column++) {
       charge(PATTERN_CELL_WORK);
-      const u = column * xStep;
-      const v = row * yStep;
-      const cellMatrix: Matrix = {
-        a: localMatrix.a,
-        b: localMatrix.b,
-        c: localMatrix.c,
-        d: localMatrix.d,
-        e: localMatrix.a * u + localMatrix.c * v + localMatrix.e - window.left,
-        f: localMatrix.b * u + localMatrix.d * v + localMatrix.f - window.top,
-      };
-      interpretTilingPattern(pattern, target, cellMatrix, baseColor);
+      interpretTilingPattern(pattern, target, cellMatrix(origin, pattern, column, row), baseColor);
     }
   }
+}
+
+function cellMatrix(
+  matrix: Matrix,
+  { bbox, xStep, yStep }: TilingPaintSource['pattern'],
+  column: number,
+  row: number,
+): Matrix {
+  const u = column * xStep;
+  const v = row * yStep;
+  const cell: Matrix = {
+    ...matrix,
+    e: matrix.a * u + matrix.c * v + matrix.e,
+    f: matrix.b * u + matrix.d * v + matrix.f,
+  };
+  if (matrix.b !== 0 || matrix.c !== 0) return cell;
+  const horizontal = { low: bbox.left, high: bbox.right, step: xStep, index: column };
+  const vertical = { low: bbox.bottom, high: bbox.top, step: yStep, index: row };
+  const x = snapToPixels(horizontal, matrix.a, matrix.e);
+  const y = snapToPixels(vertical, matrix.d, matrix.f);
+  return {
+    ...cell,
+    a: x?.scale ?? cell.a,
+    e: x?.offset ?? cell.e,
+    d: y?.scale ?? cell.d,
+    f: y?.offset ?? cell.f,
+  };
+}
+
+type CellAxis = {
+  readonly low: number;
+  readonly high: number;
+  readonly step: number;
+  readonly index: number;
+};
+
+function snapToPixels(
+  { low, high, step, index }: CellAxis,
+  scale: number,
+  offset: number,
+): { readonly scale: number; readonly offset: number } | undefined {
+  const extent = high - low;
+  if (Math.abs(extent - step) > step * STEP_TOLERANCE) return undefined;
+  const near = Math.round(scale * (low + index * step) + offset);
+  const far = Math.round(scale * (low + (index + 1) * step) + offset);
+  if (near === far) return undefined;
+  const snapped = (far - near) / extent;
+  return { scale: snapped, offset: near - snapped * low };
 }
 
 function tileDimension(extent: number): number {

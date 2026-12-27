@@ -161,7 +161,7 @@ test('un form sin /Resources hereda los recursos de la página con sus fuentes',
     extraObjects: [[20, formFixture('BT /F1 20 Tf 10 20 Td (A) Tj ET')]],
   });
   const document = openDocument(bytes);
-  const items = document.pageText(0);
+  const items = document.pageText(0).glyphs;
 
   expect(items.map((item) => item.text)).toEqual(['A', 'B']);
   expect(items[0]).toMatchObject({ x: 10, y: 20, width: 10 });
@@ -184,7 +184,7 @@ test('un form con /Resources propios usa su fuente o su XObject y no los hereda 
     ],
   });
   const inheritedDocument = openDocument(inherited);
-  expect(inheritedDocument.pageText(0).map((item) => item.text)).toEqual(['C']);
+  expect(inheritedDocument.pageText(0).glyphs.map((item) => item.text)).toEqual(['C']);
   expect(inheritedDocument.renderPage(0, 100).problemCount).toBe(0);
 
   const isolated = buildTextPdf({
@@ -219,7 +219,7 @@ test('la extracción de texto interpreta forms, transforma posiciones y no decod
     ],
   });
   const document = openDocument(bytes);
-  const items = document.pageText(0);
+  const items = document.pageText(0).glyphs;
 
   expect(items).toHaveLength(1);
   expect(items[0]).toMatchObject({ text: 'A', x: 150, y: 200, width: 10 });

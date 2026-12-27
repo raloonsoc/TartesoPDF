@@ -1,5 +1,4 @@
 import type { Clip } from './clip-region.ts';
-import type { WorkCharge } from './coverage.ts';
 import { RasterError } from './raster-error.ts';
 import type { Surface } from './surface.ts';
 
@@ -27,11 +26,10 @@ export type RasterMatrix = {
 
 export const MAX_IMAGE_DRAW_WORK = 1 << 30;
 
-export function chargeImageWork(work: number, charge: WorkCharge | undefined): void {
+export function checkImageWork(work: number): void {
   if (!Number.isSafeInteger(work) || work < 0 || work > MAX_IMAGE_DRAW_WORK) {
     throw new RasterError('Trabajo de dibujo de imagen excesivo');
   }
-  charge?.(work);
 }
 export const MAX_BUFFERED_SOURCE_BYTES = 256 * 1024 * 1024;
 

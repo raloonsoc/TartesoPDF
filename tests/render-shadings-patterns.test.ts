@@ -361,7 +361,7 @@ test('un patrón sin color en trazo y glifos pinta con el color seleccionado y c
   expectRgb(result.surface, 7, 60, WHITE);
   expectRgb(result.surface, 12, 20, RED);
   expectRgb(result.surface, 22, 20, RED);
-  expect(document.pageText(0).map((glyph) => glyph.text)).toEqual(['A']);
+  expect(document.pageText(0).glyphs.map((glyph) => glyph.text)).toEqual(['A']);
 });
 
 test('recortes y transparencia se aplican a sombreados y patrones', () => {

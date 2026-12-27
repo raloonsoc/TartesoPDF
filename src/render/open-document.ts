@@ -1,5 +1,5 @@
 import { createFontCache, type FontCache } from '../content/font-cache.ts';
-import { type PageTextGlyph, readPageText } from '../content/page-text.ts';
+import { type PageText, readPageText } from '../content/page-text.ts';
 import type { PageLimits } from '../cos/budget.ts';
 import { CosDocument, type DocumentLimits } from '../cos/document.ts';
 import type { BrokenPage, Page } from '../cos/page-tree.ts';
@@ -11,7 +11,7 @@ import { type RenderPageResult, renderPage } from './render-page.ts';
 export type OpenedDocument = {
   readonly pageCount: number;
   renderPage(index: number, longSidePixels: number): RenderPageResult;
-  pageText(index: number): PageTextGlyph[];
+  pageText(index: number): PageText;
 };
 
 export type OpenOptions = DocumentLimits & {
@@ -50,7 +50,7 @@ export function openDocument(bytes: Uint8Array, options: OpenOptions = {}): Open
     renderPage(index: number, longSidePixels: number): RenderPageResult {
       return renderIndexedPage(document, pages, index, longSidePixels, fonts, options.page);
     },
-    pageText(index: number): PageTextGlyph[] {
+    pageText(index: number): PageText {
       return readIndexedPageText(document, pages, index, fonts, options.page);
     },
   };
@@ -92,7 +92,7 @@ function readIndexedPageText(
   index: number,
   fonts: FontCache,
   limits: PageLimits | undefined,
-): PageTextGlyph[] {
+): PageText {
   const page = pageForIndex(pages, index);
   try {
     return readPageText(document, page, fonts, limits);

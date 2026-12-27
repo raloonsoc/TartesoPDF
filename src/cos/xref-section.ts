@@ -13,12 +13,20 @@ export type XrefSection = {
 
 export const MAX_OBJECT_NUMBER = 8_388_607;
 const MAX_XREF_ENTRIES = 16_777_216;
+const ENTRIES_PER_CLOCK_CHECK = 4096;
 const MAX_XREF_DECODED_BYTES = 512 * 1024 * 1024;
 
 export class XrefEntryBudget {
   private remaining = MAX_XREF_ENTRIES;
 
-  constructor(private decodedBytes = MAX_XREF_DECODED_BYTES) {}
+  constructor(
+    private decodedBytes = MAX_XREF_DECODED_BYTES,
+    private readonly checkDeadline: () => void = () => {},
+  ) {}
+
+  visit(position: number): void {
+    if (position % ENTRIES_PER_CLOCK_CHECK === 0) this.checkDeadline();
+  }
 
   get remainingDecodedBytes(): number {
     return this.decodedBytes;

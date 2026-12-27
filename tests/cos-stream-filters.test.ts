@@ -25,6 +25,17 @@ function encodeHex(data: Uint8Array): Uint8Array {
 }
 
 describe('cadenas de filtros', () => {
+  test('cada etapa queda limitada al saldo que deja la anterior', () => {
+    const data = encodeHex(encodeHex(original));
+    const entries = dictionaryOf({
+      Filter: array(name('ASCIIHexDecode'), name('ASCIIHexDecode')),
+    });
+
+    expect(() =>
+      decodeStream(data, entries, identity, 1 << 20, false, () => original.length - 1),
+    ).toThrow(/tope/);
+  });
+
   test.each([
     ['ASCII85 y Flate', 'ASCII85Decode', 'FlateDecode', encodeAscii85(deflateSync(original))],
     ['ASCIIHex y LZW', 'ASCIIHexDecode', 'LZWDecode', encodeHex(encodeLzw(original))],
