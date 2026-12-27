@@ -37,7 +37,13 @@ export function createConvertedRows(
   maxSample: number = CHANNEL_MAX,
   colorKey?: ColorKey,
 ): Iterator<Uint8Array> {
-  const colors = createColors(space, Float64Array.from(decode), maxSample, masks?.matte);
+  const table = Float64Array.from(decode);
+  const profile =
+    space.kind === 'profile' && masks?.matte === undefined
+      ? createProfileRows(space.profile, space.ranges, table, maxSample)
+      : undefined;
+  const colors =
+    profile ?? createColorCache(createConverter(space, table, maxSample, masks?.matte));
   const alphaRows = masks?.rows();
   const matted = masks?.matte !== undefined;
   const opaque = masks === undefined && colorKey === undefined && space.kind !== 'none';
@@ -53,6 +59,10 @@ export function createConvertedRows(
       const alphaRow = alphaRows === undefined ? undefined : readAlphaRow(alphaRows, width);
       const output = new Uint8Array(width * channels);
       if (space.kind === 'none') return { done: false, value: output };
+      if (profile !== undefined && opaque) {
+        profile.convert(row, output, width);
+        return { done: false, value: output };
+      }
       for (let x = 0; x < width; x++) {
         const destination = x * channels;
         if (colorKey !== undefined && matchesColorKey(colorKey, row, x * space.components))
@@ -80,16 +90,13 @@ function readAlphaRow(rows: Iterator<Uint8Array>, width: number): Uint8Array {
   return next.value;
 }
 
-function createColors(
+function createConverter(
   space: ColorSpace,
   decode: Float64Array,
   maxSample: number,
   matte: readonly number[] | undefined,
-): ColorCache {
-  if (space.kind === 'profile' && matte === undefined) {
-    return createProfileRows(space.profile, space.ranges, decode, maxSample);
-  }
-  return createColorCache({
+): Converter {
+  return {
     space,
     decode,
     maxSample,
@@ -97,7 +104,7 @@ function createColors(
     values: new Float64Array(space.components),
     base: new Float64Array(space.kind === 'indexed' ? space.base.components : 0),
     rgb: new Float64Array(3),
-  });
+  };
 }
 
 function createColorCache(converter: Converter): ColorCache {

@@ -9,6 +9,7 @@ export type ProfileTransform = {
 export type ProfileRows = {
   readonly table: Uint8Array;
   find(row: Uint8Array | Uint16Array, start: number): number;
+  convert(row: Uint8Array | Uint16Array, output: Uint8Array, width: number): void;
 };
 
 const ENCODE_STEPS = 4096;
@@ -70,6 +71,14 @@ export function createProfileRows(
         table.fill(grays[row[start] ?? 0] ?? 0);
         return 0;
       },
+      convert(row, output, width) {
+        for (let x = 0; x < width; x++) {
+          const gray = grays[row[x] ?? 0] ?? 0;
+          output[3 * x] = gray;
+          output[3 * x + 1] = gray;
+          output[3 * x + 2] = gray;
+        }
+      },
     };
   }
   const parts = new Float32Array(levels * 9);
@@ -82,21 +91,32 @@ export function createProfileRows(
       }
     }
   }
+  const convertAt = (
+    row: Uint8Array | Uint16Array,
+    start: number,
+    output: Uint8Array,
+    offset: number,
+  ): void => {
+    const first = (row[start] ?? 0) * 3;
+    const second = (levels + (row[start + 1] ?? 0)) * 3;
+    const third = (2 * levels + (row[start + 2] ?? 0)) * 3;
+    for (let channel = 0; channel < 3; channel++) {
+      output[offset + channel] = encodeByte(
+        bytes,
+        (parts[first + channel] ?? 0) +
+          (parts[second + channel] ?? 0) +
+          (parts[third + channel] ?? 0),
+      );
+    }
+  };
   return {
     table,
     find(row, start) {
-      const first = (row[start] ?? 0) * 3;
-      const second = (levels + (row[start + 1] ?? 0)) * 3;
-      const third = (2 * levels + (row[start + 2] ?? 0)) * 3;
-      for (let output = 0; output < 3; output++) {
-        table[output] = encodeByte(
-          bytes,
-          (parts[first + output] ?? 0) +
-            (parts[second + output] ?? 0) +
-            (parts[third + output] ?? 0),
-        );
-      }
+      convertAt(row, start, table, 0);
       return 0;
+    },
+    convert(row, output, width) {
+      for (let x = 0; x < width; x++) convertAt(row, 3 * x, output, 3 * x);
     },
   };
 }
