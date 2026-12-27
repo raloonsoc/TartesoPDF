@@ -1,4 +1,4 @@
-import { compactFontName } from './font-family.ts';
+import { type PictographFace, pictographFaceFor } from './font-family.ts';
 import { WEBDINGS, WINGDINGS, WINGDINGS_2, WINGDINGS_3 } from './pictograph-data.ts';
 import { MARLETT } from './pictograph-marlett.ts';
 import { type FallbackGlyph, symbolGlyphForUnicode } from './standard-fonts.ts';
@@ -26,17 +26,17 @@ function packedTable(packed: string): Table {
   };
 }
 
-const FACES: readonly (readonly [string, Table])[] = [
-  ['wingdings3', packedTable(WINGDINGS_3)],
-  ['wingdings2', packedTable(WINGDINGS_2)],
-  ['wingdings', packedTable(WINGDINGS)],
-  ['webdings', packedTable(WEBDINGS)],
-  ['marlett', () => MARLETT],
-];
+const TABLES: Readonly<Record<PictographFace, Table>> = {
+  wingdings: packedTable(WINGDINGS),
+  wingdings2: packedTable(WINGDINGS_2),
+  wingdings3: packedTable(WINGDINGS_3),
+  webdings: packedTable(WEBDINGS),
+  marlett: () => MARLETT,
+};
 
 export type PictographGlyph =
   | { readonly kind: 'glyph'; readonly glyph: FallbackGlyph }
-  | { readonly kind: 'blank' }
+  | { readonly kind: 'blank'; readonly spacing: FallbackGlyph | undefined }
   | { readonly kind: 'missing'; readonly code: number | undefined };
 
 export type PictographFont = {
@@ -79,14 +79,15 @@ export function resolvePictographs(
 ): PictographFont | undefined {
   for (const name of names) {
     if (name === undefined) continue;
-    const compact = compactFontName(name);
-    const face = FACES.find(([prefix]) => compact.startsWith(prefix));
+    const face = pictographFaceFor(name);
     if (face === undefined) continue;
-    const table = face[1];
+    const table = TABLES[face];
     return {
       glyphFor(code, text) {
         const symbol = symbolFor(table(), code, text);
-        if (symbol.codePoint === SPACE) return { kind: 'blank' };
+        if (symbol.codePoint === SPACE) {
+          return { kind: 'blank', spacing: symbolGlyphForUnicode(' ') };
+        }
         const glyph =
           symbol.codePoint === undefined
             ? undefined

@@ -46,6 +46,31 @@ describe('Engrosado de contornos', () => {
   });
 });
 
+describe('Contornos degenerados', () => {
+  test('un contorno sin área queda intacto', () => {
+    const outer = square(10, false);
+    const { move, line, close } = PathVerb;
+    const outline = {
+      verbs: new Uint8Array([...outer.verbs, move, line, line, close]),
+      points: new Float64Array([...outer.points, 20, 0, 25, 0, 30, 0]),
+    };
+    const points = [...emboldenOutline(outline, 2).points.slice(8)];
+    expect(points).toEqual([20, 0, 25, 0, 30, 0]);
+  });
+
+  test('muchos puntos coincidentes seguidos no disparan el trabajo', () => {
+    const repeated = 150_000;
+    const verbs = new Uint8Array(repeated + 5).fill(PathVerb.line);
+    verbs[0] = PathVerb.move;
+    verbs[verbs.length - 1] = PathVerb.close;
+    const points = new Float64Array((repeated + 4) * 2);
+    points.set([10, 0, 10, 10, 0, 10], (repeated + 1) * 2);
+    const moved = emboldenOutline({ verbs, points }, 2).points;
+    expect([moved[0], moved[1]]).toEqual([-1, -1]);
+    expect([moved[repeated * 2], moved[repeated * 2 + 1]]).toEqual([-1, -1]);
+  });
+});
+
 describe('Grosor pedido por una fuente CJK', () => {
   const request = { names: [], fontWeight: undefined, stemV: undefined, forceBold: false };
 

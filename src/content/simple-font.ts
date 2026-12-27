@@ -14,6 +14,7 @@ import { EmbeddedProgram } from './embedded-program.ts';
 import { substituteOutline } from './substitute-outline.ts';
 import type { ParsedWidths } from './font-widths.ts';
 import type { Path } from './path.ts';
+import { GlyphProblems } from './glyph-problems.ts';
 import { PictographOutlines } from './pictograph-outline.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
 import type { Type3Program } from './type3-font.ts';
@@ -96,18 +97,16 @@ class SimpleFont implements PdfFont {
   private readonly glyphs = new Map<number, number>();
   private readonly embedded: EmbeddedProgram<Substitute> | undefined;
   private readonly pictographs: PictographOutlines | undefined;
+  private readonly problems: GlyphProblems;
   readonly type3: Type3Program | undefined;
   private toUnicodeChecked = false;
   private toUnicodeMap: ToUnicodeMap | undefined;
 
   constructor(private readonly options: SimpleFontOptions) {
     this.type3 = options.type3;
+    this.problems = new GlyphProblems(options.reporter);
     if (options.pictographs !== undefined) {
-      this.pictographs = new PictographOutlines(
-        options.pictographs,
-        options.name,
-        options.reporter,
-      );
+      this.pictographs = new PictographOutlines(options.pictographs, options.name, this.problems);
     }
     if (options.program === undefined) return;
     this.embedded = new EmbeddedProgram({
@@ -168,7 +167,7 @@ class SimpleFont implements PdfFont {
       const cached = this.outlines.get(code);
       if (cached === undefined) {
         this.embedded?.reportProblems();
-        this.pictographs?.reportAgain(code);
+        this.problems.reportAgain(code);
       }
       return cached;
     }

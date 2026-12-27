@@ -19,7 +19,23 @@ const DINGBATS_NAMES: ReadonlySet<string> = new Set([
   'dingbats',
 ]);
 
-const PICTOGRAPH_PREFIXES: readonly string[] = ['wingdings', 'webdings', 'marlett'];
+export type PictographFace = 'wingdings' | 'wingdings2' | 'wingdings3' | 'webdings' | 'marlett';
+
+const PICTOGRAPH_FACES: readonly PictographFace[] = [
+  'wingdings3',
+  'wingdings2',
+  'wingdings',
+  'webdings',
+  'marlett',
+];
+const STYLE_SUFFIX = /^(?:regular|bold|italic|oblique|mt|ps|identityh|identityv)*$/;
+
+export function pictographFaceFor(name: string): PictographFace | undefined {
+  const compact = compactFontName(name);
+  return PICTOGRAPH_FACES.find(
+    (face) => compact.startsWith(face) && STYLE_SUFFIX.test(compact.slice(face.length)),
+  );
+}
 
 const FAMILY_PREFIXES: readonly (readonly [TextFamily, readonly string[]])[] = [
   [
@@ -117,7 +133,7 @@ export function familyFromName(name: string): Family | undefined {
   const compact = compactFontName(name);
   if (SYMBOL_NAMES.has(compact)) return 'symbol';
   if (DINGBATS_NAMES.has(compact)) return 'dingbats';
-  if (PICTOGRAPH_PREFIXES.some((prefix) => compact.startsWith(prefix))) return 'pictographs';
+  if (pictographFaceFor(name) !== undefined) return 'pictographs';
   for (const [family, prefixes] of FAMILY_PREFIXES) {
     if (prefixes.some((prefix) => compact.startsWith(prefix))) return family;
   }

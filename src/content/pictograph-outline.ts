@@ -1,7 +1,8 @@
 import { FontError } from '../fonts/font-error.ts';
 import type { PictographFont } from '../fonts/pictographs.ts';
+import type { GlyphProblems } from './glyph-problems.ts';
 import type { Path } from './path.ts';
-import type { FontProblemReporter } from './simple-font.ts';
+
 import { substituteOutline } from './substitute-outline.ts';
 
 export type PictographRequest = {
@@ -12,12 +13,10 @@ export type PictographRequest = {
 };
 
 export class PictographOutlines {
-  private readonly problems = new Map<number, string>();
-
   constructor(
     private readonly font: PictographFont,
     private readonly name: string,
-    private readonly reporter: FontProblemReporter,
+    private readonly problems: GlyphProblems,
   ) {}
 
   outline({ key, code, text, advance }: PictographRequest): Path | undefined {
@@ -26,7 +25,7 @@ export class PictographOutlines {
       if (found.kind === 'glyph') return substituteOutline(found.glyph, advance);
       if (found.kind === 'missing') {
         const symbol = (found.code ?? key).toString(16).toUpperCase().padStart(2, '0');
-        this.fail(
+        this.problems.fail(
           key,
           `El símbolo 0x${symbol} de la fuente /${this.name} no tiene equivalente y queda en blanco`,
         );
@@ -34,25 +33,20 @@ export class PictographOutlines {
       return undefined;
     } catch (error) {
       if (!(error instanceof FontError)) throw error;
-      this.fail(key, `No se pudo leer un símbolo de la fuente /${this.name}: ${error.message}`);
+      this.problems.fail(
+        key,
+        `No se pudo leer un símbolo de la fuente /${this.name}: ${error.message}`,
+      );
       return undefined;
     }
   }
 
-  reportAgain(key: number): void {
-    const problem = this.problems.get(key);
-    if (problem !== undefined) this.reporter.report(problem);
-  }
-
   advance(code: number, text: string | undefined): number | undefined {
     const found = this.font.glyphFor(code, text);
-    if (found.kind !== 'glyph') return undefined;
-    const { font, glyph } = found.glyph;
+    const shown =
+      found.kind === 'blank' ? found.spacing : found.kind === 'glyph' ? found.glyph : undefined;
+    if (shown === undefined) return undefined;
+    const { font, glyph } = shown;
     return font.advanceWidth(glyph) / font.unitsPerEm;
-  }
-
-  private fail(key: number, message: string): void {
-    this.problems.set(key, message);
-    this.reporter.report(message);
   }
 }

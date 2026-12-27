@@ -2,6 +2,8 @@ import type { CidCollection } from './cid-unicode.ts';
 import { compactFontName } from './font-family.ts';
 
 const DEFAULT_REGION: CidCollection = 'GB1';
+const SCRIPT_PRECEDENCE: readonly CidCollection[] = ['Japan1', 'Korea1', 'CNS1'];
+export const REGION_ORDER: readonly CidCollection[] = ['GB1', 'CNS1', 'Japan1', 'Korea1'];
 
 const NAME_PREFIXES: readonly (readonly [CidCollection, readonly string[]])[] = [
   [
@@ -119,14 +121,12 @@ export function regionFromName(names: readonly (string | undefined)[]): CidColle
 }
 
 export function regionFromTexts(texts: Iterable<string>): CidCollection {
-  let found: CidCollection | undefined;
+  const found = new Set<CidCollection>();
   for (const text of texts) {
     const codePoint = text.codePointAt(0);
     if (codePoint === undefined) continue;
     const range = SCRIPT_RANGES.find(([, start, end]) => codePoint >= start && codePoint <= end);
-    if (range === undefined) continue;
-    if (range[0] !== 'CNS1') return range[0];
-    found = range[0];
+    if (range !== undefined) found.add(range[0]);
   }
-  return found ?? DEFAULT_REGION;
+  return SCRIPT_PRECEDENCE.find((region) => found.has(region)) ?? DEFAULT_REGION;
 }

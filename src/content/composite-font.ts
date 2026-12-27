@@ -12,6 +12,7 @@ import { createCidToGidMap, type CidToGidMap } from './cid-to-gid-map.ts';
 import { loadCompositeEncoding } from './composite-encoding.ts';
 import { resolveCompositeSubstitute } from './composite-substitute.ts';
 import { EmbeddedProgram } from './embedded-program.ts';
+import { GlyphProblems } from './glyph-problems.ts';
 import { PictographOutlines } from './pictograph-outline.ts';
 import { substituteOutline } from './substitute-outline.ts';
 import type { FontProgram } from '../fonts/font-program.ts';
@@ -126,6 +127,7 @@ class CompositeFont implements PdfFont {
   private readonly fallback: UnicodeFallbackFont | undefined;
   private readonly texts: CidTextSource;
   private readonly pictographs: PictographOutlines | undefined;
+  private readonly problems: GlyphProblems;
 
   constructor(options: {
     readonly document: CosDocument;
@@ -156,12 +158,9 @@ class CompositeFont implements PdfFont {
     this.cidToGidMap = options.cidToGidMap;
     this.fallback = options.fallback;
     this.texts = options.texts;
+    this.problems = new GlyphProblems(options.reporter);
     if (options.pictographs !== undefined) {
-      this.pictographs = new PictographOutlines(
-        options.pictographs,
-        options.name,
-        options.reporter,
-      );
+      this.pictographs = new PictographOutlines(options.pictographs, options.name, this.problems);
     }
     this.vertical = options.encoding.wMode;
   }
@@ -195,7 +194,7 @@ class CompositeFont implements PdfFont {
       const cached = this.outlines.get(key);
       if (cached === undefined) {
         this.embedded?.reportProblems();
-        this.pictographs?.reportAgain(key);
+        this.problems.reportAgain(key);
       }
       return cached;
     }
@@ -255,6 +254,14 @@ class CompositeFont implements PdfFont {
     return cid;
   }
 
+  private reportMissing(key: number, text: string): void {
+    const codePoint = (text.codePointAt(0) ?? 0).toString(16).toUpperCase();
+    this.problems.fail(
+      key,
+      `Ninguna fuente de repuesto tiene el carácter U+${codePoint} de la fuente /${this.name}`,
+    );
+  }
+
   private computeFallbackOutline(
     code: number,
     length: number,
@@ -268,7 +275,12 @@ class CompositeFont implements PdfFont {
         const other = this.texts.collectionText(code, length, this.cidFor(code, length));
         found = other === undefined ? undefined : fallback.glyphForUnicode(other);
       }
-      if (found === undefined) return undefined;
+      if (found === undefined) {
+        if (text !== undefined && fallback.reportsMissing?.(text) === true) {
+          this.reportMissing(codeKey(code, length), text);
+        }
+        return undefined;
+      }
       return substituteOutline(found, this.advance(code, length));
     } catch (error) {
       if (error instanceof FontError) {

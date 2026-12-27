@@ -1,5 +1,5 @@
 import type { CidCollection } from './cid-unicode.ts';
-import { isCjkText, regionFromName, regionFromTexts } from './cjk-region.ts';
+import { isCjkText, REGION_ORDER, regionFromName, regionFromTexts } from './cjk-region.ts';
 import { type FallbackAssetId, readFallbackAsset } from './fallback-assets.ts';
 import { FontError } from './font-error.ts';
 import { parseFontProgram } from './font-program.ts';
@@ -95,14 +95,22 @@ export function extendWithCjk(options: ExtendedFallbackOptions): UnicodeFallback
   function inRegion(region: CidCollection, text: string) {
     return resolveCjkFallback(region, options.vertical, options.emboldening).glyphForUnicode(text);
   }
+  function inAnyRegion(text: string) {
+    const preferred = named === undefined ? undefined : inRegion(named, text);
+    if (preferred !== undefined) return preferred;
+    fromTexts ??= regionFromTexts(options.texts());
+    for (const region of new Set([fromTexts, ...REGION_ORDER])) {
+      const found = inRegion(region, text);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
   return {
     glyphForUnicode(text) {
       const latin = options.latin?.glyphForUnicode(text);
       if (latin !== undefined || !isCjkText(text)) return latin;
-      const preferred = named === undefined ? undefined : inRegion(named, text);
-      if (preferred !== undefined) return preferred;
-      fromTexts ??= regionFromTexts(options.texts());
-      return inRegion(fromTexts, text);
+      return inAnyRegion(text);
     },
+    reportsMissing: (text) => isCjkText(text) && [...text].length === 1,
   };
 }

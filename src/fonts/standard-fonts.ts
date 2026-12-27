@@ -16,6 +16,7 @@ import { type TrueTypeFont, parseTrueType } from './truetype.ts';
 
 export type UnicodeFallbackFont = {
   glyphForUnicode(text: string): FallbackGlyph | undefined;
+  reportsMissing?(text: string): boolean;
 };
 
 export type StandardFallbackFont = UnicodeFallbackFont & {

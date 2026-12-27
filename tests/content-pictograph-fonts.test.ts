@@ -140,6 +140,44 @@ describe('Fuentes de símbolos de Windows sin incrustar', () => {
     expect(result.pixels).toEqual(simple('Wingdings', 0xfe).pixels);
   });
 
+  test('el espacio avanza aunque la fuente no declare anchos', () => {
+    const line = (hex: string) =>
+      measure(
+        buildTextPdf({
+          fonts: [{ name: 'Wingdings', programEntry: 'none', flags: 4, omitWidths: true }],
+          content: `BT /F1 25 Tf 5 40 Td <${hex}> Tj ET`,
+          mediaBox: `[0 0 ${PAGE} ${PAGE}]`,
+        }),
+      );
+    expect(line('FC20FC').pixels).not.toEqual(line('FCFC').pixels);
+    expect(line('FC20FC').problems).toBe(0);
+  });
+
+  test('una familia de nombre parecido no se toma por una de símbolos', () => {
+    for (const name of ['WingdingsText', 'Wingdings20', 'WebdingsNext', 'MarlettSans']) {
+      const overrides = { encoding: '/WinAnsiEncoding', flags: 32 };
+      const result = simple(name, 0x41, overrides);
+      const letter = simple('Helvetica', 0x41, overrides);
+      expect({ name, letter: result.pixels.equals(letter.pixels) }).toEqual({ name, letter: true });
+    }
+  });
+
+  test('los sufijos de estilo habituales siguen siendo de símbolos', () => {
+    const expected = simple('Wingdings', 0xfe);
+    for (const name of [
+      'ABCDEF+Wingdings-Regular',
+      'WingdingsMT',
+      'Wingdings,Bold',
+      'Wingdings-BoldItalic',
+      'Wingdings-Identity-H',
+    ]) {
+      expect({ name, equal: simple(name, 0xfe).pixels.equals(expected.pixels) }).toEqual({
+        name,
+        equal: true,
+      });
+    }
+  });
+
   test('el espacio no deja tinta ni avisa', () => {
     const { ink, problems } = simple('Wingdings', 0x20);
     expect({ ink, problems }).toEqual({ ink: 0, problems: 0 });

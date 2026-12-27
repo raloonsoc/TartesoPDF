@@ -21,12 +21,13 @@ type FontOptions = {
   readonly text: string;
   readonly ordering?: string;
   readonly descriptor?: string;
+  readonly vertical?: boolean;
 };
 
 function identityFont(options: FontOptions): Type0FontSpec {
   return {
     name: options.name ?? 'FuenteSinIncrustar',
-    encoding: 'Identity-H',
+    encoding: options.vertical === true ? 'Identity-V' : 'Identity-H',
     toUnicode: toUnicode(options.text),
     descendant: {
       ordering: options.ordering ?? 'Identity',
@@ -38,11 +39,12 @@ function identityFont(options: FontOptions): Type0FontSpec {
 }
 
 function render(font: Type0FontSpec, code = 1) {
+  const origin = font.encoding === 'Identity-V' ? '100 175' : '25 50';
   const hex = code.toString(16).padStart(4, '0');
   const document = openDocument(
     buildType0Pdf({
       fonts: [font],
-      content: `BT /F1 ${SIZE} Tf 25 50 Td <${hex}> Tj ET`,
+      content: `BT /F1 ${SIZE} Tf ${origin} Td <${hex}> Tj ET`,
       mediaBox: `[0 0 ${PAGE} ${PAGE}]`,
     }),
   );
@@ -110,6 +112,45 @@ describe('Type0 Identity con ToUnicode hacia caracteres CJK', () => {
 
   test('la sustituta latina sigue teniendo preferencia', () => {
     expect(draw({ name: 'SimSun', text: 'A' }).pixels).not.toEqual(collectionPixels('GB1', 'A'));
+  });
+});
+
+describe('Caracteres que la región preferida no tiene', () => {
+  const missing = [
+    ['か한', 2, 'Korea1', '한'],
+    ['한か', 1, 'Korea1', '한'],
+    ['か龘', 2, 'GB1', '龘'],
+    ['龘か', 1, 'GB1', '龘'],
+    ['한𠀋', 2, 'Japan1', '𠀋'],
+  ] as const;
+
+  for (const vertical of [false, true]) {
+    test(`se toman de otra región, en cualquier orden (vertical: ${vertical})`, () => {
+      for (const [text, code, ordering, character] of missing) {
+        const result = render(identityFont({ text, vertical }), code);
+        const expected = draw({ ordering, text: character, vertical });
+        expect(expected.ink).toBeGreaterThan(0);
+        expect({ text, problems: result.problems }).toEqual({ text, problems: 0 });
+        expect({ text, equal: result.pixels.equals(expected.pixels) }).toEqual({
+          text,
+          equal: true,
+        });
+      }
+    });
+  }
+
+  test('la región de la fuente no depende del orden de los caracteres', () => {
+    const first = render(identityFont({ text: 'か한海' }), 3);
+    const second = render(identityFont({ text: '한か海' }), 3);
+    expect(first.pixels).toEqual(second.pixels);
+    expect(first.pixels).toEqual(draw({ ordering: 'Japan1', text: '海' }).pixels);
+  });
+
+  test('un carácter CJK que ninguna región tiene avisa', () => {
+    const result = draw({ text: '\u{2ebf0}' });
+    expect(result.ink).toBe(0);
+    expect(result.problems).toBe(1);
+    expect(result.text).toBe('\u{2ebf0}');
   });
 });
 
