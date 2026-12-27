@@ -12,6 +12,8 @@ export type Plane = Area & {
   readonly depth: number;
   readonly xStep: number;
   readonly yStep: number;
+  readonly halvings: number;
+  readonly gridScale: number;
   readonly grid: ImageSize;
   readonly tiles: Map<number, PlaneTile>;
 };
@@ -46,7 +48,7 @@ export function createLineReader(plane: Plane): (line: number) => PlaneSamples {
 function readLine(plane: Plane, y: number, output: PlaneSamples): void {
   const { tileY, tileHeight, tilesWide } = plane.grid;
   output.fill(2 ** (plane.depth - 1));
-  const first = Math.floor((y * plane.yStep - tileY) / tileHeight) * tilesWide;
+  const first = Math.floor((y * plane.yStep * plane.gridScale - tileY) / tileHeight) * tilesWide;
   for (let index = first; index < first + tilesWide; index++) {
     const tile = plane.tiles.get(index);
     if (tile === undefined) continue;

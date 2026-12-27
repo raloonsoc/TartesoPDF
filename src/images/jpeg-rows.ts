@@ -1,8 +1,10 @@
 import { ImageError } from './image-error.ts';
-import { idctBlock } from './jpeg-idct.ts';
+import { BLOCK_SIDE } from './jpeg-coefficients.ts';
+import { idctBlock, idctReducedBlock } from './jpeg-idct.ts';
+import type { JpegScale } from './jpeg-scale.ts';
+import { BLOCK_AREA } from './jpeg-scan-common.ts';
 import type { JpegFrame } from './jpeg-types.ts';
 
-const BLOCK_SIZE = 8;
 const MAX_ROW_BUFFER_BYTES = 256 * 1024 * 1024;
 const CR_OFFSET = 128;
 const MAX_CHANNEL = 255;
@@ -25,12 +27,12 @@ export type JpegRowBuffers = {
   ): void;
 };
 
-export function createJpegRowBuffers(frame: JpegFrame): JpegRowBuffers {
+export function createJpegRowBuffers(frame: JpegFrame, scale: JpegScale): JpegRowBuffers {
   const buffers: Uint8Array[] = [];
   let totalBytes = 0;
-  for (const component of frame.components) {
-    const stride = component.blocksWide * BLOCK_SIZE;
-    const rows = BLOCK_SIZE * component.v;
+  for (const [index, component] of frame.components.entries()) {
+    const stride = component.blocksWide * (scale.shapes[index]?.pointsX ?? BLOCK_SIDE);
+    const rows = (scale.shapes[index]?.pointsY ?? BLOCK_SIDE) * component.v;
     const size = stride * rows;
     totalBytes += size;
     if (!Number.isSafeInteger(totalBytes) || totalBytes > MAX_ROW_BUFFER_BYTES) {
@@ -47,19 +49,30 @@ export function createJpegRowBuffers(frame: JpegFrame): JpegRowBuffers {
     putBlock(componentIndex, blockX, blockRowInMcu, coefficients, offset, quantization) {
       const component = frame.components[componentIndex];
       const destination = buffers[componentIndex];
-      if (component === undefined || destination === undefined) {
+      const shape = scale.shapes[componentIndex];
+      if (component === undefined || destination === undefined || shape === undefined) {
         throw new ImageError('Componente JPEG inexistente al dibujar');
       }
       if (blockX < 0 || blockX >= component.blocksWide) return;
       if (blockRowInMcu < 0 || blockRowInMcu >= component.v) return;
-      idctBlock(
+      const { pointsX, pointsY } = shape;
+      const stride = component.blocksWide * pointsX;
+      const x = blockX * pointsX;
+      const y = blockRowInMcu * pointsY;
+      if (pointsX * pointsY === BLOCK_AREA) {
+        idctBlock(coefficients, offset, quantization, destination, stride, x, y);
+        return;
+      }
+      idctReducedBlock(
         coefficients,
         offset,
         quantization,
+        pointsX,
+        pointsY,
         destination,
-        component.blocksWide * BLOCK_SIZE,
-        blockX * BLOCK_SIZE,
-        blockRowInMcu * BLOCK_SIZE,
+        stride,
+        x,
+        y,
       );
     },
   };
@@ -68,54 +81,58 @@ export function createJpegRowBuffers(frame: JpegFrame): JpegRowBuffers {
 export function* generateJpegRows(
   frame: JpegFrame,
   buffers: JpegRowBuffers,
+  scale: JpegScale,
   fillMcuRow: (mcuRow: number) => void,
 ): Generator<Uint8Array, void, void> {
-  const horizontalMaps = createHorizontalMaps(frame);
-  const rowSpan = BLOCK_SIZE * frame.maxV;
-  const rowOffsets = createRowOffsets(frame, rowSpan);
+  const horizontalMaps = createHorizontalMaps(frame, scale);
+  const rowSpan = scale.points * frame.maxV;
+  const rowOffsets = createRowOffsets(frame, scale, rowSpan);
   for (let mcuRow = 0; mcuRow < frame.mcuRows; mcuRow++) {
     fillMcuRow(mcuRow);
     for (let localRow = 0; localRow < rowSpan; localRow++) {
       const globalRow = mcuRow * rowSpan + localRow;
-      if (globalRow >= frame.height) return;
-      yield convertRow(frame, buffers, localRow, horizontalMaps, rowOffsets);
+      if (globalRow >= scale.height) return;
+      yield convertRow(frame, scale.width, buffers, localRow, horizontalMaps, rowOffsets);
     }
   }
 }
 
-function createHorizontalMaps(frame: JpegFrame): readonly Uint32Array[] {
-  const maps: Uint32Array[] = [];
-  for (const component of frame.components) {
-    const map = new Uint32Array(frame.width);
-    for (let x = 0; x < frame.width; x++) {
-      map[x] = Math.floor((x * component.h) / frame.maxH);
+function createHorizontalMaps(frame: JpegFrame, scale: JpegScale): readonly Uint32Array[] {
+  return frame.components.map((component, index) => {
+    const samples = component.h * (scale.shapes[index]?.pointsX ?? BLOCK_SIDE);
+    const map = new Uint32Array(scale.width);
+    for (let x = 0; x < scale.width; x++) {
+      map[x] = Math.floor((x * samples) / (frame.maxH * scale.points));
     }
-    maps.push(map);
-  }
-  return maps;
+    return map;
+  });
 }
 
-function createRowOffsets(frame: JpegFrame, rowSpan: number): readonly Uint32Array[] {
-  const offsets: Uint32Array[] = [];
-  for (const component of frame.components) {
-    const stride = component.blocksWide * BLOCK_SIZE;
+function createRowOffsets(
+  frame: JpegFrame,
+  scale: JpegScale,
+  rowSpan: number,
+): readonly Uint32Array[] {
+  return frame.components.map((component, index) => {
+    const shape = scale.shapes[index];
+    const stride = component.blocksWide * (shape?.pointsX ?? BLOCK_SIDE);
+    const samples = component.v * (shape?.pointsY ?? BLOCK_SIDE);
     const map = new Uint32Array(rowSpan);
     for (let row = 0; row < rowSpan; row++) {
-      map[row] = Math.floor((row * component.v) / frame.maxV) * stride;
+      map[row] = Math.floor((row * samples) / (frame.maxV * scale.points)) * stride;
     }
-    offsets.push(map);
-  }
-  return offsets;
+    return map;
+  });
 }
 
 function convertRow(
   frame: JpegFrame,
+  width: number,
   buffers: JpegRowBuffers,
   localRow: number,
   horizontalMaps: readonly Uint32Array[],
   rowOffsets: readonly Uint32Array[],
 ): Uint8Array {
-  const width = frame.width;
   const count = frame.components.length;
   if (count === 1)
     return convertGrayRow(width, buffers.buffers[0], horizontalMaps[0], rowOffsets[0], localRow);

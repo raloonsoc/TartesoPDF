@@ -8,11 +8,14 @@ import {
   readJpegSegment,
   type ParsedJpegHeader,
 } from './jpeg-parse.ts';
+import type { ScaleRequest } from './image-scale.ts';
+import { allocateCoefficients, type CoefficientPlane, storeBlock } from './jpeg-coefficients.ts';
 import { decodeProgressiveScan } from './jpeg-progressive-scan.ts';
 import { createJpegRowBuffers, generateJpegRows } from './jpeg-rows.ts';
+import { chooseJpegScale, fullScale, type JpegScale } from './jpeg-scale.ts';
 import { iterateBaselineBlocks } from './jpeg-scan.ts';
 import type { DecodeBudget, JpegFrame, JpegScan, JpegTables } from './jpeg-types.ts';
-import { MAX_JPEG_COEFFICIENTS, MAX_JPEG_SCANS, MAX_JPEG_SEGMENTS } from './image-limits.ts';
+import { MAX_JPEG_SCANS, MAX_JPEG_SEGMENTS } from './image-limits.ts';
 
 const EOI = 0xd9;
 const SOI = 0xd8;
@@ -21,16 +24,21 @@ const APP14 = 0xee;
 const SOF_MARKERS = new Set([
   0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf,
 ]);
-const BLOCK_AREA = 64;
 
 export type JpegImage = {
   readonly width: number;
   readonly height: number;
   readonly components: number;
+  readonly sourceWidth: number;
+  readonly sourceHeight: number;
   rows(): Iterator<Uint8Array>;
 };
 
-export function decodeJpeg(data: Uint8Array, colorTransform?: 0 | 1): JpegImage {
+export function decodeJpeg(
+  data: Uint8Array,
+  colorTransform?: 0 | 1,
+  request?: ScaleRequest,
+): JpegImage {
   const header = parseJpegHeader(data);
   const { frame } = header;
   if (frame.adobeTransform === undefined && colorTransform !== undefined) {
@@ -38,13 +46,16 @@ export function decodeJpeg(data: Uint8Array, colorTransform?: 0 | 1): JpegImage 
       colorTransform === 1 && frame.components.length === 4 ? 2 : colorTransform;
   }
   const streamable = isStreamableBaseline(frame, header.firstScan);
+  const scale = streamable ? fullScale(frame) : chooseJpegScale(frame, request);
   return {
-    width: frame.width,
-    height: frame.height,
+    width: scale.width,
+    height: scale.height,
+    sourceWidth: frame.width,
+    sourceHeight: frame.height,
     components: frame.components.length,
     rows() {
-      if (streamable) return streamBaseline(data, header);
-      return streamCoefficients(data, header);
+      if (streamable) return streamBaseline(data, header, scale);
+      return streamCoefficients(data, header, scale);
     },
   };
 }
@@ -66,16 +77,17 @@ function isStreamableBaseline(frame: JpegFrame, scan: JpegScan): boolean {
 function* streamBaseline(
   data: Uint8Array,
   header: ParsedJpegHeader,
+  scale: JpegScale,
 ): Generator<Uint8Array, void, void> {
   const { frame, tables, firstScan: scan } = header;
   validateQuantizationTables(frame, tables);
   const entropy = createEntropyState(data, scan.dataStart);
   const blocks = iterateBaselineBlocks(scan, frame, tables, entropy);
-  const buffers = createJpegRowBuffers(frame);
+  const buffers = createJpegRowBuffers(frame, scale);
   const blocksPerMcu = countBlocksPerMcu(scan, frame);
   const blocksPerRow = frame.mcuCols * blocksPerMcu;
   const interleaved = scan.components.length > 1;
-  yield* generateJpegRows(frame, buffers, (mcuRow) => {
+  yield* generateJpegRows(frame, buffers, scale, (mcuRow) => {
     buffers.clear();
     for (let index = 0; index < blocksPerRow; index++) {
       const next = blocks.next();
@@ -99,13 +111,14 @@ function* streamBaseline(
 function* streamCoefficients(
   data: Uint8Array,
   header: ParsedJpegHeader,
+  scale: JpegScale,
 ): Generator<Uint8Array, void, void> {
   const { frame, tables } = header;
-  const coefficients = allocateCoefficients(frame);
+  const coefficients = allocateCoefficients(frame, scale.shapes);
   decodeAllScans(data, header, coefficients);
   validateQuantizationTables(frame, tables);
-  const buffers = createJpegRowBuffers(frame);
-  yield* generateJpegRows(frame, buffers, (mcuRow) => {
+  const buffers = createJpegRowBuffers(frame, scale);
+  yield* generateJpegRows(frame, buffers, scale, (mcuRow) => {
     buffers.clear();
     for (let componentIndex = 0; componentIndex < frame.components.length; componentIndex++) {
       const component = frame.components[componentIndex];
@@ -117,34 +130,25 @@ function* streamCoefficients(
         const blockY = mcuRow * component.v + localBlockRow;
         if (blockY >= component.blocksHigh) continue;
         for (let blockX = 0; blockX < component.blocksWide; blockX++) {
-          const offset = (blockY * stride + blockX) * BLOCK_AREA;
-          buffers.putBlock(componentIndex, blockX, localBlockRow, target, offset, quantization);
+          const offset = (blockY * stride + blockX) * target.pointsX * target.pointsY;
+          buffers.putBlock(
+            componentIndex,
+            blockX,
+            localBlockRow,
+            target.values,
+            offset,
+            quantization,
+          );
         }
       }
     }
   });
 }
 
-function allocateCoefficients(frame: JpegFrame): Int16Array[] {
-  let total = 0;
-  for (const component of frame.components) {
-    const blocks = component.paddedBlocksWide * component.paddedBlocksHigh;
-    if (!Number.isSafeInteger(blocks)) throw new ImageError('Rejilla de bloques JPEG desbordada');
-    total += blocks * BLOCK_AREA;
-  }
-  if (!Number.isSafeInteger(total) || total > MAX_JPEG_COEFFICIENTS) {
-    throw new ImageError('El JPEG progresivo supera el límite de coeficientes');
-  }
-  return frame.components.map(
-    (component) =>
-      new Int16Array(component.paddedBlocksWide * component.paddedBlocksHigh * BLOCK_AREA),
-  );
-}
-
 function decodeAllScans(
   data: Uint8Array,
   header: ParsedJpegHeader,
-  coefficients: readonly Int16Array[],
+  coefficients: readonly CoefficientPlane[],
 ): void {
   const { frame, tables } = header;
   const seenComponents = new Set<number>();
@@ -195,10 +199,11 @@ function decodeAllScans(
           ) {
             throw new ImageError('Bloque JPEG fuera de la rejilla');
           }
-          const offset = (block.blockY * component.paddedBlocksWide + block.blockX) * BLOCK_AREA;
-          for (let index = 0; index < BLOCK_AREA; index++) {
-            target[offset + index] = block.coefficients[index] ?? 0;
-          }
+          storeBlock(
+            target,
+            block.blockY * component.paddedBlocksWide + block.blockX,
+            block.coefficients,
+          );
         }
       }
       for (const item of scan.components) seenComponents.add(item.componentIndex);

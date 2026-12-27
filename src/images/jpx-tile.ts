@@ -12,6 +12,7 @@ import type { PacketStyle, Progression } from './jpx-markers.ts';
 import { type PacketReading, readPacket } from './jpx-packets.ts';
 import { type Plane, planeTile, type PlaneTile } from './jpx-plane.ts';
 import { visitPackets } from './jpx-progression.ts';
+import { averageSamples } from './jpx-reduction.ts';
 import {
   createScratch,
   decodeComponent,
@@ -150,47 +151,70 @@ function decodeGroup(
 ): void {
   const components = tile.components.slice(start, start + count);
   const reference = components[0];
-  if (reference === undefined || !components.some(hasCodedBlocks)) return;
+  if (reference === undefined) return;
+  const reductions = components.map((component, offset) =>
+    reductionOf(component, planes[start + offset]),
+  );
+  if (!components.some((component, offset) => hasCodedBlocks(component, reductions[offset]?.top))) {
+    return;
+  }
   const { budget } = scratch;
-  const size = areaOf(reference);
-  const halfSize = Math.max(...components.map(halfSizeOf));
-  const bytes = (size * count + halfSize) * SAMPLE_BYTES;
+  const sizes = components.map((component, offset) =>
+    areaOf(component.resolutions[reductions[offset]?.top ?? 0]),
+  );
+  const halfSize = Math.max(
+    ...components.map((component, offset) =>
+      areaOf(component.resolutions[(reductions[offset]?.top ?? 0) - 1]),
+    ),
+  );
+  const bytes = (sizes.reduce((sum, size) => sum + size, 0) + halfSize) * SAMPLE_BYTES;
   spendMemory(budget, bytes);
   const create = (length: number): Samples =>
     reference.style.reversible ? new Int32Array(length) : new Float32Array(length);
   const half = create(halfSize);
+  let area: Area | undefined;
   const buffers = components.map((component, offset) => {
-    const full = create(size);
+    const { top = 0, remaining = 0 } = reductions[offset] ?? {};
+    const full = create(sizes[offset] ?? 0);
     const depth = planes[start + offset]?.depth ?? 8;
-    decodeComponent(scratch, component, depth, full, half);
-    return full;
+    decodeComponent(scratch, component, depth, full, half, top);
+    const resolution = component.resolutions[top] ?? component;
+    area = averageSamples(budget, full, resolution, remaining);
+    return full.subarray(0, areaOf(area));
   });
   if (transform) {
-    spendWork(budget, size * count * STORE_WORK);
+    spendWork(budget, (buffers[0]?.length ?? 0) * count * STORE_WORK);
     inverseColorTransform(buffers);
   }
   for (const [offset, buffer] of buffers.entries()) {
     const plane = planes[start + offset];
-    if (plane === undefined) continue;
-    store(budget, buffer, plane, planeTile(plane, index, reference, budget));
+    if (plane === undefined || area === undefined) continue;
+    store(budget, buffer, plane, planeTile(plane, index, area, budget));
   }
   releaseMemory(budget, bytes);
 }
 
-function areaOf(area: Area): number {
-  return (area.x1 - area.x0) * (area.y1 - area.y0);
+function reductionOf(
+  component: TileComponent,
+  plane: Plane | undefined,
+): { readonly top: number; readonly remaining: number } {
+  const levels = component.resolutions.length - 1;
+  const halvings = plane?.halvings ?? 0;
+  const dropped = Math.min(levels, halvings);
+  return { top: levels - dropped, remaining: halvings - dropped };
 }
 
-function halfSizeOf({ resolutions }: TileComponent): number {
-  const lower = resolutions[resolutions.length - 2];
-  return lower === undefined ? 0 : areaOf(lower);
+function areaOf(area: Area | undefined): number {
+  return area === undefined ? 0 : (area.x1 - area.x0) * (area.y1 - area.y0);
 }
 
-function hasCodedBlocks({ resolutions }: TileComponent): boolean {
-  return resolutions.some((resolution) =>
-    resolution.precincts.some((precinct) =>
-      precinct.bands.some(({ blocks }) => blocks.some((block) => block.passes > 0)),
-    ),
+function hasCodedBlocks({ resolutions }: TileComponent, top: number = 0): boolean {
+  return resolutions.some(
+    (resolution, index) =>
+      index <= top &&
+      resolution.precincts.some((precinct) =>
+        precinct.bands.some(({ blocks }) => blocks.some((block) => block.passes > 0)),
+      ),
   );
 }
 

@@ -47,13 +47,14 @@ export function decodeComponent(
   depth: number,
   full: Samples,
   half: Samples,
+  top: number = component.resolutions.length - 1,
 ): void {
   const { resolutions, style } = component;
   let previous: Level | undefined;
-  for (let index = 0; index < resolutions.length; index++) {
+  for (let index = 0; index <= top; index++) {
     const resolution = resolutions[index];
     if (resolution === undefined) continue;
-    const samples = (resolutions.length - 1 - index) % 2 === 0 ? full : half;
+    const samples = (top - index) % 2 === 0 ? full : half;
     const grid = {
       x0: resolution.x0,
       y0: resolution.y0,

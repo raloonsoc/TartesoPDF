@@ -2,14 +2,17 @@ import type { ChargeWork } from './charge-work.ts';
 import { type JpxColorSpace, readContainer } from './jpx-boxes.ts';
 import { createJpxBudget, type JpxBudget, JpxDataError, spendMemory } from './jpx-budget.ts';
 import { assembleChannels, type Channel, createRows } from './jpx-channels.ts';
+import type { ScaleRequest } from './image-scale.ts';
 import { type Codestream, readCodestream } from './jpx-codestream.ts';
-import { scaleArea } from './jpx-geometry.ts';
 import type { Plane } from './jpx-plane.ts';
+import { chooseJpxHalvings, createPlanes, reducedFrame } from './jpx-reduction.ts';
 import { decodeTile } from './jpx-tile.ts';
 
 export type JpxImage = {
   readonly width: number;
   readonly height: number;
+  readonly sourceWidth: number;
+  readonly sourceHeight: number;
   readonly colorSpace: JpxColorSpace | undefined;
   readonly colors: readonly number[];
   readonly declaredColors: boolean;
@@ -23,6 +26,7 @@ export type JpxOptions = {
   readonly applyPalette?: boolean;
   readonly convertYcc?: boolean;
   readonly budget?: JpxBudget;
+  readonly target?: ScaleRequest | undefined;
 };
 
 const ROW_BYTES_PER_COLUMN = 16;
@@ -37,16 +41,20 @@ export function decodeJpx(
   const convertYcc = options?.convertYcc ?? true;
   const container = readContainer(data, budget);
   const codestream = readCodestream(container.codestream, budget);
-  const planes = createPlanes(codestream);
+  const indexed = container.palette !== undefined;
+  const halvings = indexed ? 0 : chooseJpxHalvings(codestream, options?.target);
+  const planes = createPlanes(codestream, halvings);
   const problem = decodeTiles(codestream, planes, budget);
   const { size } = codestream;
   const channels: readonly Channel[] = assembleChannels(container, planes, applyPalette);
-  const frame = { x0: size.x0, y0: size.y0, width: size.x1 - size.x0, height: size.y1 - size.y0 };
+  const frame = reducedFrame(size, halvings);
   spendMemory(budget, channels.length * frame.width * ROW_BYTES_PER_COLUMN);
   const { colors, declaredColors, opacity, colorSpace } = describeChannels(container, channels);
   return {
     width: frame.width,
     height: frame.height,
+    sourceWidth: size.x1 - size.x0,
+    sourceHeight: size.y1 - size.y0,
     colorSpace,
     colors,
     declaredColors,
@@ -93,13 +101,6 @@ function describeChannels(
     .filter((index) => (declaredColors ? defined.has(index) : !others.has(index)))
     .sort((left, right) => (order.get(left) ?? left + 1) - (order.get(right) ?? right + 1));
   return { colors, declaredColors, opacity, colorSpace: container.color };
-}
-
-function createPlanes({ size }: Codestream): Plane[] {
-  return size.components.map(({ depth, xStep, yStep }) => {
-    const area = scaleArea(size, xStep, yStep);
-    return { ...area, depth, xStep, yStep, grid: size, tiles: new Map() };
-  });
 }
 
 function decodeTiles(
