@@ -4,18 +4,20 @@ import { RasterError } from './raster-error.ts';
 
 const MIN_REDUCED_PIXELS = 1 << 20;
 const SAMPLES_PER_DEVICE_PIXEL = 16;
+const SAMPLES_PER_IMAGE_PIXEL = 16;
 
 const reductions = new WeakMap<ImagePlane, ImagePlane>();
 
 export function reducePlane(
   plane: ImagePlane,
+  image: ImagePlane,
   deviceWidth: number,
   deviceHeight: number,
   charge?: WorkCharge,
 ): ImagePlane {
   if (plane.width * plane.height < MIN_REDUCED_PIXELS) return plane;
-  const width = reducedSize(plane.width, deviceWidth);
-  const height = reducedSize(plane.height, deviceHeight);
+  const width = reducedSize(plane.width, image.width, deviceWidth);
+  const height = reducedSize(plane.height, image.height, deviceHeight);
   if (width === plane.width && height === plane.height) return plane;
   if (width * height > MAX_BUFFERED_SOURCE_BYTES) return plane;
   const known = reductions.get(plane);
@@ -28,8 +30,11 @@ export function reducePlane(
   return reduced;
 }
 
-function reducedSize(size: number, deviceSize: number): number {
-  const needed = Math.max(1, deviceSize * SAMPLES_PER_DEVICE_PIXEL);
+function reducedSize(size: number, imageSize: number, deviceSize: number): number {
+  const needed = Math.max(
+    imageSize * SAMPLES_PER_IMAGE_PIXEL,
+    deviceSize * SAMPLES_PER_DEVICE_PIXEL,
+  );
   const halvings = Math.floor(Math.log2(size / needed));
   if (!(halvings > 0)) return size;
   return Math.max(1, Math.floor(size / 2 ** halvings));

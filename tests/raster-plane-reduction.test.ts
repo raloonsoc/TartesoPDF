@@ -62,3 +62,28 @@ test('una máscara enorme conserva sus bordes y su promedio al reducirla', () =>
     expect(red(surface, 7, 4)).toBe(255);
   }
 });
+
+test('una máscara reducida no deja ver los colores que tapaba', () => {
+  const columns = 2048;
+  const colors = new Uint8Array(columns * 3);
+  for (let x = 1; x < columns; x += 2) colors[x * 3] = 255;
+  const planeRow = new Uint8Array(columns * 2);
+  for (let x = 0; x < planeRow.length; x++) planeRow[x] = x % 4 < 2 ? 255 : 0;
+  const planeHeight = 1024;
+  const image: RasterImage = {
+    width: columns,
+    height: 1,
+    rows: () => [colors][Symbol.iterator](),
+    coverage: {
+      width: planeRow.length,
+      height: planeHeight,
+      rows: () => Array.from({ length: planeHeight }, () => planeRow)[Symbol.iterator](),
+    },
+  };
+  const surface = createSurface(SIDE, SIDE, WHITE);
+  drawImage(surface, image, { a: SIDE / columns, b: 0, c: 0, d: SIDE, e: 0, f: 0 });
+  const [first, second, third] = surface.pixels;
+  expect(second).toBe(third ?? -1);
+  expect(Math.abs((first ?? -1) - 127.5)).toBeLessThanOrEqual(1);
+  expect(Math.abs((second ?? -1) - 127.5)).toBeLessThanOrEqual(1);
+});
