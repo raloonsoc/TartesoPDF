@@ -821,3 +821,28 @@ test('el plazo de apertura corta un stream xref enorme', () => {
   );
   expect(() => CosDocument.open(bytes)).not.toThrow();
 });
+
+test('reconstruir la xref tras un árbol de páginas ilegible conserva el plazo de apertura', () => {
+  const text = new TextDecoder('latin1').decode(buildPages([FIRST_SQUARE]));
+  const offset = String(text.indexOf('1 0 obj')).padStart(10, '0');
+  const shifted = String(text.indexOf('1 0 obj') + 1).padStart(10, '0');
+  const bytes = Uint8Array.from(
+    Buffer.from(text.replace(`${offset} 00000 n`, `${shifted} 00000 n`), 'latin1'),
+  );
+  const overruns: number[] = [];
+  let opened = 0;
+  for (let limit = 1; limit <= 200; limit += 1) {
+    const now = steppingClock();
+    const start = now();
+    try {
+      openDocument(bytes, { maxOpenMilliseconds: limit, now });
+    } catch {
+      continue;
+    }
+    opened += 1;
+    if (now() - start > limit + 2) overruns.push(limit);
+  }
+
+  expect(opened).toBeGreaterThan(0);
+  expect(overruns).toEqual([]);
+});

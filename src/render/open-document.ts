@@ -35,7 +35,7 @@ export function openDocument(bytes: Uint8Array, options: OpenOptions = {}): Open
       pages = readPages(document);
     } catch (error) {
       if (!(error instanceof PdfOffsetError)) throw error;
-      const rebuilt = CosDocument.openRebuilt(bytes, options);
+      const rebuilt = CosDocument.openRebuilt(bytes, options, document.checkOpenDeadline);
       if (rebuilt === undefined) throw error;
       document = rebuilt;
       pages = readPages(document);
