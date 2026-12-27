@@ -10,6 +10,7 @@ import {
   readNumbers,
 } from './interpreter-context.ts';
 import type { FillRule } from './draw-target.ts';
+import { isHidden } from './marked-content.ts';
 import type { Operand } from './operand-parser.ts';
 import { fillPatternSource, strokePatternSource } from './paint-selection.ts';
 import type { Path } from './path.ts';
@@ -202,7 +203,7 @@ function applyPendingClip(
 }
 
 function emitFill(context: InterpreterContext, path: Path, rule: FillRule): void {
-  if (paintsNothing(context.graphics.fillSpace)) return;
+  if (isHidden(context) || paintsNothing(context.graphics.fillSpace)) return;
   if (context.graphics.fillSpace.kind === 'pattern') {
     const source = fillPatternSource(context);
     if (source === undefined) return;
@@ -226,7 +227,7 @@ function emitFill(context: InterpreterContext, path: Path, rule: FillRule): void
 }
 
 function emitStroke(context: InterpreterContext, path: Path): void {
-  if (paintsNothing(context.graphics.strokeSpace)) return;
+  if (isHidden(context) || paintsNothing(context.graphics.strokeSpace)) return;
   if (context.graphics.strokeSpace.kind === 'pattern') {
     const source = strokePatternSource(context);
     if (source === undefined) return;

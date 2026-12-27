@@ -4,6 +4,7 @@ import type { CosDocument } from '../cos/document.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import type { PdfStream } from '../cos/objects.ts';
 import type { Page } from '../cos/page-tree.ts';
+import { drawAnnotations, readAnnotations } from './annotations.ts';
 import { COLOR_HANDLERS } from './color-operators.ts';
 import { readContentBytes } from './content-stream.ts';
 import type { DrawTarget, Color } from './draw-target.ts';
@@ -13,9 +14,12 @@ import { createGraphicsState, createGraphicsStateStack } from './graphics-state.
 import { createPageImageState } from './image-cache.ts';
 import { IMAGE_HANDLERS, inlineColorComponents } from './image-operators.ts';
 import type { InterpreterContext, OperatorHandler } from './interpreter-context.ts';
+import { createMarkedContent, MARKED_CONTENT_HANDLERS } from './marked-content.ts';
 import type { Matrix } from './matrix.ts';
+import { runNestedContent } from './nested-content.ts';
 import { createOperatorBudget, readContentOperators } from './operator-reader.ts';
 import type { Operand } from './operand-parser.ts';
+import { createOptionalContent } from './optional-content.ts';
 import { PATH_HANDLERS } from './path-operators.ts';
 import { createPathState } from './path-builder.ts';
 import {
@@ -30,6 +34,7 @@ import { SHADING_HANDLERS } from './shading-operators.ts';
 import { STATE_HANDLERS } from './state-operators.ts';
 import { TEXT_HANDLERS } from './text-operators.ts';
 import { createTextObjectState } from './text-state.ts';
+import { createGlyphState, GLYPH_HANDLERS } from './type3-glyphs.ts';
 
 export type PageCompletion =
   { readonly kind: 'complete' } | { readonly kind: 'partial'; readonly exhausted: BudgetResource };
@@ -47,7 +52,7 @@ export type InterpretOptions = {
 
 const PATTERN_WORK = 1024;
 
-const IGNORED_OPERATORS: readonly string[] = ['BMC', 'BDC', 'EMC', 'MP', 'DP', 'd0', 'd1'];
+const IGNORED_OPERATORS: readonly string[] = ['MP', 'DP'];
 
 export function interpretPage(
   document: CosDocument,
@@ -78,6 +83,9 @@ export function interpretPage(
     textObject: createTextObjectState(),
     imageState: createPageImageState(),
     drawImages: options?.drawImages !== false,
+    marked: createMarkedContent(),
+    optionalContent: createOptionalContent(),
+    glyphs: createGlyphState(),
     operatorBudget,
     formState,
     patternState: createPatternState(),
@@ -85,24 +93,16 @@ export function interpretPage(
     resources: page.resources,
     bxDepth: 0,
     colorLocked: false,
+    retainsInlineImages: false,
     lockedColorProblemReported: false,
     interpretContent: () => {},
+    runOperator: () => {},
   };
-  context.interpretContent = (contentBytes) => {
-    readContentOperators(
-      contentBytes,
-      recorder,
-      (operator, operands) => {
-        dispatch(context, operator, operands);
-      },
-      operatorBudget,
-      (colorSpace) => inlineColorComponents(context, colorSpace),
-    );
-  };
+  attachExecutors(context);
   let completion: PageCompletion = { kind: 'complete' };
   const interpret = (): void => {
     try {
-      context.interpretContent(readContentBytes(document, page, recorder));
+      interpretPageContent(context, initialMatrix);
     } catch (error) {
       if (!(error instanceof BudgetExhaustedError)) throw error;
       addProblem(recorder, error.message);
@@ -111,6 +111,34 @@ export function interpretPage(
   };
   document.withPageBudget(budget, interpret, (message) => addProblem(recorder, message));
   return { problems: recorder.problems, problemCount: recorder.problemCount, completion };
+}
+
+function interpretPageContent(context: InterpreterContext, pageMatrix: Matrix): void {
+  const bytes = readContentBytes(context.document, context.page, context.recorder);
+  const annotations = readAnnotations(context);
+  if (annotations.length === 0) {
+    context.interpretContent(bytes);
+    return;
+  }
+  runNestedContent(context, { graphics: context.graphics, resources: context.resources }, () => {
+    context.interpretContent(bytes);
+  });
+  drawAnnotations(context, annotations, pageMatrix);
+}
+
+function attachExecutors(context: InterpreterContext): void {
+  context.runOperator = (operator, operands) => {
+    dispatch(context, operator, operands);
+  };
+  context.interpretContent = (contentBytes) => {
+    readContentOperators(
+      contentBytes,
+      context.recorder,
+      context.runOperator,
+      context.operatorBudget,
+      (colorSpace) => inlineColorComponents(context, colorSpace),
+    );
+  };
 }
 
 function dispatch(
@@ -139,6 +167,8 @@ function createHandlers(): ReadonlyMap<string, OperatorHandler> {
   for (const entry of SHADING_HANDLERS) handlers.set(entry[0], entry[1]);
   for (const entry of TEXT_HANDLERS) handlers.set(entry[0], entry[1]);
   for (const entry of IMAGE_HANDLERS) handlers.set(entry[0], entry[1]);
+  for (const entry of MARKED_CONTENT_HANDLERS) handlers.set(entry[0], entry[1]);
+  for (const entry of GLYPH_HANDLERS) handlers.set(entry[0], entry[1]);
   const ignored: OperatorHandler = () => {};
   for (const name of IGNORED_OPERATORS) handlers.set(name, ignored);
   handlers.set('BX', opBeginCompatibility);
@@ -216,6 +246,9 @@ export function interpretTilingPattern(
     textObject: createTextObjectState(),
     imageState: runtime.imageState,
     drawImages: true,
+    marked: createMarkedContent(),
+    optionalContent: runtime.optionalContent,
+    glyphs: runtime.glyphs,
     operatorBudget: runtime.operatorBudget,
     formState: runtime.formState,
     patternState: state,
@@ -223,20 +256,12 @@ export function interpretTilingPattern(
     resources: pattern.resources ?? runtime.fallbackResources,
     bxDepth: 0,
     colorLocked: pattern.paintType === 2,
+    retainsInlineImages: false,
     lockedColorProblemReported: false,
     interpretContent: () => {},
+    runOperator: () => {},
   };
-  context.interpretContent = (contentBytes) => {
-    readContentOperators(
-      contentBytes,
-      recorder,
-      (operator, operands) => {
-        dispatch(context, operator, operands);
-      },
-      runtime.operatorBudget,
-      (colorSpace) => inlineColorComponents(context, colorSpace),
-    );
-  };
+  attachExecutors(context);
   state.active.add(pattern.object);
   const guardsClips = target.saveClip !== undefined && target.restoreClip !== undefined;
   if (guardsClips) target.saveClip?.();

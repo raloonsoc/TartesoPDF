@@ -64,7 +64,7 @@ function readSoftMask(
     decode,
   });
   const matte = readMatte(document, dictionary, baseComponents);
-  return { width, height, rows: () => rows.rows(), matte };
+  return { width, height, rows: () => rows.rows(), problem: rows.problem, matte };
 }
 
 function readStencilMask(
@@ -81,7 +81,7 @@ function readStencilMask(
   }
   const size = readImageDimensions(document, dictionary, '/Mask');
   const stencil = readStencil(document, stream, size, '/Mask de imagen');
-  return { ...size, rows: () => stencil.rows() };
+  return { ...size, rows: () => stencil.rows(), problem: stencil.problem };
 }
 
 function resolveMaskStream(

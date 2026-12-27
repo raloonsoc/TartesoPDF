@@ -1,5 +1,5 @@
 import type { CosDocument } from '../cos/document.ts';
-import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
+import type { PdfDictionary, PdfString, PdfStream } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { ImageError } from '../images/image-error.ts';
 import type { DrawImage, ImagePlane } from './draw-target.ts';
@@ -18,6 +18,7 @@ export type PageImageState = {
   cachedBytes: number;
   readonly decoded: Set<PdfStream>;
   lastLarge: LargeImage | undefined;
+  readonly inline: Map<PdfString, DrawImage>;
 };
 
 type LargeImage = {
@@ -27,7 +28,13 @@ type LargeImage = {
 };
 
 export function createPageImageState(): PageImageState {
-  return { entries: new Map(), cachedBytes: 0, decoded: new Set(), lastLarge: undefined };
+  return {
+    entries: new Map(),
+    cachedBytes: 0,
+    decoded: new Set(),
+    lastLarge: undefined,
+    inline: new Map(),
+  };
 }
 
 export function loadPageImage(
@@ -67,6 +74,24 @@ export function loadInlineImage(
   state: PageImageState,
 ): DrawImage {
   return buildImage(document, resources, stream, 'en línea', state.cachedBytes).image;
+}
+
+export function loadReplayedInlineImage(
+  document: CosDocument,
+  resources: PdfDictionary | undefined,
+  data: PdfString,
+  dictionary: PdfDictionary,
+  state: PageImageState,
+): DrawImage {
+  const cached = state.inline.get(data);
+  if (cached !== undefined) return cached;
+  const stream = document.createInlineStream(dictionary, data.bytes);
+  const built = buildImage(document, resources, stream, 'en línea', state.cachedBytes);
+  if (built.kind === 'cacheable') {
+    state.cachedBytes += built.bytes;
+    state.inline.set(data, built.image);
+  }
+  return built.image;
 }
 
 type BuiltImage =
@@ -117,6 +142,7 @@ function materializeImage(source: DrawImage): DrawImage {
     width: source.width,
     height: source.height,
     format: source.format,
+    problem: source.problem,
     rows: materializeRows(source, source.width * channelCount(source)),
     coverage:
       coverage === undefined
@@ -124,6 +150,7 @@ function materializeImage(source: DrawImage): DrawImage {
         : {
             width: coverage.width,
             height: coverage.height,
+            problem: coverage.problem,
             rows: materializeRows(coverage, coverage.width),
           },
   };

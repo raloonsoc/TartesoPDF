@@ -105,7 +105,7 @@ describe('imágenes en línea', () => {
 
   test('sin fin de filtro busca un EI seguido de contenido válido', () => {
     const data = join(' EI ', Uint8Array.of(0, 200, 41, 62), ' x');
-    const result = draw('/W 8 /H 1 /IM true /F /CCF', data);
+    const result = draw('/W 8 /H 1 /IM true /F /JPXDecode', data);
     expect(result.recording.calls).toEqual(['fill']);
     expect(result.report.problems).toHaveLength(1);
   });

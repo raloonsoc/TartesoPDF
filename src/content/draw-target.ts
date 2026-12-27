@@ -119,6 +119,7 @@ export type StencilPaint = {
 export type ImagePlane = {
   readonly width: number;
   readonly height: number;
+  readonly problem?: string | undefined;
   rows(): Iterator<Uint8Array>;
 };
 

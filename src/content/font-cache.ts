@@ -13,6 +13,7 @@ import {
   type PdfFont,
   type Substitute,
 } from './simple-font.ts';
+import { readType3Program } from './type3-font.ts';
 
 export type LoadedFont = {
   readonly font: PdfFont;
@@ -120,6 +121,13 @@ export class FontCache {
       const descriptor = readDescriptor(this.document, dictionary);
       const flags = readFlags(this.document, dictionary, descriptor);
       const symbolic = (flags & FLAG_SYMBOLIC) !== 0 && (flags & FLAG_NONSYMBOLIC) === 0;
+      if (subtype === TYPE3_SUBTYPE) {
+        const font = createType3Font(this.document, dictionary, descriptor, baseName, reporter);
+        const staticIssues = font.type3?.drawable
+          ? []
+          : [`La fuente /${baseName} es Type 3 y no tiene /CharProcs`];
+        return { loaded: { font, composite: false }, reporter, staticIssues };
+      }
       const widths = parseFontWidths(this.document, dictionary, descriptor);
       const fontFile2 = findFontFile(dictionary, descriptor, FONTFILE2_KEY);
       const fontFile = findFontFile(dictionary, descriptor, FONTFILE_KEY);
@@ -147,9 +155,7 @@ export class FontCache {
         return { font, encodingNames: names };
       };
       let fallback: StandardFallbackFont | undefined;
-      if (subtype === TYPE3_SUBTYPE) {
-        staticIssues.push(`La fuente /${baseName} es Type3 y no está admitida`);
-      } else if (program === undefined) {
+      if (program === undefined) {
         fallback = resolveFallback();
         if (fallback === undefined) {
           staticIssues.push(
@@ -168,7 +174,7 @@ export class FontCache {
         hasEncoding: parsedEncoding.hasEncoding,
         symbolic,
         widths,
-        program: subtype === TYPE3_SUBTYPE ? undefined : program,
+        program,
         substitute,
         toUnicode,
         fallback,
@@ -186,6 +192,32 @@ export class FontCache {
       throw error;
     }
   }
+}
+
+function createType3Font(
+  document: CosDocument,
+  dictionary: PdfDictionary,
+  descriptor: PdfDictionary | undefined,
+  name: string,
+  reporter: FontProblemReporter,
+): PdfFont {
+  const parsed = parseFontEncoding(document, dictionary, true);
+  const type3 = readType3Program(document, dictionary, parsed.names);
+  return createSimpleFont({
+    document,
+    name,
+    encoding: parsed.encoding,
+    encodingNames: parsed.names,
+    hasEncoding: parsed.hasEncoding,
+    symbolic: false,
+    widths: parseFontWidths(document, dictionary, descriptor, type3.matrix.a),
+    program: undefined,
+    substitute: () => undefined,
+    toUnicode: dictionary.entries.get('ToUnicode') ?? undefined,
+    fallback: undefined,
+    reporter,
+    type3,
+  });
 }
 
 export function createFontCache(document: CosDocument): FontCache {

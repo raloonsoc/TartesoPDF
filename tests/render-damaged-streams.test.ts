@@ -129,3 +129,32 @@ test('una imagen truncada con máscara suave tampoco pinta las filas que faltan'
   expect(pixel(result, 50, 20)).toEqual(BLACK);
   expect(pixel(result, 50, 80)).toEqual(WHITE);
 });
+
+test('el glifo truncado de una fuente Type3 pinta lo que se pudo leer', () => {
+  const content = encoder.encode(`1000 0 d0 0 0 500 500 re f\n${FILLER}`);
+  const result = render(
+    '/Font << /T << /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /FirstChar 65 /LastChar 65 /Widths [1000] /Encoding << /Differences [65 /a] >> /CharProcs << /a 5 0 R >> >> >>',
+    text('1 0 0 rg BT /T 100 Tf 0 0 Td (A) Tj ET'),
+    { dictionary: '/Filter /FlateDecode', data: truncated(content, 200) },
+  );
+
+  expect(pixel(result, 25, 75)).toEqual(RED);
+  expect(result.problems.join('\n')).toContain('Flate está truncado o dañado');
+});
+
+test('la apariencia truncada de una anotación dibuja lo que se pudo leer', () => {
+  const objects = new Map<number, PdfFixture>([
+    [1, CATALOG],
+    [2, PAGES],
+    [
+      3,
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Annots [<< /Type /Annot /Subtype /Square /Rect [0 0 100 100] /AP << /N 4 0 R >> >>] >>',
+    ],
+    [4, damagedContent('/Type /XObject /Subtype /Form /BBox [0 0 100 100]')],
+  ]);
+
+  const result = openDocument(buildClassicPdf(objects, '/Root 1 0 R')).renderPage(0, SIDE);
+
+  expect(pixel(result, 25, 25)).toEqual(RED);
+  expect(result.problems.join('\n')).toContain('Flate está truncado o dañado');
+});

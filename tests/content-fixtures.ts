@@ -2,6 +2,7 @@ import { CosDocument } from '../src/cos/document.ts';
 import { type Page, readPages } from '../src/cos/page-tree.ts';
 import type {
   Color,
+  DrawImage,
   DrawTarget,
   FillRule,
   GlyphRun,
@@ -44,11 +45,7 @@ export type StrokeCall = {
 };
 
 export type ImageCall = {
-  readonly image: {
-    readonly width: number;
-    readonly height: number;
-    rows(): Iterator<Uint8Array>;
-  };
+  readonly image: DrawImage;
   readonly matrix: Matrix;
 };
 

@@ -2,11 +2,12 @@ import { ascii85End, decodeAscii85 } from '../filters/ascii85.ts';
 import { asciiHexEnd, decodeAsciiHex } from '../filters/ascii-hex.ts';
 import { FilterDamageError, FilterError, FilterLimitError } from '../filters/filter-error.ts';
 import { decodeFlate, flateEnd } from '../filters/flate.ts';
-import { jpegEnd } from '../filters/jpeg-end.ts';
 import { decodeLzw, type EarlyChange, lzwEnd } from '../filters/lzw.ts';
 import { undoPredictor } from '../filters/predictor.ts';
 import { decodeRunLength, runLengthEnd } from '../filters/run-length.ts';
-import type { PdfDictionary, PdfObject } from './objects.ts';
+import { readParameter, type Resolve } from './filter-parameters.ts';
+import { type EncodedImageStream, type FilterInput, IMAGE_FILTERS } from './image-filters.ts';
+import type { PdfDictionary } from './objects.ts';
 import { PdfError, PdfStreamLimitError, PdfUnrecoverableError } from './pdf-error.ts';
 
 export const MAX_FILTERS = 8;
@@ -16,33 +17,12 @@ const DEFAULT_BITS_PER_COMPONENT = 8;
 const DEFAULT_COLUMNS = 1;
 const DEFAULT_EARLY_CHANGE = 1;
 
-type Resolve = (object: PdfObject) => PdfObject;
-
-type DctStream = {
-  readonly kind: 'dct';
-  readonly data: Uint8Array;
-  readonly colorTransform: 0 | 1 | undefined;
-};
-
 export type DecodedImageStream =
-  DctStream | { readonly kind: 'decoded'; readonly data: Uint8Array };
-
-type FilterInput = {
-  readonly data: Uint8Array;
-  readonly options: PdfDictionary | null;
-  readonly resolve: Resolve;
-  readonly maxBytes: number;
-  readonly salvage: boolean;
-};
+  EncodedImageStream | { readonly kind: 'decoded'; readonly data: Uint8Array };
 
 type ByteFilter = {
   readonly predicted?: boolean;
   decode(input: FilterInput): Uint8Array;
-  end(input: FilterInput): number | undefined;
-};
-
-type ImageFilter = {
-  decode(input: FilterInput): DctStream;
   end(input: FilterInput): number | undefined;
 };
 
@@ -96,10 +76,6 @@ const FILTER_ABBREVIATIONS: ReadonlyMap<string, string> = new Map([
   ['DCT', 'DCTDecode'],
 ]);
 
-const IMAGE_FILTERS: ReadonlyMap<string, ImageFilter> = new Map<string, ImageFilter>([
-  ['DCTDecode', { decode: readDct, end: ({ data }) => jpegEnd(data) }],
-]);
-
 type ByteCharge = (bytes: number) => number;
 
 type DecodeHooks = {
@@ -136,7 +112,7 @@ export function decodeStreamForImage(
   hooks: DecodeHooks = {},
 ): DecodedImageStream {
   const result = decodeStreamInternal(data, dictionary, resolve, maxBytes, allowCrypt, true, hooks);
-  if (result.kind === 'dct') return result;
+  if (result.kind !== 'data') return result;
   return { kind: 'decoded', data: result.data };
 }
 
@@ -146,9 +122,9 @@ function decodeStreamInternal(
   resolve: Resolve,
   maxBytes: number,
   allowCrypt: boolean,
-  stopAtDct: boolean,
+  stopAtImage: boolean,
   { charge, onDamage }: DecodeHooks,
-): { readonly kind: 'data'; readonly data: Uint8Array } | DctStream {
+): { readonly kind: 'data'; readonly data: Uint8Array } | EncodedImageStream {
   const filter = resolve(dictionary.entries.get('Filter') ?? null);
   const filters =
     filter === null
@@ -179,7 +155,7 @@ function decodeStreamInternal(
     }
     const name = fullFilterName(nameObject.value);
     if (name === 'Crypt' && allowCrypt) continue;
-    const imageFilter = stopAtDct ? IMAGE_FILTERS.get(name) : undefined;
+    const imageFilter = stopAtImage ? IMAGE_FILTERS.get(name) : undefined;
     if (imageFilter !== undefined && index !== filters.length - 1) {
       throw new PdfError(`${name} debe ser el último filtro del stream`);
     }
@@ -236,7 +212,7 @@ function endFinder(filterName: string): Pick<ByteFilter, 'end'> | undefined {
   return BYTE_FILTERS.get(name) ?? IMAGE_FILTERS.get(name);
 }
 
-function fullFilterName(name: string): string {
+export function fullFilterName(name: string): string {
   return FILTER_ABBREVIATIONS.get(name) ?? name;
 }
 
@@ -294,28 +270,6 @@ function applyPredictor(
 function readEarlyChange({ options, resolve }: FilterInput): EarlyChange {
   const value = readParameter(options, 'EarlyChange', DEFAULT_EARLY_CHANGE, resolve);
   if (value !== 0 && value !== 1) throw new PdfError('Se esperaba 0 o 1 en /EarlyChange');
-  return value;
-}
-
-function readDct({ data, options, resolve }: FilterInput): DctStream {
-  const transform = resolve(options?.entries.get('ColorTransform') ?? null);
-  if (transform !== null && transform !== 0 && transform !== 1) {
-    throw new PdfError('Se esperaba 0 o 1 en /ColorTransform de DCTDecode');
-  }
-  return { kind: 'dct', data, colorTransform: transform ?? undefined };
-}
-
-function readParameter(
-  dictionary: PdfDictionary | null,
-  key: string,
-  defaultValue: number,
-  resolve: Resolve,
-): number {
-  const value = resolve(dictionary?.entries.get(key) ?? null);
-  if (value === null) return defaultValue;
-  if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
-    throw new PdfError(`Se esperaba un entero en /${key}`);
-  }
   return value;
 }
 

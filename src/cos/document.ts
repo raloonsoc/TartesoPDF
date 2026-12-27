@@ -10,6 +10,7 @@ import {
   type OpenedEncryption,
   openDocumentEncryption,
 } from './encryption.ts';
+import { type ImageStream, withGlobals } from './jbig2-globals.ts';
 import { Lexer } from './lexer.ts';
 import { ObjectParser } from './object-parser.ts';
 import { type ObjectStream, readCompressedObject, readObjectStream } from './object-stream.ts';
@@ -198,13 +199,14 @@ export class CosDocument {
     return stream;
   }
 
-  readImageStream(stream: PdfStream): DecodedImageStream & { readonly damaged: boolean } {
+  readImageStream(stream: PdfStream): ImageStream & { readonly damaged: boolean } {
     const data = this.readEncodedStream(stream);
     this.pageBudget?.checkDeadline();
     let damaged = false;
     const report = this.damageHandler();
+    let decoded: DecodedImageStream;
     try {
-      const decoded = decodeStreamForImage(
+      decoded = decodeStreamForImage(
         data,
         stream.dictionary,
         (object) => this.resolve(object),
@@ -224,11 +226,11 @@ export class CosDocument {
                 },
         },
       );
-      return { ...decoded, damaged };
     } catch (error) {
       if (error instanceof PdfStreamLimitError) this.chargeWork(MAX_DECODED_STREAM_BYTES);
       throw error;
     }
+    return { ...withGlobals(this, decoded), damaged };
   }
 
   private damageHandler(): ((message: string) => void) | undefined {

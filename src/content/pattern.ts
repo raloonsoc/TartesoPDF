@@ -9,9 +9,11 @@ import type { FormBBox } from './form-geometry.ts';
 import type { FormState } from './interpreter-context.ts';
 import type { PageImageState } from './image-cache.ts';
 import { IDENTITY, type Matrix } from './matrix.ts';
+import type { OptionalContent } from './optional-content.ts';
 import type { OperatorBudget } from './operator-reader.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
 import { type Shading, resolveShading } from './shading.ts';
+import type { GlyphState } from './type3-glyphs.ts';
 
 export const MAX_PATTERN_DEPTH = 16;
 export const MAX_PATTERN_STREAM_BYTES = 16 * 1024 * 1024;
@@ -36,6 +38,8 @@ export type PatternRuntime = {
   readonly formState: FormState;
   readonly patternState: PatternState;
   readonly imageState: PageImageState;
+  readonly optionalContent: OptionalContent;
+  readonly glyphs: GlyphState;
   readonly fallbackResources: PdfDictionary | undefined;
 };
 
@@ -77,6 +81,8 @@ export type PatternResolutionContext = {
   readonly formState: FormState;
   readonly patternState: PatternState;
   readonly imageState: PageImageState;
+  readonly optionalContent: OptionalContent;
+  readonly glyphs: GlyphState;
 };
 
 export function resolveNamedPattern(
@@ -171,6 +177,8 @@ function resolveTilingPattern(
     formState: context.formState,
     patternState: context.patternState,
     imageState: context.imageState,
+    optionalContent: context.optionalContent,
+    glyphs: context.glyphs,
     fallbackResources: context.resources,
   };
   return {

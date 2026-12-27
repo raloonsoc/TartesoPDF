@@ -3,6 +3,7 @@ import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { type StencilImage, unpackStencil } from '../images/stencil.ts';
 import type { ImageDimensions } from './image-fields.ts';
+import { readImageData } from './image-samples.ts';
 
 const BITS_PER_STENCIL = 1;
 
@@ -16,18 +17,19 @@ export function readStencil(
   stream: PdfStream,
   { width, height }: ImageDimensions,
   label: string,
-): StencilImage {
+): StencilImage & { readonly problem?: string | undefined } {
   const dictionary = stream.dictionary;
   const bitsEntry = dictionary.entries.get('BitsPerComponent');
   if (bitsEntry !== undefined && document.resolve(bitsEntry) !== BITS_PER_STENCIL) {
     throw new PdfError(`${label} debe tener /BitsPerComponent 1`);
   }
   const paintedBit = readPaintedBit(document, dictionary);
-  const streamData = document.readImageStream(stream);
+  const streamData = readImageData(document, stream, width, height);
   if (streamData.kind === 'dct') {
     throw new PdfError(`${label} con DCTDecode no está admitida`);
   }
-  return unpackStencil(streamData.data, width, height, paintedBit);
+  const stencil = unpackStencil(streamData.data, width, height, paintedBit);
+  return { rows: () => stencil.rows(), problem: streamData.problem };
 }
 
 function readPaintedBit(document: CosDocument, dictionary: PdfDictionary): 0 | 1 {
