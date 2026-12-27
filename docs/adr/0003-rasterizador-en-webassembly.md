@@ -14,12 +14,12 @@ Cada medición de la arena es un proceso en frío, y el código JavaScript empie
 - **La composición se queda en JavaScript.** La superficie sigue siendo un `Uint8ClampedArray` corriente, fuera de la memoria lineal. Los píxeles opacos cubiertos del todo, sin máscara ni opciones de pintura, se escriben directamente.
 - **El módulo se guarda generado** en `src/raster/kernel-code.ts`, en base64. Se escribe con `bun scripts/generate-raster-kernel.ts` y un test falla si no coincide con su fuente (`src/raster/kernel-*.ts`). Así el ejecutable ni siquiera incluye el ensamblador.
 - **Instancia perezosa.** El módulo se compila con el primer relleno o recorte; un documento que no rellena nada no compila nada.
-- **Memoria propia y acotada.** Cada instancia tiene su memoria de trabajo, que crece antes de empezar un relleno, con tope de 2 GiB (`MAX_KERNEL_PAGES`). Un relleno anidado (un patrón que se pinta a mitad de otro) toma otra instancia. Solo se conservan las que ocupan hasta 64 MiB. WebAssembly interrumpe cualquier acceso fuera de su memoria.
+- **Memoria propia y acotada.** Cada instancia tiene su memoria de trabajo, con tope de 2 GiB (`MAX_KERNEL_PAGES`). Antes de ampliarla, el módulo cuenta por tandas las aristas visibles en la memoria que ya tiene: si no hay ninguna, no se amplía, y lo auxiliar de cada arista activa se reserva según ese número. Las aristas y sus índices se dimensionan según el total, porque el módulo solo lee su propia memoria. Si no se puede crear la instancia o ampliar la memoria, se lanza `RasterError` y cuesta solo esa página. Un relleno anidado (un patrón que se pinta a mitad de otro) toma otra instancia. Solo se conservan las que ocupan hasta 64 MiB. WebAssembly interrumpe cualquier acceso fuera de su memoria.
 - **El presupuesto no cambia.** El módulo llama a `charge` en los mismos momentos y con las mismas cantidades que antes, también a mitad de un relleno.
 
 ### Alternativas descartadas
 
-Medidas en un Apple M4 con Bun 1.4.5, binario compilado y un proceso por medición, con otro trabajo en el equipo: son orientativas.
+Medidas en un Apple M4 con Bun 1.4.5, binario compilado sin bytecode y un proceso por medición, con otro trabajo en el equipo: son orientativas.
 
 | Alternativa | Medida | Motivo |
 |---|---|---|

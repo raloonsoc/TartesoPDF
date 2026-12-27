@@ -5,11 +5,14 @@ import {
   brIf,
   call,
   f64,
+  globalAt,
   i32,
   ifThen,
+  localAt,
   loop,
   block,
   memory,
+  type Node,
   ret,
   select,
 } from '../src/wasm/instructions.ts';
@@ -88,6 +91,7 @@ test('los saltos a etiquetas anidadas recorren un bucle y salen de él', () => {
 
 test('las funciones se llaman entre sí, leen importaciones y usan la memoria y los globales', () => {
   const seen: number[] = [];
+  const [first, second] = [globalAt(0), globalAt(1)];
   const store = defineFunction({
     name: 'store',
     params: { address: 'i32', value: 'f64' },
@@ -104,17 +108,21 @@ test('las funciones se llaman entre sí, leen importaciones y usan la memoria y 
       call('store', [address.get, f64.const(-1.5)]),
       call('note', [address.get]),
       memory.copy(i32.const(64), i32.add(address.get, i32.const(8)), i32.const(8)),
+      second.set(address.get),
+      first.set(i32.add(second.get, i32.const(1))),
+      call('note', [first.get]),
       f64.load(i32.const(64)),
     ],
   });
   const bytes = assembleModule({
     imports: [{ name: 'note', params: ['i32'], results: [] }],
     memory: { minimumPages: 1, maximumPages: 2 },
+    globals: 2,
     functions: [store, run],
   });
   const exports = instantiate(bytes, { env: { note: (value: number) => seen.push(value) } });
   expect(exported(exports, 'run')(16)).toBe(-1.5);
-  expect(seen).toEqual([16]);
+  expect(seen).toEqual([16, 17]);
   const linear = exports.memory;
   if (!(linear instanceof WebAssembly.Memory)) throw new Error('Falta la memoria');
   expect(() => linear.grow(2)).toThrow();
@@ -153,13 +161,54 @@ test('los operadores de comparación y selección dan lo mismo que en JavaScript
   expect(exported(exports, 'floor')(Number.NaN)).toBe(7);
 });
 
-test('un local o una función que no existen se rechazan al ensamblar', () => {
+function assembling(body: readonly Node[], globals?: number): () => unknown {
   const broken = defineFunction({
     name: 'broken',
     params: {},
     results: [],
     locals: {},
-    body: () => [call('nada', [])],
+    body: () => body,
   });
-  expect(() => assembleModule({ functions: [broken] })).toThrow(WasmError);
+  return () =>
+    assembleModule({ functions: [broken], ...(globals === undefined ? {} : { globals }) });
+}
+
+test('una función que no existe se rechaza al ensamblar', () => {
+  expect(assembling([call('nada', [])])).toThrow(WasmError);
+});
+
+test('un local o un global que no existen se rechazan al ensamblar', () => {
+  expect(assembling([localAt(0).set(i32.const(1))])).toThrow(WasmError);
+  expect(assembling([ifThen(localAt(3).get, [])])).toThrow(WasmError);
+  expect(assembling([globalAt(0).set(i32.const(1))])).toThrow(WasmError);
+  expect(assembling([globalAt(2).set(i32.const(1))], 2)).toThrow(WasmError);
+});
+
+test('un entero que no cabe en su codificación se rechaza en vez de truncarse', () => {
+  const writer = new ByteWriter(64);
+  for (const value of [-1, 2 ** 32, 1.5, Number.NaN]) {
+    expect(() => writer.unsigned(value)).toThrow(WasmError);
+  }
+  for (const value of [2 ** 31, -(2 ** 31) - 1, 0.5, Number.POSITIVE_INFINITY]) {
+    expect(() => writer.signed(value)).toThrow(WasmError);
+  }
+  writer.unsigned(2 ** 32 - 1);
+  writer.signed(-(2 ** 31));
+  writer.signed(2 ** 31 - 1);
+  expect(writer.finish()).toHaveLength(15);
+});
+
+test('unos límites de memoria imposibles se rechazan al ensamblar', () => {
+  const limits = [
+    [1, 2 ** 32 + 1],
+    [1, 65537],
+    [2, 1],
+    [-1, 1],
+    [0.5, 1],
+  ] as const;
+  for (const [minimumPages, maximumPages] of limits) {
+    expect(() => assembleModule({ memory: { minimumPages, maximumPages }, functions: [] })).toThrow(
+      WasmError,
+    );
+  }
 });

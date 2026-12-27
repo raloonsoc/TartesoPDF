@@ -6,6 +6,9 @@ const PAYLOAD_BITS = 7;
 const PAYLOAD_MASK = 0x7f;
 const CONTINUATION = 0x80;
 const SIGN_BIT = 0x40;
+const MINIMUM_SIGNED = -(2 ** 31);
+const MAXIMUM_SIGNED = 2 ** 31 - 1;
+const MAXIMUM_UNSIGNED = 2 ** 32 - 1;
 
 export class ByteWriter {
   private buffer: Uint8Array<ArrayBuffer>;
@@ -28,6 +31,7 @@ export class ByteWriter {
   }
 
   unsigned(value: number): void {
+    requireInteger(value, 0, MAXIMUM_UNSIGNED);
     let rest = value >>> 0;
     while (rest > PAYLOAD_MASK) {
       this.byte((rest & PAYLOAD_MASK) | CONTINUATION);
@@ -37,6 +41,7 @@ export class ByteWriter {
   }
 
   signed(value: number): void {
+    requireInteger(value, MINIMUM_SIGNED, MAXIMUM_SIGNED);
     let rest = value | 0;
     while (true) {
       const low = rest & PAYLOAD_MASK;
@@ -72,4 +77,9 @@ export class ByteWriter {
     grown.set(this.buffer.subarray(0, this.length));
     this.buffer = grown;
   }
+}
+
+function requireInteger(value: number, minimum: number, maximum: number): void {
+  if (Number.isInteger(value) && value >= minimum && value <= maximum) return;
+  throw new WasmError(`${value} no es un entero entre ${minimum} y ${maximum}`);
 }

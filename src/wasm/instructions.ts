@@ -4,6 +4,8 @@ import { WasmError } from './wasm-error.ts';
 export type Emission = {
   readonly out: ByteWriter;
   readonly functions: ReadonlyMap<string, number>;
+  readonly locals: number;
+  readonly globals: number;
   depth: number;
 };
 
@@ -89,18 +91,33 @@ function store(code: number, align: number): (at: Node, value: Node, offset?: nu
     };
 }
 
+function variable(
+  space: 'locals' | 'globals',
+  code: number,
+  index: number,
+  operands: readonly Node[],
+): Node {
+  return (emission) => {
+    if (index >= emission[space]) {
+      const kind = space === 'locals' ? 'local' : 'global';
+      throw new WasmError(`No existe el ${kind} ${index}`);
+    }
+    indexed(code, index, operands)(emission);
+  };
+}
+
 export function localAt(index: number): Local {
   return {
-    get: indexed(LOCAL_GET, index, []),
-    set: (value) => indexed(LOCAL_SET, index, [value]),
-    tee: (value) => indexed(LOCAL_TEE, index, [value]),
+    get: variable('locals', LOCAL_GET, index, []),
+    set: (value) => variable('locals', LOCAL_SET, index, [value]),
+    tee: (value) => variable('locals', LOCAL_TEE, index, [value]),
   };
 }
 
 export function globalAt(index: number): Global {
   return {
-    get: indexed(GLOBAL_GET, index, []),
-    set: (value) => indexed(GLOBAL_SET, index, [value]),
+    get: variable('globals', GLOBAL_GET, index, []),
+    set: (value) => variable('globals', GLOBAL_SET, index, [value]),
   };
 }
 

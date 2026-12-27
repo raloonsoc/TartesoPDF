@@ -38,7 +38,7 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 
 ### Cambiado
 
-- Las páginas con mucho texto o muchas figuras se dibujan más deprisa (entre un 18 % y un 25 % menos de tiempo total en las pruebas en frío, todavía provisionales), sin cambiar ni un píxel. Las que se van en imágenes, degradados o funciones PostScript tardan lo mismo.
+- Las páginas con mucho texto o muchas figuras se dibujan más deprisa, sin cambiar ni un píxel: entre un 23 % y un 27 % menos de tiempo total en las pruebas en frío, y un 8 % menos en la de transparencias. Las que se van en imágenes, degradados o funciones PostScript tardan lo mismo.
 
 ### Corregido
 

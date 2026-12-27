@@ -11,6 +11,7 @@ export type ModuleDefinition = {
 };
 
 const MAX_MODULE_BYTES = 16 * 1024 * 1024;
+const MAX_MEMORY_PAGES = 65536;
 const PREAMBLE = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
 const TYPE_CODES: Readonly<Record<ValueType, number>> = { i32: 0x7f, f64: 0x7c };
 const SECTION = { type: 1, import: 2, function: 3, memory: 5, global: 6, export: 7, code: 10 };
@@ -57,6 +58,7 @@ export function assembleModule(definition: ModuleDefinition): Uint8Array<ArrayBu
   });
   const limits = definition.memory;
   if (limits !== undefined) {
+    requireLimits(limits.minimumPages, limits.maximumPages);
     section(out, SECTION.memory, 1, (content) => {
       content.byte(LIMITS_WITH_MAXIMUM);
       content.unsigned(limits.minimumPages);
@@ -81,7 +83,7 @@ export function assembleModule(definition: ModuleDefinition): Uint8Array<ArrayBu
   });
   section(out, SECTION.code, functions.length, (content, index) => {
     const body = functions[index];
-    if (body !== undefined) encodeBody(content, body, indices);
+    if (body !== undefined) encodeBody(content, body, indices, definition.globals ?? 0);
   });
   return out.finish();
 }
@@ -90,6 +92,7 @@ function encodeBody(
   out: ByteWriter,
   definition: FunctionDefinition,
   functions: ReadonlyMap<string, number>,
+  globals: number,
 ): void {
   const code = new ByteWriter(MAX_MODULE_BYTES);
   code.unsigned(definition.locals.length);
@@ -97,12 +100,24 @@ function encodeBody(
     code.unsigned(1);
     code.byte(TYPE_CODES[type]);
   }
-  const emission: Emission = { out: code, functions, depth: 0 };
+  const locals = definition.params.length + definition.locals.length;
+  const emission: Emission = { out: code, functions, locals, globals, depth: 0 };
   for (const node of definition.body()) node(emission);
   code.byte(END);
   const bytes = code.finish();
   out.unsigned(bytes.length);
   out.append(bytes);
+}
+
+function requireLimits(minimum: number, maximum: number): void {
+  const valid =
+    Number.isInteger(minimum) &&
+    Number.isInteger(maximum) &&
+    minimum >= 0 &&
+    minimum <= maximum &&
+    maximum <= MAX_MEMORY_PAGES;
+  if (valid) return;
+  throw new WasmError(`Límites de memoria no válidos: ${minimum} y ${maximum} páginas`);
 }
 
 function section(

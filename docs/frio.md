@@ -161,24 +161,36 @@ El techo es lo que se ahorraría si esa parte costara cero, sin contar compilar 
 #32 contiene a #31 por construcción (raster y render incluyen cobertura y composición): comparar sus dos techos no dice cuál va antes.
 ```
 
-## Tras llevar la cobertura a WebAssembly (#31, 2026-12-27, provisional)
+## Tras llevar la cobertura a WebAssembly (#31, 2026-12-27)
 
-Comparación del binario anterior (`8aafb95`) con el de #31, 21 procesos nuevos de cada uno por documento, alternándolos, a 1000 px en un Apple M4 con Bun 1.4.5. La carga media estaba entre 7 y 8 con 10 núcleos, así que los tiempos absolutos salen inflados frente a la primera medición y solo valen las diferencias. Hay que repetirlo con el equipo en calma. Los ciclos son los de `/usr/bin/time -l` y aguantan mejor la carga que la pared.
+Comparación de `98566e0` (antes) con `1238286` (#31) en un Apple M4, con binarios compilados con bytecode, 25 procesos en frío por caso alternando los dos (9 en `pesada`) y otro programa ocupando un núcleo. Las cifras son la mediana de la pared, en ms.
 
-| Documento | Pared antes (ms) | Pared después (ms) | Δ | Mciclos antes | Mciclos después | Δ |
-|---|---|---|---|---|---|---|
-| arranque (sin PDF) | 27,4 | 28,0 | +2,1 % | 77 | 78 | +1,1 % |
-| página en blanco | 35,7 | 35,8 | +0,2 % | 134 | 133 | −1,1 % |
-| un solo relleno | 47,2 | 42,9 | −9,1 % | 232 | 182 | −21,3 % |
-| `texto` | 146,4 | 109,7 | −25,1 % | 919 | 563 | −38,8 % |
-| `vectorial` | 145,8 | 119,6 | −18,0 % | 931 | 607 | −34,8 % |
-| `escaneo` | 322,4 | 320,4 | −0,6 % | 1281 | 1278 | −0,2 % |
-| `transparencia` | 159,8 | 162,7 | +1,9 % | 1092 | 909 | −16,8 % |
-| `degradado` | 97,1 | 96,1 | −1,0 % | 520 | 510 | −1,8 % |
-| `pesada` | 1947,9 | 1489,3 | −23,5 % | 7291 | 5600 | −23,2 % |
-| `postscript` | 363,7 | 347,7 | −4,4 % | 1276 | 1277 | 0,0 % |
+A 1000 px, con los documentos de `just frio`:
 
-La página en blanco y la de un solo relleno no forman parte del conjunto de `just frio`. La mediana de la pared de los seis documentos normales baja de 153,1 a 141,2 ms en esta comparación. Las muestras del módulo WebAssembly aparecen en los perfiles como tiempo de `rasterizeEdges`, en `coverage.ts`.
+| Documento | Antes | Después | Δ |
+|---|---|---|---|
+| `texto` | 82,6 | 60,6 | −26,6 % |
+| `vectorial` | 95,1 | 73,3 | −22,9 % |
+| `escaneo` | 229,2 | 228,3 | −0,4 % |
+| `transparencia` | 120,3 | 110,7 | −8,0 % |
+| `degradado` | 60,7 | 61,0 | +0,5 % |
+| `pesada` | 1493,3 | 1116,5 | −25,2 % |
+| `postscript` | 233,0 | 234,4 | +0,6 % |
+
+La mediana de los seis documentos normales baja de 107,7 a 92,0 ms.
+
+Páginas de la arena a 488 px y una del pergamino a 1000 px:
+
+| Página | Antes | Después |
+|---|---|---|
+| `p00` | 25,1 | 21,4 |
+| `p50` | 29,6 | 24,3 |
+| `p106` | 73,3 | 69,6 |
+| `p200` | 275,1 | 237,0 |
+| `p300` | 54,8 | 46,1 |
+| página 500 del pergamino (1000 px) | 101,7 | 72,1 |
+
+Las muestras del módulo WebAssembly aparecen en los perfiles como tiempo de `rasterizeEdges`, en `coverage.ts`.
 
 ## Orden que sale de la primera medición
 

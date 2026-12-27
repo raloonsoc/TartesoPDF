@@ -1,7 +1,7 @@
 import { brIf, call, f64, i32, ifThen, ret } from '../wasm/instructions.ts';
 import { defineFunction } from '../wasm/function.ts';
 import { countUp } from './kernel-loops.ts';
-import { arrays, isFinite64, state } from './kernel-state.ts';
+import { arrays, increment, isFinite64, state } from './kernel-state.ts';
 
 export const edgeXAt = defineFunction({
   name: 'edgeXAt',
@@ -120,4 +120,55 @@ export const computeBounds = defineFunction({
       i32.gtS(state.maxColumn.get, state.minColumn.get),
     ];
   },
+});
+
+export const countVisibleEdges = defineFunction({
+  name: 'countVisibleEdges',
+  params: { count: 'i32', width: 'i32', height: 'i32', rowStart: 'i32', rowEnd: 'i32' },
+  results: ['i32'],
+  locals: {
+    edge: 'i32',
+    visible: 'i32',
+    y0: 'f64',
+    y1: 'f64',
+    topY: 'f64',
+    bottomY: 'f64',
+    topX: 'f64',
+    bottomX: 'f64',
+    firstRow: 'f64',
+    lastRow: 'f64',
+  },
+  body: ({
+    count,
+    width,
+    height,
+    rowStart,
+    rowEnd,
+    edge,
+    visible,
+    y0,
+    y1,
+    topY,
+    bottomY,
+    topX,
+    bottomX,
+    firstRow,
+    lastRow,
+  }) => [
+    firstRow.set(f64.max(f64.convertI32(rowStart.get), f64.const(0))),
+    lastRow.set(f64.min(f64.convertI32(rowEnd.get), f64.convertI32(height.get))),
+    countUp(edge, i32.const(0), count.get, (next) => [
+      y0.set(arrays.y0.get(edge.get)),
+      y1.set(arrays.y1.get(edge.get)),
+      topY.set(f64.max(y0.get, firstRow.get)),
+      bottomY.set(f64.min(y1.get, lastRow.get)),
+      brIf(next, i32.eqz(f64.gt(bottomY.get, topY.get))),
+      topX.set(call('edgeXAt', [edge.get, topY.get])),
+      bottomX.set(call('edgeXAt', [edge.get, bottomY.get])),
+      brIf(next, i32.eqz(i32.and(isFinite64(topX.get), isFinite64(bottomX.get)))),
+      brIf(next, f64.ge(f64.min(topX.get, bottomX.get), f64.convertI32(width.get))),
+      increment(visible),
+    ]),
+    visible.get,
+  ],
 });
