@@ -2,6 +2,8 @@ import type { Clip } from './clip-region.ts';
 import type { PaintOptions } from './composite.ts';
 import { dashSubpaths } from './dash.ts';
 import { fillPath } from './fill.ts';
+import { fillPathWithSource } from './fill-source.ts';
+import type { PixelSource } from './paint-source.ts';
 import { FLATTEN_TOLERANCE_PX, flattenPath } from './flatten.ts';
 import { buildOutline, transformSubpaths } from './outline.ts';
 import { type Matrix, type Path, transformPath } from './path.ts';
@@ -31,8 +33,9 @@ export function strokePath(
   color: Color,
   clip?: Clip,
   paint?: PaintOptions,
+  paintSource?: PixelSource,
 ): void {
-  validateColor(color);
+  if (paintSource === undefined) validateColor(color);
   if (style.cap !== 'butt' && style.cap !== 'round' && style.cap !== 'square') {
     throw new RasterError(`Remate de trazo desconocido: ${String(style.cap)}`);
   }
@@ -63,6 +66,10 @@ export function strokePath(
     points: Float64Array.from(outline.points),
   };
   const devicePath = hairline ? outlinePath : transformPath(outlinePath, matrix);
+  if (paintSource !== undefined) {
+    fillPathWithSource(surface, devicePath, 'nonzero', paintSource, clip, paint);
+    return;
+  }
   fillPath(surface, devicePath, 'nonzero', color, clip, paint);
 }
 

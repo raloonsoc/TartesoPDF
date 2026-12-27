@@ -4,8 +4,9 @@ import type { PdfStream } from '../cos/objects.ts';
 import type { Page } from '../cos/page-tree.ts';
 import { COLOR_HANDLERS } from './color-operators.ts';
 import { readContentBytes } from './content-stream.ts';
-import type { DrawTarget } from './draw-target.ts';
+import type { DrawTarget, Color } from './draw-target.ts';
 import { type FontCache, createFontCache } from './font-cache.ts';
+import { createBBoxPath } from './form-geometry.ts';
 import { createGraphicsState, createGraphicsStateStack } from './graphics-state.ts';
 import { createPageImageState } from './image-cache.ts';
 import { IMAGE_HANDLERS } from './image-operators.ts';
@@ -15,7 +16,16 @@ import { createOperatorBudget, readContentOperators } from './operator-reader.ts
 import type { Operand } from './operand-parser.ts';
 import { PATH_HANDLERS } from './path-operators.ts';
 import { createPathState } from './path-builder.ts';
+import {
+  createPatternState,
+  MAX_PATTERN_DEPTH,
+  MAX_PATTERN_INVOCATIONS,
+  MAX_PATTERN_STREAM_BYTES,
+  MAX_PATTERN_TOTAL_BYTES,
+  type TilingPattern,
+} from './pattern.ts';
 import { addProblem, createProblemRecorder } from './problem-report.ts';
+import { SHADING_HANDLERS } from './shading-operators.ts';
 import { STATE_HANDLERS } from './state-operators.ts';
 import { TEXT_HANDLERS } from './text-operators.ts';
 import { createTextObjectState } from './text-state.ts';
@@ -31,17 +41,7 @@ export type InterpretOptions = {
 
 const MAX_NUMERIC_OPERANDS = 6;
 
-const IGNORED_OPERATORS: readonly string[] = [
-  'sh',
-  'BMC',
-  'BDC',
-  'EMC',
-  'MP',
-  'DP',
-  'd0',
-  'd1',
-  'BI',
-];
+const IGNORED_OPERATORS: readonly string[] = ['BMC', 'BDC', 'EMC', 'MP', 'DP', 'd0', 'd1', 'BI'];
 
 export function interpretPage(
   document: CosDocument,
@@ -74,9 +74,12 @@ export function interpretPage(
     drawImages: options?.drawImages !== false,
     operatorBudget,
     formState,
+    patternState: createPatternState(),
     graphics: createGraphicsState(initialMatrix),
     resources: page.resources,
     bxDepth: 0,
+    colorLocked: false,
+    lockedColorProblemReported: false,
     interpretContent: () => {},
   };
   context.interpretContent = (contentBytes) => {
@@ -116,6 +119,7 @@ function createHandlers(): ReadonlyMap<string, OperatorHandler> {
   for (const entry of STATE_HANDLERS) handlers.set(entry[0], entry[1]);
   for (const entry of PATH_HANDLERS) handlers.set(entry[0], entry[1]);
   for (const entry of COLOR_HANDLERS) handlers.set(entry[0], entry[1]);
+  for (const entry of SHADING_HANDLERS) handlers.set(entry[0], entry[1]);
   for (const entry of TEXT_HANDLERS) handlers.set(entry[0], entry[1]);
   for (const entry of IMAGE_HANDLERS) handlers.set(entry[0], entry[1]);
   const ignored: OperatorHandler = () => {};
@@ -133,4 +137,102 @@ function opBeginCompatibility(context: InterpreterContext): void {
 
 function opEndCompatibility(context: InterpreterContext): void {
   if (context.bxDepth > 0) context.bxDepth -= 1;
+}
+
+export function interpretTilingPattern(
+  pattern: TilingPattern,
+  target: DrawTarget,
+  tileMatrix: Matrix,
+  baseColor: Color | undefined,
+): void {
+  const runtime = pattern.runtime;
+  const recorder = runtime.recorder;
+  const state = runtime.patternState;
+  if (state.active.has(pattern.object)) {
+    addProblem(recorder, 'Ciclo de anidamiento en un patrón de mosaico');
+    return;
+  }
+  if (state.active.size >= MAX_PATTERN_DEPTH) {
+    addProblem(recorder, `La anidación de patrones supera el límite de ${MAX_PATTERN_DEPTH}`);
+    return;
+  }
+  if (state.invocations >= MAX_PATTERN_INVOCATIONS) {
+    addProblem(
+      recorder,
+      `Se superó el límite de ${MAX_PATTERN_INVOCATIONS} invocaciones de patrón`,
+    );
+    return;
+  }
+  let bytes = state.streamBytes.get(pattern.stream);
+  if (bytes === undefined) {
+    try {
+      const remaining = MAX_PATTERN_TOTAL_BYTES - state.bytes;
+      if (remaining <= 0) {
+        addProblem(recorder, 'Se superó el presupuesto de bytes de patrones de la página');
+        return;
+      }
+      bytes = runtime.document.readStream(
+        pattern.stream,
+        Math.min(MAX_PATTERN_STREAM_BYTES, remaining),
+      );
+      state.streamBytes.set(pattern.stream, bytes);
+      state.bytes += bytes.length;
+    } catch (error) {
+      if (error instanceof PdfError) {
+        addProblem(recorder, `No se pudo leer el patrón de mosaico: ${error.message}`);
+        return;
+      }
+      throw error;
+    }
+  }
+  state.invocations += 1;
+  const graphics = createGraphicsState(tileMatrix);
+  if (pattern.paintType === 2 && baseColor !== undefined) {
+    graphics.fillSpace = 'rgb';
+    graphics.strokeSpace = 'rgb';
+    graphics.fillColor = baseColor;
+    graphics.strokeColor = baseColor;
+  }
+  const context: InterpreterContext = {
+    document: runtime.document,
+    page: runtime.page,
+    target,
+    recorder,
+    stack: createGraphicsStateStack(),
+    path: createPathState(recorder),
+    numbers: new Float64Array(MAX_NUMERIC_OPERANDS),
+    fonts: runtime.fonts,
+    textObject: createTextObjectState(),
+    imageState: runtime.imageState,
+    drawImages: true,
+    operatorBudget: runtime.operatorBudget,
+    formState: runtime.formState,
+    patternState: state,
+    graphics,
+    resources: pattern.resources ?? runtime.fallbackResources,
+    bxDepth: 0,
+    colorLocked: pattern.paintType === 2,
+    lockedColorProblemReported: false,
+    interpretContent: () => {},
+  };
+  context.interpretContent = (contentBytes) => {
+    readContentOperators(
+      contentBytes,
+      recorder,
+      (operator, operands) => {
+        dispatch(context, operator, operands);
+      },
+      runtime.operatorBudget,
+    );
+  };
+  state.active.add(pattern.object);
+  try {
+    target.clipPath?.(createBBoxPath(pattern.bbox), 'nonzero', tileMatrix);
+    context.interpretContent(bytes);
+  } catch (error) {
+    if (error instanceof PdfError) addProblem(recorder, error.message);
+    else throw error;
+  } finally {
+    state.active.delete(pattern.object);
+  }
 }

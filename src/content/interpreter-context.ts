@@ -8,6 +8,7 @@ import type { PageImageState } from './image-cache.ts';
 import { lastNumbers, type OperatorBudget } from './operator-reader.ts';
 import type { Operand } from './operand-parser.ts';
 import type { PathState } from './path-builder.ts';
+import type { PatternState } from './pattern.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
 import type { TextObjectState } from './text-state.ts';
 
@@ -38,9 +39,12 @@ export type InterpreterContext = {
   readonly drawImages: boolean;
   readonly operatorBudget: OperatorBudget;
   readonly formState: FormState;
+  readonly patternState: PatternState;
   graphics: GraphicsState;
   resources: PdfDictionary | undefined;
   bxDepth: number;
+  colorLocked: boolean;
+  lockedColorProblemReported: boolean;
   interpretContent: (bytes: Uint8Array) => void;
 };
 

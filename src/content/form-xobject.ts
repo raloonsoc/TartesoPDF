@@ -96,6 +96,7 @@ export function drawFormXObject(
   const localGraphics: GraphicsState = {
     ...parentGraphics,
     ctm: multiply(geometry.matrix, parentGraphics.ctm),
+    defaultMatrix: multiply(geometry.matrix, parentGraphics.ctm),
     ...(group === undefined
       ? {}
       : { fillAlpha: 1, strokeAlpha: 1, blendMode: 'normal', softMask: undefined }),
@@ -184,6 +185,7 @@ export function renderSoftMaskForm(
   const localGraphics: GraphicsState = {
     ...parentGraphics,
     ctm: multiply(prepared.geometry.matrix, parentGraphics.ctm),
+    defaultMatrix: multiply(prepared.geometry.matrix, parentGraphics.ctm),
     fillAlpha: 1,
     strokeAlpha: 1,
     blendMode: 'normal',

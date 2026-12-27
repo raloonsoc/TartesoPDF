@@ -1,8 +1,9 @@
 import type { PdfObject, PdfString } from '../cos/objects.ts';
-import type { GlyphRun } from './draw-target.ts';
+import type { Color, GlyphRun, PaintSource } from './draw-target.ts';
 import { strokeStyleFromState } from './graphics-state.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
 import { type Matrix, multiply } from './matrix.ts';
+import { fillPatternSource, strokePatternSource } from './paint-selection.ts';
 import { addProblem } from './problem-report.ts';
 import type { DecodedCode, PdfFont, VerticalMetrics } from './simple-font.ts';
 import { appendRunToTextClip } from './text-clip.ts';
@@ -66,14 +67,28 @@ function emitRun(
       graphics.ctm,
     );
   }
-  const fill =
-    renderModePaintsFill(graphics.renderMode) && graphics.fillSpace !== 'unsupported'
-      ? graphics.fillColor
-      : undefined;
-  const stroke =
-    renderModePaintsStroke(graphics.renderMode) && graphics.strokeSpace !== 'unsupported'
-      ? { color: graphics.strokeColor, style: strokeStyleFromState(graphics) }
-      : undefined;
+  let fill: Color | undefined;
+  let fillSource: PaintSource | undefined;
+  if (renderModePaintsFill(graphics.renderMode) && graphics.fillSpace !== 'unsupported') {
+    if (graphics.fillSpace === 'pattern') {
+      fillSource = fillPatternSource(context);
+      if (fillSource !== undefined) fill = graphics.fillColor;
+    } else {
+      fill = graphics.fillColor;
+    }
+  }
+  let stroke: GlyphRun['stroke'];
+  let strokeSource: PaintSource | undefined;
+  if (renderModePaintsStroke(graphics.renderMode) && graphics.strokeSpace !== 'unsupported') {
+    if (graphics.strokeSpace === 'pattern') {
+      strokeSource = strokePatternSource(context);
+      if (strokeSource !== undefined) {
+        stroke = { color: graphics.strokeColor, style: strokeStyleFromState(graphics) };
+      }
+    } else {
+      stroke = { color: graphics.strokeColor, style: strokeStyleFromState(graphics) };
+    }
+  }
   const run: GlyphRun = {
     font,
     codes,
@@ -92,6 +107,8 @@ function emitRun(
     strokeAlpha: graphics.strokeAlpha,
     blendMode: graphics.blendMode,
     softMask: graphics.softMask,
+    fillSource,
+    strokeSource,
   };
   context.target.showGlyphs(run);
 }

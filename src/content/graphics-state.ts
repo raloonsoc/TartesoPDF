@@ -1,5 +1,6 @@
-import { BLACK_COLOR, type ActiveColorSpace } from './color-space.ts';
+import { BLACK_COLOR, type ActiveColorSpace, type SupportedColorSpace } from './color-space.ts';
 import type { Matrix } from './matrix.ts';
+import type { SelectedPattern } from './pattern.ts';
 import type { BlendMode, Color, PaintState, SoftMaskHandle, StrokeStyle } from './draw-target.ts';
 import { createTextStateFields, type TextStateFields } from './text-state.ts';
 
@@ -13,6 +14,7 @@ export type LineJoin = StrokeStyle['join'];
 
 export type GraphicsState = {
   ctm: Matrix;
+  defaultMatrix: Matrix;
   lineWidth: number;
   lineCap: LineCap;
   lineJoin: LineJoin;
@@ -21,8 +23,12 @@ export type GraphicsState = {
   dashPhase: number;
   fillSpace: ActiveColorSpace;
   fillColor: Color;
+  fillPattern: SelectedPattern | undefined;
+  fillPatternBase: SupportedColorSpace | undefined;
   strokeSpace: ActiveColorSpace;
   strokeColor: Color;
+  strokePattern: SelectedPattern | undefined;
+  strokePatternBase: SupportedColorSpace | undefined;
   fillAlpha: number;
   strokeAlpha: number;
   blendMode: BlendMode;
@@ -42,6 +48,7 @@ export type RestoreResult =
 export function createGraphicsState(initialMatrix: Matrix): GraphicsState {
   return {
     ctm: initialMatrix,
+    defaultMatrix: initialMatrix,
     lineWidth: DEFAULT_LINE_WIDTH,
     lineCap: 'butt',
     lineJoin: 'miter',
@@ -50,8 +57,12 @@ export function createGraphicsState(initialMatrix: Matrix): GraphicsState {
     dashPhase: 0,
     fillSpace: 'gray',
     fillColor: BLACK_COLOR,
+    fillPattern: undefined,
+    fillPatternBase: undefined,
     strokeSpace: 'gray',
     strokeColor: BLACK_COLOR,
+    strokePattern: undefined,
+    strokePatternBase: undefined,
     fillAlpha: 1,
     strokeAlpha: 1,
     blendMode: 'normal',
