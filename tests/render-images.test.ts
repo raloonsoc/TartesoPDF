@@ -330,3 +330,18 @@ test('una imagen con dimensiones desmesuradas se rechaza sin reservar memoria', 
   expect(result.problemCount).toBe(1);
   expectRgb(result.surface, 5, 5, 0, 255, 0, 0);
 });
+
+test('dibuja una imagen en línea en la página', () => {
+  const surface = openDocument(
+    buildImagePdf({
+      dictionary: '/Width 1 /Height 1 /ColorSpace /DeviceGray',
+      data: Uint8Array.of(0),
+      pageWidth: 2,
+      pageHeight: 1,
+      content: '2 0 0 1 0 0 cm BI /W 2 /H 1 /CS /RGB /BPC 8 /F /AHx ID ff00000000ff> EI',
+    }),
+  ).renderPage(0, 2).surface;
+
+  expectRgb(surface, 0, 0, 255, 0, 0, 0);
+  expectRgb(surface, 1, 0, 0, 0, 255, 0);
+});

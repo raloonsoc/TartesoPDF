@@ -1,19 +1,11 @@
-import { isWhitespace } from '../cos/lexer.ts';
-import {
-  type ContentTokenizer,
-  createContentTokenizer,
-  nextContentToken,
-} from './content-tokenizer.ts';
+import { createContentTokenizer, nextContentToken } from './content-tokenizer.ts';
+import { readInlineImage } from './inline-image.ts';
+import { createInlineImageReader, type InlineComponents } from './inline-image-end.ts';
 import { type Operand, readOperand } from './operand-parser.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
 
 export const MAX_OPERANDS = 64;
 export const MAX_OPERATORS = 8_000_000;
-
-const MAX_INLINE_IMAGE_TOKENS = 64;
-const E_BYTE = 0x45;
-const I_BYTE = 0x49;
-const SPACE_BYTE = 0x20;
 
 export type OperatorConsumer = (operator: string, operands: readonly Operand[]) => void;
 
@@ -39,6 +31,7 @@ export function readContentOperators(
   recorder: ProblemRecorder,
   consume: OperatorConsumer,
   budget = createOperatorBudget(),
+  inlineComponents: InlineComponents = () => undefined,
 ): void {
   const tokenizer = createContentTokenizer(bytes);
   const ring: OperandRing = {
@@ -48,6 +41,7 @@ export function readContentOperators(
     overflowReported: false,
   };
   const operands: Operand[] = [];
+  const inlineImages = createInlineImageReader(inlineComponents);
 
   for (;;) {
     const kind = nextContentToken(tokenizer);
@@ -69,7 +63,10 @@ export function readContentOperators(
         const operator = tokenizer.token.text;
         if (operator === 'BI') {
           clearRing(ring);
-          skipInlineImage(tokenizer, recorder);
+          const image = readInlineImage(tokenizer, recorder, inlineImages);
+          if (image !== undefined) {
+            consume(operator, [image.dictionary, { kind: 'string', bytes: image.data }]);
+          }
           continue;
         }
         copyRing(ring, operands);
@@ -151,49 +148,4 @@ function clearRing(ring: OperandRing): void {
   ring.start = 0;
   ring.count = 0;
   ring.overflowReported = false;
-}
-
-function skipInlineImage(tokenizer: ContentTokenizer, recorder: ProblemRecorder): void {
-  let tokenCount = 0;
-  let overflowReported = false;
-  for (;;) {
-    const kind = nextContentToken(tokenizer);
-    if (kind === 'end') return;
-    if (kind === 'operator' && tokenizer.token.text === 'ID') break;
-    if (kind === 'malformed') addProblem(recorder, tokenizer.token.text);
-    if (tokenCount < MAX_INLINE_IMAGE_TOKENS) {
-      tokenCount += 1;
-    } else if (!overflowReported) {
-      addProblem(
-        recorder,
-        `La imagen en línea supera el tope de ${MAX_INLINE_IMAGE_TOKENS} operandos`,
-      );
-      overflowReported = true;
-    }
-  }
-  skipInlineImageData(tokenizer);
-}
-
-function skipInlineImageData(tokenizer: ContentTokenizer): void {
-  const { bytes, lexer } = tokenizer;
-  let position = lexer.position;
-  let previous = SPACE_BYTE;
-  const separator = bytes[position];
-  if (separator !== undefined && isWhitespace(separator)) {
-    previous = separator;
-    position += 1;
-  }
-  while (position < bytes.length) {
-    const byte = bytes[position];
-    if (byte === E_BYTE && bytes[position + 1] === I_BYTE && isWhitespace(previous)) {
-      const after = bytes[position + 2];
-      if (after === undefined || isWhitespace(after)) {
-        lexer.position = position + 2;
-        return;
-      }
-    }
-    previous = byte ?? 0;
-    position += 1;
-  }
-  lexer.position = bytes.length;
 }

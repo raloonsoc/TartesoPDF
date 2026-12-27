@@ -10,7 +10,7 @@ import { type FontCache, createFontCache } from './font-cache.ts';
 import { createBBoxPath } from './form-geometry.ts';
 import { createGraphicsState, createGraphicsStateStack } from './graphics-state.ts';
 import { createPageImageState } from './image-cache.ts';
-import { IMAGE_HANDLERS } from './image-operators.ts';
+import { IMAGE_HANDLERS, inlineColorComponents } from './image-operators.ts';
 import type { InterpreterContext, OperatorHandler } from './interpreter-context.ts';
 import type { Matrix } from './matrix.ts';
 import { createOperatorBudget, readContentOperators } from './operator-reader.ts';
@@ -40,7 +40,7 @@ export type InterpretOptions = {
   readonly drawImages?: boolean;
 };
 
-const IGNORED_OPERATORS: readonly string[] = ['BMC', 'BDC', 'EMC', 'MP', 'DP', 'd0', 'd1', 'BI'];
+const IGNORED_OPERATORS: readonly string[] = ['BMC', 'BDC', 'EMC', 'MP', 'DP', 'd0', 'd1'];
 
 export function interpretPage(
   document: CosDocument,
@@ -89,6 +89,7 @@ export function interpretPage(
         dispatch(context, operator, operands);
       },
       operatorBudget,
+      (colorSpace) => inlineColorComponents(context, colorSpace),
     );
   };
   context.interpretContent(bytes);
@@ -222,6 +223,7 @@ export function interpretTilingPattern(
         dispatch(context, operator, operands);
       },
       runtime.operatorBudget,
+      (colorSpace) => inlineColorComponents(context, colorSpace),
     );
   };
   state.active.add(pattern.object);
