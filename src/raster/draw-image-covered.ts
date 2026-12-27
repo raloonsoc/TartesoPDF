@@ -1,0 +1,286 @@
+import type { WorkCharge } from './coverage.ts';
+import { type Clip, clipCoverageAt } from './clip-region.ts';
+import type { PaintOptions } from './composite.ts';
+import { footprintAreaWithin, setPixelFootprint } from './image-cell-area.ts';
+import { blendPixel } from './image-draw-pixels.ts';
+import {
+  bufferRows,
+  chargeImageWork,
+  deviceBounds,
+  type ImagePlane,
+  imageChannels,
+  MAX_BUFFERED_SOURCE_BYTES,
+  MAX_IMAGE_DRAW_WORK,
+  type RasterImage,
+  type RasterMatrix,
+} from './image-draw-types.ts';
+import { firstSegment, lastSegment, type MergedAxis, mergeAxes } from './image-grid.ts';
+import { RasterError } from './raster-error.ts';
+import type { Surface } from './surface.ts';
+
+const MAX_CHANNEL = 255;
+const FULL_COVERAGE = 1 - 1e-9;
+const SPAN_EPSILON = 1e-12;
+
+export type Orientation = 'straight' | 'swapped' | 'oblique';
+
+type Sampler = {
+  readonly columns: MergedAxis;
+  readonly rows: MergedAxis;
+  readonly image: ImagePlane;
+  readonly plane: ImagePlane;
+  readonly channels: number;
+  readonly charge: WorkCharge | undefined;
+  red: number;
+  green: number;
+  blue: number;
+  alpha: number;
+  area: number;
+  colors: Uint8Array;
+  values: Uint8Array;
+};
+
+type Spans = {
+  readonly low: number;
+  readonly start: Float64Array;
+  readonly end: Float64Array;
+  readonly coverage: Float64Array;
+  readonly first: Int32Array;
+  readonly last: Int32Array;
+  readonly total: number;
+};
+
+type Target = {
+  readonly surface: Surface;
+  readonly clip: Clip | undefined;
+  readonly paint: PaintOptions | undefined;
+  readonly bounds: ReturnType<typeof deviceBounds>;
+};
+
+export function drawCovered(
+  surface: Surface,
+  image: RasterImage,
+  plane: ImagePlane,
+  matrix: RasterMatrix,
+  orientation: Orientation,
+  charge?: WorkCharge,
+  clip?: Clip,
+  paint?: PaintOptions,
+): void {
+  const bounds = deviceBounds(surface, image.width, image.height, matrix, clip);
+  if (bounds.minimumX >= bounds.maximumX || bounds.minimumY >= bounds.maximumY) return;
+  chargeImageWork(image.width + plane.width + image.height + plane.height, charge);
+  const sampler: Sampler = {
+    columns: mergeAxes(image.width, plane.width),
+    rows: mergeAxes(image.height, plane.height),
+    image,
+    plane,
+    channels: imageChannels(image),
+    charge,
+    red: 0,
+    green: 0,
+    blue: 0,
+    alpha: 0,
+    area: 0,
+    colors: new Uint8Array(0),
+    values: new Uint8Array(0),
+  };
+  const target = { surface, clip, paint, bounds };
+  if (orientation === 'oblique') {
+    drawOblique(target, sampler, matrix);
+    return;
+  }
+  drawStraight(target, sampler, matrix, orientation === 'swapped');
+}
+
+function loadPlanes(sampler: Sampler, samplingWork: number): void {
+  const { image, plane, channels } = sampler;
+  chargeImageWork(
+    samplingWork + image.width * image.height + plane.width * plane.height,
+    sampler.charge,
+  );
+  const bytes = image.width * image.height * channels + plane.width * plane.height;
+  if (!Number.isSafeInteger(bytes) || bytes > MAX_BUFFERED_SOURCE_BYTES) {
+    throw new RasterError('La imagen con máscara supera el tope de memoria intermedia');
+  }
+  sampler.colors = bufferRows(image.rows(), image.width * channels, image.height);
+  sampler.values = bufferRows(plane.rows(), plane.width, plane.height);
+}
+
+function drawStraight(
+  target: Target,
+  sampler: Sampler,
+  matrix: RasterMatrix,
+  swapped: boolean,
+): void {
+  const { image, columns, rows } = sampler;
+  const { minimumX, maximumX, minimumY, maximumY } = target.bounds;
+  const across = swapped
+    ? createSpans(columns, matrix.f, matrix.b * image.width, minimumY, maximumY)
+    : createSpans(columns, matrix.e, matrix.a * image.width, minimumX, maximumX);
+  const down = swapped
+    ? createSpans(rows, matrix.e, matrix.c * image.height, minimumX, maximumX)
+    : createSpans(rows, matrix.f, matrix.d * image.height, minimumY, maximumY);
+  loadPlanes(sampler, across.total * down.total);
+  for (let y = minimumY; y < maximumY; y++) {
+    for (let x = minimumX; x < maximumX; x++) {
+      const column = (swapped ? y : x) - across.low;
+      const row = (swapped ? x : y) - down.low;
+      const coverage = (across.coverage[column] ?? 0) * (down.coverage[row] ?? 0);
+      if (coverage <= 0) continue;
+      sampleRectangle(sampler, across, column, down, row);
+      emitPixel(target, sampler, x, y, coverage);
+    }
+  }
+}
+
+function createSpans(
+  axis: MergedAxis,
+  offset: number,
+  extent: number,
+  low: number,
+  high: number,
+): Spans {
+  const count = high - low;
+  const start = new Float64Array(count);
+  const end = new Float64Array(count);
+  const coverage = new Float64Array(count);
+  const first = new Int32Array(count);
+  const last = new Int32Array(count);
+  let total = 0;
+  for (let index = 0; index < count; index++) {
+    const near = (low + index - offset) / extent;
+    const far = (low + index + 1 - offset) / extent;
+    const from = Math.max(0, Math.min(near, far));
+    const to = Math.min(1, Math.max(near, far));
+    if (to - from <= SPAN_EPSILON) continue;
+    start[index] = from;
+    end[index] = to;
+    coverage[index] = (to - from) / Math.abs(far - near);
+    first[index] = firstSegment(axis, from);
+    last[index] = lastSegment(axis, to);
+    total += (last[index] ?? 0) - (first[index] ?? 0) + 1;
+  }
+  return { low, start, end, coverage, first, last, total };
+}
+
+function sampleRectangle(
+  sampler: Sampler,
+  across: Spans,
+  column: number,
+  down: Spans,
+  row: number,
+): void {
+  const { columns, rows } = sampler;
+  const left = across.start[column] ?? 0;
+  const right = across.end[column] ?? 0;
+  const top = down.start[row] ?? 0;
+  const bottom = down.end[row] ?? 0;
+  for (let j = down.first[row] ?? 0; j <= (down.last[row] ?? 0); j++) {
+    const height = Math.min(rows.edges[j + 1] ?? 0, bottom) - Math.max(rows.edges[j] ?? 0, top);
+    if (!(height > 0)) continue;
+    for (let i = across.first[column] ?? 0; i <= (across.last[column] ?? 0); i++) {
+      const width =
+        Math.min(columns.edges[i + 1] ?? 0, right) - Math.max(columns.edges[i] ?? 0, left);
+      if (width > 0) addCell(sampler, i, j, width * height);
+    }
+  }
+}
+
+function drawOblique(target: Target, sampler: Sampler, matrix: RasterMatrix): void {
+  const { image, plane, columns, rows } = sampler;
+  const { minimumX, maximumX, minimumY, maximumY } = target.bounds;
+  const determinant = matrix.a * matrix.d - matrix.b * matrix.c;
+  const uByX = matrix.d / determinant / image.width;
+  const uByY = -matrix.c / determinant / image.width;
+  const uOrigin = (matrix.c * matrix.f - matrix.d * matrix.e) / determinant / image.width;
+  const vByX = -matrix.b / determinant / image.height;
+  const vByY = matrix.a / determinant / image.height;
+  const vOrigin = (matrix.b * matrix.e - matrix.a * matrix.f) / determinant / image.height;
+  const across = cellsPerPixel(columns, Math.abs(uByX) + Math.abs(uByY), image.width, plane.width);
+  const down = cellsPerPixel(rows, Math.abs(vByX) + Math.abs(vByY), image.height, plane.height);
+  loadPlanes(sampler, (maximumX - minimumX) * (maximumY - minimumY) * across * down);
+  const footprint = Math.abs(uByX * vByY - uByY * vByX);
+  let work = 0;
+  for (let y = minimumY; y < maximumY; y++) {
+    for (let x = minimumX; x < maximumX; x++) {
+      const u0 = uByX * x + uByY * y + uOrigin;
+      const v0 = vByX * x + vByY * y + vOrigin;
+      const u1 = u0 + uByX;
+      const v1 = v0 + vByX;
+      const u2 = u1 + uByY;
+      const v2 = v1 + vByY;
+      const u3 = u0 + uByY;
+      const v3 = v0 + vByY;
+      const left = Math.max(0, Math.min(u0, u1, u2, u3));
+      const right = Math.min(1, Math.max(u0, u1, u2, u3));
+      const top = Math.max(0, Math.min(v0, v1, v2, v3));
+      const bottom = Math.min(1, Math.max(v0, v1, v2, v3));
+      if (left >= right || top >= bottom) continue;
+      const firstColumn = firstSegment(columns, left);
+      const lastColumn = lastSegment(columns, right);
+      const firstRow = firstSegment(rows, top);
+      const lastRow = lastSegment(rows, bottom);
+      work += (lastColumn - firstColumn + 1) * (lastRow - firstRow + 1);
+      if (work > MAX_IMAGE_DRAW_WORK) {
+        throw new RasterError('Trabajo de dibujo de imagen excesivo');
+      }
+      setPixelFootprint(u0, v0, u1, v1, u2, v2, u3, v3);
+      for (let j = firstRow; j <= lastRow; j++) {
+        for (let i = firstColumn; i <= lastColumn; i++) {
+          const area = footprintAreaWithin(
+            columns.edges[i] ?? 0,
+            columns.edges[i + 1] ?? 0,
+            rows.edges[j] ?? 0,
+            rows.edges[j + 1] ?? 0,
+          );
+          if (area > 0) addCell(sampler, i, j, area);
+        }
+      }
+      const coverage = Math.min(FULL_COVERAGE, sampler.area / footprint);
+      emitPixel(target, sampler, x, y, coverage);
+    }
+  }
+}
+
+function cellsPerPixel(
+  axis: MergedAxis,
+  extent: number,
+  imageSize: number,
+  planeSize: number,
+): number {
+  return Math.min(axis.count, Math.ceil(extent * imageSize) + Math.ceil(extent * planeSize) + 1);
+}
+
+function addCell(sampler: Sampler, column: number, row: number, area: number): void {
+  const { columns, rows, image, plane, channels, colors, values } = sampler;
+  const value =
+    values[(rows.coverage[row] ?? 0) * plane.width + (columns.coverage[column] ?? 0)] ?? 0;
+  const offset = ((rows.image[row] ?? 0) * image.width + (columns.image[column] ?? 0)) * channels;
+  const weight = (value / MAX_CHANNEL) * area;
+  const opacity = channels === 4 ? (colors[offset + 3] ?? 0) / MAX_CHANNEL : 1;
+  sampler.red += (colors[offset] ?? 0) * weight;
+  sampler.green += (colors[offset + 1] ?? 0) * weight;
+  sampler.blue += (colors[offset + 2] ?? 0) * weight;
+  sampler.alpha += opacity * weight;
+  sampler.area += area;
+}
+
+function emitPixel(
+  { surface, clip, paint }: Target,
+  sampler: Sampler,
+  x: number,
+  y: number,
+  coverage: number,
+): void {
+  const { red, green, blue, alpha, area } = sampler;
+  sampler.red = 0;
+  sampler.green = 0;
+  sampler.blue = 0;
+  sampler.alpha = 0;
+  sampler.area = 0;
+  if (!(area > 0)) return;
+  const clipped = clip === undefined ? coverage : coverage * clipCoverageAt(clip, x, y);
+  if (clipped <= 0) return;
+  blendPixel(surface, x, y, red / area, green / area, blue / area, alpha / area, clipped, paint);
+}

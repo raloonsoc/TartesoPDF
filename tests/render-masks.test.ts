@@ -156,15 +156,6 @@ test('un /Mask stream ImageMask con /Decode [1 0] invierte la máscara', () => {
 });
 
 test('una máscara no admitida anota un problema y no se dibuja como opaca', () => {
-  const colorKey = buildMaskPdf({
-    baseDictionary:
-      '/Type /XObject /Subtype /Image /Width 2 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Mask [0 0 0 0 0 0]',
-  });
-  const result = openDocument(colorKey).renderPage(0, 40);
-  expect(result.problemCount).toBe(1);
-  expectRgb(result.surface, 10, 20, 0, 0, 255);
-  expectRgb(result.surface, 30, 20, 0, 0, 255);
-
   const wrongSpace = buildMaskPdf({
     baseDictionary:
       '/Type /XObject /Subtype /Image /Width 2 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 5 0 R',
@@ -183,24 +174,7 @@ test('una máscara no admitida anota un problema y no se dibuja como opaca', () 
   expectRgb(wrongSpaceResult.surface, 30, 20, 0, 0, 255);
 });
 
-test('una máscara con dimensiones distintas o una máscara ImageMask inválida no se pinta', () => {
-  const badDimensions = buildMaskPdf({
-    baseDictionary:
-      '/Type /XObject /Subtype /Image /Width 2 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Mask 5 0 R',
-    extraObjects: [
-      [
-        5,
-        imageStream(
-          '/Type /XObject /Subtype /Image /Width 1 /Height 1 /ImageMask true /BitsPerComponent 1',
-          Uint8Array.of(0b01000000),
-        ),
-      ],
-    ],
-  });
-  const result = openDocument(badDimensions).renderPage(0, 40);
-  expect(result.problemCount).toBe(1);
-  expectRgb(result.surface, 10, 20, 0, 0, 255);
-
+test('un /Mask stream que no es ImageMask no se pinta', () => {
   const notImageMask = buildMaskPdf({
     baseDictionary:
       '/Type /XObject /Subtype /Image /Width 2 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Mask 5 0 R',

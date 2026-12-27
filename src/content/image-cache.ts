@@ -2,7 +2,7 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { ImageError } from '../images/image-error.ts';
-import type { DrawImage } from './draw-target.ts';
+import type { DrawImage, ImagePlane } from './draw-target.ts';
 import {
   createImageXObjectSource,
   findImageXObjectStream,
@@ -70,9 +70,12 @@ function buildImage(
     const header = readImageHeader(document, stream, name);
     document.chargeWork(header.width * header.height * DECODE_PIXEL_WORK);
     const source = createImageXObjectSource(document, stream, resources, name);
-    const channels = source.format === 'rgba-premultiplied' ? 4 : 3;
-    const pixels = source.width * source.height;
-    const bytes = pixels * channels;
+    const channels = channelCount(source);
+    const { coverage } = source;
+    const coveragePixels = coverage === undefined ? 0 : coverage.width * coverage.height;
+    document.chargeWork(coveragePixels * DECODE_PIXEL_WORK);
+    const pixels = source.width * source.height + coveragePixels;
+    const bytes = source.width * source.height * channels + coveragePixels;
     const reusable = state?.decoded.has(stream) === true;
     state?.decoded.add(stream);
     if (
@@ -94,8 +97,24 @@ function buildImage(
 }
 
 function materializeImage(source: DrawImage): DrawImage {
-  const channels = source.format === 'rgba-premultiplied' ? 4 : 3;
-  const rowBytes = source.width * channels;
+  const { coverage } = source;
+  return {
+    width: source.width,
+    height: source.height,
+    format: source.format,
+    rows: materializeRows(source, source.width * channelCount(source)),
+    coverage:
+      coverage === undefined
+        ? undefined
+        : {
+            width: coverage.width,
+            height: coverage.height,
+            rows: materializeRows(coverage, coverage.width),
+          },
+  };
+}
+
+function materializeRows(source: ImagePlane, rowBytes: number): () => Iterator<Uint8Array> {
   const data = new Uint8Array(rowBytes * source.height);
   const iterator = source.rows();
   for (let y = 0; y < source.height; y++) {
@@ -106,20 +125,20 @@ function materializeImage(source: DrawImage): DrawImage {
     }
     data.set(next.value.subarray(0, rowBytes), y * rowBytes);
   }
-  return {
-    width: source.width,
-    height: source.height,
-    format: source.format,
-    rows() {
-      let row = 0;
-      return {
-        next(): IteratorResult<Uint8Array> {
-          if (row >= source.height) return { done: true, value: undefined };
-          const value = data.subarray(row * rowBytes, (row + 1) * rowBytes);
-          row += 1;
-          return { done: false, value };
-        },
-      };
-    },
+  return () => {
+    let row = 0;
+    return {
+      next(): IteratorResult<Uint8Array> {
+        if (row >= source.height) return { done: true, value: undefined };
+        const value = data.subarray(row * rowBytes, (row + 1) * rowBytes);
+        row += 1;
+        return { done: false, value };
+      },
+    };
   };
+}
+
+function channelCount(image: DrawImage): number {
+  if (image.format === 'stencil') return 1;
+  return image.format === 'rgba-premultiplied' ? 4 : 3;
 }

@@ -7,6 +7,7 @@ import { type Matrix, type Path, PathVerb } from '../src/raster/path.ts';
 import { RasterError } from '../src/raster/raster-error.ts';
 import { strokePath } from '../src/raster/stroke.ts';
 import { type Color, createSurface, type Surface } from '../src/raster/surface.ts';
+import { workLimit } from './work-limit.ts';
 
 const WHITE: Color = { red: 255, green: 255, blue: 255 };
 const BLACK: Color = { red: 0, green: 0, blue: 0 };
@@ -280,7 +281,7 @@ describe('Recortes en raster', () => {
     const image = solidImage(1, 1, 0, 0, 0);
     const aligned = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
     const rotated = { a: 1, b: 1, c: -1, d: 1, e: 1, f: 0 };
-    const budget = { remaining: 21 };
+    const budget = workLimit(21);
     drawImage(surface, image, aligned, budget, clip);
     expect(() => drawImage(surface, image, rotated, budget, clip)).toThrow(RasterError);
   });

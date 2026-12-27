@@ -1,13 +1,13 @@
+import type { WorkCharge } from './coverage.ts';
 import { type Clip, clipCoverageAt } from './clip-region.ts';
 import type { PaintOptions } from './composite.ts';
 import {
-  type ImageDrawBudget,
   chargeImageWork,
   type RasterImage,
   type RasterMatrix,
   imageChannels,
 } from './image-draw-types.ts';
-import { blendPixel, resampleAlignedRow } from './image-draw-pixels.ts';
+import { blendPixel, resampleAlignedRow, type StencilInk } from './image-draw-pixels.ts';
 import { RasterError } from './raster-error.ts';
 import type { Surface } from './surface.ts';
 
@@ -31,9 +31,10 @@ export function drawAligned(
   image: RasterImage,
   matrix: RasterMatrix,
   swapped: boolean,
-  budget?: ImageDrawBudget,
+  charge?: WorkCharge,
   clip?: Clip,
   paint?: PaintOptions,
+  ink?: StencilInk,
 ): void {
   const width = image.width;
   const height = image.height;
@@ -45,7 +46,7 @@ export function drawAligned(
     height * (width + 4 * innerCount) +
     (height + 2 * outerLineCount) * innerCount * CHANNELS +
     outerLineCount * innerCount * CHANNELS;
-  chargeImageWork(estimatedWork, budget);
+  chargeImageWork(estimatedWork, charge);
   const innerStart = new Float64Array(innerCount);
   const innerEnd = new Float64Array(innerCount);
   const innerPixelStart = new Int32Array(innerCount);
@@ -159,6 +160,7 @@ export function drawAligned(
       accumulator,
       clip,
       paint,
+      ink,
     );
   }
 }
@@ -246,6 +248,7 @@ function writeAccumulatedLine(
   accumulator: Float32Array,
   clip: Clip | undefined,
   paint: PaintOptions | undefined,
+  ink: StencilInk | undefined,
 ): void {
   for (let index = 0; index < innerCount; index++) {
     const inner = innerCoverage[index] ?? 0;
@@ -270,6 +273,7 @@ function writeAccumulatedLine(
       accumulator[offset + 3] ?? 0,
       coverage,
       paint,
+      ink,
     );
   }
 }
