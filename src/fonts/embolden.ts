@@ -2,6 +2,7 @@ import { type Outline, PathVerb } from './outline.ts';
 
 const COORDINATES = 2;
 const MITER_LIMIT = 2;
+const MIN_SPREAD = 2 / MITER_LIMIT ** 2;
 const COINCIDENCE = 1e-9;
 
 const VERB_POINTS: Readonly<Record<number, number>> = {
@@ -44,32 +45,52 @@ function signedArea(points: Float64Array, { start, end }: Contour): number {
   return area;
 }
 
-function coincide(points: Float64Array, first: number, second: number): boolean {
-  const x = (points[first * COORDINATES] ?? 0) - (points[second * COORDINATES] ?? 0);
-  const y = (points[first * COORDINATES + 1] ?? 0) - (points[second * COORDINATES + 1] ?? 0);
-  return Math.abs(x) <= COINCIDENCE && Math.abs(y) <= COINCIDENCE;
-}
-
 function neighbour(
   points: Float64Array,
   contour: Contour,
   index: number,
   step: 1 | -1,
 ): number | undefined {
-  const length = contour.end - contour.start;
-  for (let distance = 1; distance < length; distance++) {
-    const offset = (index - contour.start + step * distance + length) % length;
-    const candidate = contour.start + offset;
-    if (!coincide(points, index, candidate)) return candidate;
+  const x = points[index * COORDINATES] ?? 0;
+  const y = points[index * COORDINATES + 1] ?? 0;
+  let candidate = index;
+  for (let remaining = contour.end - contour.start - 1; remaining > 0; remaining--) {
+    candidate += step;
+    if (candidate === contour.end) candidate = contour.start;
+    else if (candidate < contour.start) candidate = contour.end - 1;
+    const dx = (points[candidate * COORDINATES] ?? 0) - x;
+    const dy = (points[candidate * COORDINATES + 1] ?? 0) - y;
+    if (Math.abs(dx) > COINCIDENCE || Math.abs(dy) > COINCIDENCE) return candidate;
   }
   return undefined;
 }
 
-function direction(points: Float64Array, from: number, to: number): readonly [number, number] {
-  const x = (points[to * COORDINATES] ?? 0) - (points[from * COORDINATES] ?? 0);
-  const y = (points[to * COORDINATES + 1] ?? 0) - (points[from * COORDINATES + 1] ?? 0);
-  const length = Math.hypot(x, y);
-  return [x / length, y / length];
+function shiftContour(
+  source: Float64Array,
+  target: Float64Array,
+  contour: Contour,
+  distance: number,
+): void {
+  for (let index = contour.start; index < contour.end; index++) {
+    const previous = neighbour(source, contour, index, -1);
+    const next = neighbour(source, contour, index, 1);
+    if (previous === undefined || next === undefined) continue;
+    const x = source[index * COORDINATES] ?? 0;
+    const y = source[index * COORDINATES + 1] ?? 0;
+    let inX = x - (source[previous * COORDINATES] ?? 0);
+    let inY = y - (source[previous * COORDINATES + 1] ?? 0);
+    let outX = (source[next * COORDINATES] ?? 0) - x;
+    let outY = (source[next * COORDINATES + 1] ?? 0) - y;
+    const inLength = Math.sqrt(inX * inX + inY * inY);
+    const outLength = Math.sqrt(outX * outX + outY * outY);
+    inX /= inLength;
+    inY /= inLength;
+    outX /= outLength;
+    outY /= outLength;
+    const scale = distance / Math.max(1 + inX * outX + inY * outY, MIN_SPREAD);
+    target[index * COORDINATES] = x + (inY + outY) * scale;
+    target[index * COORDINATES + 1] = y - (inX + outX) * scale;
+  }
 }
 
 export function emboldenOutline(outline: Outline, stroke: number): Outline {
@@ -79,19 +100,6 @@ export function emboldenOutline(outline: Outline, stroke: number): Outline {
   if (stroke === 0 || area === 0) return outline;
   const distance = (stroke / 2) * Math.sign(area);
   const points = source.slice();
-  for (const contour of contours) {
-    for (let index = contour.start; index < contour.end; index++) {
-      const previous = neighbour(source, contour, index, -1);
-      const next = neighbour(source, contour, index, 1);
-      if (previous === undefined || next === undefined) continue;
-      const [inX, inY] = direction(source, previous, index);
-      const [outX, outY] = direction(source, index, next);
-      const spread = Math.max(1 + inX * outX + inY * outY, 2 / MITER_LIMIT ** 2);
-      const scale = distance / spread;
-      points[index * COORDINATES] = (source[index * COORDINATES] ?? 0) + (inY + outY) * scale;
-      points[index * COORDINATES + 1] =
-        (source[index * COORDINATES + 1] ?? 0) - (inX + outX) * scale;
-    }
-  }
+  for (const contour of contours) shiftContour(source, points, contour, distance);
   return { verbs: outline.verbs, points };
 }
