@@ -100,7 +100,7 @@ export function interpretPage(
     );
   };
   let completion: PageCompletion = { kind: 'complete' };
-  document.withPageBudget(budget, () => {
+  const interpret = (): void => {
     try {
       context.interpretContent(readContentBytes(document, page, recorder));
     } catch (error) {
@@ -108,7 +108,8 @@ export function interpretPage(
       addProblem(recorder, error.message);
       completion = { kind: 'partial', exhausted: error.resource };
     }
-  });
+  };
+  document.withPageBudget(budget, interpret, (message) => addProblem(recorder, message));
   return { problems: recorder.problems, problemCount: recorder.problemCount, completion };
 }
 
@@ -184,6 +185,7 @@ export function interpretTilingPattern(
       bytes = runtime.document.readStream(
         pattern.stream,
         Math.min(MAX_PATTERN_STREAM_BYTES, remaining),
+        'salvage',
       );
       state.streamBytes.set(pattern.stream, bytes);
       state.bytes += bytes.length;

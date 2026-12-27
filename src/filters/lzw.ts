@@ -1,4 +1,4 @@
-import { FilterError } from './filter-error.ts';
+import { filterDamage } from './filter-error.ts';
 import { OutputBuffer } from './output-buffer.ts';
 
 const CLEAR_TABLE = 256;
@@ -69,7 +69,7 @@ function readLzw(data: Uint8Array, maxOutputBytes: number, earlyChange: EarlyCha
     } else if (code === nextCode && previousLength > 0) {
       output.repeatFrom(previousStart, previousLength + 1);
     } else {
-      throw new FilterError(`El código LZW ${code} no está en la tabla`);
+      throw filterDamage(`El código LZW ${code} no está en la tabla`, output.finish());
     }
 
     if (previousLength > 0 && nextCode < TABLE_SIZE) {

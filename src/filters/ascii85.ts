@@ -1,4 +1,4 @@
-import { FilterError } from './filter-error.ts';
+import { filterDamage } from './filter-error.ts';
 import { OutputBuffer } from './output-buffer.ts';
 import { isFilterWhitespace } from './whitespace.ts';
 
@@ -22,7 +22,7 @@ export function decodeAscii85(data: Uint8Array, maxOutputBytes: number): Uint8Ar
     if (byte === TILDE) {
       const marker = skipWhitespace(data, position + 1);
       if (marker < data.length && data[marker] !== END_MARKER) {
-        throw new FilterError('Hay una ~ suelta en ASCII85');
+        throw filterDamage('Hay una ~ suelta en ASCII85', output.finish());
       }
       break;
     }
@@ -31,7 +31,7 @@ export function decodeAscii85(data: Uint8Array, maxOutputBytes: number): Uint8Ar
       continue;
     }
     if (byte < FIRST_DIGIT || byte > LAST_DIGIT) {
-      throw new FilterError(`El byte ${byte} no es válido en ASCII85`);
+      throw filterDamage(`El byte ${byte} no es válido en ASCII85`, output.finish());
     }
     word = word * BASE + (byte - FIRST_DIGIT);
     digits += 1;
@@ -40,7 +40,9 @@ export function decodeAscii85(data: Uint8Array, maxOutputBytes: number): Uint8Ar
     word = 0;
     digits = 0;
   }
-  if (digits === 1) throw new FilterError('ASCII85 termina con un grupo de un solo carácter');
+  if (digits === 1) {
+    throw filterDamage('ASCII85 termina con un grupo de un solo carácter', output.finish());
+  }
   if (digits > 1) {
     for (let index = digits; index < GROUP_DIGITS; index++) word = word * BASE + BASE - 1;
     pushGroup(output, word, digits - 1);
@@ -56,7 +58,9 @@ export function ascii85End(data: Uint8Array): number | undefined {
 }
 
 function pushGroup(output: OutputBuffer, word: number, count: number): void {
-  if (word > MAX_WORD) throw new FilterError('Un grupo de ASCII85 no cabe en 32 bits');
+  if (word > MAX_WORD) {
+    throw filterDamage('Un grupo de ASCII85 no cabe en 32 bits', output.finish());
+  }
   output.pushWord(word, count);
 }
 

@@ -90,7 +90,7 @@ function readStreamItem(
     return undefined;
   }
   try {
-    return document.readStream(resolved, maxBytes);
+    return document.readStream(resolved, maxBytes, 'salvage');
   } catch (error) {
     if (!(error instanceof PdfError) || error instanceof PdfStreamLimitError) throw error;
     addProblem(recorder, `Content stream roto: ${error.message}`);

@@ -387,9 +387,9 @@ test('la descompresión de cada form recibe solo los bytes restantes y no reinte
   expect(report.problemCount).toBe(2);
   expect(recording.fills).toHaveLength(1);
   expect(read.mock.calls.map((call) => call.slice(1))).toEqual([
-    [MAX_CONTENT_BYTES],
-    [MAX_FORM_BYTES],
-    [MAX_FORM_BYTES - 3],
+    [MAX_CONTENT_BYTES, 'salvage'],
+    [MAX_FORM_BYTES, 'salvage'],
+    [MAX_FORM_BYTES - 3, 'salvage'],
   ]);
 });
 

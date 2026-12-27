@@ -1,17 +1,20 @@
 import type { CosDocument } from '../cos/document.ts';
 import type { PdfStream } from '../cos/objects.ts';
+import { MAX_DECODED_STREAM_BYTES } from '../cos/stream-data.ts';
 import { ImageError } from '../images/image-error.ts';
 import { decodeJpeg } from '../images/jpeg.ts';
-import { unpackSamples, unpackWideSamples } from '../images/samples.ts';
+import { completeTruncatedRows, unpackSamples, unpackWideSamples } from '../images/samples.ts';
 
 const MAX_COMPONENT_VALUE = 255;
 
 export type ComponentRows = {
+  readonly validRows: number;
   rows(): Iterator<Uint8Array>;
 };
 
 export type SampleRows = {
   readonly maxSample: number;
+  readonly validRows: number;
   rows(): Iterator<Uint8Array | Uint16Array>;
 };
 
@@ -45,17 +48,37 @@ export function createComponentRows(
       );
     }
     return {
+      validRows: options.height,
       rows: () => applyDecodeToRows(jpeg.rows(), options),
     };
   }
-  const samples = unpackSamples(streamData.data, {
+  const { data, rows } = completeRows(document, streamData, options);
+  const samples = unpackSamples(data, {
     width: options.width,
     height: options.height,
     bitsPerComponent: options.bitsPerComponent,
     components: options.components,
     decode: options.decode,
   });
-  return { rows: () => samples.rows() };
+  return { validRows: rows, rows: () => samples.rows() };
+}
+
+function completeRows(
+  document: CosDocument,
+  stream: { readonly data: Uint8Array; readonly damaged: boolean },
+  { width, height, components, bitsPerComponent }: Omit<ComponentRowsOptions, 'decode'>,
+): { readonly data: Uint8Array; readonly rows: number } {
+  if (!stream.damaged) return { data: stream.data, rows: height };
+  const complete = completeTruncatedRows(
+    stream.data,
+    width,
+    height,
+    components,
+    bitsPerComponent,
+    MAX_DECODED_STREAM_BYTES,
+  );
+  document.chargeWork(complete.data.length);
+  return complete;
 }
 
 export function createSampleRows(
@@ -67,13 +90,15 @@ export function createSampleRows(
   if (bitsPerComponent === WIDE_BITS) {
     const streamData = document.readImageStream(stream);
     if (streamData.kind !== 'dct') {
-      const samples = unpackWideSamples(streamData.data, width, height, components);
-      return { maxSample: MAX_WIDE_SAMPLE, rows: () => samples.rows() };
+      const { data, rows } = completeRows(document, streamData, options);
+      const samples = unpackWideSamples(data, width, height, components);
+      return { maxSample: MAX_WIDE_SAMPLE, validRows: rows, rows: () => samples.rows() };
     }
   }
   const decode = Array.from({ length: components * 2 }, (_, index) => index % 2);
   const bytes = createComponentRows(document, stream, { ...options, decode });
-  return { maxSample: MAX_COMPONENT_VALUE, rows: () => bytes.rows() };
+  const { validRows } = bytes;
+  return { maxSample: MAX_COMPONENT_VALUE, validRows, rows: () => bytes.rows() };
 }
 
 function applyDecodeToRows(

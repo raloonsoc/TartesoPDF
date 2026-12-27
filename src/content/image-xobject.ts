@@ -104,7 +104,7 @@ export function createImageXObjectSource(
         ? undefined
         : readColorKey(document, colorKey, components, bitsPerComponent, samples.maxSample);
     const opaque = masks === undefined && bounds === undefined && space.kind !== 'none';
-    return {
+    return hideMissingRows(samples.validRows, {
       ...base,
       coverage,
       format: opaque ? 'rgb' : 'rgba-premultiplied',
@@ -118,22 +118,37 @@ export function createImageXObjectSource(
           samples.maxSample,
           bounds,
         ),
-    };
+    });
   }
   const baseRows = createComponentRows(document, stream, { ...layout, decode });
   if (masks === undefined) {
-    return {
+    return hideMissingRows(baseRows.validRows, {
       ...base,
       coverage,
       format: 'rgb',
       rows: () => createRgbRows(base.width, components, device, baseRows.rows()),
-    };
+    });
   }
-  return {
+  return hideMissingRows(baseRows.validRows, {
     ...base,
     format: 'rgba-premultiplied',
     rows: () => createMaskedRows(base.width, components, device, baseRows, masks),
+  });
+}
+
+function hideMissingRows(validRows: number, image: DrawImage): DrawImage {
+  const { height } = image;
+  if (validRows >= height || image.coverage !== undefined) return image;
+  return {
+    ...image,
+    coverage: { width: 1, height, rows: () => createRowCoverage(height, validRows) },
   };
+}
+
+function* createRowCoverage(height: number, validRows: number): Iterator<Uint8Array> {
+  for (let row = 0; row < height; row += 1) {
+    yield Uint8Array.of(row < validRows ? MAX_COMPONENT_VALUE : 0);
+  }
 }
 
 function deviceKind(declared: ColorSpace): DeviceKind | undefined {

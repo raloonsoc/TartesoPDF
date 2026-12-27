@@ -1,6 +1,6 @@
 import { ascii85End, decodeAscii85 } from '../filters/ascii85.ts';
 import { asciiHexEnd, decodeAsciiHex } from '../filters/ascii-hex.ts';
-import { FilterError, FilterLimitError } from '../filters/filter-error.ts';
+import { FilterDamageError, FilterError, FilterLimitError } from '../filters/filter-error.ts';
 import { decodeFlate, flateEnd } from '../filters/flate.ts';
 import { jpegEnd } from '../filters/jpeg-end.ts';
 import { decodeLzw, type EarlyChange, lzwEnd } from '../filters/lzw.ts';
@@ -32,9 +32,11 @@ type FilterInput = {
   readonly options: PdfDictionary | null;
   readonly resolve: Resolve;
   readonly maxBytes: number;
+  readonly salvage: boolean;
 };
 
 type ByteFilter = {
+  readonly predicted?: boolean;
   decode(input: FilterInput): Uint8Array;
   end(input: FilterInput): number | undefined;
 };
@@ -69,15 +71,16 @@ const BYTE_FILTERS: ReadonlyMap<string, ByteFilter> = new Map<string, ByteFilter
   [
     'FlateDecode',
     {
-      decode: (input) => applyPredictor(decodeFlate(input.data, input.maxBytes), input),
+      predicted: true,
+      decode: (input) => decodeFlate(input.data, input.maxBytes, input.salvage),
       end: ({ data, maxBytes }) => flateEnd(data, maxBytes),
     },
   ],
   [
     'LZWDecode',
     {
-      decode: (input) =>
-        applyPredictor(decodeLzw(input.data, input.maxBytes, readEarlyChange(input)), input),
+      predicted: true,
+      decode: (input) => decodeLzw(input.data, input.maxBytes, readEarlyChange(input)),
       end: (input) => lzwEnd(input.data, input.maxBytes, readEarlyChange(input)),
     },
   ],
@@ -99,13 +102,18 @@ const IMAGE_FILTERS: ReadonlyMap<string, ImageFilter> = new Map<string, ImageFil
 
 type ByteCharge = (bytes: number) => number;
 
+type DecodeHooks = {
+  readonly charge?: ByteCharge | undefined;
+  readonly onDamage?: ((message: string) => void) | undefined;
+};
+
 export function decodeStream(
   data: Uint8Array,
   dictionary: PdfDictionary,
   resolve: Resolve,
   maxBytes: number,
   allowCrypt = false,
-  charge?: ByteCharge,
+  hooks: DecodeHooks = {},
 ): Uint8Array {
   const result = decodeStreamInternal(
     data,
@@ -114,7 +122,7 @@ export function decodeStream(
     maxBytes,
     allowCrypt,
     false,
-    charge,
+    hooks,
   );
   return result.data;
 }
@@ -125,17 +133,9 @@ export function decodeStreamForImage(
   resolve: Resolve,
   maxBytes: number,
   allowCrypt = false,
-  charge?: ByteCharge,
+  hooks: DecodeHooks = {},
 ): DecodedImageStream {
-  const result = decodeStreamInternal(
-    data,
-    dictionary,
-    resolve,
-    maxBytes,
-    allowCrypt,
-    true,
-    charge,
-  );
+  const result = decodeStreamInternal(data, dictionary, resolve, maxBytes, allowCrypt, true, hooks);
   if (result.kind === 'dct') return result;
   return { kind: 'decoded', data: result.data };
 }
@@ -147,7 +147,7 @@ function decodeStreamInternal(
   maxBytes: number,
   allowCrypt: boolean,
   stopAtDct: boolean,
-  charge: ByteCharge | undefined,
+  { charge, onDamage }: DecodeHooks,
 ): { readonly kind: 'data'; readonly data: Uint8Array } | DctStream {
   const filter = resolve(dictionary.entries.get('Filter') ?? null);
   const filters =
@@ -192,7 +192,8 @@ function decodeStreamInternal(
     if (options !== null && (typeof options !== 'object' || options.kind !== 'dictionary')) {
       throw new PdfError('Se esperaba un diccionario o null en /DecodeParms');
     }
-    const input = { data: output, options, resolve, maxBytes: stageLimit };
+    const salvage = onDamage !== undefined;
+    const input = { data: output, options, resolve, maxBytes: stageLimit, salvage };
     if (imageFilter !== undefined) {
       checkSize(output.length, stageLimit);
       if (!charged) charge?.(output.length);
@@ -200,7 +201,7 @@ function decodeStreamInternal(
     }
     if (byteFilter === undefined) continue;
     checkSize(1, stageLimit);
-    output = runFilter(byteFilter, input);
+    output = runFilter(byteFilter, input, onDamage);
     if (charge !== undefined) stageLimit = Math.min(maxBytes, charge(output.length));
     charged = true;
   }
@@ -223,7 +224,7 @@ export function findEncodedEnd(
   const filter = endFinder(filterName);
   if (filter === undefined) return undefined;
   try {
-    return filter.end({ data, options, resolve, maxBytes });
+    return filter.end({ data, options, resolve, maxBytes, salvage: false });
   } catch (cause) {
     if (cause instanceof FilterError || cause instanceof PdfError) return undefined;
     throw cause;
@@ -239,9 +240,29 @@ function fullFilterName(name: string): string {
   return FILTER_ABBREVIATIONS.get(name) ?? name;
 }
 
-function runFilter(filter: ByteFilter, input: FilterInput): Uint8Array {
+function runFilter(
+  filter: ByteFilter,
+  input: FilterInput,
+  onDamage: DecodeHooks['onDamage'],
+): Uint8Array {
+  let damaged = false;
+  const output = asPdfError(() => {
+    try {
+      return filter.decode(input);
+    } catch (cause) {
+      if (!(cause instanceof FilterDamageError) || onDamage === undefined) throw cause;
+      damaged = true;
+      onDamage(cause.message);
+      return cause.salvaged;
+    }
+  });
+  if (filter.predicted !== true) return output;
+  return asPdfError(() => applyPredictor(output, input, damaged));
+}
+
+function asPdfError(run: () => Uint8Array): Uint8Array {
   try {
-    return filter.decode(input);
+    return run();
   } catch (cause) {
     if (!(cause instanceof FilterError)) throw cause;
     if (cause instanceof FilterLimitError) {
@@ -251,8 +272,12 @@ function runFilter(filter: ByteFilter, input: FilterInput): Uint8Array {
   }
 }
 
-function applyPredictor(data: Uint8Array, { options, resolve }: FilterInput): Uint8Array {
-  return undoPredictor(data, {
+function applyPredictor(
+  data: Uint8Array,
+  { options, resolve }: FilterInput,
+  damaged: boolean,
+): Uint8Array {
+  const parameters = {
     predictor: readParameter(options, 'Predictor', DEFAULT_PREDICTOR, resolve),
     colors: readParameter(options, 'Colors', DEFAULT_COLORS, resolve),
     bitsPerComponent: readParameter(
@@ -262,7 +287,8 @@ function applyPredictor(data: Uint8Array, { options, resolve }: FilterInput): Ui
       resolve,
     ),
     columns: readParameter(options, 'Columns', DEFAULT_COLUMNS, resolve),
-  });
+  };
+  return undoPredictor(data, parameters, damaged);
 }
 
 function readEarlyChange({ options, resolve }: FilterInput): EarlyChange {
