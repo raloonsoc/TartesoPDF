@@ -8,6 +8,15 @@ import {
   NOISE_G4,
 } from './ccitt-fixtures.ts';
 import { interpretContent } from './content-fixtures.ts';
+import {
+  generic,
+  GENERIC,
+  pageSegment,
+  segments,
+  SYMBOL_DICTIONARY,
+  TEXT,
+} from './jbig2-segments.ts';
+import { dictionaryData, textData } from './jbig2-symbol-fixtures.ts';
 
 const WIDTH = 137;
 const HEIGHT = 64;
@@ -17,7 +26,13 @@ const EXPECTED = noiseRows(WIDTH, HEIGHT).map((row) =>
   row.flatMap((pixel) => (pixel === 1 ? [0, 0, 0] : [255, 255, 255])),
 );
 
-function drawImage(entries: string, data: Uint8Array, width = WIDTH, height = HEIGHT) {
+function drawImage(
+  entries: string,
+  data: Uint8Array,
+  width = WIDTH,
+  height = HEIGHT,
+  objects: [number, { dictionary: string; data: Uint8Array }][] = [],
+) {
   const { recording, report } = interpretContent({
     contents: '/Im Do',
     resources: '<< /XObject << /Im 4 0 R >> >>',
@@ -29,6 +44,7 @@ function drawImage(entries: string, data: Uint8Array, width = WIDTH, height = HE
           data,
         },
       ],
+      ...objects,
     ],
   });
   const image = recording.images[0]?.image;
@@ -96,5 +112,48 @@ describe('imágenes CCITTFaxDecode', () => {
     expect([...(row ?? [])]).toEqual([
       255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0,
     ]);
+  });
+});
+
+describe('imágenes JBIG2Decode', () => {
+  const drawing = noiseRows(WIDTH, HEIGHT);
+  const page = pageSegment(WIDTH, HEIGHT);
+  const region = { number: 1, type: GENERIC, data: generic(drawing, { template: 0 }) };
+
+  test('dibuja la misma imagen que CCITTFaxDecode', () => {
+    const result = drawImage('/Filter /JBIG2Decode', segments(page, region));
+
+    expect(result.problems).toEqual([]);
+    expect(result.rows).toEqual(EXPECTED);
+  });
+
+  test('lee los segmentos compartidos de /JBIG2Globals', () => {
+    const symbol = { number: 0, type: SYMBOL_DICTIONARY, data: dictionaryData([drawing]) };
+    const text = {
+      number: 2,
+      type: TEXT,
+      references: [0],
+      data: textData({ symbols: [drawing], instances: [{ id: 0, x: 0, y: 0 }], size: drawing }),
+    };
+
+    const result = drawImage(
+      '/Filter /JBIG2Decode /DecodeParms << /JBIG2Globals 5 0 R >>',
+      segments(page, text),
+      WIDTH,
+      HEIGHT,
+      [[5, { dictionary: '', data: segments(symbol) }]],
+    );
+
+    expect(result.problems).toEqual([]);
+    expect(result.rows).toEqual(EXPECTED);
+  });
+
+  test('dibuja lo que hay antes de un segmento roto y lo dice', () => {
+    const broken = { number: 2, type: GENERIC, data: [0, 1, 2] };
+
+    const result = drawImage('/Filter /JBIG2Decode', segments(page, region, broken));
+
+    expect(result.rows).toEqual(EXPECTED);
+    expect(result.problems.join()).toContain('segmento 2');
   });
 });

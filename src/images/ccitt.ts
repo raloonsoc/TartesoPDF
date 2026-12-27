@@ -39,9 +39,10 @@ export function decodeCcitt(
   data: Uint8Array,
   parameters: CcittParameters,
   height: number,
+  maxColumns = MAX_IMAGE_DIMENSION,
 ): CcittImage {
   const { columns } = parameters;
-  checkSize(columns, height);
+  checkSize(columns, height, maxColumns);
   const bitmap = createBitmap(columns, height);
   const reader = createBitReader(data);
   const lines = { current: createCodingLine(columns), previous: createCodingLine(columns) };
@@ -106,8 +107,8 @@ export function decodeCcittSamples(
   return { data: samples, problem };
 }
 
-function checkSize(columns: number, height: number): void {
-  if (!Number.isInteger(columns) || columns < 1 || columns > MAX_IMAGE_DIMENSION) {
+function checkSize(columns: number, height: number, maxColumns: number): void {
+  if (!Number.isInteger(columns) || columns < 1 || columns > maxColumns) {
     throw new ImageError(`CCITT: /Columns fuera de los límites: ${columns}`);
   }
   if (columns * height > MAX_BITMAP_PIXELS) {

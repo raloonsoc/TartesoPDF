@@ -7,6 +7,7 @@ export const MAX_JPEG_SCANS = 256;
 export const MAX_JPEG_SEGMENTS = 8192;
 export const MAX_JPEG_BLOCKS = 1 << 26;
 export const MAX_BITMAP_PIXELS = 2 ** 29;
+export const MAX_BITMAP_WIDTH = 1 << 24;
 export const MAX_JBIG2_SEGMENTS = 65_536;
 export const MAX_JBIG2_REFERRED_SEGMENTS = 4096;
 export const MAX_JBIG2_SYMBOLS = 1 << 18;

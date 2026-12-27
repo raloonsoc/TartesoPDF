@@ -1,5 +1,5 @@
 import { ImageError } from './image-error.ts';
-import { MAX_BITMAP_PIXELS, MAX_IMAGE_DIMENSION } from './image-limits.ts';
+import { MAX_BITMAP_PIXELS, MAX_BITMAP_WIDTH, MAX_IMAGE_DIMENSION } from './image-limits.ts';
 
 export type Bitmap = {
   readonly width: number;
@@ -14,7 +14,7 @@ export function createBitmap(width: number, height: number, value: 0 | 1 = 0): B
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 0 || height < 0) {
     throw new ImageError(`Dimensiones de mapa de bits no válidas: ${width} × ${height}`);
   }
-  if (width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION) {
+  if (width > MAX_BITMAP_WIDTH || height > MAX_IMAGE_DIMENSION) {
     throw new ImageError(`Mapa de bits demasiado grande: ${width} × ${height}`);
   }
   if (width * height > MAX_BITMAP_PIXELS) {
@@ -67,19 +67,20 @@ export function combineBitmap(
   const lastByte = (endX - 1) >> 3;
   const head = 0xff >> (startX & 7);
   const tail = (0xff << (7 - ((endX - 1) & 7))) & 0xff;
-  const shift = (8 - (left & 7)) & 7;
+  const shift = -left & 7;
   const output = target.data;
   const input = source.data;
   for (let y = startY; y < endY; y++) {
     const sourceRow = (y - top) * source.stride;
     const targetRow = y * target.stride;
     for (let index = firstByte; index <= lastByte; index++) {
-      const bit = index * 8 - left;
-      const sourceIndex = (bit + shift) >> 3;
-      const high =
-        shift === 0 ? 0 : sourceIndex > 0 ? (input[sourceRow + sourceIndex - 1] ?? 0) : 0;
-      const low = sourceIndex < source.stride ? (input[sourceRow + sourceIndex] ?? 0) : 0;
-      const value = shift === 0 ? low : ((high << (8 - shift)) | (low >> shift)) & 0xff;
+      const sourceIndex = (index * 8 - left) >> 3;
+      const high = sourceIndex < 0 ? 0 : (input[sourceRow + sourceIndex] ?? 0);
+      const low =
+        shift === 0 || sourceIndex + 1 >= source.stride
+          ? 0
+          : (input[sourceRow + sourceIndex + 1] ?? 0);
+      const value = ((high << shift) | (low >> (8 - shift))) & 0xff;
       let mask = index === firstByte ? head : 0xff;
       if (index === lastByte) mask &= tail;
       const offset = targetRow + index;
