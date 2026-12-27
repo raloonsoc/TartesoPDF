@@ -66,7 +66,7 @@ function readSoftMask(
   const { width, height } = size;
   const colorSpaceObject = dictionary.entries.get('ColorSpace');
   if (colorSpaceObject === undefined) throw new PdfError('/SMask no tiene /ColorSpace');
-  const colorSpace = resolveColorSpace(document, resources, colorSpaceObject);
+  const colorSpace = resolveColorSpace(document, resources, colorSpaceObject, false);
   if (colorSpace.kind !== 'supported' || !isGray(colorSpace.space)) {
     throw new PdfError('/SMask debe usar el espacio de color DeviceGray');
   }
@@ -196,6 +196,6 @@ export function readMatte(
 }
 
 function isGray(space: ColorSpace): boolean {
-  const { kind } = withoutIccIdentity(space);
-  return kind === 'gray' || kind === 'cal-gray';
+  const { kind, components } = withoutIccIdentity(space);
+  return kind === 'gray' || kind === 'cal-gray' || (kind === 'profile' && components === 1);
 }

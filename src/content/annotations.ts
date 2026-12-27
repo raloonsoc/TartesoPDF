@@ -9,6 +9,7 @@ import { createFieldCache } from './field-cache.ts';
 import { readFormGeometry } from './form-geometry.ts';
 import { drawFormXObject } from './form-xobject.ts';
 import { createGenerationBudget } from './generated-appearance.ts';
+import { applyInitialColorSpace } from './default-color-spaces.ts';
 import { createGraphicsState } from './graphics-state.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
 import { type Matrix, multiply } from './matrix.ts';
@@ -105,6 +106,7 @@ function drawAnnotation(
     context.graphics.strokeAlpha = composite.alpha;
     context.graphics.blendMode = composite.blendMode;
   }
+  applyInitialColorSpace(document, geometry.resources ?? context.resources, context.graphics);
   drawFormXObject(context, appearance.stream, 'apariencia');
 }
 

@@ -1,13 +1,11 @@
 import { PdfError } from '../cos/pdf-error.ts';
+import { type DeviceName, selectedDeviceSpace } from './default-color-spaces.ts';
 import type { Color } from './draw-target.ts';
 import {
   type ActiveColorSpace,
   BLACK_COLOR,
   type ColorSpace,
   colorFromComponents,
-  DEVICE_CMYK,
-  DEVICE_GRAY,
-  DEVICE_RGB,
   initialColor,
 } from './color-space.ts';
 import { type ColorSpaceResolution, resolveColorSpace } from './color-space-parse.ts';
@@ -23,14 +21,19 @@ import { type ResolvedPattern, resolveNamedPattern } from './pattern.ts';
 import { addProblem } from './problem-report.ts';
 
 const UNSUPPORTED: ActiveColorSpace = { kind: 'unsupported' };
+const DEVICE_NAMES: ReadonlyMap<number, DeviceName> = new Map([
+  [1, 'DeviceGray'],
+  [3, 'DeviceRGB'],
+  [4, 'DeviceCMYK'],
+] as const);
 
 export const COLOR_HANDLERS: readonly (readonly [string, OperatorHandler])[] = [
-  ['g', deviceColorHandler(DEVICE_GRAY, false)],
-  ['G', deviceColorHandler(DEVICE_GRAY, true)],
-  ['rg', deviceColorHandler(DEVICE_RGB, false)],
-  ['RG', deviceColorHandler(DEVICE_RGB, true)],
-  ['k', deviceColorHandler(DEVICE_CMYK, false)],
-  ['K', deviceColorHandler(DEVICE_CMYK, true)],
+  ['g', deviceColorHandler('DeviceGray', false)],
+  ['G', deviceColorHandler('DeviceGray', true)],
+  ['rg', deviceColorHandler('DeviceRGB', false)],
+  ['RG', deviceColorHandler('DeviceRGB', true)],
+  ['k', deviceColorHandler('DeviceCMYK', false)],
+  ['K', deviceColorHandler('DeviceCMYK', true)],
   ['cs', selectColorSpaceHandler(false)],
   ['CS', selectColorSpaceHandler(true)],
   ['sc', colorComponentsHandler(false, false)],
@@ -39,9 +42,10 @@ export const COLOR_HANDLERS: readonly (readonly [string, OperatorHandler])[] = [
   ['SCN', colorComponentsHandler(true, true)],
 ];
 
-function deviceColorHandler(space: ColorSpace, stroke: boolean): OperatorHandler {
+function deviceColorHandler(name: DeviceName, stroke: boolean): OperatorHandler {
   return (context, operands, operator) => {
     if (rejectLockedColor(context)) return;
+    const space = selectedDeviceSpace(context.document, context.resources, name);
     if (!readNumbers(context, operands, space.components, operator)) return;
     setColorSpace(context, stroke, space, colorFromComponents(space, context.numbers));
   };
@@ -147,7 +151,7 @@ function selectPattern(
     const active = stroke ? context.graphics.strokeSpace : context.graphics.fillSpace;
     const declaredBase = active.kind === 'pattern' ? active.base : undefined;
     const components = declaredBase?.components ?? operands.length - 1;
-    const baseSpace = declaredBase ?? deviceSpaceWith(components);
+    const baseSpace = declaredBase ?? deviceSpaceWith(context, components);
     if (baseSpace === undefined) {
       wrongOperands(context, operator);
       return;
@@ -171,8 +175,10 @@ function selectPattern(
   }
 }
 
-function deviceSpaceWith(components: number): ColorSpace | undefined {
-  return [DEVICE_GRAY, DEVICE_RGB, DEVICE_CMYK].find((space) => space.components === components);
+function deviceSpaceWith(context: InterpreterContext, components: number): ColorSpace | undefined {
+  const name = DEVICE_NAMES.get(components);
+  if (name === undefined) return undefined;
+  return selectedDeviceSpace(context.document, context.resources, name);
 }
 
 function readPatternComponents(

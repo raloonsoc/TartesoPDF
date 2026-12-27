@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { interpretContent } from './content-fixtures.ts';
+import { buildProfile } from './icc-builder.ts';
 
 function fillColor(contents: string): { red: number; green: number; blue: number } | undefined {
   const { recording, report } = interpretContent({ contents: `${contents} 0 0 10 10 re f` });
@@ -91,6 +92,7 @@ test('sc anota un problema si el número de componentes no coincide', () => {
 });
 
 test('resuelve espacios de color con nombre y sus formas CalGray, CalRGB e ICCBased', () => {
+  const unused = buildProfile({ space: 'none', tags: [] });
   const { recording, report } = interpretContent({
     contents:
       '/MiGray cs 0.25 sc 0 0 10 10 re f ' +
@@ -114,10 +116,10 @@ test('resuelve espacios de color con nombre y sus formas CalGray, CalRGB e ICCBa
           '/IccCmyk [/ICCBased 14 0 R] ' +
           '/Alias /DeviceRGB /ArrDevice [/DeviceRGB] >>',
       ],
-      [11, { dictionary: '/N 4', data: new Uint8Array(0) }],
-      [12, { dictionary: '/N 1', data: new Uint8Array(0) }],
-      [13, { dictionary: '/N 3', data: new Uint8Array(0) }],
-      [14, { dictionary: '/N 4', data: new Uint8Array(0) }],
+      [11, { dictionary: '/N 4', data: unused }],
+      [12, { dictionary: '/N 1', data: unused }],
+      [13, { dictionary: '/N 3', data: unused }],
+      [14, { dictionary: '/N 4', data: unused }],
     ],
   });
 
