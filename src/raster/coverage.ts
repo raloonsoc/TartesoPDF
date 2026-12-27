@@ -5,6 +5,7 @@ import { acquireKernel, releaseKernel, type WorkCharge } from './kernel.ts';
 import type { Color, Surface } from './surface.ts';
 
 const MAX_CHANNEL = 255;
+const CHANNELS = 4;
 
 export type { WorkCharge };
 
@@ -85,10 +86,22 @@ function writeFillRow(
   const sourceRed = color.red / MAX_CHANNEL;
   const sourceGreen = color.green / MAX_CHANNEL;
   const sourceBlue = color.blue / MAX_CHANNEL;
+  const opaque = paint === undefined && clip?.mask === undefined;
+  const pixels = surface.pixels;
+  const rowStart = row * surface.width;
   for (let column = startColumn; column < endColumn; column++) {
     running += rowCover[column] ?? 0;
     const coverage = running + (rowArea[column] ?? 0);
     if (coverage <= 0) continue;
+    if (coverage >= 1 && opaque) {
+      if (clip !== undefined && (column < clip.left || column >= clip.right)) continue;
+      const offset = (rowStart + column) * CHANNELS;
+      pixels[offset] = color.red;
+      pixels[offset + 1] = color.green;
+      pixels[offset + 2] = color.blue;
+      pixels[offset + 3] = MAX_CHANNEL;
+      continue;
+    }
     if (clip !== undefined && (column < clip.left || column >= clip.right)) continue;
     let effective = Math.min(coverage, 1);
     if (clip !== undefined && clip.mask !== undefined) {

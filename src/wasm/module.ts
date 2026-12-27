@@ -12,7 +12,7 @@ export type ModuleDefinition = {
 
 const MAX_MODULE_BYTES = 16 * 1024 * 1024;
 const PREAMBLE = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
-const TYPE_CODES: Readonly<Record<ValueType, number>> = { i32: 0x7f, f64: 0x7c, v128: 0x7b };
+const TYPE_CODES: Readonly<Record<ValueType, number>> = { i32: 0x7f, f64: 0x7c };
 const SECTION = { type: 1, import: 2, function: 3, memory: 5, global: 6, export: 7, code: 10 };
 const FUNCTION_TYPE = 0x60;
 const FUNCTION_KIND = 0x00;

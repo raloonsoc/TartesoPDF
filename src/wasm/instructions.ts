@@ -41,17 +41,12 @@ const I32_CONST = 0x41;
 const F64_CONST = 0x44;
 const EMPTY_TYPE = 0x40;
 const MISC_PREFIX = 0xfc;
-const VECTOR_PREFIX = 0xfd;
 const TRUNC_SAT_F64_S = 0x02;
 const MEMORY_COPY = 0x0a;
 const MEMORY_FILL = 0x0b;
 const BYTE_ALIGN = 0;
 const WORD_ALIGN = 2;
 const DOUBLE_ALIGN = 3;
-const VECTOR_ALIGN = 4;
-const V128_LOAD = 0x00;
-const V128_STORE = 0x0b;
-const I32X4_SPLAT = 0x11;
 
 function emit(emission: Emission, nodes: readonly Node[]): void {
   for (const node of nodes) node(emission);
@@ -266,30 +261,4 @@ export const memory = {
       emission.out.unsigned(MEMORY_FILL);
       emission.out.byte(0);
     },
-};
-
-function vectorOperator(code: number, operands: readonly Node[]): Node {
-  return (emission) => {
-    emit(emission, operands);
-    emission.out.byte(VECTOR_PREFIX);
-    emission.out.unsigned(code);
-  };
-}
-
-export const vector = {
-  load:
-    (address: Node, offset = 0): Node =>
-    (emission) => {
-      vectorOperator(V128_LOAD, [address])(emission);
-      emission.out.unsigned(VECTOR_ALIGN);
-      emission.out.unsigned(offset);
-    },
-  store:
-    (at: Node, value: Node, offset = 0): Node =>
-    (emission) => {
-      vectorOperator(V128_STORE, [at, value])(emission);
-      emission.out.unsigned(VECTOR_ALIGN);
-      emission.out.unsigned(offset);
-    },
-  splat32: (value: Node): Node => vectorOperator(I32X4_SPLAT, [value]),
 };

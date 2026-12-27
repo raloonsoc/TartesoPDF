@@ -12,7 +12,6 @@ import {
   memory,
   ret,
   select,
-  vector,
 } from '../src/wasm/instructions.ts';
 import { defineFunction } from '../src/wasm/function.ts';
 import { assembleModule } from '../src/wasm/module.ts';
@@ -136,7 +135,7 @@ test('un acceso fuera de la memoria lineal interrumpe la función', () => {
   expect(() => exported(instantiate(bytes), 'read')(65536)).toThrow();
 });
 
-test('los operadores de comparación, selección y vectores dan lo mismo que en JavaScript', () => {
+test('los operadores de comparación y selección dan lo mismo que en JavaScript', () => {
   const floor = defineFunction({
     name: 'floor',
     params: { value: 'f64' },
@@ -148,23 +147,10 @@ test('los operadores de comparación, selección y vectores dan lo mismo que en 
       ),
     ],
   });
-  const fill = defineFunction({
-    name: 'fill',
-    params: { value: 'i32' },
-    results: ['i32'],
-    locals: {},
-    body: ({ value }) => [
-      vector.store(i32.const(0), vector.splat32(value.get)),
-      i32.load(i32.const(12)),
-    ],
-  });
-  const exports = instantiate(
-    assembleModule({ memory: { minimumPages: 1, maximumPages: 1 }, functions: [floor, fill] }),
-  );
+  const exports = instantiate(assembleModule({ functions: [floor] }));
   expect(exported(exports, 'floor')(-2.5)).toBe(-3);
   expect(exported(exports, 'floor')(100)).toBe(7);
   expect(exported(exports, 'floor')(Number.NaN)).toBe(7);
-  expect(exported(exports, 'fill')(-12345)).toBe(-12345);
 });
 
 test('un local o una función que no existen se rechazan al ensamblar', () => {

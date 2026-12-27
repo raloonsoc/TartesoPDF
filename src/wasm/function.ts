@@ -1,6 +1,6 @@
 import { type Local, localAt, type Node } from './instructions.ts';
 
-export type ValueType = 'i32' | 'f64' | 'v128';
+export type ValueType = 'i32' | 'f64';
 
 export type FunctionImport = {
   readonly name: string;

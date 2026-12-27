@@ -8,6 +8,7 @@ const AREAS = {
     'coverage',
     'edge-list',
     'kernel',
+    'kernel-area',
     'kernel-code',
     'kernel-geometry',
     'kernel-layout',
