@@ -52,7 +52,7 @@ export function parseLab(document: CosDocument, object: PdfObject | undefined): 
   return labSpace(white, range ?? DEFAULT_LAB_RANGE);
 }
 
-function labSpace(white: WhitePoint, range: readonly number[]): ColorSpace {
+export function labSpace(white: WhitePoint, range: readonly number[]): ColorSpace {
   return {
     kind: 'lab',
     components: 3,

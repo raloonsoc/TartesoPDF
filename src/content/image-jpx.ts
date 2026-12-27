@@ -6,14 +6,16 @@ import { decodeJpx, type JpxImage, type JpxOptions } from '../images/jpx.ts';
 import type { JpxColorSpace } from '../images/jpx-boxes.ts';
 import type { JpxBudget } from '../images/jpx-budget.ts';
 import { type ColorSpace, DEVICE_CMYK, DEVICE_GRAY, DEVICE_RGB } from './color-space.ts';
+import { labSpace } from './cie-space-parse.ts';
 import type { ImagePlane } from './draw-target.ts';
 import type { ComponentRows, SampleRows } from './image-component-rows.ts';
 import { type ImageMaskSet, readMatte } from './image-mask.ts';
 
 const BYTE_MAX = 255;
 const HIGH_BIT_SHIFT = 7;
+const LIGHTNESS_ENTRIES = 2;
 
-const SPACES: Readonly<Record<JpxColorSpace, ColorSpace>> = {
+const SPACES: Readonly<Record<Exclude<JpxColorSpace, 'cielab'>, ColorSpace>> = {
   gray: DEVICE_GRAY,
   rgb: DEVICE_RGB,
   sycc: DEVICE_RGB,
@@ -38,7 +40,10 @@ function readJpx(document: CosDocument, stream: PdfStream, options: JpxOptions):
 
 function jpxColorSpace(image: JpxImage): ColorSpace {
   const count = image.colors.length;
-  const named = image.colorSpace === undefined ? undefined : SPACES[image.colorSpace];
+  const { cielab, colorSpace } = image;
+  if (cielab !== undefined) return labSpace(cielab.white, cielab.decode.slice(LIGHTNESS_ENTRIES));
+  const named =
+    colorSpace === undefined || colorSpace === 'cielab' ? undefined : SPACES[colorSpace];
   if (named !== undefined) {
     const spare = image.declaredColors ? 0 : 1;
     if (count === named.components || count === named.components + spare) return named;
@@ -96,6 +101,7 @@ export type JpxSource = {
   readonly height: number;
   readonly space: ColorSpace;
   readonly bitsPerComponent: number;
+  readonly decode: readonly number[] | undefined;
   readonly samples: SampleRows;
   components(decode: readonly number[]): ComponentRows;
   opacity(matteComponents: number): ImageMaskSet | undefined;
@@ -121,6 +127,7 @@ export function readJpxSource(
     height,
     space,
     bitsPerComponent: depth,
+    decode: declared === undefined ? image.cielab?.decode : undefined,
     samples: {
       maxSample: 2 ** depth - 1,
       validRows: height,

@@ -32,6 +32,7 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 
 ### Corregido
 
+- Dibuja las imágenes JPEG 2000 en CIELab, también con sus rangos, desplazamientos e iluminante propios.
 - Una máscara de imagen con `/SMask` ya no sale opaca, y una imagen cuya `/Mask` lleva su propio `/SMask` ya no desaparece.
 - Aplica las funciones de transferencia `/TR` y `/TR2` del estado gráfico a rellenos, trazos, texto, imágenes, plantillas y sombreados opacos.
 - Los degradados y colores con funciones muestreadas `/Order 3` se dibujan, con interpolación cúbica.

@@ -96,7 +96,9 @@ export function createImageXObjectSource(
   const bitsPerComponent = jpx?.bitsPerComponent ?? readBitsPerComponent(document, dictionary);
   const standard = defaultDecode(space, bitsPerComponent);
   const decode =
-    isJpx && declared === undefined ? standard : readDecodeArray(document, dictionary, standard);
+    isJpx && declared === undefined
+      ? (jpx?.decode ?? standard)
+      : readDecodeArray(document, dictionary, standard);
   const matteComponents = space.kind === 'indexed' ? space.base.components : components;
   const softMask = document.resolve(dictionary.entries.get('SMask') ?? null);
   const inBand = softMask === null ? jpx?.opacity(matteComponents) : undefined;
