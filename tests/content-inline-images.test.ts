@@ -93,7 +93,7 @@ describe('imágenes en línea', () => {
   test('toma de los recursos un espacio de color con nombre', () => {
     const data = Uint8Array.of(32, 69, 73, 32, 7, 8);
     const result = draw('/W 2 /H 1 /CS /Mio /BPC 8', data, {
-      resources: '<< /ColorSpace << /Mio [/CalRGB << /WhitePoint [1 1 1] >>] >> >>',
+      resources: '<< /ColorSpace << /Mio [/DeviceRGB] >> >>',
     });
     expectImage(result, 2, [...data]);
   });
