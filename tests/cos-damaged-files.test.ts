@@ -1,6 +1,7 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { deflateSync } from 'node:zlib';
 import { CosDocument } from '../src/cos/document.ts';
+import { Lexer } from '../src/cos/lexer.ts';
 import type { PdfReference } from '../src/cos/objects.ts';
 import { PdfError, PdfUnrecoverableError } from '../src/cos/pdf-error.ts';
 import { openDocument } from '../src/render/open-document.ts';
@@ -332,4 +333,28 @@ test.each([
   const bytes = tablePdf((_first, second) => `1 2\n${FREE_HEAD}${row}2 1\n${second}`);
 
   expect(resolved(bytes, [0, 2])).toEqual([null, 22]);
+});
+
+test('una sola fila que apunta al objeto anterior no desplaza las que están bien', () => {
+  const header = '%PDF-1.7\n';
+  const objects = [1, 2, 3, 4, 5].map(numberedObject);
+  const [first = 0, , third = 0, fourth = 0, fifth = 0] = offsetsOf(objects, header);
+  const body = objects.join('');
+  const rows = [first, third, fourth, fifth].map(xrefRow).join('');
+  const xref = `xref\n1 5\n${FREE_HEAD}${rows}trailer\n<< /Size 6 >>\n`;
+  const bytes = latin1(`${header}${body}${xref}startxref\n${header.length + body.length}\n%%EOF\n`);
+
+  expect(resolved(bytes, [3, 4, 5])).toEqual([33, 44, 55]);
+});
+
+test('comprobar la numeración de una subsección no recorre todas sus filas', () => {
+  const rows = 100_000;
+  const bytes = tablePdf(() => `1 ${rows}\n${FREE_HEAD.repeat(rows)}`);
+  const reads = spyOn(Lexer.prototype, 'tryReadUnsignedInteger');
+
+  CosDocument.open(bytes);
+  const count = reads.mock.calls.length;
+  reads.mockRestore();
+
+  expect(count).toBeLessThan(rows * 2 + 100);
 });

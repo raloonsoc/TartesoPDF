@@ -6,6 +6,7 @@ import { XrefEntries } from './xref-entries.ts';
 import type { XrefEntryBudget } from './xref-section.ts';
 
 const MAX_OBJECT_HEADER_BYTES = 64;
+const MAX_PROBED_ROWS = 16;
 
 export type XrefSection = {
   entries: XrefEntries;
@@ -46,13 +47,14 @@ export function readXrefTable(
 function isOneTooHigh(bytes: Uint8Array, lexer: Lexer, declared: number, count: number): boolean {
   const { position } = lexer;
   let found = false;
-  for (let row = 0; row < count; row += 1) {
+  for (let row = 0; row < Math.min(count, MAX_PROBED_ROWS); row += 1) {
     const offset = lexer.tryReadUnsignedInteger();
     const generation = lexer.tryReadUnsignedInteger();
     if (offset === undefined || generation === undefined) break;
     if (lexer.consumeKeyword('f')) continue;
-    if (lexer.consumeKeyword('n')) found = writtenNumber(bytes, offset) === declared + row - 1;
-    break;
+    if (!lexer.consumeKeyword('n')) break;
+    found = writtenNumber(bytes, offset) === declared + row - 1;
+    if (!found) break;
   }
   lexer.position = position;
   return found;
