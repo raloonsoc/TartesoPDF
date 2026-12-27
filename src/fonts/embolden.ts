@@ -154,14 +154,20 @@ function emboldenContour(
   target.set(source.subarray(first, contour.end * COORDINATES), first);
 }
 
-export function emboldenOutline(outline: Outline, stroke: number): Outline {
+export function emboldenOutline(
+  outline: Outline,
+  stroke: number,
+  perimeterBudget = Number.POSITIVE_INFINITY,
+): Outline {
   if (stroke === 0) return outline;
   const source = outline.points;
   const contours = contoursOf(outline.verbs);
   const rings = contours.map((contour) => ringOf(source, contour));
   const total = rings.reduce((sum, ring) => sum + ring.area, 0);
   if (total === 0) return outline;
-  const distance = (stroke / 2) * Math.sign(total);
+  const perimeter = rings.reduce((sum, ring) => sum + ring.perimeter, 0);
+  const share = stroke > 0 ? Math.min(1, perimeterBudget / perimeter) : 1;
+  const distance = ((stroke * share) / 2) * Math.sign(total);
   const points = source.slice();
   for (const [index, contour] of contours.entries()) {
     const ring = rings[index];

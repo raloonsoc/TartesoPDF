@@ -33,6 +33,14 @@ describe('Engrosado de contornos', () => {
     expect(emboldenOutline(outline, 0)).toBe(outline);
   });
 
+  test('un glifo denso engorda menos, en proporción a lo que pasa del tope', () => {
+    const points = [...emboldenOutline(square(10, false), 2, 20).points];
+    expect(Math.min(...points)).toBeCloseTo(-0.5, 9);
+    expect(Math.max(...points)).toBeCloseTo(10.5, 9);
+    const thinned = [...emboldenOutline(square(10, false), -2, 20).points];
+    expect(Math.min(...thinned)).toBeCloseTo(1, 9);
+  });
+
   test('el agujero de una letra se estrecha al engrosar', () => {
     const outer = square(10, false);
     const hole = square(4, true);

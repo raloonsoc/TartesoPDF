@@ -103,7 +103,7 @@ Con un CMap vertical, la sustituta CJK aplica a cada glifo la característica `v
 
 Las Noto Sans CJK incluidas son de peso Regular. Los demás pesos se sintetizan desplazando el contorno: no cambian los avances ni el texto, y al ser un solo relleno no se oscurecen los bordes con transparencia. El peso pedido sale de `/FontWeight`; si falta, del nombre (`Thin`, `Light`, `Medium`, `SemiBold`, `Bold`, `Black`…) y después de `/StemV` (hasta 100 es regular, 130 negrita y 170 la más gruesa; un valor bajo no adelgaza, porque muchas fuentes regulares declaran 50 o 56). Un nombre más grueso que el regular y la bandera `/ForceBold` pueden subirlo.
 
-A 900 los trazos engordan 0,045 em, con un aumento proporcional desde 400. Las finas adelgazan 0,0001 em por punto de peso, con un tope de 0,025 em: a 300 la diferencia es de 0,01 em y solo se aprecia en tamaños grandes; más allá del tope los trazos horizontales se romperían.
+A 900 los trazos engordan 0,045 em, con un aumento proporcional desde 400. Como en una negrita dibujada a mano, los ideogramas densos engordan menos: si el contorno de un glifo mide más de 10 em, el aumento se reduce en esa proporción (`龘`, de 21 em, engorda algo menos de la mitad). Además, ningún contorno cambia de sentido ni se anula: el desplazamiento de un hueco, o de un trazo al adelgazar, se limita a la mitad de su área dividida por su perímetro, y los contornos sin área no se tocan. Las finas adelgazan 0,0001 em por punto de peso, con un tope de 0,025 em: a 300 la diferencia es de 0,01 em y solo se aprecia en tamaños grandes; más allá del tope los trazos horizontales se romperían.
 
 ## Procedencia y licencias
 
