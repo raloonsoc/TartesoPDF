@@ -1,20 +1,25 @@
 import { percentText } from '../arena/format-report.ts';
 import { formatTable } from '../arena/table.ts';
 import { median } from '../arena/report.ts';
+import type { ColdRun } from './draw.ts';
 import type { Group, ProfileTotals } from './profile.ts';
+import {
+  rasterArea,
+  rasterAreaTable,
+  rasterFunctionTable,
+  type RasterShare,
+} from './raster-tables.ts';
 import { spread } from './statistics.ts';
 
-export type ColdRun = {
-  readonly wall: number;
-  readonly open: number;
-  readonly page: number;
-};
+export type DocumentSet = 'normal' | 'postscript' | 'extra';
 
 export type DocumentMeasurement = {
   readonly label: string;
-  readonly fromCorpus: boolean;
+  readonly set: DocumentSet;
   readonly runs: readonly ColdRun[];
   readonly failures: number;
+  readonly partials: number;
+  readonly profiles: { readonly valid: number; readonly total: number };
   readonly totals: ProfileTotals;
 };
 
@@ -56,6 +61,8 @@ const MODULE_COLUMNS: readonly (readonly [header: string, groups: readonly Group
   ['motor y GC', ['gc', 'engine', 'cli']],
 ];
 
+const CEILING_AREAS = ['cobertura y barrido', 'composición y relleno'] as const;
+
 type Ceiling = {
   readonly issue: string;
   readonly milliseconds: (document: DocumentMeasurement) => number | undefined;
@@ -63,11 +70,11 @@ type Ceiling = {
 
 const CEILINGS: readonly Ceiling[] = [
   {
-    issue: '#31 · WebAssembly en raster (raster)',
-    milliseconds: (document) => pageEstimate(document, ['raster']),
+    issue: '#31 · WebAssembly en raster (cobertura, barrido, composición y relleno)',
+    milliseconds: coverageEstimate,
   },
   {
-    issue: '#32 · varios núcleos (raster y render)',
+    issue: '#32 · varios núcleos (todo raster y render)',
     milliseconds: (document) => pageEstimate(document, PIXELS),
   },
   {
@@ -88,22 +95,35 @@ function share(times: ReadonlyMap<Group, number>, groups: readonly Group[]): num
   return groups.reduce((sum, group) => sum + (times.get(group) ?? 0), 0) / whole;
 }
 
-function medianOf(document: DocumentMeasurement, value: (run: ColdRun) => number) {
-  return spread(document.runs.map(value))?.median;
+function medianWallRun(document: DocumentMeasurement): ColdRun | undefined {
+  const sorted = [...document.runs].sort((left, right) => left.wall - right.wall);
+  return sorted[Math.floor((sorted.length - 1) / 2)];
 }
 
 function pageEstimate(document: DocumentMeasurement, groups: readonly Group[]): number | undefined {
-  const page = medianOf(document, (run) => run.page);
+  const run = medianWallRun(document);
   const fraction = share(document.totals.page, groups);
-  if (page === undefined || fraction === undefined) return undefined;
-  return page * fraction * MILLISECONDS;
+  if (run === undefined || fraction === undefined) return undefined;
+  return run.page * fraction * MILLISECONDS;
+}
+
+function coverageEstimate(document: DocumentMeasurement): number | undefined {
+  const run = medianWallRun(document);
+  const whole = total(document.totals.page);
+  if (run === undefined || whole === 0) return undefined;
+  let micros = 0;
+  for (const entry of document.totals.rasterFunctions) {
+    const area = rasterArea(entry.file);
+    if (CEILING_AREAS.some((counted) => counted === area)) micros += entry.micros;
+  }
+  return (micros / whole) * run.page * MILLISECONDS;
 }
 
 function postscriptEstimate(document: DocumentMeasurement): number | undefined {
+  const run = medianWallRun(document);
   const inPage = pageEstimate(document, ['postscript']);
-  if (inPage === undefined) return undefined;
-  const open = medianOf(document, (run) => run.open) ?? 0;
-  return inPage + (share(document.totals.open, ['postscript']) ?? 0) * open * MILLISECONDS;
+  if (run === undefined || inPage === undefined) return undefined;
+  return inPage + (share(document.totals.open, ['postscript']) ?? 0) * run.open * MILLISECONDS;
 }
 
 function fixed(value: number | undefined): string {
@@ -142,14 +162,16 @@ function totalsTable(report: ColdReport): string {
 function splitTable(report: ColdReport): string {
   const startup = spread(report.startup)?.median;
   const rows = report.documents.map((document) => {
+    const run = medianWallRun(document);
     const rest =
-      startup === undefined
+      run === undefined || startup === undefined
         ? undefined
-        : medianOf(document, (run) => run.wall - run.open - run.page - startup);
+        : run.wall - run.open - run.page - startup;
     return [
       document.label,
+      milliseconds(run?.wall),
       milliseconds(startup),
-      milliseconds(medianOf(document, (run) => run.open)),
+      milliseconds(run?.open),
       ...BUCKETS.map((groups) => fixed(pageEstimate(document, groups))),
       milliseconds(rest),
     ];
@@ -157,6 +179,7 @@ function splitTable(report: ColdReport): string {
   return documentTable(
     [
       'Documento',
+      'Pared',
       'Arranque',
       'Apertura',
       'Interpretación*',
@@ -172,42 +195,78 @@ function splitTable(report: ColdReport): string {
 function moduleTable(report: ColdReport): string {
   const rows = report.documents.map((document) => [
     document.label,
+    `${document.profiles.valid} de ${document.profiles.total}`,
     ...MODULE_COLUMNS.map(([, groups]) => {
       const fraction = share(document.totals.page, groups);
       return fraction === undefined ? DASH : percentText(fraction, 1);
     }),
   ]);
-  return documentTable(['Documento', ...MODULE_COLUMNS.map(([header]) => header)], rows);
+  const headers = ['Documento', 'Perfiles válidos', ...MODULE_COLUMNS.map(([header]) => header)];
+  return documentTable(headers, rows);
+}
+
+function rasterShare(document: DocumentMeasurement): RasterShare {
+  const run = medianWallRun(document);
+  return {
+    label: document.label,
+    pageMicros: total(document.totals.page),
+    pageMilliseconds: run === undefined ? undefined : run.page * MILLISECONDS,
+    functions: document.totals.rasterFunctions,
+  };
+}
+
+function wallShare(document: DocumentMeasurement, ceiling: Ceiling): number | undefined {
+  const part = ceiling.milliseconds(document);
+  const run = medianWallRun(document);
+  return part === undefined || run === undefined ? undefined : part / (run.wall * MILLISECONDS);
 }
 
 function ceilingRow(report: ColdReport, ceiling: Ceiling) {
   const shares: { readonly label: string; readonly fraction: number }[] = [];
-  for (const document of report.documents.filter((entry) => entry.fromCorpus)) {
-    const part = ceiling.milliseconds(document);
-    const wall = medianOf(document, (run) => run.wall);
-    if (part === undefined || wall === undefined) continue;
-    shares.push({ label: document.label, fraction: part / (wall * MILLISECONDS) });
+  for (const document of report.documents.filter((entry) => entry.set === 'normal')) {
+    const fraction = wallShare(document, ceiling);
+    if (fraction !== undefined) shares.push({ label: document.label, fraction });
   }
+  const special = report.documents.find((entry) => entry.set === 'postscript');
+  const inSpecial = special === undefined ? undefined : wallShare(special, ceiling);
+  const specialCell = inSpecial === undefined ? DASH : percentText(inSpecial, 1);
   if (shares.length === 0) {
-    return { typical: -1, cells: [ceiling.issue, DASH, DASH, DASH] };
+    return { typical: -1, cells: [ceiling.issue, DASH, DASH, DASH, specialCell] };
   }
   const typical = median(shares.map((entry) => entry.fraction));
   const top = shares.reduce((best, entry) => (entry.fraction > best.fraction ? entry : best));
-  return {
-    typical,
-    cells: [ceiling.issue, percentText(typical, 1), percentText(top.fraction, 1), top.label],
-  };
+  const cells = [
+    ceiling.issue,
+    percentText(typical, 1),
+    percentText(top.fraction, 1),
+    top.label,
+    specialCell,
+  ];
+  return { typical, cells };
 }
 
 function ceilingTable(report: ColdReport): string {
-  const rows = CEILINGS.map((ceiling) => ceilingRow(report, ceiling))
-    .sort((left, right) => right.typical - left.typical)
-    .map((row) => row.cells);
   return formatTable(
-    ['Issue (parte que puede tocar)', 'Mediana entre documentos', 'Máximo', 'Documento del máximo'],
-    rows,
-    ['left', 'right', 'right', 'left'],
+    [
+      'Issue (parte que puede tocar)',
+      'Mediana de los normales',
+      'Máximo',
+      'Documento del máximo',
+      'En «postscript»',
+    ],
+    CEILINGS.map((ceiling) => ceilingRow(report, ceiling))
+      .sort((left, right) => right.typical - left.typical)
+      .map((row) => row.cells),
+    ['left', 'right', 'right', 'left', 'right'],
   );
+}
+
+export function documentsWithoutProfile(
+  documents: readonly DocumentMeasurement[],
+): readonly string[] {
+  return documents
+    .filter((document) => document.profiles.valid === 0)
+    .map((document) => document.label);
 }
 
 function warnings(report: ColdReport): readonly string[] {
@@ -218,15 +277,24 @@ function warnings(report: ColdReport): readonly string[] {
       'Aviso: equipo cargado; los tiempos son orientativos. Repite con el equipo en calma.',
     );
   }
-  for (const document of report.documents) {
-    if (document.failures > 0) {
-      lines.push(`Aviso: ${document.label} falló en ${document.failures} lanzamientos.`);
+  for (const { label, partials, failures, profiles } of report.documents) {
+    if (partials > 0) {
+      lines.push(
+        `Aviso: ${label} salió dibujado en parte en ${partials} lanzamientos sin instrumentar (presupuesto agotado); no cuentan.`,
+      );
+    }
+    if (failures > 0) lines.push(`Aviso: ${label} falló en ${failures} lanzamientos.`);
+    if (profiles.valid === 0) {
+      lines.push(
+        `Aviso: ${label} no tiene ningún perfil utilizable (parcial, fallido o sin mapa de fuentes): su reparto no se estima.`,
+      );
     }
   }
   return lines;
 }
 
 export function formatColdReport(report: ColdReport): string {
+  const normals = report.documents.filter((document) => document.set === 'normal');
   return `${[
     'Tiempo en frío — TartesoPDF',
     `Máquina: ${report.machine}`,
@@ -241,16 +309,23 @@ export function formatColdReport(report: ColdReport): string {
     '',
     'Reparto de una ejecución en frío, en ms:',
     splitTable(report),
-    'Arranque y apertura: medidos (proceso sin PDF y tiempo de «abrir»).',
-    `* Estimado: la mediana medida de «página» repartida según ${report.profileRuns} perfiles por documento de un binario compilado con mapa de fuentes.`,
+    'Cada fila descompone una sola ejecución, la de pared mediana. Pared y apertura son suyas; arranque es la mediana del proceso sin PDF, que es otra ejecución.',
+    `* Estimado: el tiempo de «página» de esa ejecución repartido según hasta ${report.profileRuns} perfiles de un binario compilado con mapa de fuentes.`,
     'La interpretación incluye el color por píxel que calcula content (degradados y muestras de imagen).',
-    '** Derivado: pared − abrir − página − arranque; incluye leer argumentos, escribir el PPM y salir.',
+    '** Derivado: pared − apertura − página − arranque; incluye leer argumentos, escribir el PPM y salir.',
     '',
     'Reparto estimado del tiempo de «página» por módulo de src/:',
     moduleTable(report),
     '',
-    'Techo de cada tarea de velocidad, en % de la pared (documentos del conjunto fijo):',
+    'Reparto estimado de raster por grupo de ficheros, en % del tiempo de «página»:',
+    rasterAreaTable(report.documents.map(rasterShare)),
+    '',
+    'Funciones de raster con más tiempo propio en los documentos normales (estimado; incluye los nativos que llaman):',
+    rasterFunctionTable(normals.map(rasterShare)),
+    '',
+    'Techo de cada tarea de velocidad, en % de la pared:',
     ceilingTable(report),
     'El techo es lo que se ahorraría si esa parte costara cero, sin contar compilar WebAssembly ni arrancar workers: la ganancia real es menor.',
+    '#32 contiene a #31 por construcción (raster y render incluyen cobertura y composición): comparar sus dos techos no dice cuál va antes.',
   ].join('\n')}\n`;
 }

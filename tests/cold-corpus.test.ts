@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { openDocument } from '../src/render/open-document.ts';
 import { decodeJpeg } from '../src/images/jpeg.ts';
-import { buildCorpus } from './cold/corpus.ts';
+import { buildCorpus, POSTSCRIPT_PROGRAM } from './cold/corpus.ts';
 import { encodeGrayJpeg } from './cold/jpeg-encoder.ts';
 
 const CHANNELS = 4;
@@ -11,7 +11,17 @@ const TEST_SIDE = 200;
 describe('conjunto de documentos en frío', () => {
   const corpus = buildCorpus();
 
-  test('cubre los seis casos y se construye igual cada vez', () => {
+  test('el documento postscript va aparte y evalúa un programa con condicionales', () => {
+    expect(corpus.filter((entry) => entry.set !== 'normal').map((entry) => entry.name)).toEqual([
+      'postscript',
+    ]);
+    const operators = POSTSCRIPT_PROGRAM.split(/[\s{}]+/).filter((token) => /^[a-z]/.test(token));
+    expect(operators.length).toBeGreaterThan(200);
+    for (const operator of ['ifelse', 'cvi', 'mod']) expect(operators).toContain(operator);
+    expect(POSTSCRIPT_PROGRAM).toMatch(/\d\.\d/);
+  });
+
+  test('cubre los siete casos y se construye igual cada vez', () => {
     expect(corpus.map((entry) => entry.name)).toEqual([
       'texto',
       'vectorial',
@@ -19,6 +29,7 @@ describe('conjunto de documentos en frío', () => {
       'transparencia',
       'degradado',
       'pesada',
+      'postscript',
     ]);
     expect(buildCorpus().map((entry) => Bun.hash(entry.bytes))).toEqual(
       corpus.map((entry) => Bun.hash(entry.bytes)),

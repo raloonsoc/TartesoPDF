@@ -15,7 +15,15 @@ const MODULE_GROUPS = [
 
 export type Group = (typeof MODULE_GROUPS)[number] | 'postscript' | 'gc' | 'engine';
 
-export type ProfileTotals = Readonly<Record<Stage, ReadonlyMap<Group, number>>>;
+export type RasterFunction = {
+  readonly file: string;
+  readonly name: string;
+  readonly micros: number;
+};
+
+export type ProfileTotals = Readonly<Record<Stage, ReadonlyMap<Group, number>>> & {
+  readonly rasterFunctions: readonly RasterFunction[];
+};
 
 type ProfileNode = {
   readonly url: string;
@@ -34,6 +42,9 @@ export class ColdProfileError extends Error {
 }
 
 const SOURCE_PREFIX = 'src/';
+const SOURCE_DIRECTORY = `/${SOURCE_PREFIX}`;
+const FILE_SCHEME = /^file:\/\//;
+const RASTER_PREFIX = 'src/raster/';
 const PAGE_FRAME = 'src/render/render-page.ts';
 const OPEN_FRAME = 'src/render/open-document.ts';
 const POSTSCRIPT_PREFIX = 'src/content/calculator-';
@@ -43,12 +54,19 @@ function isNumberList(value: unknown): value is number[] {
   return Array.isArray(value) && value.every((item) => typeof item === 'number');
 }
 
+function sourcePath(url: string): string {
+  const path = url.replace(FILE_SCHEME, '');
+  if (path.startsWith(SOURCE_PREFIX)) return path;
+  const start = path.lastIndexOf(SOURCE_DIRECTORY);
+  return start < 0 ? url : path.slice(start + 1);
+}
+
 function parseNode(value: unknown): readonly [number, ProfileNode] {
   if (isRecord(value) && typeof value['id'] === 'number' && isRecord(value['callFrame'])) {
     const { url, functionName } = value['callFrame'];
     const children = value['children'] ?? [];
     if (typeof url === 'string' && typeof functionName === 'string' && isNumberList(children)) {
-      return [value['id'], { url, functionName, children }];
+      return [value['id'], { url: sourcePath(url), functionName, children }];
     }
   }
   throw new ColdProfileError('el perfil tiene un nodo mal formado');
@@ -101,9 +119,12 @@ function stageOf(stack: readonly ProfileNode[]): Stage {
   return stack.some((node) => node.url === OPEN_FRAME) ? 'open' : 'outside';
 }
 
-function groupOf(stack: readonly ProfileNode[]): Group {
+function sourceOf(stack: readonly ProfileNode[]): ProfileNode | undefined {
+  return stack.find((node) => node.url.startsWith(SOURCE_PREFIX));
+}
+
+function groupOf(stack: readonly ProfileNode[], source: ProfileNode | undefined): Group {
   if (stack[0]?.functionName === GC_FRAME) return 'gc';
-  const source = stack.find((node) => node.url.startsWith(SOURCE_PREFIX));
   if (source === undefined) return 'engine';
   if (source.url.startsWith(POSTSCRIPT_PREFIX)) return 'postscript';
   const moduleName = source.url.split('/')[1];
@@ -116,14 +137,25 @@ export function groupProfiles(profiles: readonly CpuProfile[]): ProfileTotals {
     open: new Map<Group, number>(),
     outside: new Map<Group, number>(),
   };
+  const functions = new Map<string, RasterFunction>();
   for (const profile of profiles) {
     const parents = parentsOf(profile);
     for (const [index, leaf] of profile.samples.entries()) {
       const stack = stackOf(profile, parents, leaf);
-      const bucket = totals[stageOf(stack)];
-      const group = groupOf(stack);
-      bucket.set(group, (bucket.get(group) ?? 0) + Math.max(0, profile.timeDeltas[index] ?? 0));
+      const source = sourceOf(stack);
+      const stage = stageOf(stack);
+      const group = groupOf(stack, source);
+      const micros = Math.max(0, profile.timeDeltas[index] ?? 0);
+      totals[stage].set(group, (totals[stage].get(group) ?? 0) + micros);
+      if (stage !== 'page' || group === 'gc' || !source?.url.startsWith(RASTER_PREFIX)) continue;
+      const key = `${source.url} ${source.functionName}`;
+      const spent = (functions.get(key)?.micros ?? 0) + micros;
+      functions.set(key, { file: source.url, name: source.functionName, micros: spent });
     }
   }
-  return totals;
+  return { ...totals, rasterFunctions: [...functions.values()] };
+}
+
+export function isUsableProfile(profile: CpuProfile): boolean {
+  return [...groupProfiles([profile]).page.values()].some((micros) => micros > 0);
 }

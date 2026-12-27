@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { ColdProfileError, groupProfiles, parseCpuProfile } from './cold/profile.ts';
+import {
+  ColdProfileError,
+  groupProfiles,
+  isUsableProfile,
+  parseCpuProfile,
+} from './cold/profile.ts';
 
 type Frame = readonly [id: number, url: string, children?: readonly number[], name?: string];
 
@@ -78,5 +83,48 @@ describe('reparto del perfil', () => {
     );
 
     expect(groupProfiles([cyclic]).outside.get('content')).toBe(5);
+  });
+
+  test('reconoce las rutas de los mapas de origen sean relativas, absolutas o file://', () => {
+    for (const prefix of ['', './', '../../', '/home/x/src/repo/', 'file:///home/x/repo/']) {
+      const totals = groupProfiles([
+        profile(
+          [
+            [1, `${prefix}src/render/render-page.ts`, [2]],
+            [2, `${prefix}src/content/calculator-program.ts`],
+          ],
+          [[2, 4]],
+        ),
+      ]);
+
+      expect(Object.fromEntries(totals.page)).toEqual({ postscript: 4 });
+    }
+  });
+
+  test('un perfil sin mapas de origen o sin muestras de página no sirve', () => {
+    const unmapped = profile([[1, 'file:///$bunfs/root/tartesopdf']], [[1, 9]]);
+
+    expect(isUsableProfile(unmapped)).toBe(false);
+    expect(isUsableProfile(profile(TREE, []))).toBe(false);
+    expect(isUsableProfile(profile(TREE, [[4, 1]]))).toBe(true);
+  });
+
+  test('suma el tiempo propio de cada función de raster en la fase de página', () => {
+    const tree: readonly Frame[] = [
+      [1, 'src/render/render-page.ts', [2, 4]],
+      [2, 'src/raster/band.ts', [3], 'processBand'],
+      [3, '', [], 'fill'],
+      [4, 'src/raster/composite.ts', [], 'compositePixel'],
+    ];
+    const one = profile(tree, [
+      [2, 3],
+      [3, 2],
+      [4, 1],
+    ]);
+
+    expect(groupProfiles([one, one]).rasterFunctions).toEqual([
+      { file: 'src/raster/band.ts', name: 'processBand', micros: 10 },
+      { file: 'src/raster/composite.ts', name: 'compositePixel', micros: 2 },
+    ]);
   });
 });

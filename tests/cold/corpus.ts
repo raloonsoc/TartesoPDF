@@ -6,6 +6,7 @@ import { encodeGrayJpeg } from './jpeg-encoder.ts';
 
 export type CorpusDocument = {
   readonly name: string;
+  readonly set: 'normal' | 'postscript';
   readonly bytes: Uint8Array;
 };
 
@@ -21,12 +22,26 @@ const FIRST_CHARACTER = 32;
 const LAST_CHARACTER = 126;
 const SCAN_WIDTH = 1654;
 const SCAN_HEIGHT = 2338;
+const POSTSCRIPT_ROUNDS = 16;
+const POSTSCRIPT_SIDE = 260;
 const WORDS =
   'el motor lee cada pagina del documento y conserva su texto para poder buscarlo despues factura total importe fecha cliente referencia'.split(
     ' ',
   );
 
 const encoder = new TextEncoder();
+
+function postscriptRound(_: unknown, round: number): string {
+  return [
+    `2 index ${number(3.5 + round)} mul`,
+    `2 index ${number(7.25 - round / 4)} mul add`,
+    `cvi ${round} add 7 mod 3 gt`,
+    '{ 0.061 add } { 0.937 mul } ifelse',
+    'dup 1.0 gt { 1.0 sub } if',
+  ].join(' ');
+}
+
+export const POSTSCRIPT_PROGRAM = `{ 0.0 ${Array.from({ length: POSTSCRIPT_ROUNDS }, postscriptRound).join(' ')} 3 1 roll }`;
 
 type Random = () => number;
 
@@ -245,13 +260,24 @@ function heavyDocument(): Uint8Array {
   );
 }
 
+function postscriptDocument(): Uint8Array {
+  return singlePage('/Sh sh', '/Shading << /Sh 5 0 R >>', [
+    [
+      5,
+      `<< /ShadingType 1 /ColorSpace /DeviceRGB /Matrix [${POSTSCRIPT_SIDE} 0 0 ${POSTSCRIPT_SIDE} 160 300] /Function 6 0 R >>`,
+    ],
+    [6, compressed(POSTSCRIPT_PROGRAM, '/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1]')],
+  ]);
+}
+
 export function buildCorpus(): readonly CorpusDocument[] {
   return [
-    { name: 'texto', bytes: textDocument() },
-    { name: 'vectorial', bytes: vectorDocument() },
-    { name: 'escaneo', bytes: scanDocument() },
-    { name: 'transparencia', bytes: transparencyDocument() },
-    { name: 'degradado', bytes: gradientDocument() },
-    { name: 'pesada', bytes: heavyDocument() },
+    { name: 'texto', set: 'normal', bytes: textDocument() },
+    { name: 'vectorial', set: 'normal', bytes: vectorDocument() },
+    { name: 'escaneo', set: 'normal', bytes: scanDocument() },
+    { name: 'transparencia', set: 'normal', bytes: transparencyDocument() },
+    { name: 'degradado', set: 'normal', bytes: gradientDocument() },
+    { name: 'pesada', set: 'normal', bytes: heavyDocument() },
+    { name: 'postscript', set: 'postscript', bytes: postscriptDocument() },
   ];
 }

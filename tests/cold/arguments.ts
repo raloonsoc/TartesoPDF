@@ -10,7 +10,7 @@ export class ColdError extends Error {
 }
 
 const USAGE = 'uso: just frio [--pasadas N] [--perfiles N] [--lado PX] [FICHERO.pdf...]';
-const DEFAULT_RUNS = 25;
+const DEFAULT_RUNS = 21;
 const DEFAULT_PROFILE_RUNS = 5;
 const DEFAULT_LONG_SIDE = 1000;
 const POSITIVE_INTEGER = /^[1-9]\d{0,5}$/;
