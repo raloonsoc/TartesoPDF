@@ -45,11 +45,7 @@ export function drawAligned(
   const innerCount = layout.innerHigh - layout.innerLow;
   const outerLineCount = layout.outerHigh - layout.outerLow;
   if (innerCount <= 0 || outerLineCount <= 0) return;
-  const estimatedWork =
-    height * (width + 4 * innerCount) +
-    (height + 2 * outerLineCount) * innerCount * CHANNELS +
-    outerLineCount * innerCount * CHANNELS;
-  checkImageWork(estimatedWork);
+  checkImageWork(alignedWork(width, height, innerCount, outerLineCount));
   const innerStart = new Float64Array(innerCount);
   const innerEnd = new Float64Array(innerCount);
   const innerPixelStart = new Int32Array(innerCount);
@@ -170,6 +166,19 @@ export function drawAligned(
       ink,
     );
   }
+}
+
+export function alignedWork(
+  width: number,
+  height: number,
+  innerCount: number,
+  outerCount: number,
+): number {
+  return (
+    height * (width + 4 * innerCount) +
+    (height + 2 * outerCount) * innerCount * CHANNELS +
+    outerCount * innerCount * CHANNELS
+  );
 }
 
 function createLayout(

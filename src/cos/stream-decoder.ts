@@ -3,7 +3,7 @@ import { asciiHexEnd, decodeAsciiHex } from '../filters/ascii-hex.ts';
 import { FilterDamageError, FilterError, FilterLimitError } from '../filters/filter-error.ts';
 import { decodeFlate, flateEnd } from '../filters/flate.ts';
 import { decodeLzw, type EarlyChange, lzwEnd } from '../filters/lzw.ts';
-import { undoPredictor } from '../filters/predictor.ts';
+import { type PredictorParameters, undoPredictor } from '../filters/predictor.ts';
 import { decodeRunLength, runLengthEnd } from '../filters/run-length.ts';
 import { readParameter, type Resolve } from './filter-parameters.ts';
 import { type EncodedImageStream, type FilterInput, IMAGE_FILTERS } from './image-filters.ts';
@@ -264,7 +264,14 @@ function applyPredictor(
   { options, resolve }: FilterInput,
   damaged: boolean,
 ): Uint8Array {
-  const parameters = {
+  return undoPredictor(data, readPredictorParameters(options, resolve), damaged);
+}
+
+export function readPredictorParameters(
+  options: PdfDictionary | null,
+  resolve: Resolve,
+): PredictorParameters {
+  return {
     predictor: readParameter(options, 'Predictor', DEFAULT_PREDICTOR, resolve),
     colors: readParameter(options, 'Colors', DEFAULT_COLORS, resolve),
     bitsPerComponent: readParameter(
@@ -275,7 +282,6 @@ function applyPredictor(
     ),
     columns: readParameter(options, 'Columns', DEFAULT_COLUMNS, resolve),
   };
-  return undoPredictor(data, parameters, damaged);
 }
 
 function readEarlyChange({ options, resolve }: FilterInput): EarlyChange {

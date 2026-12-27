@@ -21,6 +21,17 @@ const MAX_CHANNEL = 255;
 const EDGE_EPSILON = 1e-9;
 const FULL_COVERAGE = 1 - 1e-9;
 
+export function sourceCells(
+  width: number,
+  height: number,
+  inverse: RasterMatrix,
+): { readonly cellsU: number; readonly cellsV: number } {
+  return {
+    cellsU: Math.min(width, Math.ceil(Math.abs(inverse.a) + Math.abs(inverse.c)) + 1),
+    cellsV: Math.min(height, Math.ceil(Math.abs(inverse.b) + Math.abs(inverse.d)) + 1),
+  };
+}
+
 export function drawGeneral(
   surface: Surface,
   image: RasterImage,
@@ -53,11 +64,9 @@ export function drawGeneral(
     clip,
   );
   if (minimumX >= maximumX || minimumY >= maximumY) return;
-  const cellsU = Math.min(width, Math.ceil(Math.abs(inverse.a) + Math.abs(inverse.c)) + 1);
-  const cellsV = Math.min(height, Math.ceil(Math.abs(inverse.b) + Math.abs(inverse.d)) + 1);
+  const { cellsU, cellsV } = sourceCells(width, height, inverse);
   const destinationPixels = (maximumX - minimumX) * (maximumY - minimumY);
-  const estimatedWork = destinationPixels * cellsU * cellsV;
-  checkImageWork(estimatedWork + width * height);
+  checkImageWork(destinationPixels * cellsU * cellsV + width * height);
   charge?.(width * height);
   const sourceBytes = width * height * channels;
   if (!Number.isSafeInteger(sourceBytes) || sourceBytes > MAX_BUFFERED_SOURCE_BYTES) {

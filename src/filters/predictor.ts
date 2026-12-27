@@ -18,13 +18,19 @@ const BYTES_PER_WORD = BITS_PER_WORD / BITS_PER_BYTE;
 const PNG_TAG_BYTES = 1;
 const LAST_PNG_TAG = 4;
 
-export function undoPredictor(
-  input: Uint8Array,
-  parameters: PredictorParameters,
-  damaged = false,
-): Uint8Array {
+export type PredictorPlan = {
+  readonly kind: 'png' | 'tiff';
+  readonly colors: number;
+  readonly bitsPerComponent: number;
+  readonly columns: number;
+  readonly pixelBytes: number;
+  readonly rowBytes: number;
+  readonly stride: number;
+};
+
+export function planPredictor(parameters: PredictorParameters): PredictorPlan | undefined {
   const { predictor, colors, bitsPerComponent, columns } = parameters;
-  if (predictor === NO_PREDICTOR) return input;
+  if (predictor === NO_PREDICTOR) return undefined;
 
   const isPng =
     Number.isInteger(predictor) &&
@@ -50,19 +56,62 @@ export function undoPredictor(
   if (!Number.isSafeInteger(rowBytes)) {
     throw new FilterError('El tamaño de la fila del predictor supera el límite seguro');
   }
-  const stride = isPng ? rowBytes + PNG_TAG_BYTES : rowBytes;
+  return {
+    kind: isPng ? 'png' : 'tiff',
+    colors,
+    bitsPerComponent,
+    columns,
+    pixelBytes: Math.max(1, Math.ceil(bitsPerPixel / BITS_PER_BYTE)),
+    rowBytes,
+    stride: isPng ? rowBytes + PNG_TAG_BYTES : rowBytes,
+  };
+}
+
+export function undoPredictor(
+  input: Uint8Array,
+  parameters: PredictorParameters,
+  damaged = false,
+): Uint8Array {
+  const plan = planPredictor(parameters);
+  if (plan === undefined) return input;
+  const { stride } = plan;
   if (input.length > 0 && input.length < stride) {
     throw new FilterError('Los datos del predictor contienen una fila incompleta');
   }
   const whole = input.subarray(0, input.length - (input.length % stride));
-  const data = damaged && isPng ? rowsBeforeInvalidTag(whole, stride) : whole;
+  const data = damaged && plan.kind === 'png' ? rowsBeforeInvalidTag(whole, stride) : whole;
   if (data.length === 0) return data;
 
-  if (isPng) {
-    const pixelBytes = Math.max(1, Math.ceil(bitsPerPixel / BITS_PER_BYTE));
-    return undoPng(data, rowBytes, pixelBytes, stride);
+  if (plan.kind === 'png') return undoPng(data, plan);
+  const output = new Uint8Array(data);
+  undoTiffRows(output, plan);
+  return output;
+}
+
+export function unfilterPngRow(
+  tag: number,
+  row: Uint8Array,
+  previous: Uint8Array,
+  pixelBytes: number,
+): boolean {
+  switch (tag) {
+    case 0:
+      return true;
+    case 1:
+      undoPngSub(row, pixelBytes);
+      return true;
+    case 2:
+      undoPngUp(row, previous);
+      return true;
+    case 3:
+      undoPngAverage(row, previous, pixelBytes);
+      return true;
+    case 4:
+      undoPngPaeth(row, previous, pixelBytes);
+      return true;
+    default:
+      return false;
   }
-  return undoTiff(data, rowBytes, columns, colors, bitsPerComponent);
 }
 
 function rowsBeforeInvalidTag(data: Uint8Array, stride: number): Uint8Array {
@@ -72,14 +121,8 @@ function rowsBeforeInvalidTag(data: Uint8Array, stride: number): Uint8Array {
   return data;
 }
 
-function undoTiff(
-  data: Uint8Array,
-  rowBytes: number,
-  columns: number,
-  colors: number,
-  bits: number,
-): Uint8Array {
-  const output = new Uint8Array(data);
+export function undoTiffRows(output: Uint8Array, plan: PredictorPlan): void {
+  const { rowBytes, columns, colors, bitsPerComponent: bits } = plan;
   if (bits === BITS_PER_BYTE) {
     for (let row = 0; row < output.length; row += rowBytes) {
       for (let index = row + colors; index < row + rowBytes; index++) {
@@ -91,7 +134,6 @@ function undoTiff(
   } else {
     undoTiffPacked(output, rowBytes, columns * colors, colors, bits);
   }
-  return output;
 }
 
 function undoTiffWords(output: Uint8Array, rowBytes: number, pixelBytes: number): void {
@@ -128,12 +170,8 @@ function undoTiffPacked(
   }
 }
 
-function undoPng(
-  data: Uint8Array,
-  rowBytes: number,
-  pixelBytes: number,
-  stride: number,
-): Uint8Array {
+function undoPng(data: Uint8Array, plan: PredictorPlan): Uint8Array {
+  const { rowBytes, pixelBytes, stride } = plan;
   const output = new Uint8Array((data.length / stride) * rowBytes);
   for (
     let inputRow = 0, outputRow = 0;
@@ -143,24 +181,9 @@ function undoPng(
     const row = output.subarray(outputRow, outputRow + rowBytes);
     row.set(data.subarray(inputRow + PNG_TAG_BYTES, inputRow + stride));
     const previous = output.subarray(Math.max(0, outputRow - rowBytes), outputRow);
-    const tag = data[inputRow];
-    switch (tag) {
-      case 0:
-        break;
-      case 1:
-        undoPngSub(row, pixelBytes);
-        break;
-      case 2:
-        undoPngUp(row, previous);
-        break;
-      case 3:
-        undoPngAverage(row, previous, pixelBytes);
-        break;
-      case 4:
-        undoPngPaeth(row, previous, pixelBytes);
-        break;
-      default:
-        throw new FilterError(`La etiqueta PNG ${tag} no es válida`);
+    const tag = data[inputRow] ?? 0;
+    if (!unfilterPngRow(tag, row, previous, pixelBytes)) {
+      throw new FilterError(`La etiqueta PNG ${tag} no es válida`);
     }
   }
   return output;

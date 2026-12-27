@@ -30,15 +30,6 @@ Apple M4 con 16 GB, Bun 1.4.5, motor de `7130c79`.
 
 La prueba de la arena no cubre todo el estándar: las tablas siguientes salen de dibujar PDFs mínimos propios y de leer el motor.
 
-## Funciones que faltan
-
-Los apartados son los de ISO 32000-1.
-
-| Función | Qué ve quien lee | Issue |
-|---|---|---|
-| Imagen de más de 256 MB descomprimidos (un A0 en gris a 600 ppp) | La imagen no sale | [#34](https://github.com/raloonsoc/TartesoPDF/issues/34) |
-| Imagen que supera el trabajo de dibujo (un A0 de un bit a 600 ppp dibujado a 8000 px) | «Trabajo de dibujo de imagen excesivo» y la imagen no sale | [#34](https://github.com/raloonsoc/TartesoPDF/issues/34) |
-
 ## Límites conocidos
 
 Detalles que faltan en funciones que sí se dibujan. No tienen issue: se abrirá si se notan en documentos normales.
@@ -47,6 +38,9 @@ Detalles que faltan en funciones que sí se dibujan. No tienen issue: se abrirá
 |---|---|
 | Perfiles ICC de tabla, habituales en CMYK (§8.6.5.5) | Se usa el espacio alternativo del PDF, y los colores pueden desviarse |
 | Imagen reducida porque no cabe entera | Sale borrosa al ampliarla mucho, y los bordes de su máscara pierden precisión |
+| Imagen de más de 256 MB descomprimidos con `/SMask` o `/Mask`, o con filtros que no sean un solo `FlateDecode` | La imagen no sale, con aviso |
+| Imagen descomprimida por filas de más de 8 GiB, de más de 2^32 píxeles o con algún lado mayor que 65 535 | La imagen no sale, con aviso |
+| Varias imágenes de más de 256 MB descomprimidos en una página, o la misma alternada con otras | Se descomprimen cada vez y pueden agotar el plazo de la página |
 | Imagen JPEG o JPX enorme con `Indexed` o máscara por color | La imagen no sale, con aviso |
 | *Text knockout* con glifos Type 3 (§9.3.8) | Los glifos translúcidos solapados se oscurecen entre sí |
 | `/TR` bajo un objeto translúcido (§11.7.5.2) | El color de debajo conserva la transferencia, cuando debería volver a la de la página |

@@ -18,6 +18,7 @@ const AREAS = {
     'image-cell-area',
     'image-draw-pixels',
     'image-draw-types',
+    'image-fit',
     'image-grid',
     'reduce-plane',
   ],
