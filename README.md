@@ -10,6 +10,8 @@
 
 TartesoPDF lee un PDF y dibuja sus páginas como imágenes. Nace para competir en [PDF arena](https://pdf-arena.com/), una comparativa pública que puntúa a los lectores de PDF por corrección, velocidad, estabilidad y cobertura del estándar.
 
+La nota de conformidad y lo que falta del estándar están en [`docs/conformidad.md`](docs/conformidad.md).
+
 ## Objetivos
 
 - **Primero, dibujar bien los documentos normales.** En la arena, las páginas corrientes y los PDFs reales multiplican toda la nota.

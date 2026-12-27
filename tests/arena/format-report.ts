@@ -57,7 +57,7 @@ function worstSeconds(values: readonly number[]): string {
   return values.length === 0 ? DASH : secondsText(worst(values));
 }
 
-function percentText(correct: number, total: number): string {
+export function percentText(correct: number, total: number): string {
   if (total === 0) return DASH;
   return `${((PERCENT_FACTOR * correct) / total).toFixed(PERCENT_DECIMALS)} %`;
 }

@@ -56,11 +56,11 @@ const EVEN_DIVISOR = 2;
 const FIRST_PAGE = 0;
 const STDERR_PROBLEM = /^página \d+: \d+ problemas?; el primero: (.+)$/;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isUnknownArray(value: unknown): value is readonly unknown[] {
+export function isUnknownArray(value: unknown): value is readonly unknown[] {
   return Array.isArray(value);
 }
 
@@ -73,7 +73,7 @@ function parseMaybeJson(text: string): unknown {
   }
 }
 
-function parseJson(text: string, context: string): unknown {
+export function parseJson(text: string, context: string): unknown {
   try {
     return JSON.parse(text);
   } catch (error) {
@@ -82,14 +82,14 @@ function parseJson(text: string, context: string): unknown {
   }
 }
 
-function requireSafeInteger(value: unknown, context: string): number {
+export function requireSafeInteger(value: unknown, context: string): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
     throw new ArenaReportError(`${context} debe ser un número entero`);
   }
   return value;
 }
 
-function requirePositiveInteger(value: unknown, context: string): number {
+export function requirePositiveInteger(value: unknown, context: string): number {
   const integer = requireSafeInteger(value, context);
   if (integer <= 0) throw new ArenaReportError(`${context} debe ser mayor que cero`);
   return integer;
@@ -102,7 +102,7 @@ function requireFraction(value: unknown, context: string): number {
   return value;
 }
 
-function requireNonEmptyString(value: unknown, context: string): string {
+export function requireNonEmptyString(value: unknown, context: string): string {
   if (typeof value !== 'string' || value.trim().length === 0) {
     throw new ArenaReportError(`${context} debe ser un texto no vacío`);
   }
