@@ -15,10 +15,11 @@ export type XrefSection = {
 export function readXrefTable(lexer: Lexer, budget: XrefEntryBudget): XrefSection {
   const entries = new XrefEntries();
   let isFirst = true;
+  let shiftedRows = 0;
   while (!lexer.consumeKeyword('trailer')) {
-    const declared = readInteger(lexer);
+    const start = readInteger(lexer);
     const count = readInteger(lexer);
-    const start = isFirst && declared === 1 && startsWithHeadOfFreeList(lexer) ? 0 : declared;
+    if (isFirst && start === 1 && startsWithHeadOfFreeList(lexer)) shiftedRows = count;
     isFirst = false;
     budget.reserve(start, count);
     for (let number = start; number < start + count; number += 1) {
@@ -35,7 +36,22 @@ export function readXrefTable(lexer: Lexer, budget: XrefEntryBudget): XrefSectio
   if (typeof trailer !== 'object' || trailer === null || trailer.kind !== 'dictionary') {
     throw new PdfError('Se esperaba el diccionario del tráiler', lexer.position);
   }
-  return { entries, trailer };
+  const isUpdate = trailer.entries.has('Prev') || trailer.entries.has('XRefStm');
+  if (shiftedRows === 0 || isUpdate) return { entries, trailer };
+  return { entries: renumberFromZero(entries, shiftedRows, budget), trailer };
+}
+
+function renumberFromZero(
+  entries: XrefEntries,
+  rows: number,
+  budget: XrefEntryBudget,
+): XrefEntries {
+  const renumbered = new XrefEntries();
+  for (const [number, entry] of entries.entries()) {
+    budget.visit(number);
+    renumbered.set(number <= rows ? number - 1 : number, entry);
+  }
+  return renumbered;
 }
 
 function startsWithHeadOfFreeList(lexer: Lexer): boolean {

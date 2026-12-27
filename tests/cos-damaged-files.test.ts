@@ -13,6 +13,8 @@ const CATALOG = '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n';
 const PAGES = '2 0 obj\n<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj\n';
 const PAGE = '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>\nendobj\n';
 const HOSTILE_REPETITIONS = 50_000;
+const HELVETICA_RESOURCES =
+  '<< /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >>';
 
 function reference(objectNumber: number): PdfReference {
   return { kind: 'reference', objectNumber, generation: 0 };
@@ -20,6 +22,10 @@ function reference(objectNumber: number): PdfReference {
 
 function xrefRow(offset: number): string {
   return `${String(offset).padStart(10, '0')} 00000 n \n`;
+}
+
+function latin1(text: string): Uint8Array {
+  return new Uint8Array(Buffer.from(text, 'latin1'));
 }
 
 function offsetsOf(objects: readonly string[], header: string): number[] {
@@ -123,10 +129,11 @@ test.each([
   ['un número mal escrito', '[(a) - (b)] TJ'],
 ])('%s dentro de un array de TJ no borra el texto', (_, show) => {
   const { recording, report } = interpretContent({
-    contents: [`BT /F1 10 Tf ${show} ET 0 0 1 1 re f`],
+    contents: [`BT /F1 10 Tf ${show} ET`],
+    resources: HELVETICA_RESOURCES,
   });
 
-  expect(recording.fills).toHaveLength(1);
+  expect(recording.runs.flatMap((run) => [...run.codes])).toEqual([0x61, 0x62]);
   expect(report.problems.join()).not.toContain('Operandos incorrectos');
 });
 
@@ -139,7 +146,7 @@ test('muchos operadores dentro de un array se descartan sin acumular avisos ni e
 }, 2000);
 
 function pdfWithOffsets(objects: readonly string[], gap: string, shift: number): Uint8Array {
-  const header = `%PDF-1.7\n%${gap}`;
+  const header = `%PDF-1.7\n${gap}`;
   const body = objects.join('');
   const rows = offsetsOf(objects, header)
     .map((offset, index) => xrefRow(index === 0 ? offset + shift : offset))
@@ -147,27 +154,101 @@ function pdfWithOffsets(objects: readonly string[], gap: string, shift: number):
   const table = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${rows}`;
   const trailer = `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\n`;
   const start = header.length + body.length;
-  return encoder.encode(`${header}${body}${table}${trailer}startxref\n${start}\n%%EOF\n`);
+  return latin1(`${header}${body}${table}${trailer}startxref\n${start}\n%%EOF\n`);
 }
 
 test('un objeto pegado al final de un comentario se lee en su desplazamiento', () => {
-  expectOnePage(pdfWithOffsets([CATALOG, PAGES, PAGE], 'binario', 0));
+  expectOnePage(pdfWithOffsets([CATALOG, PAGES, PAGE], '%binario', 0));
+});
+
+test('un objeto pegado a la marca binaria de la cabecera sin su % se lee', () => {
+  expectOnePage(pdfWithOffsets([CATALOG, PAGES, PAGE], '\xee\xd6\xca\xe3', 0));
 });
 
 test('un desplazamiento que apunta al salto de línea anterior al objeto se admite', () => {
-  expectOnePage(pdfWithOffsets([CATALOG, PAGES, PAGE], '\r\n\r\n', -2));
+  expectOnePage(pdfWithOffsets([CATALOG, PAGES, PAGE], '%\r\n\r\n', -2));
 });
 
 test.each([
-  ['un número cortado por la mitad', 'binario 1', 0],
-  ['un tramo largo de espacios', ' '.repeat(100), -100],
+  ['un número cortado por la mitad', '%binario 1', 0],
+  ['más finales de línea de los que se saltan', `%${'\n'.repeat(100)}`, -100],
+  ['una línea de comentario demasiado larga', `%${'x'.repeat(200)}`, 0],
+  ['una segunda línea sin % que no es binaria', 'binario', 0],
+  ['bytes altos sin % más allá de la segunda línea', '%x\n\xee\xd6\xca\xe3', 0],
 ])('un desplazamiento que apunta a %s no se admite', (_, gap, shift) => {
-  const objects = ['4 0 obj\n7\nendobj\n', CATALOG, PAGES, PAGE];
-  const bytes = pdfWithOffsets(objects, gap, shift);
-  const document = CosDocument.open(bytes);
+  const document = CosDocument.open(pdfWithOffsets([CATALOG, PAGES, PAGE], gap, shift));
 
   expect(() => document.resolve(reference(1))).toThrow(PdfError);
 });
+
+function pdfWithFakeCatalog(holder: string, fakeStart: string): Uint8Array {
+  const header = '%PDF-1.7\n';
+  const holding = `4 0 obj\n(${holder}3 0 obj null endobj)\nendobj\n`;
+  const objects = [
+    holding,
+    PAGES.replace('[3 0 R]', '[5 0 R]'),
+    CATALOG.replace('1 0 obj', '3 0 obj'),
+    PAGE.replace('3 0 obj', '5 0 obj'),
+  ];
+  const [holdingAt = 0, pagesAt = 0, , pageAt = 0] = offsetsOf(objects, header);
+  const fakeAt = header.length + holding.indexOf(fakeStart);
+  const table = `xref\n0 1\n0000000000 65535 f \n2 4\n${[pagesAt, fakeAt, holdingAt, pageAt].map(xrefRow).join('')}`;
+  const body = objects.join('');
+  const trailer = 'trailer\n<< /Size 6 /Root 3 0 R >>\n';
+  const start = header.length + body.length;
+  return latin1(`${header}${body}${table}${trailer}startxref\n${start}\n%%EOF\n`);
+}
+
+test.each([
+  ['un número pegado a otra palabra', 'x', '3 0 obj'],
+  ['el espacio anterior al objeto', ' ', ' 3 0 obj'],
+  ['una palabra tras un % que no abre la línea', '50% x', '3 0 obj'],
+  ['bytes altos dentro de una cadena', '\n\xee\xd6', '3 0 obj'],
+])('un desplazamiento erróneo que cae en %s reconstruye la xref', (_, holder, fakeStart) => {
+  const document = openDocument(pdfWithFakeCatalog(holder, fakeStart));
+
+  expect(document.pageCount).toBe(1);
+  expect(document.renderPage(0, 10).problems).toEqual([]);
+});
+
+function updatedPagePdf(link: 'Prev' | 'XRefStm'): Uint8Array {
+  const header = '%PDF-1.7\n';
+  const unused = '1 0 obj\n<< /Unused true >>\nendobj\n';
+  const page = '2 0 obj\n<< /Type /Page /Parent 3 0 R /MediaBox [0 0 10 10] >>\nendobj\n';
+  const pages = '3 0 obj\n<< /Type /Pages /Count 1 /Kids [2 0 R] >>\nendobj\n';
+  const catalog = '4 0 obj\n<< /Type /Catalog /Pages 3 0 R >>\nendobj\n';
+  const objects = [unused, page, pages, catalog];
+  const offsets = offsetsOf(objects, header);
+  const base = header + objects.join('');
+  const updated = page.replace('0 0 10 10', '0 0 20 20');
+  const rows = `1 2\n0000000000 65535 f \n${xrefRow(base.length)}`;
+  if (link === 'Prev') {
+    const first = `xref\n0 1\n0000000000 65535 f \n1 4\n${offsets.map(xrefRow).join('')}trailer\n<< /Size 5 /Root 4 0 R >>\n`;
+    const before = base + first;
+    const table = `xref\n1 2\n0000000000 65535 f \n${xrefRow(before.length)}`;
+    const trailer = `trailer\n<< /Size 5 /Root 4 0 R /Prev ${base.length} >>\n`;
+    const start = before.length + updated.length;
+    return encoder.encode(`${before}${updated}${table}${trailer}startxref\n${start}\n%%EOF\n`);
+  }
+  const supplementAt = base.length + updated.length;
+  const supplement =
+    '5 0 obj\n<< /Type /XRef /Size 6 /Index [0 1] /W [1 1 1] /Length 3 >>\nstream\n\0\0\0\nendstream\nendobj\n';
+  const table = `xref\n${rows}3 2\n${offsets.slice(2).map(xrefRow).join('')}`;
+  const trailer = `trailer\n<< /Size 6 /Root 4 0 R /XRefStm ${supplementAt} >>\n`;
+  const start = supplementAt + supplement.length;
+  return encoder.encode(
+    `${base}${updated}${supplement}${table}${trailer}startxref\n${start}\n%%EOF\n`,
+  );
+}
+
+test.each(['Prev', 'XRefStm'] as const)(
+  'una subsección desde 1 que libera el objeto 1 se respeta si el tráiler tiene /%s',
+  (link) => {
+    const [page] = readPages(CosDocument.open(updatedPagePdf(link)));
+
+    expect(page).toMatchObject({ kind: 'page', mediaBox: { right: 20, top: 20 } });
+  },
+);
 
 function compressedCatalogPdf(catalog: string): Uint8Array {
   return buildCompressedPdf(
