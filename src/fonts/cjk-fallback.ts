@@ -151,7 +151,8 @@ export function extendWithCjk(options: ExtendedFallbackOptions): UnicodeFallback
       const preferred = named === undefined ? undefined : own(named, text);
       if (preferred !== undefined) return preferred;
       fromTexts ??= regionFromTexts(options.texts());
-      return own(fromTexts, text) ?? inOtherRegion(other, fromTexts, text);
+      const fromRegion = named === undefined ? own : other;
+      return fromRegion(fromTexts, text) ?? inOtherRegion(other, fromTexts, text);
     },
     reportsMissing,
   };

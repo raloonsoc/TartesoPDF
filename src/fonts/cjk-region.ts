@@ -1,5 +1,6 @@
 import type { CidCollection } from './cid-unicode.ts';
 import { compactFontName } from './font-family.ts';
+import { matchNativeName, type NativeWords } from './native-name.ts';
 
 const DEFAULT_REGION: CidCollection = 'GB1';
 const SCRIPT_PRECEDENCE: readonly CidCollection[] = ['Japan1', 'Korea1', 'CNS1'];
@@ -23,6 +24,10 @@ const NAME_PREFIXES: readonly (readonly [CidCollection, readonly string[]])[] = 
       'notosanscjksc',
       'notosanssc',
       'sourcehansanssc',
+      'notoserifcjksc',
+      'notoserifsc',
+      'sourcehanserifsc',
+      'sourcehanserifcn',
     ],
   ],
   [
@@ -37,6 +42,10 @@ const NAME_PREFIXES: readonly (readonly [CidCollection, readonly string[]])[] = 
       'notosanscjktc',
       'notosanstc',
       'sourcehansanstc',
+      'notoserifcjktc',
+      'notoseriftc',
+      'sourcehanseriftc',
+      'sourcehanseriftw',
     ],
   ],
   [
@@ -60,6 +69,9 @@ const NAME_PREFIXES: readonly (readonly [CidCollection, readonly string[]])[] = 
       'notosanscjkjp',
       'notosansjp',
       'sourcehansansjp',
+      'notoserifcjkjp',
+      'notoserifjp',
+      'sourcehanserifjp',
     ],
   ],
   [
@@ -77,8 +89,18 @@ const NAME_PREFIXES: readonly (readonly [CidCollection, readonly string[]])[] = 
       'notosanscjkkr',
       'notosanskr',
       'sourcehansanskr',
+      'notoserifcjkkr',
+      'notoserifkr',
+      'sourcehanserifkr',
     ],
   ],
+];
+
+const NATIVE_NAMES: NativeWords<CidCollection> = [
+  ['Japan1', ['明朝', 'ゴシック']],
+  ['Korea1', ['바탕', '명조', '고딕', '돋움', '굴림', '궁서', '맑은']],
+  ['CNS1', ['明體', '宋體', '黑體', '標楷', '正黑']],
+  ['GB1', ['宋体', '黑体', '楷体', '雅黑', '等线']],
 ];
 
 const SCRIPT_RANGES: readonly (readonly [CidCollection, number, number])[] = [
@@ -109,13 +131,18 @@ export function isCjkText(text: string): boolean {
   return CJK_RANGES.some(([start, end]) => codePoint >= start && codePoint <= end);
 }
 
+function regionFromPrefix(name: string): CidCollection | undefined {
+  const compact = compactFontName(name);
+  return NAME_PREFIXES.find(([, prefixes]) =>
+    prefixes.some((prefix) => compact.startsWith(prefix)),
+  )?.[0];
+}
+
 export function regionFromName(names: readonly (string | undefined)[]): CidCollection | undefined {
   for (const name of names) {
     if (name === undefined) continue;
-    const compact = compactFontName(name);
-    for (const [region, prefixes] of NAME_PREFIXES) {
-      if (prefixes.some((prefix) => compact.startsWith(prefix))) return region;
-    }
+    const region = matchNativeName(name, NATIVE_NAMES) ?? regionFromPrefix(name);
+    if (region !== undefined) return region;
   }
   return undefined;
 }

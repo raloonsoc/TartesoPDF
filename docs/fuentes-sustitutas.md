@@ -74,7 +74,7 @@ Una fuente Type0 sin programa cuyo `/CIDSystemInfo` es `Adobe-Japan1`, `Adobe-GB
 
 Una Type0 sin programa con ordenación `Identity`, o con otra fuera de esas cuatro, se dibuja con la Liberation que le corresponda por su nombre y su descriptor. Si a la Liberation le falta un carácter CJK de `/ToUnicode`, se usa una Noto CJK, que solo se carga entonces. La región se elige así:
 
-1. Por el nombre: SimSun, NSimSun, SimHei, FangSong, KaiTi, DengXian, Microsoft YaHei o las ST chinas piden SC; MingLiU, PMingLiU, DFKai-SB, Microsoft JhengHei, MSung o MHei piden TC; MS Mincho, MS Gothic, Meiryo, Yu Mincho, Yu Gothic, Heisei, Kozuka, Hiragino, Ryumin o GothicBBB piden JP; Batang, Gulim, Dotum, Gungsuh, Malgun Gothic, HY o Nanum piden KR. También se reconocen los nombres de Noto Sans CJK y Source Han Sans.
+1. Por el nombre: SimSun, NSimSun, SimHei, FangSong, KaiTi, DengXian, Microsoft YaHei o las ST chinas piden SC; MingLiU, PMingLiU, DFKai-SB, Microsoft JhengHei, MSung o MHei piden TC; MS Mincho, MS Gothic, Meiryo, Yu Mincho, Yu Gothic, Heisei, Kozuka, Hiragino, Ryumin o GothicBBB piden JP; Batang, Gulim, Dotum, Gungsuh, Malgun Gothic, HY o Nanum piden KR. También se reconocen los nombres de Noto Sans CJK y Source Han Sans. Valen también las familias Serif de Noto y Source Han de las cuatro regiones, y los nombres en bytes nativos que la determinan: `明朝` y `ゴシック`, JP; `바탕`, `명조`, `고딕`, `돋움`, `굴림`, `궁서` y `맑은`, KR; `宋体`, `黑体`, `楷体`, `雅黑` y `等线`, SC; `明體`, `宋體`, `黑體`, `標楷` y `正黑`, TC (`仿宋` se escribe igual en los dos y no decide). Con una región reconocida por el nombre, solo se usa su serif; las demás regiones solo aportan su sans.
 2. Si el nombre no la identifica, o su fuente no tiene el carácter, por los caracteres que `/ToUnicode` asigna en toda la fuente: con kana, JP; con hangul, KR; con bopomofo y sin lo anterior, TC.
 3. Los ideogramas de una fuente sin nada de eso van a SC, la de repertorio más amplio. Así los ideogramas de una misma fuente salen de la misma región, salvo los que esa región no tiene.
 
@@ -103,10 +103,12 @@ Con un CMap vertical, la sustituta CJK aplica a cada glifo la característica `v
 
 Se decide por los nombres de la fuente (los dos `/BaseFont` y `/FontName`) y, si no dicen nada, por la bandera `/Serif` del descriptor. Un nombre de palo seco manda sobre la bandera.
 
-| Estilo | El nombre contiene |
-|---|---|
-| Palo seco | `Sans`, `Gothic`, `Kaku`, `KozGo`, `HiraMaru`, `Heiti`, `SimHei`, `YaHei`, `JhengHei`, `ZenHei`, `MHei`, `Gulim`, `Dotum`, `Malgun`, `Meiryo`, `DengXian` |
-| Serif | `Serif`, `Mincho`, `HeiseiMin`, `KozMin`, `HiraMin`, `Ryumin`, `Ming`, `Song`, `MSung`, `SimSun`, `Batang`, `Gungsuh`, `Myungjo`, `Myeongjo`, `KaiTi`, `KaiShu`, `DFKai`, `SimKai`, `SimFang` |
+| Estilo | El nombre contiene | El nombre tiene como palabra |
+|---|---|---|
+| Palo seco | `Sans`, `Gothic`, `KozGo`, `HiraMaru`, `Heiti`, `SimHei`, `YaHei`, `JhengHei`, `ZenHei`, `Gulim`, `Dotum`, `Malgun`, `Meiryo`, `DengXian` | `Kaku`, `MHei` |
+| Serif | `Serif`, `Mincho`, `HeiseiMin`, `KozMin`, `HiraMin`, `Ryumin`, `SimSun`, `MingLiU`, `FangSong`, `Gungsuh`, `Myungjo`, `Myeongjo`, `KaiTi`, `KaiShu`, `DFKai`, `SimKai`, `SimFang` | `Ming`, `MingTi`, `Song`, `SongTi`, `STSong`, `MSung`, `Batang`, `BatangChe` |
+
+Las palabras de un nombre se separan por las mayúsculas, los guiones, las cifras y demás signos, sin el prefijo de subconjunto: `AdobeSongStd` y `AR-PL-UMing` tienen `Song` y `Ming`, pero `ComingSoon`, `Fleming` y `Samsung-Bold` no tienen `Song`, `Ming` ni `MSung`.
 
 Muchos PDF chinos, japoneses y coreanos escriben el nombre en su propia escritura con los bytes de GBK, Shift-JIS, Big5, EUC-KR o UTF-8 (`黑体`, `ＭＳ 明朝`). Esos nombres se decodifican y se miran primero: `黑`, `ゴシック`, `等线`, `고딕`, `돋움`, `굴림` o `맑은` son de palo seco; `宋`, `明朝`, `明體`, `楷`, `바탕`, `명조` o `궁서`, serif.
 
@@ -118,7 +120,7 @@ Cada carácter se busca en este orden:
 
 1. La serif de la región.
 2. La sans de la misma región.
-3. Las sans de las demás regiones.
+3. Las sans de las demás regiones. En una Type0 de fuera de las colecciones sin región en el nombre, la región es la que sale de sus caracteres, y su serif sí se usa.
 
 La sans solo se carga si la serif no tiene algún carácter. Los caracteres que dibuja la Liberation y los avances no cambian.
 
@@ -209,7 +211,7 @@ Para una fuente simple no incrustada se aplica este orden:
 2. Si falta `/Widths`, se usa la métrica estándar de Symbol o ZapfDingbats cuando está disponible. En los demás casos se usa el avance del glifo de repuesto redondeado a milésimas de em.
 3. `/Encoding`, `/Differences` y `/ToUnicode`; si no hay codificación PDF se usa `StandardEncoding` para las fuentes de texto y la codificación integrada para Symbol y ZapfDingbats. Los nombres de glifo de Symbol y ZapfDingbats también funcionan en `/Differences`.
 
-Para una fuente Type0 sin programa incrustado que no sea de una colección CJK se usa un sustituto Liberation, con las Noto Sans CJK para lo que le falte, solo si existe `/ToUnicode`. El contorno se elige por el Unicode de `/ToUnicode`; los avances siempre salen de `/W` y `/DW` del PDF. Fuera de las colecciones CJK, un CMap `Identity-H` o un CID numérico no se interpretan como Unicode.
+Para una fuente Type0 sin programa incrustado que no sea de una colección CJK se usa un sustituto Liberation, con las Noto CJK para lo que le falte (véase [CJK](#cjk)), solo si existe `/ToUnicode`. El contorno se elige por el Unicode de `/ToUnicode`; los avances siempre salen de `/W` y `/DW` del PDF. Fuera de las colecciones CJK, un CMap `Identity-H` o un CID numérico no se interpretan como Unicode.
 
 Si faltan los anchos explícitos en Symbol y ZapfDingbats, se usan las medidas estándar de cada glifo en milésimas de em. Para obtener las dos tablas se consultaron los 256 avances de cada fuente mediante `reportlab.pdfbase.pdfmetrics.getFont(nombre).widths` en ReportLab 5.1.0. El ejecutable solo usa los valores numéricos. Si `/Differences` cambia un glifo, su avance se busca por nombre.
 

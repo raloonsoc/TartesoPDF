@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { fileURLToPath } from 'node:url';
+import { regionFromName } from '../src/fonts/cjk-region.ts';
 import { cjkStyleFromNames } from '../src/fonts/cjk-style.ts';
 import { draw, identityDocument } from './cjk-substitute-fixtures.ts';
 
@@ -207,8 +208,35 @@ describe('Nombres de fuentes CJK', () => {
     expect(named.pixels).toEqual(draw({ ordering: 'GB1', text: '永' }).pixels);
   });
 
-  test('Samsung no es una Sung', () => {
-    expect(cjkStyleFromNames(['SamsungOne-Regular'])).toBeUndefined();
+  const wholeWords = [
+    'MSung',
+    'MSung-Regular',
+    'ABCDEF+MSung,Italic',
+    'Songti',
+    'songti',
+    'stsong',
+    'mingliu',
+    'AR-PL-UMing',
+    'FZShuSong-Z01',
+  ];
+  const lookalikes = [
+    'SamsungOne-Regular',
+    'Samsung-Bold',
+    'Samsung-Light',
+    'Samsung-Medium',
+    'ComingSoon',
+    'Fleming',
+    'Charming',
+    'Kakuro',
+    'MHeight',
+  ];
+
+  test.each(wholeWords)('%s es una serif por sus palabras', (name) => {
+    expect(cjkStyleFromNames([name])).toBe('serif');
+  });
+
+  test.each(lookalikes)('%s no dice nada del estilo', (name) => {
+    expect(cjkStyleFromNames([name])).toBeUndefined();
   });
 
   test('un nombre que no dice nada deja decidir a la bandera', () => {
@@ -217,15 +245,65 @@ describe('Nombres de fuentes CJK', () => {
   });
 });
 
+describe('Región por el nombre', () => {
+  const byName = [
+    ['NotoSerifCJKjp-Regular', 'Japan1'],
+    ['SourceHanSerifJP-Regular', 'Japan1'],
+    ['NotoSerifKR-Regular', 'Korea1'],
+    ['SourceHanSerifKR-Bold', 'Korea1'],
+    ['NotoSerifCJKsc-Regular', 'GB1'],
+    ['SourceHanSerifCN-Regular', 'GB1'],
+    ['NotoSerifTC-Regular', 'CNS1'],
+    ['SourceHanSerifTW-Regular', 'CNS1'],
+  ] as const;
+
+  test.each(byName)('%s es de %s', (name, region) => {
+    expect(regionFromName([name])).toBe(region);
+  });
+
+  const native = [
+    ['ＭＳ 明朝', '\x82\x6c\x82\x72\x20\x96\xbe\x92\xa9', 'Japan1'],
+    ['ゴシック', '\x83\x53\x83\x56\x83\x62\x83\x4e', 'Japan1'],
+    ['바탕', '\xb9\xd9\xc5\xc1', 'Korea1'],
+    ['돋움', '\xb5\xb8\xbf\xf2', 'Korea1'],
+    ['宋体', '\xcb\xce\xcc\xe5', 'GB1'],
+    ['黑体', '\xba\xda\xcc\xe5', 'GB1'],
+    ['細明體', '\xb2\xd3\xa9\xfa\xc5\xe9', 'CNS1'],
+  ] as const;
+
+  test.each(native)('%s en sus bytes nativos es de la región %#', (_text, bytes, region) => {
+    expect(regionFromName([`ABCDEF+${bytes},Bold`])).toBe(region);
+  });
+
+  test('仿宋 no distingue la región', () => {
+    expect(regionFromName(['\xb7\xc2\xcb\xce'])).toBeUndefined();
+  });
+
+  test.each(['NotoSerifCJKjp-Regular', '#82#6c#82#72#20#96#be#92#a9'])(
+    'una Identity llamada %s dibuja el ideograma japonés',
+    (name) => {
+      const expected = draw({ ordering: 'Japan1', text: '直', descriptor: SERIF });
+      expect(draw({ name, text: '直' }).pixels).toEqual(expected.pixels);
+    },
+  );
+});
+
 describe('Carga perezosa de las fuentes CJK', () => {
-  async function loaded(text: string, descriptor = '', ordering = 'Japan1') {
+  async function loaded(text: string, descriptor = '', ordering = 'Japan1', name?: string) {
     const child = Bun.spawn(['bun', PROBE], {
-      stdin: identityDocument({ ordering, text, descriptor }),
+      stdin: identityDocument({
+        ordering,
+        text,
+        descriptor,
+        ...(name === undefined ? {} : { name }),
+      }),
       stdout: 'pipe',
     });
     const output = await new Response(child.stdout).text();
     expect(await child.exited).toBe(0);
-    return (JSON.parse(output) as string[]).filter((id) => CJK_ASSET.test(id));
+    const ids: unknown = JSON.parse(output);
+    if (!Array.isArray(ids)) throw new Error(`La sonda no devolvió una lista: ${output}`);
+    return ids.filter((id): id is string => typeof id === 'string' && CJK_ASSET.test(id));
   }
 
   test('una página latina no lee ninguna fuente CJK', async () => {
@@ -242,5 +320,19 @@ describe('Carga perezosa de las fuentes CJK', () => {
 
   test('un carácter fuera del recorte lee además la sans', async () => {
     expect(await loaded('髙', SERIF)).toEqual(['NotoSerifJP-Regular', 'NotoSansJP-Regular']);
+  });
+
+  test('a una Identity con región por nombre no le lee la serif de otra región', async () => {
+    expect(await loaded('们', '', 'Identity', 'MS-Mincho')).toEqual([
+      'NotoSerifJP-Regular',
+      'NotoSansJP-Regular',
+      'NotoSansSC-Regular',
+    ]);
+    const named = draw({ name: 'MS-Mincho', text: '们' });
+    expect(named.pixels).toEqual(draw({ ordering: 'GB1', text: '们' }).pixels);
+  });
+
+  test('sin región por nombre, la de los textos usa su serif', async () => {
+    expect(await loaded('们', SERIF, 'Identity')).toEqual(['NotoSerifSC-Regular']);
   });
 });

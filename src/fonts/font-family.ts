@@ -3,6 +3,7 @@ export type Family = TextFamily | 'symbol' | 'dingbats' | 'pictographs';
 
 const SUBSET_PREFIX = /^[A-Z]{6}\+/;
 const NON_ALPHANUMERIC = /[^a-z0-9]/g;
+const NAME_WORD = /[A-Z]+(?![a-z])|[A-Z]?[a-z]+/g;
 
 const SYMBOL_NAMES: ReadonlySet<string> = new Set([
   'symbol',
@@ -127,6 +128,11 @@ const FAMILY_PREFIXES: readonly (readonly [TextFamily, readonly string[]])[] = [
 
 export function compactFontName(name: string): string {
   return name.replace(SUBSET_PREFIX, '').toLowerCase().replace(NON_ALPHANUMERIC, '');
+}
+
+export function fontNameWords(name: string): string[] {
+  const words = name.replace(SUBSET_PREFIX, '').match(NAME_WORD) ?? [];
+  return words.map((word) => word.toLowerCase());
 }
 
 export function familyFromName(name: string): Family | undefined {

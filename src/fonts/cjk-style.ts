@@ -1,14 +1,20 @@
-import { compactFontName, familyFromName } from './font-family.ts';
+import { compactFontName, familyFromName, fontNameWords } from './font-family.ts';
+import { matchNativeName, type NativeWords } from './native-name.ts';
 
 export type CjkStyle = 'sans' | 'serif';
 
-const STYLE_WORDS: readonly (readonly [CjkStyle, readonly string[]])[] = [
-  [
-    'sans',
-    [
+type StyleWords = {
+  readonly style: CjkStyle;
+  readonly anywhere: readonly string[];
+  readonly wholeWords: readonly string[];
+};
+
+const STYLE_WORDS: readonly StyleWords[] = [
+  {
+    style: 'sans',
+    anywhere: [
       'sans',
       'gothic',
-      'kaku',
       'kozgo',
       'hiramaru',
       'heiti',
@@ -16,31 +22,26 @@ const STYLE_WORDS: readonly (readonly [CjkStyle, readonly string[]])[] = [
       'yahei',
       'jhenghei',
       'zenhei',
-      'mhei',
       'gulim',
       'dotum',
       'malgun',
       'meiryo',
       'dengxian',
     ],
-  ],
-  [
-    'serif',
-    [
+    wholeWords: ['kaku', 'mhei'],
+  },
+  {
+    style: 'serif',
+    anywhere: [
       'serif',
       'mincho',
       'heiseimin',
       'kozmin',
       'hiramin',
       'ryumin',
-      'ming',
-      'song',
-      'msunglight',
-      'msungmedium',
-      'msungbold',
-      'msungstd',
       'simsun',
-      'batang',
+      'mingliu',
+      'fangsong',
       'gungsuh',
       'myungjo',
       'myeongjo',
@@ -50,37 +51,35 @@ const STYLE_WORDS: readonly (readonly [CjkStyle, readonly string[]])[] = [
       'simkai',
       'simfang',
     ],
-  ],
+    wholeWords: ['ming', 'mingti', 'song', 'songti', 'stsong', 'msung', 'batang', 'batangche'],
+  },
 ];
 
-const NATIVE_WORDS: readonly (readonly [CjkStyle, readonly string[]])[] = [
+const NATIVE_WORDS: NativeWords<CjkStyle> = [
   ['sans', ['黑', '黒', '等线', '等線', 'ゴシック', '고딕', '돋움', '굴림', '맑은']],
   ['serif', ['宋', '明朝', '明體', '明体', '楷', '바탕', '명조', '궁서']],
 ];
 
-const NATIVE_ENCODINGS = ['utf-8', 'gbk', 'shift_jis', 'big5', 'euc-kr'] as const;
-const NON_ASCII = /[\u0080-\u00ff]/;
-const MAX_NATIVE_NAME_LENGTH = 128;
-
-function styleIn(
-  text: string,
-  table: readonly (readonly [CjkStyle, readonly string[]])[],
-): CjkStyle | undefined {
-  return table.find(([, words]) => words.some((word) => text.includes(word)))?.[0];
+function spellsWord(parts: readonly string[], word: string): boolean {
+  return parts.some((_, start) => {
+    let run = '';
+    for (let end = start; end < parts.length && run.length < word.length; end++) run += parts[end];
+    return run === word;
+  });
 }
 
-function styleFromNativeName(name: string): CjkStyle | undefined {
-  if (name.length > MAX_NATIVE_NAME_LENGTH || !NON_ASCII.test(name)) return undefined;
-  const bytes = Uint8Array.from(name, (character) => character.charCodeAt(0));
-  for (const encoding of NATIVE_ENCODINGS) {
-    const style = styleIn(new TextDecoder(encoding).decode(bytes), NATIVE_WORDS);
-    if (style !== undefined) return style;
-  }
-  return undefined;
+function styleFromWords(name: string): CjkStyle | undefined {
+  const compact = compactFontName(name);
+  const parts = fontNameWords(name);
+  return STYLE_WORDS.find(
+    ({ anywhere, wholeWords }) =>
+      anywhere.some((word) => compact.includes(word)) ||
+      wholeWords.some((word) => spellsWord(parts, word)),
+  )?.style;
 }
 
 function styleFromName(name: string): CjkStyle | undefined {
-  const style = styleFromNativeName(name) ?? styleIn(compactFontName(name), STYLE_WORDS);
+  const style = matchNativeName(name, NATIVE_WORDS) ?? styleFromWords(name);
   if (style !== undefined) return style;
   const family = familyFromName(name);
   return family === 'sans' || family === 'serif' ? family : undefined;
