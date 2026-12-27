@@ -80,8 +80,17 @@ export class CidTextSource {
   constructor(private readonly options: CidTextSourceOptions) {}
 
   text(code: number, length: number, cid: number): string | undefined {
+    return this.mappedText(code, length) ?? this.collectionText(code, length, cid);
+  }
+
+  mappedText(code: number, length: number): string | undefined {
     this.ensureToUnicode();
-    return this.toUnicodeMap?.lookup(code, length) ?? this.collectionText(code, length, cid);
+    return this.toUnicodeMap?.lookup(code, length);
+  }
+
+  mappedTargets(): Iterable<string> {
+    this.ensureToUnicode();
+    return this.toUnicodeMap?.targets() ?? [];
   }
 
   collectionText(code: number, length: number, cid: number): string | undefined {

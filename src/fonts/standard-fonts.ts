@@ -16,6 +16,7 @@ import { type TrueTypeFont, parseTrueType } from './truetype.ts';
 
 export type UnicodeFallbackFont = {
   glyphForUnicode(text: string): FallbackGlyph | undefined;
+  reportsMissing?(text: string): boolean;
 };
 
 export type StandardFallbackFont = UnicodeFallbackFont & {
@@ -45,6 +46,7 @@ export type FallbackFontProgram = {
 export type FallbackGlyph = {
   readonly font: FallbackFontProgram;
   readonly glyph: number;
+  readonly emboldening?: number;
 };
 
 export type StandardFallbackRequest = {
@@ -138,6 +140,13 @@ const DINGBATS_CHAIN: readonly FallbackAssetId[] = [
   'NotoSansMath-Regular',
 ];
 
+const PICTOGRAPH_CHAIN: readonly FallbackAssetId[] = [
+  'NotoSansSymbols2-Regular',
+  'NotoSansSymbols',
+  'NotoSansMath-Regular',
+  'LiberationSans-Regular',
+];
+
 const parsedFonts = new Map<FallbackAssetId, TrueTypeFont>();
 
 function loadTrueTypeAsset(asset: FallbackAssetId): TrueTypeFont {
@@ -186,6 +195,24 @@ function builtInCodeUnicode(
   return builtInEncodingUnicode(kind, code);
 }
 
+function glyphFromChain(
+  chain: readonly FallbackAssetId[],
+  text: string,
+): FallbackGlyph | undefined {
+  const codePoint = singleCodePoint(text);
+  if (codePoint === undefined) return undefined;
+  for (const asset of chain) {
+    const font = loadTrueTypeAsset(asset);
+    const glyph = glyphForUnicodeCodePoint(font, codePoint);
+    if (glyph !== 0) return { font, glyph };
+  }
+  return undefined;
+}
+
+export function symbolGlyphForUnicode(text: string): FallbackGlyph | undefined {
+  return glyphFromChain(PICTOGRAPH_CHAIN, text);
+}
+
 function createStandardFallback(
   chain: readonly FallbackAssetId[],
   builtInEncoding: StandardBuiltInEncoding | undefined,
@@ -205,14 +232,7 @@ function createStandardFallback(
   }
 
   function glyphForUnicodeUncached(text: string): FallbackGlyph | undefined {
-    const codePoint = singleCodePoint(text);
-    if (codePoint === undefined) return undefined;
-    for (const asset of chain) {
-      const font = loadTrueTypeAsset(asset);
-      const glyph = glyphForUnicodeCodePoint(font, codePoint);
-      if (glyph !== 0) return { font, glyph };
-    }
-    return undefined;
+    return glyphFromChain(chain, text);
   }
 
   function unicodeForCode(

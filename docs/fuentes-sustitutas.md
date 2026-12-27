@@ -41,17 +41,44 @@ El estilo se decide igual que en las estándar. Los nombres CJK de esta tabla so
 
 Una fuente cuyo nombre no está en las tablas se dibuja con Liberation Mono si `/Flags` marca `/FixedPitch`, con Liberation Serif si marca `/Serif` y con Liberation Sans en los demás casos. No se sustituye, y avisa, si es simbólica y no trae `/Encoding` ni `/ToUnicode`, porque no se puede saber qué caracteres muestra. Una simbólica sin `/Encoding` elige cada glifo solo por `/ToUnicode`; si su nombre sí está en las tablas, recurre además a `StandardEncoding`.
 
-Las fuentes de pictogramas (Wingdings, Webdings y Marlett) no se sustituyen y avisan: dibujarlas con letras mostraría otro contenido. Una Type0 de fuera de las colecciones CJK necesita `/ToUnicode`.
+Wingdings, Webdings y Marlett tienen su propia tabla (véase [Símbolos de Windows](#símbolos-de-windows)): dibujarlas con letras mostraría otro contenido. Una Type0 de fuera de las colecciones CJK necesita `/ToUnicode`.
 
 ## Ajuste horizontal
 
 Los avances salen siempre de `/Widths`, `/W` y `/DW`. Si el avance del PDF es menor que el natural del glifo sustituto, el contorno se estrecha en esa proporción, como mucho a la mitad, para que las letras no se solapen. Nunca se ensancha, porque deformaría el texto. Las diferencias de hasta un 1 % no se ajustan y, en fuentes simples sin `/Widths`, no hay ajuste.
 
+## Símbolos de Windows
+
+`Wingdings`, `Wingdings 2`, `Wingdings 3`, `Webdings` y `Marlett` sin programa incrustado se reconocen por el principio del nombre. Cada código se traduce al Unicode del mismo significado y se dibuja con el primer glifo disponible de `NotoSansSymbols2-Regular`, `NotoSansSymbols`, `NotoSansMath-Regular` y `LiberationSans-Regular`. El texto que se busca y se copia no cambia: la tabla solo sirve para dibujar.
+
+El código de cada glifo se obtiene así:
+
+1. Si `/ToUnicode` da un carácter de la zona privada `U+F020`–`U+F0FF`, vale su byte bajo.
+2. Si da un carácter por encima de `U+00FF` fuera de la zona privada, se dibuja ese carácter.
+3. En una fuente simple, vale el byte de la cadena, con o sin `/Encoding`.
+4. En una Type0, vale el carácter `U+0020`–`U+00FF` de `/ToUnicode`. Sin `/ToUnicode` solo se entienden los códigos `F020`–`F0FF`: un código menor es el número de glifo de una fuente que no tenemos y no se adivina.
+
+Un código sin equivalente queda en blanco y avisa. Es el caso de `0x5D`, `0x84`, `0xF8` y `0xF9` de Wingdings 2 y de las piezas sueltas con las que Marlett compone casillas, botones de opción y tiradores (`0x37`, `0x39`, `0x63`–`0x67`, `0x6A`–`0x71`, `0x78` y `0x79`): ninguna significa nada por sí sola.
+
+Las tablas de Wingdings y Webdings, en `src/fonts/pictograph-data.ts`, se generan a partir de `dingbats.csv` de [`mwilliamson/dingbat-to-unicode`](https://github.com/mwilliamson/dingbat-to-unicode), commit `9eb2d1d8b8463b7bd3cd125597eabcfa9df42128`, bajo la licencia BSD de dos cláusulas copiada en [`LICENSE-dingbat-to-unicode.txt`](../src/fonts/LICENSE-dingbat-to-unicode.txt):
+
+```sh
+bun scripts/generate-pictograph-data.ts dingbats.csv src/fonts/pictograph-data.ts
+```
+
+La tabla de Marlett, en `src/fonts/pictograph-marlett.ts`, es propia. El uso de cada código se tomó de [Marlett Characters](https://reactos.org/wiki/Marlett_Characters) de la wiki de ReactOS; la correspondencia con Unicode es nuestra.
+
 ## CJK
 
 Una fuente Type0 sin programa cuyo `/CIDSystemInfo` es `Adobe-Japan1`, `Adobe-GB1`, `Adobe-CNS1` o `Adobe-Korea1` se dibuja con Noto Sans CJK JP, SC, TC o KR Regular, aunque el PDF no traiga `/ToUnicode`. La misma sustituta se usa si el programa incrustado no se puede leer.
 
-El camino es código → CID (con el CMap de [`cmaps.md`](cmaps.md)) → Unicode → glifo. El Unicode es el de `/ToUnicode`; si falta, el propio código en los CMaps `Uni*-UCS2` y `Uni*-UTF16`, y en los demás la tabla CID → Unicode de la colección. Esa tabla también da el texto a las fuentes con programa incrustado que no traen `/ToUnicode`.
+Una Type0 sin programa con ordenación `Identity`, o con otra fuera de esas cuatro, se dibuja con la Liberation que le corresponda por su nombre y su descriptor. Si a la Liberation le falta un carácter CJK de `/ToUnicode`, se usa una Noto Sans CJK, que solo se carga entonces. La región se elige así:
+
+1. Por el nombre: SimSun, NSimSun, SimHei, FangSong, KaiTi, DengXian, Microsoft YaHei o las ST chinas piden SC; MingLiU, PMingLiU, DFKai-SB, Microsoft JhengHei, MSung o MHei piden TC; MS Mincho, MS Gothic, Meiryo, Yu Mincho, Yu Gothic, Heisei, Kozuka, Hiragino, Ryumin o GothicBBB piden JP; Batang, Gulim, Dotum, Gungsuh, Malgun Gothic, HY o Nanum piden KR. También se reconocen los nombres de Noto Sans CJK y Source Han Sans.
+2. Si el nombre no la identifica, o su fuente no tiene el carácter, por los caracteres que `/ToUnicode` asigna en toda la fuente: con kana, JP; con hangul, KR; con bopomofo y sin lo anterior, TC.
+3. Los ideogramas de una fuente sin nada de eso van a SC, la de repertorio más amplio. Así los ideogramas de una misma fuente salen de la misma región, salvo los que esa región no tiene.
+
+El camino en las cuatro colecciones es código → CID (con el CMap de [`cmaps.md`](cmaps.md)) → Unicode → glifo. El Unicode es el de `/ToUnicode`; si falta, el propio código en los CMaps `Uni*-UCS2` y `Uni*-UTF16`, y en los demás la tabla CID → Unicode de la colección. Esa tabla también da el texto a las fuentes con programa incrustado que no traen `/ToUnicode`.
 
 Las tablas `src/fonts/cid-unicode/Adobe-*.bin` se generan a partir de `pdf2unicode/Adobe-*-UCS2` de [`adobe-type-tools/mapping-resources-pdf`](https://github.com/adobe-type-tools/mapping-resources-pdf), commit `2dd5e53fb74a01718b9dfd448a0d1cce6fff2aa5`, bajo la licencia BSD de tres cláusulas copiada en [`LICENSE-mapping-resources-pdf.txt`](../src/fonts/cid-unicode/LICENSE-mapping-resources-pdf.txt):
 
@@ -71,6 +98,12 @@ Cada fichero es un DEFLATE sin cabecera zlib que contiene, en big-endian: `uint3
 | `Adobe-Korea1.bin` | 34163 | `24904274d1a13763acf8f53c291b685cc2641c4b5dc7da4dd51f0937c6731485` |
 
 Con un CMap vertical, la sustituta CJK aplica a cada glifo la característica `vert` de su tabla GSUB (sustituciones simples): así se giran `ー`, `〜`, paréntesis y corchetes, y la coma y el punto pasan a su esquina. El texto devuelto es el original.
+
+### Negrita y fina
+
+Las Noto Sans CJK incluidas son de peso Regular. Los demás pesos se sintetizan desplazando el contorno: no cambian los avances ni el texto, y al ser un solo relleno no se oscurecen los bordes con transparencia. El peso pedido sale de `/FontWeight`; si falta, del nombre (`Thin`, `Light`, `Medium`, `SemiBold`, `Bold`, `Black`…) y después de `/StemV` (hasta 100 es regular, 130 negrita y 170 la más gruesa; un valor bajo no adelgaza, porque muchas fuentes regulares declaran 50 o 56). Un nombre más grueso que el regular y la bandera `/ForceBold` pueden subirlo.
+
+A 900 los trazos engordan 0,045 em, con un aumento proporcional desde 400. Como en una negrita dibujada a mano, los ideogramas densos engordan menos: si el contorno de un glifo mide más de 10 em, el aumento se reduce en esa proporción (`龘`, de 21 em, engorda algo menos de la mitad). Además, ningún contorno cambia de sentido ni se anula: el desplazamiento de un hueco, o de un trazo al adelgazar, se limita a la mitad de su área dividida por su perímetro, y los contornos sin área no se tocan. Las finas adelgazan 0,0001 em por punto de peso, con un tope de 0,025 em: a 300 la diferencia es de 0,01 em y solo se aprecia en tamaños grandes; más allá del tope los trazos horizontales se romperían.
 
 ## Procedencia y licencias
 
@@ -124,13 +157,13 @@ Para una fuente simple no incrustada se aplica este orden:
 2. Si falta `/Widths`, se usa la métrica estándar de Symbol o ZapfDingbats cuando está disponible. En los demás casos se usa el avance del glifo de repuesto redondeado a milésimas de em.
 3. `/Encoding`, `/Differences` y `/ToUnicode`; si no hay codificación PDF se usa `StandardEncoding` para las fuentes de texto y la codificación integrada para Symbol y ZapfDingbats. Los nombres de glifo de Symbol y ZapfDingbats también funcionan en `/Differences`.
 
-Para una fuente Type0 sin programa incrustado que no sea de una colección CJK se usa un sustituto Liberation solo si existe `/ToUnicode`. El contorno se elige por el Unicode de `/ToUnicode`; los avances siempre salen de `/W` y `/DW` del PDF. Fuera de las colecciones CJK, un CMap `Identity-H` o un CID numérico no se interpretan como Unicode.
+Para una fuente Type0 sin programa incrustado que no sea de una colección CJK se usa un sustituto Liberation, con las Noto Sans CJK para lo que le falte, solo si existe `/ToUnicode`. El contorno se elige por el Unicode de `/ToUnicode`; los avances siempre salen de `/W` y `/DW` del PDF. Fuera de las colecciones CJK, un CMap `Identity-H` o un CID numérico no se interpretan como Unicode.
 
 Si faltan los anchos explícitos en Symbol y ZapfDingbats, se usan las medidas estándar de cada glifo en milésimas de em. Para obtener las dos tablas se consultaron los 256 avances de cada fuente mediante `reportlab.pdfbase.pdfmetrics.getFont(nombre).widths` en ReportLab 5.1.0. El ejecutable solo usa los valores numéricos. Si `/Differences` cambia un glifo, su avance se busca por nombre.
 
 ## Límites conocidos
 
-- CJK solo tiene peso Regular sin serifa: no se sintetizan negrita, cursiva ni Mincho o Song.
+- CJK solo trae fuentes sin serifa de peso Regular: Mincho, Song, Ming y Batang salen en palo seco y no se sintetiza la cursiva.
 - Un CID sin Unicode conocido o un carácter que Noto no tiene queda vacío.
 - Los glifos de Symbol del área de uso privado se conservan con su Unicode estándar para el texto; al dibujarlos se usan equivalentes tipográficos modernos (por ejemplo, piezas de paréntesis, corchetes, llaves e integrales) cuando la fuente Noto no contiene el punto de código privado.
 - Un glifo Unicode que no exista en la fuente de repuesto se omite; no se sintetiza desde otro glifo ni se dibuja `.notdef` como texto.
