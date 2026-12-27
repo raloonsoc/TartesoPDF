@@ -1,0 +1,167 @@
+import { BlockDecoder } from './jpx-block.ts';
+import { type JpxBudget, JpxDataError, spendWork } from './jpx-budget.ts';
+import { NEGATIVE } from './jpx-contexts.ts';
+import { type Grid, synthesizeIrreversible, synthesizeReversible } from './jpx-dwt.ts';
+import {
+  type Band,
+  type CodeBlock,
+  HIGH_HORIZONTAL,
+  HIGH_VERTICAL,
+  type Resolution,
+  type TileComponent,
+} from './jpx-geometry.ts';
+
+export type Samples = Int32Array | Float32Array;
+
+export type Scratch = {
+  readonly decoder: BlockDecoder;
+  readonly budget: JpxBudget;
+  problem: string | undefined;
+};
+
+type Level = {
+  readonly samples: Samples;
+  readonly grid: Grid;
+};
+
+const MAX_PLANES = 30;
+const MANTISSA_SCALE = 2048;
+const BLOCK_WORK = 256;
+const PASS_SAMPLE_WORK = 2;
+const BYTE_WORK = 16;
+const SYNTHESIS_WORK = 8;
+const ROWS_PER_CHARGE = 64;
+
+export function createScratch(budget: JpxBudget): Scratch {
+  return { decoder: new BlockDecoder(), budget, problem: undefined };
+}
+
+export function decodeComponent(
+  scratch: Scratch,
+  component: TileComponent,
+  depth: number,
+  full: Samples,
+  half: Samples,
+): void {
+  const { resolutions, style } = component;
+  let previous: Level | undefined;
+  for (let index = 0; index < resolutions.length; index++) {
+    const resolution = resolutions[index];
+    if (resolution === undefined) continue;
+    const samples = (resolutions.length - 1 - index) % 2 === 0 ? full : half;
+    const grid = {
+      x0: resolution.x0,
+      y0: resolution.y0,
+      width: resolution.x1 - resolution.x0,
+      height: resolution.y1 - resolution.y0,
+    };
+    samples.fill(0, 0, grid.width * grid.height);
+    if (previous !== undefined) spread(previous, samples, grid);
+    decodeBands(scratch, component, resolution, depth, samples, grid);
+    if (index > 0 && grid.width > 0 && grid.height > 0) {
+      synthesize(scratch.budget, samples, grid, style.reversible);
+    }
+    previous = { samples, grid };
+  }
+}
+
+function spread(previous: Level, target: Samples, grid: Grid): void {
+  const { samples, grid: low } = previous;
+  for (let row = 0; row < low.height; row++) {
+    const from = row * low.width;
+    const to = ((low.y0 + row) * 2 - grid.y0) * grid.width + low.x0 * 2 - grid.x0;
+    for (let x = 0; x < low.width; x++) target[to + 2 * x] = samples[from + x] ?? 0;
+  }
+}
+
+function synthesize(budget: JpxBudget, samples: Samples, grid: Grid, reversible: boolean): void {
+  const rows = Math.ceil(grid.height / ROWS_PER_CHARGE);
+  for (let part = 0; part < rows; part++) {
+    spendWork(budget, grid.width * Math.min(ROWS_PER_CHARGE, grid.height) * SYNTHESIS_WORK);
+  }
+  if (samples instanceof Int32Array && reversible) synthesizeReversible(samples, grid);
+  else if (samples instanceof Float32Array) synthesizeIrreversible(samples, grid);
+}
+
+function decodeBands(
+  scratch: Scratch,
+  component: TileComponent,
+  resolution: Resolution,
+  depth: number,
+  samples: Samples,
+  grid: Grid,
+): void {
+  for (const precinct of resolution.precincts) {
+    for (const { band, blocks } of precinct.bands) {
+      for (const block of blocks) {
+        if (block.passes === 0) continue;
+        decodeBlock(scratch, component, band, block, depth, samples, grid);
+      }
+    }
+  }
+}
+
+function decodeBlock(
+  scratch: Scratch,
+  component: TileComponent,
+  band: Band,
+  block: CodeBlock,
+  depth: number,
+  samples: Samples,
+  grid: Grid,
+): void {
+  const { quantization, shift, style } = component;
+  const planes = quantization.guardBits + band.exponent - 1 + shift - block.zeroPlanes;
+  if (planes <= 0) return;
+  const { decoder, budget } = scratch;
+  if (planes > MAX_PLANES) {
+    scratch.problem = 'JPX: un bloque de código usa más planos de bits de los admitidos';
+    return;
+  }
+  const area = (block.x1 - block.x0) * (block.y1 - block.y0);
+  let bytes = 0;
+  for (const segment of block.segments ?? []) {
+    for (const chunk of segment.chunks) bytes += chunk.length;
+  }
+  spendWork(budget, BLOCK_WORK + area * block.passes * PASS_SAMPLE_WORK + bytes * BYTE_WORK);
+  try {
+    decoder.decode(block, band.orientation, style.blockStyle, planes);
+  } catch (error) {
+    if (!(error instanceof JpxDataError)) throw error;
+    scratch.problem = error.message;
+  }
+  placeBlock(decoder, component, band, block, depth, samples, grid);
+}
+
+function placeBlock(
+  decoder: BlockDecoder,
+  component: TileComponent,
+  band: Band,
+  block: CodeBlock,
+  depth: number,
+  samples: Samples,
+  grid: Grid,
+): void {
+  const { magnitudes, flags, stride } = decoder;
+  const { shift } = component;
+  const interleaved = band.orientation === 0 ? 1 : 2;
+  const offsetX = (band.orientation & HIGH_HORIZONTAL) !== 0 ? 1 : 0;
+  const offsetY = (band.orientation & HIGH_VERTICAL) !== 0 ? 1 : 0;
+  const gain = offsetX + offsetY;
+  const delta = (2 ** (depth + gain - band.exponent) * (1 + band.mantissa / MANTISSA_SCALE)) / 2;
+  const reversible = component.style.reversible;
+  const width = block.x1 - block.x0;
+  for (let y = block.y0; y < block.y1; y++) {
+    const row = y - block.y0;
+    const target = (y * interleaved + offsetY - grid.y0) * grid.width;
+    for (let x = block.x0; x < block.x1; x++) {
+      const column = x - block.x0;
+      let magnitude = magnitudes[row * width + column] ?? 0;
+      if (magnitude === 0) continue;
+      if (shift > 0 && magnitude >>> (shift + 1) !== 0) magnitude >>>= shift;
+      const negative = ((flags[(row + 1) * stride + column + 1] ?? 0) & NEGATIVE) !== 0;
+      const value = reversible ? magnitude >>> 1 : magnitude * delta;
+      samples[target + x * interleaved + offsetX - grid.x0] = negative ? -value : value;
+    }
+  }
+}
