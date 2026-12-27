@@ -1,5 +1,5 @@
 export type TextFamily = 'sans' | 'serif' | 'mono';
-export type Family = TextFamily | 'symbol' | 'dingbats';
+export type Family = TextFamily | 'symbol' | 'dingbats' | 'pictographs';
 
 const SUBSET_PREFIX = /^[A-Z]{6}\+/;
 const NON_ALPHANUMERIC = /[^a-z0-9]/g;
@@ -18,6 +18,8 @@ const DINGBATS_NAMES: ReadonlySet<string> = new Set([
   'zapfdingbatsmt',
   'dingbats',
 ]);
+
+const PICTOGRAPH_PREFIXES: readonly string[] = ['wingdings', 'webdings', 'marlett'];
 
 const FAMILY_PREFIXES: readonly (readonly [TextFamily, readonly string[]])[] = [
   [
@@ -115,6 +117,7 @@ export function familyFromName(name: string): Family | undefined {
   const compact = compactFontName(name);
   if (SYMBOL_NAMES.has(compact)) return 'symbol';
   if (DINGBATS_NAMES.has(compact)) return 'dingbats';
+  if (PICTOGRAPH_PREFIXES.some((prefix) => compact.startsWith(prefix))) return 'pictographs';
   for (const [family, prefixes] of FAMILY_PREFIXES) {
     if (prefixes.some((prefix) => compact.startsWith(prefix))) return family;
   }

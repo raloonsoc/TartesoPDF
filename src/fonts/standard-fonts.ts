@@ -19,6 +19,7 @@ export type UnicodeFallbackFont = {
 };
 
 export type StandardFallbackFont = UnicodeFallbackFont & {
+  readonly knownFamily: boolean;
   readonly builtInEncoding: StandardBuiltInEncoding | undefined;
   unicodeForCode(
     code: number,
@@ -188,6 +189,7 @@ function builtInCodeUnicode(
 function createStandardFallback(
   chain: readonly FallbackAssetId[],
   builtInEncoding: StandardBuiltInEncoding | undefined,
+  knownFamily: boolean,
 ): StandardFallbackFont {
   const glyphCache = new Map<number, FallbackGlyph | undefined>();
   const advanceCache = new Map<number, number | undefined>();
@@ -289,6 +291,7 @@ function createStandardFallback(
   }
 
   return {
+    knownFamily,
     builtInEncoding,
     unicodeForCode,
     glyphForCode,
@@ -323,11 +326,13 @@ export function resolveStandardFallback(
     }
   }
   const flags = isFiniteNumber(request.flags) ? request.flags : undefined;
+  const knownFamily = family !== undefined;
   family ??= genericFamily(flags, request.readable);
-  if (family === undefined) return undefined;
+  if (family === undefined || family === 'pictographs') return undefined;
 
-  if (family === 'symbol') return createStandardFallback(SYMBOL_CHAIN, 'Symbol');
-  if (family === 'dingbats') return createStandardFallback(DINGBATS_CHAIN, 'ZapfDingbats');
+  if (family === 'symbol') return createStandardFallback(SYMBOL_CHAIN, 'Symbol', knownFamily);
+  if (family === 'dingbats')
+    return createStandardFallback(DINGBATS_CHAIN, 'ZapfDingbats', knownFamily);
 
   let nameBold = false;
   let nameItalic = false;
@@ -346,5 +351,5 @@ export function resolveStandardFallback(
   const italic = nameItalic || descriptorItalic;
   const style: TextStyle = bold ? (italic ? 'boldItalic' : 'bold') : italic ? 'italic' : 'regular';
   const asset = FAMILY_ASSETS[family][style];
-  return createStandardFallback([asset], undefined);
+  return createStandardFallback([asset], undefined, knownFamily);
 }

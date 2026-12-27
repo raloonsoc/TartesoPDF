@@ -123,11 +123,8 @@ describe('Ajuste horizontal de la sustituta', () => {
     expect(singleGlyph('W', 500)).toBeLessThanOrEqual(21);
   });
 
-  test('ensancha como mucho una cuarta parte el glifo más estrecho que su avance', () => {
-    const natural = singleGlyph('A', 667);
-    const stretched = singleGlyph('A', 2000);
-    expect(stretched / natural).toBeGreaterThan(1.15);
-    expect(stretched / natural).toBeLessThan(1.35);
+  test('no ensancha el glifo más estrecho que su avance', () => {
+    expect(singleGlyph('A', 2000)).toBe(singleGlyph('A', 667));
   });
 });
 
@@ -168,5 +165,24 @@ describe('Fuentes desconocidas sin programa incrustado', () => {
     expect(Buffer.from(result.surface.pixels)).toEqual(
       Buffer.from(renderLine(officeFont('Helvetica'), 'A').result.surface.pixels),
     );
+  });
+
+  test('una familia conocida simbólica y sin codificación usa la estándar', () => {
+    const font = officeFont('Helvetica', { flags: SYMBOLIC, encoding: null });
+    expect(Buffer.from(renderLine(font).result.surface.pixels)).toEqual(pixelsOf('Helvetica'));
+    expect(
+      renderLine(font)
+        .items.map((item) => item.text)
+        .join(''),
+    ).toBe(LINE);
+  });
+
+  test('una fuente de pictogramas no se dibuja con letras y avisa', () => {
+    for (const name of ['Wingdings', 'Wingdings-Regular', 'ABCDEF+Webdings', 'Marlett']) {
+      const { result } = renderLine(officeFont(name));
+      const box = { left: 0, right: PAGE_WIDTH, top: 0, bottom: PAGE_HEIGHT };
+      expect({ name, problems: result.problemCount }).toEqual({ name, problems: 1 });
+      expect(inkBounds(result.surface, box)).toBeUndefined();
+    }
   });
 });

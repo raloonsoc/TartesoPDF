@@ -39,11 +39,13 @@ El estilo se decide igual que en las estándar. Los nombres CJK de esta tabla so
 
 ## Nombres desconocidos
 
-Una fuente cuyo nombre no está en las tablas se dibuja con Liberation Mono si `/Flags` marca `/FixedPitch`, con Liberation Serif si marca `/Serif` y con Liberation Sans en los demás casos. No se sustituye, y avisa, si es simbólica y no trae `/Encoding` ni `/ToUnicode`, porque no se puede saber qué caracteres muestra. Una simbólica sin `/Encoding` elige cada glifo solo por `/ToUnicode`. Una Type0 de fuera de las colecciones CJK necesita `/ToUnicode`.
+Una fuente cuyo nombre no está en las tablas se dibuja con Liberation Mono si `/Flags` marca `/FixedPitch`, con Liberation Serif si marca `/Serif` y con Liberation Sans en los demás casos. No se sustituye, y avisa, si es simbólica y no trae `/Encoding` ni `/ToUnicode`, porque no se puede saber qué caracteres muestra. Una simbólica sin `/Encoding` elige cada glifo solo por `/ToUnicode`; si su nombre sí está en las tablas, recurre además a `StandardEncoding`.
+
+Las fuentes de pictogramas (Wingdings, Webdings y Marlett) no se sustituyen y avisan: dibujarlas con letras mostraría otro contenido. Una Type0 de fuera de las colecciones CJK necesita `/ToUnicode`.
 
 ## Ajuste horizontal
 
-Los avances salen siempre de `/Widths`, `/W` y `/DW`. El contorno sustituto se escala en horizontal por el cociente entre el avance del PDF y el natural del glifo, limitado a entre 0,5 y 1,25: estrecha lo necesario para no solaparse y ensancha poco para no deformar. Las diferencias de hasta un 1 % no se ajustan y, en fuentes simples sin `/Widths`, no hay ajuste.
+Los avances salen siempre de `/Widths`, `/W` y `/DW`. Si el avance del PDF es menor que el natural del glifo sustituto, el contorno se estrecha en esa proporción, como mucho a la mitad, para que las letras no se solapen. Nunca se ensancha, porque deformaría el texto. Las diferencias de hasta un 1 % no se ajustan y, en fuentes simples sin `/Widths`, no hay ajuste.
 
 ## CJK
 

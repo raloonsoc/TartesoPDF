@@ -190,11 +190,16 @@ class SimpleFont implements PdfFont {
     const text = this.toUnicodeMap?.lookup(code, 1);
     const byText = text === undefined ? undefined : font.glyphForUnicode(text);
     if (this.readsOnlyToUnicode(font)) return byText;
+    if (this.lacksEncoding()) return byText ?? font.glyphForCode(code, encodingNames);
     return font.glyphForCode(code, encodingNames) ?? byText;
   }
 
   private readsOnlyToUnicode(font: StandardFallbackFont): boolean {
-    return font.builtInEncoding === undefined && this.options.symbolic && !this.options.hasEncoding;
+    return font.builtInEncoding === undefined && !font.knownFamily && this.lacksEncoding();
+  }
+
+  private lacksEncoding(): boolean {
+    return this.options.symbolic && !this.options.hasEncoding;
   }
 
   private computeOutline(code: number): Path | undefined {
