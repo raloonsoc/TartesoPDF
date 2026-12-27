@@ -142,10 +142,10 @@ test('dibuja un JPEG CMYK/YCCK con /Decode invertido y APP14 Adobe', () => {
   });
   const result = openDocument(bytes).renderPage(0, 16);
   expect(result.problemCount).toBe(0);
-  expectRgb(result.surface, 3, 3, 0, 255, 255, 18);
-  expectRgb(result.surface, 12, 3, 255, 0, 255, 18);
-  expectRgb(result.surface, 3, 12, 255, 255, 0, 18);
-  expectRgb(result.surface, 12, 12, 0, 0, 0, 18);
+  expectRgb(result.surface, 3, 3, 0, 173, 239, 18);
+  expectRgb(result.surface, 12, 3, 236, 1, 139, 18);
+  expectRgb(result.surface, 3, 12, 255, 241, 1, 18);
+  expectRgb(result.surface, 12, 12, 34, 31, 32, 18);
 });
 
 test('dibuja un JPEG YCCK con APP14 transform 2 y /Decode invertido', () => {
@@ -159,7 +159,7 @@ test('dibuja un JPEG YCCK con APP14 transform 2 y /Decode invertido', () => {
   });
   const result = openDocument(bytes).renderPage(0, 8);
   expect(result.problemCount).toBe(0);
-  expectRgb(result.surface, 4, 4, 0, 0, 0, 2);
+  expectRgb(result.surface, 4, 4, 54, 54, 57, 18);
 });
 
 test('dibuja un JPEG gris baseline', () => {

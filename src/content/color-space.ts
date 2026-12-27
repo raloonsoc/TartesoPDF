@@ -1,4 +1,5 @@
 import { labToXyzRatio, type WhitePoint, writeSrgb } from './cie-color.ts';
+import { writeCmykRgb } from './device-cmyk.ts';
 import type { Color } from './draw-target.ts';
 import type { CompiledFunction } from './pdf-function.ts';
 import { type ProfileTransform, writeProfileRgb } from './profile-transform.ts';
@@ -110,13 +111,15 @@ export function writeRgb(space: ColorSpace, components: Float64Array, rgb: Float
       rgb[1] = component(space, components, 1);
       rgb[2] = component(space, components, 2);
       return;
-    case 'cmyk': {
-      const black = component(space, components, 3);
-      rgb[0] = 1 - Math.min(1, component(space, components, 0) + black);
-      rgb[1] = 1 - Math.min(1, component(space, components, 1) + black);
-      rgb[2] = 1 - Math.min(1, component(space, components, 2) + black);
+    case 'cmyk':
+      writeCmykRgb(
+        component(space, components, 0),
+        component(space, components, 1),
+        component(space, components, 2),
+        component(space, components, 3),
+        rgb,
+      );
       return;
-    }
     case 'cal-gray': {
       const level = component(space, components, 0) ** space.gamma;
       const [x, y, z] = space.white;

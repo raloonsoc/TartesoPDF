@@ -6,6 +6,7 @@ import type { PdfFixture } from './pdf-builder.ts';
 
 const encoder = new TextEncoder();
 const D65 = '/WhitePoint [0.9505 1 1.089]';
+const CMYK_RED = '0 1 1 0 k 0 0 1 1 re f ';
 const SRGB_MATRIX = '[0.4124 0.2126 0.0193 0.3576 0.7152 0.1192 0.1805 0.0722 0.9505]';
 
 type Rgb = readonly [number, number, number];
@@ -121,7 +122,7 @@ describe('ICCBased', () => {
   test('ignora un /Alternate que contradice /N y usa /Alternate si falta /N', () => {
     const result = fills(
       '/Wrong [/ICCBased 10 0 R] /NoN [/ICCBased 11 0 R]',
-      paint('Wrong', '0 0 1') + paint('NoN', '0 1 1 0'),
+      paint('Wrong', '0 0 1') + paint('NoN', '0 1 1 0') + CMYK_RED,
       [
         [10, profile('/N 3 /Alternate /DeviceCMYK')],
         [11, profile('/Alternate /DeviceCMYK')],
@@ -129,10 +130,9 @@ describe('ICCBased', () => {
     );
 
     expect(result.problems).toEqual([]);
-    expect(result.colors).toEqual([
-      [0, 0, 255],
-      [255, 0, 0],
-    ]);
+    const [wrong, missing, red] = result.colors;
+    expect(wrong).toEqual([0, 0, 255]);
+    expect(missing).toEqual(red);
   });
 });
 
@@ -210,9 +210,13 @@ describe('Indexed', () => {
   });
 
   test('admite como base un espacio con nombre de los recursos', () => {
-    const result = fills('/I [/Indexed /Base 0 <000000FF>] /Base /DeviceCMYK', paint('I', '0'));
+    const result = fills(
+      '/I [/Indexed /Base 0 <000000FF>] /Base /DeviceCMYK',
+      `${paint('I', '0')}0 0 0 1 k 0 0 1 1 re f`,
+    );
 
-    expect(result.colors).toEqual([[0, 0, 0]]);
+    const [indexed, black] = result.colors;
+    expect(indexed).toEqual(black);
   });
 
   test.each([
@@ -237,15 +241,14 @@ describe('Separation y DeviceN', () => {
   test('Separation convierte el tinte por su función al espacio alternativo', () => {
     const result = fills(
       `/S [/Separation /Rojo /DeviceCMYK ${spot}]`,
-      `/S cs 0 0 1 1 re f ${paint('S', '0.5')}${paint('S', '0')}`,
+      `/S cs 0 0 1 1 re f ${paint('S', '0.5')}${paint('S', '0')}${CMYK_RED}0 0.5 0.5 0 k 0 0 1 1 re f`,
     );
 
     expect(result.problems).toEqual([]);
-    expect(result.colors).toEqual([
-      [255, 0, 0],
-      [255, 128, 128],
-      [255, 255, 255],
-    ]);
+    const [full, half, none, red, lightRed] = result.colors;
+    expect(full).toEqual(red);
+    expect(half).toEqual(lightRed);
+    expect(none).toEqual([255, 255, 255]);
   });
 
   test('por decisión, como los jueces, Separation /All usa su función de tinte', () => {
@@ -342,7 +345,8 @@ test('los trazos usan el mismo espacio y los patrones sin color también', () =>
   });
 
   expect(report.problems).toEqual([]);
-  expect(recording.strokes[0]?.color).toEqual({ red: 255, green: 0, blue: 0 });
+  const direct = interpretContent({ contents: '0 1 1 0 K 0 0 m 1 0 l S' });
+  expect(recording.strokes[0]?.color).toEqual(direct.recording.strokes[0]?.color);
   expect(recording.fills[0]?.color).toEqual({ red: 0, green: 255, blue: 0 });
 });
 

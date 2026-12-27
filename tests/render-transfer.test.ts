@@ -45,7 +45,10 @@ describe('la función de transferencia cambia el color dibujado', () => {
   });
 
   test('de un color CMYK, que recibe ya convertido a la forma aditiva del dispositivo', () => {
-    expect(pixel(transferred(`/T gs 0 1 1 0 k ${SQUARE}`))).toEqual(CYAN);
+    const plain = pixel({ content: `0 1 1 0 k ${SQUARE}` });
+    expect(pixel(transferred(`/T gs 0 1 1 0 k ${SQUARE}`))).toEqual(
+      plain.map((channel) => 255 - channel),
+    );
   });
 
   test('de una imagen', () => {

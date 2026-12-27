@@ -177,11 +177,13 @@ describe('imágenes JPEG de cuatro componentes', () => {
   test.each([
     { name: 'YCCK de Adobe', transform: 2, samples: [0, 128, 128, 48] },
     { name: 'CMYK de Adobe', transform: 0, samples: [255, 255, 255, 48] },
-  ])('$name con /Decode invertido da un gris oscuro', ({ transform, samples }) => {
+  ])('$name con /Decode invertido da solo tinta negra', ({ transform, samples }) => {
     const result = imageRows(`${image} ${inverted}`, buildFlatJpeg(samples, transform));
 
     expect(result.problems).toEqual([]);
-    expect(result.rows[0]?.slice(0, 3)).toEqual([48, 48, 48]);
+    const black = interpretContent({ contents: `0 0 0 ${207 / 255} k 0 0 1 1 re f` });
+    const color = black.recording.fills[0]?.color;
+    expect(result.rows[0]?.slice(0, 3)).toEqual(Object.values(color ?? {}));
   });
 
   test('/ColorTransform 1 sin marcador Adobe también complementa C, M e Y', () => {
