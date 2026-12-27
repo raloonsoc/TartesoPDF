@@ -5,13 +5,11 @@ import type {
   ShadingPaintSource,
   StencilPaint,
   TilingPaintSource,
-  TransferTable,
 } from '../content/draw-target.ts';
 import { interpretTilingPattern } from '../content/interpreter.ts';
 import { invert, type Matrix } from '../content/matrix.ts';
 import { sampleShading } from '../content/parametric-shading.ts';
 import type { ParametricShading } from '../content/shading.ts';
-import { transferSample } from '../content/transfer.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import type { WorkCharge } from '../raster/coverage.ts';
 import type { StencilInk } from '../raster/image-draw-pixels.ts';
@@ -20,6 +18,7 @@ import type { PixelSource } from '../raster/paint-source.ts';
 import { createTransparentSurface, type Surface } from '../raster/surface.ts';
 import type { TilePainter } from './frame-paint.ts';
 import { createMeshCache, createMeshPixelSource, type MeshCache } from './mesh-source.ts';
+import { transferPixels } from './transfer-source.ts';
 
 const MAX_PATTERN_TILE_DIMENSION = 2048;
 const MAX_PATTERN_TILE_PIXELS = 1 << 20;
@@ -70,7 +69,7 @@ export function createPixelSource(
       shading.kind === 'mesh'
         ? createMeshPixelSource(shading, allowBackground, localMatrix, area, cache.meshes)
         : createShadingPixelSource(shading, allowBackground, localMatrix);
-    return transfer === undefined ? pixels : transferPixels(transfer, pixels);
+    return transferPixels(transfer, pixels);
   }
   return createTilingPixelSource(source, localMatrix, cache, paintTile, area);
 }
@@ -115,23 +114,12 @@ export function createShadingFill(
 ): { readonly pixels: PixelSource; readonly area: PixelWindow } {
   const localMatrix = translateSourceMatrix(source.matrix, originX, originY);
   const { shading, allowBackground, transfer } = source;
-  const mapped = (pixels: PixelSource) =>
-    transfer === undefined ? pixels : transferPixels(transfer, pixels);
   if (shading.kind !== 'mesh') {
     const pixels = createShadingPixelSource(shading, allowBackground, localMatrix);
-    return { pixels: mapped(pixels), area: area.visible };
+    return { pixels: transferPixels(transfer, pixels), area: area.visible };
   }
   const pixels = createMeshPixelSource(shading, allowBackground, localMatrix, area, cache.meshes);
-  return { pixels: mapped(pixels), area: pixels.window };
-}
-
-function transferPixels(table: TransferTable, pixels: PixelSource): PixelSource {
-  return {
-    sample(x, y, out) {
-      pixels.sample(x, y, out);
-      transferSample(table, out);
-    },
-  };
+  return { pixels: transferPixels(transfer, pixels), area: pixels.window };
 }
 
 function createTilingPixelSource(
