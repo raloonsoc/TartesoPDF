@@ -269,6 +269,8 @@ describe('caché de colores de imagen', () => {
       alphas === undefined
         ? undefined
         : {
+            width: pixels.length,
+            height: 1,
             matte: new Array<number>(components).fill(0),
             rows: () => [Uint8Array.from(alphas)].values(),
           };

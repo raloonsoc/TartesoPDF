@@ -6,6 +6,7 @@ import { ImageError } from '../images/image-error.ts';
 import { type ColorSpace, defaultDecode, withoutIccIdentity } from './color-space.ts';
 import { resolveColorSpace } from './color-space-parse.ts';
 import type { DrawImage } from './draw-target.ts';
+import { findColorKey, readColorKey } from './image-color-key.ts';
 import { createConvertedRows } from './image-color-rows.ts';
 import {
   type ComponentRows,
@@ -14,6 +15,7 @@ import {
 } from './image-component-rows.ts';
 import { readBitsPerComponent, readDecodeArray, readImageDimensions } from './image-fields.ts';
 import { type ImageMaskSet, readImageMasks } from './image-mask.ts';
+import { isStencilImage, readStencil } from './image-stencil.ts';
 
 const MAX_COMPONENT_VALUE = 255;
 const CHANNELS = 3;
@@ -60,10 +62,6 @@ export function readImageHeader(
   ) {
     throw new PdfError(`El XObject /${name} no es una imagen`);
   }
-  const maskObject = dictionary.entries.get('ImageMask');
-  if (maskObject !== undefined && document.resolve(maskObject) === true) {
-    throw new PdfError('Las máscaras de imagen directas todavía no se admiten');
-  }
   const dimensions = readImageDimensions(document, dictionary, `Imagen /${name}`);
   return dimensions;
 }
@@ -75,7 +73,11 @@ export function createImageXObjectSource(
   name: string,
 ): DrawImage {
   const dictionary = stream.dictionary;
-  const { width, height } = readImageHeader(document, stream, name);
+  const base = readImageHeader(document, stream, name);
+  if (isStencilImage(document, dictionary)) {
+    const stencil = readStencil(document, stream, base, `La máscara de imagen /${name}`);
+    return { ...base, format: 'stencil', rows: () => stencil.rows() };
+  }
   const colorSpaceObject = dictionary.entries.get('ColorSpace');
   if (colorSpaceObject === undefined) throw new PdfError('La imagen no tiene /ColorSpace');
   const resolution = resolveColorSpace(document, resources, colorSpaceObject);
@@ -88,41 +90,49 @@ export function createImageXObjectSource(
   const bitsPerComponent = readBitsPerComponent(document, dictionary);
   const decode = readDecodeArray(document, dictionary, defaultDecode(space, bitsPerComponent));
   const matteComponents = space.kind === 'indexed' ? space.base.components : components;
-  const masks = readImageMasks(
-    document,
-    stream,
-    dictionary,
-    width,
-    height,
-    matteComponents,
-    resources,
-  );
-  const device = deviceKind(space);
-  const layout = { width, height, components, bitsPerComponent };
+  const mask = readImageMasks(document, stream, dictionary, matteComponents, resources);
+  const sameGrid = mask?.width === base.width && mask.height === base.height;
+  const masks = sameGrid ? mask : undefined;
+  const coverage = sameGrid ? undefined : mask;
+  const colorKey = findColorKey(document, dictionary);
+  const device = colorKey === undefined ? deviceKind(space) : undefined;
+  const layout = { ...base, components, bitsPerComponent };
   if (device === undefined) {
     const samples = createSampleRows(document, stream, layout);
+    const bounds =
+      colorKey === undefined
+        ? undefined
+        : readColorKey(document, colorKey, components, bitsPerComponent, samples.maxSample);
+    const opaque = masks === undefined && bounds === undefined && space.kind !== 'none';
     return {
-      width,
-      height,
-      format: masks === undefined && space.kind !== 'none' ? 'rgb' : 'rgba-premultiplied',
+      ...base,
+      coverage,
+      format: opaque ? 'rgb' : 'rgba-premultiplied',
       rows: () =>
-        createConvertedRows(width, space, decode, samples.rows(), masks, samples.maxSample),
+        createConvertedRows(
+          base.width,
+          space,
+          decode,
+          samples.rows(),
+          masks,
+          samples.maxSample,
+          bounds,
+        ),
     };
   }
   const baseRows = createComponentRows(document, stream, { ...layout, decode });
   if (masks === undefined) {
     return {
-      width,
-      height,
+      ...base,
+      coverage,
       format: 'rgb',
-      rows: () => createRgbRows(width, components, device, baseRows.rows()),
+      rows: () => createRgbRows(base.width, components, device, baseRows.rows()),
     };
   }
   return {
-    width,
-    height,
+    ...base,
     format: 'rgba-premultiplied',
-    rows: () => createMaskedRows(width, components, device, baseRows, masks),
+    rows: () => createMaskedRows(base.width, components, device, baseRows, masks),
   };
 }
 
