@@ -11,7 +11,8 @@ import {
   MAX_COLOR_COMPONENTS,
   unitRanges,
 } from './color-space.ts';
-import { readNumbersArray } from './function-values.ts';
+import { readOptionalEntry } from './color-space-entries.ts';
+import { iccColorSpace } from './icc-space.ts';
 import { createIndexedSpace } from './indexed-color-space.ts';
 import { compileFunction } from './pdf-function.ts';
 
@@ -236,26 +237,12 @@ function parseIccBased(
   const declared = readIccAlternate(state, dictionary, depth);
   const matches = device === undefined || declared?.components === count;
   const alternate = (matches ? declared : undefined) ?? device;
-  if (alternate !== undefined) return iccSpace(state.document, dictionary, alternate);
+  if (alternate !== undefined) {
+    return iccColorSpace(state.document, profile, dictionary, alternate);
+  }
   if (entry === undefined) throw new PdfError('Falta /N en el perfil de /ICCBased');
   if (typeof count !== 'number') throw new PdfError('/N del perfil de /ICCBased no es un número');
   throw new PdfError(`/ICCBased con /N ${count} no admitido`);
-}
-
-function iccSpace(
-  document: CosDocument,
-  dictionary: PdfDictionary,
-  alternate: ColorSpace,
-): ColorSpace {
-  const components = alternate.components;
-  const range = readOptionalEntry(document, dictionary, 'Range', components * 2);
-  return {
-    kind: 'icc',
-    components,
-    ranges: range === undefined ? alternate.ranges : Float64Array.from(range),
-    alternate,
-    clipped: new Float64Array(components),
-  };
 }
 
 function readIccAlternate(
@@ -343,23 +330,6 @@ function readWhitePoint(
   const [x, y, z] = readOptionalEntry(document, dictionary, 'WhitePoint', 3) ?? [];
   if (x === undefined || y === undefined || z === undefined) return undefined;
   return x > 0 && y > 0 && z > 0 ? [x, y, z] : undefined;
-}
-
-function readOptionalEntry(
-  document: CosDocument,
-  dictionary: PdfDictionary,
-  key: string,
-  length: number,
-): number[] | undefined {
-  const entry = dictionary.entries.get(key);
-  if (entry === undefined) return undefined;
-  try {
-    const numbers = readNumbersArray(document, entry, `/${key}`);
-    return numbers.length === length ? numbers : undefined;
-  } catch (error) {
-    if (!(error instanceof PdfError)) throw error;
-    return undefined;
-  }
 }
 
 function deviceColorSpace(name: string): ColorSpace | undefined {

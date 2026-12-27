@@ -3,6 +3,7 @@ import { ImageError } from '../images/image-error.ts';
 import { CHANNEL_MAX, type ColorSpace, toChannel, writeRgb } from './color-space.ts';
 import { type ColorKey, matchesColorKey } from './image-color-key.ts';
 import type { ImageMaskSet } from './image-mask.ts';
+import { createProfileRows } from './profile-transform.ts';
 
 const RGB_CHANNELS = 3;
 const RGBA_CHANNELS = 4;
@@ -36,15 +37,7 @@ export function createConvertedRows(
   maxSample: number = CHANNEL_MAX,
   colorKey?: ColorKey,
 ): Iterator<Uint8Array> {
-  const colors = createColorCache({
-    space,
-    decode: Float64Array.from(decode),
-    maxSample,
-    matte: masks?.matte,
-    values: new Float64Array(space.components),
-    base: new Float64Array(space.kind === 'indexed' ? space.base.components : 0),
-    rgb: new Float64Array(3),
-  });
+  const colors = createColors(space, Float64Array.from(decode), maxSample, masks?.matte);
   const alphaRows = masks?.rows();
   const matted = masks?.matte !== undefined;
   const opaque = masks === undefined && colorKey === undefined && space.kind !== 'none';
@@ -85,6 +78,26 @@ function readAlphaRow(rows: Iterator<Uint8Array>, width: number): Uint8Array {
     throw new ImageError('Una fila de máscara tiene menos píxeles de los declarados');
   }
   return next.value;
+}
+
+function createColors(
+  space: ColorSpace,
+  decode: Float64Array,
+  maxSample: number,
+  matte: readonly number[] | undefined,
+): ColorCache {
+  if (space.kind === 'profile' && matte === undefined) {
+    return createProfileRows(space.profile, space.ranges, decode, maxSample);
+  }
+  return createColorCache({
+    space,
+    decode,
+    maxSample,
+    matte,
+    values: new Float64Array(space.components),
+    base: new Float64Array(space.kind === 'indexed' ? space.base.components : 0),
+    rgb: new Float64Array(3),
+  });
 }
 
 function createColorCache(converter: Converter): ColorCache {

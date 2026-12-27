@@ -1,6 +1,7 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { CosDocument } from '../src/cos/document.ts';
 import { interpretContent } from './content-fixtures.ts';
+import { buildProfile } from './icc-builder.ts';
 import type { PdfFixture } from './pdf-builder.ts';
 
 const encoder = new TextEncoder();
@@ -97,7 +98,8 @@ describe('espacios CIE', () => {
 });
 
 describe('ICCBased', () => {
-  const profile = (dictionary: string): PdfFixture => ({ dictionary, data: new Uint8Array(0) });
+  const data = buildProfile({ space: 'none', tags: [] });
+  const profile = (dictionary: string): PdfFixture => ({ dictionary, data });
 
   test('usa /Alternate cuando tiene los componentes de /N, también Lab', () => {
     const result = fills(

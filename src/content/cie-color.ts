@@ -77,7 +77,7 @@ export function labToXyzRatio(value: number): number {
   return value >= LAB_KNEE ? value ** 3 : LAB_LINEAR_SLOPE * (value - LAB_LINEAR_OFFSET);
 }
 
-function encodeSrgb(linear: number): number {
+export function encodeSrgb(linear: number): number {
   if (!(linear > 0)) return 0;
   if (linear >= 1) return 1;
   if (linear <= SRGB_LINEAR_LIMIT) return linear * SRGB_LINEAR_SLOPE;
@@ -93,7 +93,7 @@ function transform(matrix: Float64Array, vector: WhitePoint): number[] {
   );
 }
 
-function multiply3(left: Float64Array, right: Float64Array): Float64Array {
+export function multiply3(left: Float64Array, right: Float64Array): Float64Array {
   const product = new Float64Array(9);
   for (let row = 0; row < 3; row++) {
     for (let column = 0; column < 3; column++) {
