@@ -6,6 +6,7 @@ import { PdfError, PdfUnrecoverableError } from '../src/cos/pdf-error.ts';
 import { openDocument } from '../src/render/open-document.ts';
 import { interpretContent } from './content-fixtures.ts';
 import { readPages } from './page-list.ts';
+import { buildCompressedPdf } from './pdf-builder.ts';
 
 const encoder = new TextEncoder();
 const CATALOG = '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n';
@@ -136,3 +137,55 @@ test('muchos operadores dentro de un array se descartan sin acumular avisos ni e
 
   expect(report.problems.length).toBeLessThanOrEqual(100);
 }, 2000);
+
+function pdfWithOffsets(objects: readonly string[], gap: string, shift: number): Uint8Array {
+  const header = `%PDF-1.7\n%${gap}`;
+  const body = objects.join('');
+  const rows = offsetsOf(objects, header)
+    .map((offset, index) => xrefRow(index === 0 ? offset + shift : offset))
+    .join('');
+  const table = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${rows}`;
+  const trailer = `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\n`;
+  const start = header.length + body.length;
+  return encoder.encode(`${header}${body}${table}${trailer}startxref\n${start}\n%%EOF\n`);
+}
+
+test('un objeto pegado al final de un comentario se lee en su desplazamiento', () => {
+  expectOnePage(pdfWithOffsets([CATALOG, PAGES, PAGE], 'binario', 0));
+});
+
+test('un desplazamiento que apunta al salto de línea anterior al objeto se admite', () => {
+  expectOnePage(pdfWithOffsets([CATALOG, PAGES, PAGE], '\r\n\r\n', -2));
+});
+
+test.each([
+  ['un número cortado por la mitad', 'binario 1', 0],
+  ['un tramo largo de espacios', ' '.repeat(100), -100],
+])('un desplazamiento que apunta a %s no se admite', (_, gap, shift) => {
+  const objects = ['4 0 obj\n7\nendobj\n', CATALOG, PAGES, PAGE];
+  const bytes = pdfWithOffsets(objects, gap, shift);
+  const document = CosDocument.open(bytes);
+
+  expect(() => document.resolve(reference(1))).toThrow(PdfError);
+});
+
+function compressedCatalogPdf(catalog: string): Uint8Array {
+  return buildCompressedPdf(
+    new Map([
+      [1, catalog],
+      [2, '<< /Type /Pages /Count 1 /Kids [3 0 R] >>'],
+      [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>'],
+    ]),
+    '/Root 1 0 R',
+  );
+}
+
+test('un endobj de sobra en un objeto comprimido no impide abrir el documento', () => {
+  expectOnePage(compressedCatalogPdf('<< /Type /Catalog /Pages 2 0 R >>\nendobj'));
+});
+
+test('otros restos en un objeto comprimido siguen siendo un error', () => {
+  const document = CosDocument.open(compressedCatalogPdf('<< /Pages 2 0 R >>\nendobj sobra'));
+
+  expect(() => document.resolve(reference(1))).toThrow(PdfError);
+});

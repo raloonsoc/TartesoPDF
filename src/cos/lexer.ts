@@ -14,6 +14,11 @@ export type Token =
 const CHUNK_SIZE = 4096;
 const NUMBER_PATTERN = /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/;
 const END_OF_OBJECT = 'endobj';
+const MAX_BYTES_BEFORE_OBJECT = 16;
+const NOT_WHITESPACE = -1;
+const PLUS = 0x2b;
+const MINUS = 0x2d;
+const DOT = 0x2e;
 const LINE_FEED = 0x0a;
 const CARRIAGE_RETURN = 0x0d;
 const OPEN_PARENTHESIS = 0x28;
@@ -81,6 +86,10 @@ function isDigit(byte: number | undefined): boolean {
   return byte !== undefined && byte >= 0x30 && byte <= 0x39;
 }
 
+function isNumberByte(byte: number | undefined): boolean {
+  return isDigit(byte) || byte === PLUS || byte === MINUS || byte === DOT;
+}
+
 function isTokenBoundary(byte: number | undefined): boolean {
   return byte === undefined || isWhitespace(byte) || isDelimiter(byte);
 }
@@ -132,8 +141,12 @@ export class Lexer {
     return isDigit(this.bytes[this.start]);
   }
 
-  atUnsignedIntegerStart(): boolean {
-    return isTokenBoundary(this.bytes[this.position - 1]) && isDigit(this.bytes[this.position]);
+  seekUnsignedIntegerStart(): boolean {
+    const limit = this.position + MAX_BYTES_BEFORE_OBJECT;
+    while (this.position < limit && isWhitespace(this.bytes[this.position] ?? NOT_WHITESPACE)) {
+      this.position += 1;
+    }
+    return !isNumberByte(this.bytes[this.position - 1]) && isDigit(this.bytes[this.position]);
   }
 
   tryReadUnsignedInteger(): number | undefined {

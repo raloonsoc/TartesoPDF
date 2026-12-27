@@ -21,7 +21,7 @@ export class ObjectParser {
     generation: number;
     value: PdfObject;
   } {
-    if (mode === 'at-offset' && !this.lexer.atUnsignedIntegerStart()) {
+    if (mode === 'at-offset' && !this.lexer.seekUnsignedIntegerStart()) {
       throw new PdfOffsetError(
         'El desplazamiento no apunta al inicio de un objeto indirecto',
         this.position,
