@@ -17,6 +17,24 @@ const CHANNELS = 4;
 const MAX_CHANNEL = 255;
 
 export function createSurface(width: number, height: number, background: Color): Surface {
+  validateDimensions(width, height);
+  validateColor(background);
+  const pixels = new Uint8ClampedArray(width * height * CHANNELS);
+  for (let index = 0; index < pixels.length; index += CHANNELS) {
+    pixels[index] = background.red;
+    pixels[index + 1] = background.green;
+    pixels[index + 2] = background.blue;
+    pixels[index + 3] = MAX_CHANNEL;
+  }
+  return { width, height, pixels };
+}
+
+export function createTransparentSurface(width: number, height: number): Surface {
+  validateDimensions(width, height);
+  return { width, height, pixels: new Uint8ClampedArray(width * height * CHANNELS) };
+}
+
+function validateDimensions(width: number, height: number): void {
   if (!Number.isSafeInteger(width) || width < 1 || !Number.isSafeInteger(height) || height < 1) {
     throw new RasterError(`Dimensiones de superficie no válidas: ${width} × ${height}`);
   }
@@ -27,15 +45,6 @@ export function createSurface(width: number, height: number, background: Color):
   ) {
     throw new RasterError(`La superficie supera el tope de ${MAX_SURFACE_PIXELS} píxeles`);
   }
-  validateColor(background);
-  const pixels = new Uint8ClampedArray(width * height * CHANNELS);
-  for (let index = 0; index < pixels.length; index += CHANNELS) {
-    pixels[index] = background.red;
-    pixels[index + 1] = background.green;
-    pixels[index + 2] = background.blue;
-    pixels[index + 3] = MAX_CHANNEL;
-  }
-  return { width, height, pixels };
 }
 
 export function validateColor(color: Color): void {

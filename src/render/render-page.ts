@@ -2,7 +2,8 @@ import type { CosDocument } from '../cos/document.ts';
 import type { Page } from '../cos/page-tree.ts';
 import type { FontCache } from '../content/font-cache.ts';
 import { interpretPage } from '../content/interpreter.ts';
-import { createSurface, type Surface } from '../raster/surface.ts';
+import { compositeOverPaper } from '../raster/composite.ts';
+import { type Color, createTransparentSurface, type Surface } from '../raster/surface.ts';
 import { computePageGeometry } from './page-geometry.ts';
 import { createRasterTarget } from './raster-target.ts';
 
@@ -14,7 +15,7 @@ export type RenderPageResult = {
   readonly problemCount: number;
 };
 
-const WHITE = { red: 255, green: 255, blue: 255 };
+const WHITE: Color = { red: 255, green: 255, blue: 255 };
 
 export function renderPage(
   document: CosDocument,
@@ -23,8 +24,9 @@ export function renderPage(
   fonts: FontCache,
 ): RenderPageResult {
   const geometry = computePageGeometry(page.cropBox, page.rotation, page.userUnit, longSidePixels);
-  const surface = createSurface(geometry.widthPixels, geometry.heightPixels, WHITE);
+  const surface = createTransparentSurface(geometry.widthPixels, geometry.heightPixels);
   const report = interpretPage(document, page, geometry.matrix, createRasterTarget(surface), fonts);
+  compositeOverPaper(surface, WHITE);
   return {
     surface,
     widthPoints: geometry.widthPoints,

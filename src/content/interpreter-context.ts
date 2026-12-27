@@ -27,7 +27,7 @@ export type FormState = {
 export type InterpreterContext = {
   readonly document: CosDocument;
   readonly page: Page;
-  readonly target: DrawTarget;
+  target: DrawTarget;
   readonly recorder: ProblemRecorder;
   stack: GraphicsStateStack;
   path: PathState;

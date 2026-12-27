@@ -10,6 +10,56 @@ export type Color = {
 
 export type FillRule = 'nonzero' | 'even-odd';
 
+export type BlendMode =
+  | 'normal'
+  | 'multiply'
+  | 'screen'
+  | 'overlay'
+  | 'darken'
+  | 'lighten'
+  | 'color-dodge'
+  | 'color-burn'
+  | 'hard-light'
+  | 'soft-light'
+  | 'difference'
+  | 'exclusion'
+  | 'hue'
+  | 'saturation'
+  | 'color'
+  | 'luminosity';
+
+export type SoftMaskHandle = {
+  readonly kind: 'soft-mask';
+};
+
+export type PaintState = {
+  readonly alpha: number;
+  readonly blendMode: BlendMode;
+  readonly softMask: SoftMaskHandle | undefined;
+};
+
+export type DeviceBounds = {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+};
+
+export type SoftMaskOptions = {
+  readonly kind: 'alpha' | 'luminosity';
+  readonly backdrop: Color;
+  readonly bounds: DeviceBounds;
+};
+
+export type TransparencyGroupRequest = {
+  readonly bounds: DeviceBounds;
+  readonly isolated: boolean;
+  readonly knockout: boolean;
+  readonly alpha: number;
+  readonly blendMode: BlendMode;
+  readonly softMask: SoftMaskHandle | undefined;
+};
+
 export type StrokeStyle = {
   readonly width: number;
   readonly cap: 'butt' | 'round' | 'square';
@@ -32,6 +82,10 @@ export type GlyphRun = {
   readonly matrix: Matrix;
   readonly fill: Color | undefined;
   readonly stroke: { readonly color: Color; readonly style: StrokeStyle } | undefined;
+  readonly fillAlpha: number;
+  readonly strokeAlpha: number;
+  readonly blendMode: BlendMode;
+  readonly softMask: SoftMaskHandle | undefined;
 };
 
 export type ImageFormat = 'rgb' | 'rgba-premultiplied';
@@ -44,11 +98,23 @@ export type DrawImage = {
 };
 
 export type DrawTarget = {
-  fillPath(path: Path, rule: FillRule, matrix: Matrix, color: Color): void;
-  strokePath(path: Path, style: StrokeStyle, matrix: Matrix, color: Color): void;
+  fillPath(path: Path, rule: FillRule, matrix: Matrix, color: Color, paint?: PaintState): void;
+  strokePath(
+    path: Path,
+    style: StrokeStyle,
+    matrix: Matrix,
+    color: Color,
+    paint?: PaintState,
+  ): void;
   showGlyphs(run: GlyphRun): void;
-  drawImage(image: DrawImage, matrix: Matrix): void;
+  drawImage(image: DrawImage, matrix: Matrix, paint?: PaintState): void;
   clipPath?(path: Path, rule: FillRule, matrix: Matrix): void;
   saveClip?(): void;
   restoreClip?(): void;
+  beginTransparencyGroup?(request: TransparencyGroupRequest): void;
+  endTransparencyGroup?(): void;
+  setSoftMask?(
+    paintMask: (target: DrawTarget) => void,
+    options: SoftMaskOptions,
+  ): SoftMaskHandle | undefined;
 };

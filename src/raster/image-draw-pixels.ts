@@ -1,8 +1,9 @@
+import { compositePremultipliedPixel, type PaintOptions } from './composite.ts';
 import { RasterError } from './raster-error.ts';
+import type { Surface } from './surface.ts';
 
 const CHANNELS = 4;
 const MAX_CHANNEL = 255;
-const FULL_COVERAGE = 1 - 1e-9;
 const ALPHA_MAX = 255;
 
 export function resampleAlignedRow(
@@ -48,33 +49,25 @@ export function resampleAlignedRow(
 }
 
 export function blendPixel(
-  pixels: Uint8ClampedArray,
-  offset: number,
+  surface: Surface,
+  x: number,
+  y: number,
   red: number,
   green: number,
   blue: number,
   alpha: number,
   coverage: number,
+  paint?: PaintOptions,
 ): void {
-  if (coverage >= FULL_COVERAGE && alpha >= FULL_COVERAGE) {
-    pixels[offset] = clampChannel(Math.round(red));
-    pixels[offset + 1] = clampChannel(Math.round(green));
-    pixels[offset + 2] = clampChannel(Math.round(blue));
-    return;
-  }
-  const effectiveAlpha = Math.max(0, Math.min(1, alpha * coverage));
-  const inverse = 1 - effectiveAlpha;
-  pixels[offset] = clampChannel(Math.round(red * coverage + (pixels[offset] ?? 0) * inverse));
-  pixels[offset + 1] = clampChannel(
-    Math.round(green * coverage + (pixels[offset + 1] ?? 0) * inverse),
+  compositePremultipliedPixel(
+    surface,
+    x,
+    y,
+    red / MAX_CHANNEL,
+    green / MAX_CHANNEL,
+    blue / MAX_CHANNEL,
+    alpha,
+    coverage,
+    paint,
   );
-  pixels[offset + 2] = clampChannel(
-    Math.round(blue * coverage + (pixels[offset + 2] ?? 0) * inverse),
-  );
-}
-
-function clampChannel(value: number): number {
-  if (value <= 0) return 0;
-  if (value >= MAX_CHANNEL) return MAX_CHANNEL;
-  return value;
 }

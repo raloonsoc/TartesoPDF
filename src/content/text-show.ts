@@ -88,6 +88,10 @@ function emitRun(
     matrix: graphics.ctm,
     fill,
     stroke,
+    fillAlpha: graphics.fillAlpha,
+    strokeAlpha: graphics.strokeAlpha,
+    blendMode: graphics.blendMode,
+    softMask: graphics.softMask,
   };
   context.target.showGlyphs(run);
 }

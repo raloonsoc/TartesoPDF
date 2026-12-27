@@ -1,4 +1,5 @@
-import { type Clip, clipCoverageAt } from './clip-region.ts';
+import { clipCoverageAt, type Clip } from './clip-region.ts';
+import type { PaintOptions } from './composite.ts';
 import {
   MAX_BUFFERED_SOURCE_BYTES,
   MAX_IMAGE_DRAW_WORK,
@@ -12,7 +13,6 @@ import { blendPixel } from './image-draw-pixels.ts';
 import { RasterError } from './raster-error.ts';
 import type { Surface } from './surface.ts';
 
-const CHANNELS = 4;
 const MAX_CHANNEL = 255;
 const HALF = 0.5;
 const EDGE_EPSILON = 1e-9;
@@ -34,6 +34,7 @@ export function drawGeneral(
   matrix: RasterMatrix,
   budget?: ImageDrawBudget,
   clip?: Clip,
+  paint?: PaintOptions,
 ): void {
   const width = image.width;
   const height = image.height;
@@ -189,13 +190,15 @@ export function drawGeneral(
         coverage *= clipValue;
       }
       blendPixel(
-        surface.pixels,
-        (y * surface.width + x) * CHANNELS,
+        surface,
+        x,
+        y,
         sumRed / totalArea,
         sumGreen / totalArea,
         sumBlue / totalArea,
         sumAlpha / totalArea,
         coverage,
+        paint,
       );
     }
   }

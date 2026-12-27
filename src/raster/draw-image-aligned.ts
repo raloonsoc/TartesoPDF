@@ -1,4 +1,5 @@
 import { type Clip, clipCoverageAt } from './clip-region.ts';
+import type { PaintOptions } from './composite.ts';
 import {
   type ImageDrawBudget,
   chargeImageWork,
@@ -32,6 +33,7 @@ export function drawAligned(
   swapped: boolean,
   budget?: ImageDrawBudget,
   clip?: Clip,
+  paint?: PaintOptions,
 ): void {
   const width = image.width;
   const height = image.height;
@@ -156,6 +158,7 @@ export function drawAligned(
       outerCoverage,
       accumulator,
       clip,
+      paint,
     );
   }
 }
@@ -242,8 +245,8 @@ function writeAccumulatedLine(
   outerCoverage: number,
   accumulator: Float32Array,
   clip: Clip | undefined,
+  paint: PaintOptions | undefined,
 ): void {
-  const { pixels, width: surfaceWidth } = surface;
   for (let index = 0; index < innerCount; index++) {
     const inner = innerCoverage[index] ?? 0;
     if (inner <= 0) continue;
@@ -258,13 +261,15 @@ function writeAccumulatedLine(
       coverage *= clipValue;
     }
     blendPixel(
-      pixels,
-      (y * surfaceWidth + x) * CHANNELS,
+      surface,
+      x,
+      y,
       accumulator[offset] ?? 0,
       accumulator[offset + 1] ?? 0,
       accumulator[offset + 2] ?? 0,
       accumulator[offset + 3] ?? 0,
       coverage,
+      paint,
     );
   }
 }

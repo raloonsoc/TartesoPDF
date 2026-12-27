@@ -6,13 +6,13 @@ import {
   sampleRow,
   type Scanner,
 } from './band.ts';
-import { clipCoverageAt, type Clip } from './clip-region.ts';
+import { type Clip, clipCoverageAt } from './clip-region.ts';
+import { compositePixel, type PaintOptions } from './composite.ts';
 import { sortEvents } from './sort.ts';
 import type { Color, Surface } from './surface.ts';
 
 const MINIMUM_SCRATCH_CAPACITY = 16;
 const MAX_ROW_WORK = 4096;
-const CHANNELS = 4;
 const MAX_CHANNEL = 255;
 
 type Bounds = {
@@ -38,11 +38,12 @@ export function fillEdges(
   evenOdd: boolean,
   color: Color,
   clip?: Clip,
+  paint?: PaintOptions,
 ): void {
   if (edges.count === 0) return;
   const sink: CoverageSink = {
     writeRow(row, rowArea, rowCover, startColumn, endColumn) {
-      writeFillRow(surface, row, rowArea, rowCover, color, startColumn, endColumn, clip);
+      writeFillRow(surface, row, rowArea, rowCover, color, startColumn, endColumn, clip, paint);
     },
   };
   rasterizeEdges(
@@ -315,11 +316,13 @@ function writeFillRow(
   startColumn: number,
   endColumn: number,
   clip: Clip | undefined,
+  paint: PaintOptions | undefined,
 ): void {
   if (clip !== undefined && (row < clip.top || row >= clip.bottom)) return;
-  const { pixels, width } = surface;
-  const rowOffset = row * width * CHANNELS;
   let running = 0;
+  const sourceRed = color.red / MAX_CHANNEL;
+  const sourceGreen = color.green / MAX_CHANNEL;
+  const sourceBlue = color.blue / MAX_CHANNEL;
   for (let column = startColumn; column < endColumn; column++) {
     running += rowCover[column] ?? 0;
     const coverage = running + (rowArea[column] ?? 0);
@@ -330,22 +333,7 @@ function writeFillRow(
       effective *= clipCoverageAt(clip, column, row);
       if (effective <= 0) continue;
     }
-    if (effective >= 1) {
-      const pixel = rowOffset + column * CHANNELS;
-      pixels[pixel] = color.red;
-      pixels[pixel + 1] = color.green;
-      pixels[pixel + 2] = color.blue;
-      pixels[pixel + 3] = MAX_CHANNEL;
-      continue;
-    }
-    const pixel = rowOffset + column * CHANNELS;
-    const red = pixels[pixel] ?? 0;
-    const green = pixels[pixel + 1] ?? 0;
-    const blue = pixels[pixel + 2] ?? 0;
-    pixels[pixel] = Math.round(red + (color.red - red) * effective);
-    pixels[pixel + 1] = Math.round(green + (color.green - green) * effective);
-    pixels[pixel + 2] = Math.round(blue + (color.blue - blue) * effective);
-    pixels[pixel + 3] = MAX_CHANNEL;
+    compositePixel(surface, column, row, sourceRed, sourceGreen, sourceBlue, 1, effective, paint);
   }
 }
 

@@ -1,4 +1,5 @@
-import { applyExtGState, restoreGraphicsState, saveGraphicsState } from './graphics-state.ts';
+import { applyExtGState } from './extgstate.ts';
+import { restoreGraphicsState, saveGraphicsState } from './graphics-state.ts';
 import {
   type InterpreterContext,
   type OperatorHandler,
@@ -233,5 +234,6 @@ function opExtGState(
     context.graphics,
     context.recorder,
     context.fonts,
+    context,
   );
 }

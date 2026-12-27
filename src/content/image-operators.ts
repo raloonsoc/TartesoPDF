@@ -1,4 +1,5 @@
 import { drawFormXObject, readXObjectSubtype } from './form-xobject.ts';
+import { fillPaintFromState } from './graphics-state.ts';
 import { loadPageImage } from './image-cache.ts';
 import { findImageXObjectStream } from './image-xobject.ts';
 import type { InterpreterContext, OperatorHandler } from './interpreter-context.ts';
@@ -36,5 +37,11 @@ function opDrawXObject(
     e: 0,
     f: 1,
   };
-  context.target.drawImage(image, multiply(unitMatrix, context.graphics.ctm));
+  const paint = fillPaintFromState(context.graphics);
+  const ownSoftMask = stream.dictionary.entries.has('SMask');
+  context.target.drawImage(
+    image,
+    multiply(unitMatrix, context.graphics.ctm),
+    ownSoftMask && paint?.softMask !== undefined ? { ...paint, softMask: undefined } : paint,
+  );
 }

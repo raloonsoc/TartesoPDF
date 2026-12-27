@@ -1,4 +1,5 @@
 import type { Clip } from './clip-region.ts';
+import type { PaintOptions } from './composite.ts';
 import { drawAligned } from './draw-image-aligned.ts';
 import { drawGeneral } from './draw-image-general.ts';
 import type { ImageDrawBudget, RasterImage, RasterMatrix } from './image-draw-types.ts';
@@ -15,6 +16,7 @@ export function drawImage(
   matrix: RasterMatrix,
   budget?: ImageDrawBudget,
   clip?: Clip,
+  paint?: PaintOptions,
 ): void {
   if (
     !Number.isInteger(image.width) ||
@@ -52,12 +54,12 @@ export function drawImage(
     Math.abs(matrix.b) > tolerance &&
     Math.abs(matrix.c) > tolerance;
   if (noSwap) {
-    drawAligned(surface, image, matrix, false, budget, clip);
+    drawAligned(surface, image, matrix, false, budget, clip, paint);
     return;
   }
   if (swapped) {
-    drawAligned(surface, image, matrix, true, budget, clip);
+    drawAligned(surface, image, matrix, true, budget, clip, paint);
     return;
   }
-  drawGeneral(surface, image, matrix, budget, clip);
+  drawGeneral(surface, image, matrix, budget, clip, paint);
 }
