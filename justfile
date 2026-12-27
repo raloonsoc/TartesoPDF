@@ -22,4 +22,7 @@ build:
 arena ruta: build
     bun tests/arena/measure.ts {{ruta}}
 
+conformidad ruta *opciones: build
+    bun tests/arena/conformance.ts {{ruta}} {{opciones}}
+
 release-preflight: format-check lint test build
