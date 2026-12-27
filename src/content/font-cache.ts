@@ -106,18 +106,20 @@ export class FontCache {
       const fontFile3 = findFontFile(dictionary, descriptor, FONTFILE3_KEY);
       const toUnicode = dictionary.entries.get('ToUnicode') ?? undefined;
       const staticIssues: string[] = [];
-      let drawable = false;
+      let truetypeProgram: PdfObject | undefined;
+      let type1Program: PdfObject | undefined;
+      let cffProgram: PdfObject | undefined;
       if (subtype === TYPE3_SUBTYPE) {
         staticIssues.push(`La fuente /${baseName} es Type3 y no está admitida`);
       } else if (fontFile2 !== undefined) {
-        drawable = true;
+        truetypeProgram = fontFile2;
       } else if (fontFile !== undefined) {
-        staticIssues.push(`La fuente /${baseName} usa /FontFile y no está admitida`);
+        type1Program = fontFile;
       } else if (fontFile3 !== undefined) {
-        staticIssues.push(`La fuente /${baseName} usa /FontFile3 y no está admitida`);
+        cffProgram = fontFile3;
       } else {
         staticIssues.push(
-          `La fuente /${baseName} no tiene un programa TrueType incrustado (/FontFile2)`,
+          `La fuente /${baseName} no tiene un programa de fuente incrustado (/FontFile2, /FontFile3 o /FontFile)`,
         );
       }
       const font = createSimpleFont({
@@ -128,7 +130,9 @@ export class FontCache {
         hasEncoding: parsedEncoding.hasEncoding,
         symbolic,
         widths,
-        fontFile2: drawable ? fontFile2 : undefined,
+        fontFile2: truetypeProgram,
+        fontFile3: cffProgram,
+        fontFile: type1Program,
         toUnicode,
         reporter,
       });

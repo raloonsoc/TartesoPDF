@@ -1,11 +1,15 @@
 import type { CosDocument } from '../cos/document.ts';
 import type { PdfObject } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
+import { parseCff } from '../fonts/cff.ts';
 import { baseEncoding } from '../fonts/encodings.ts';
 import { FontError } from '../fonts/font-error.ts';
 import { unicodeForGlyphName } from '../fonts/glyph-names.ts';
+import type { OutlineFont } from '../fonts/outline-font.ts';
+import { glyphForOutlineCode } from '../fonts/simple-outline.ts';
 import { glyphForCode, type SimpleEncoding } from '../fonts/simple-truetype.ts';
-import { parseTrueType, type TrueTypeFont } from '../fonts/truetype.ts';
+import { type TrueTypeFont, parseTrueType } from '../fonts/truetype.ts';
+import { parseType1 } from '../fonts/type1.ts';
 import type { ParsedWidths } from './font-widths.ts';
 import type { Path } from './path.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
@@ -44,9 +48,15 @@ export type SimpleFontOptions = {
   readonly symbolic: boolean;
   readonly widths: ParsedWidths;
   readonly fontFile2: PdfObject | undefined;
+  readonly fontFile3?: PdfObject | undefined;
+  readonly fontFile?: PdfObject | undefined;
   readonly toUnicode: PdfObject | undefined;
   readonly reporter: FontProblemReporter;
 };
+
+type LoadedProgram =
+  | { readonly kind: 'truetype'; readonly font: TrueTypeFont }
+  | { readonly kind: 'outline'; readonly font: OutlineFont };
 
 const SIMPLE_CODE_COUNT = 256;
 
@@ -58,8 +68,9 @@ class SimpleFont implements PdfFont {
   readonly bytesPerCode: 1 = 1;
   private readonly outlines = new Map<number, Path | undefined>();
   private readonly unicodeCache = new Map<number, string | undefined>();
+  private readonly glyphs = new Map<number, number>();
   private programChecked = false;
-  private program: TrueTypeFont | undefined;
+  private program: LoadedProgram | undefined;
   private programIssue: string | undefined;
   private toUnicodeChecked = false;
   private toUnicodeMap: readonly (string | undefined)[] | undefined;
@@ -76,9 +87,20 @@ class SimpleFont implements PdfFont {
     if (code >= SIMPLE_CODE_COUNT) return 0;
     const program = this.ensureProgram();
     if (program === undefined) return 0;
-    const glyph = glyphForCode(program, this.options.encoding, code);
+    const glyph = this.glyphFor(program, code);
     if (glyph === 0) return 0;
-    return program.advanceWidth(glyph) / program.unitsPerEm;
+    try {
+      const advance = program.font.advanceWidth(glyph);
+      return advance / program.font.unitsPerEm;
+    } catch (error) {
+      if (error instanceof FontError) {
+        this.options.reporter.report(
+          `No se pudo leer el glifo ${code} de la fuente /${this.options.name}: ${error.message}`,
+        );
+        return 0;
+      }
+      throw error;
+    }
   }
 
   outline(code: number): Path | undefined {
@@ -103,16 +125,24 @@ class SimpleFont implements PdfFont {
     return value;
   }
 
+  private hasProgram(): boolean {
+    return (
+      this.options.fontFile2 !== undefined ||
+      this.options.fontFile !== undefined ||
+      this.options.fontFile3 !== undefined
+    );
+  }
+
   private computeOutline(code: number): Path | undefined {
-    if (this.options.fontFile2 === undefined) return undefined;
+    if (!this.hasProgram()) return undefined;
     const program = this.ensureProgram();
     if (program === undefined) return undefined;
-    const glyph = glyphForCode(program, this.options.encoding, code);
+    const glyph = this.glyphFor(program, code);
     if (glyph === 0) return undefined;
     try {
-      const outline = program.outline(glyph);
+      const outline = program.font.outline(glyph);
       if (outline.verbs.length === 0) return undefined;
-      const scale = 1 / program.unitsPerEm;
+      const scale = 1 / program.font.unitsPerEm;
       const points = new Float64Array(outline.points.length);
       for (let index = 0; index < outline.points.length; index++) {
         points[index] = (outline.points[index] ?? 0) * scale;
@@ -129,24 +159,43 @@ class SimpleFont implements PdfFont {
     }
   }
 
-  private ensureProgram(): TrueTypeFont | undefined {
+  private glyphFor(program: LoadedProgram, code: number): number {
+    const cached = this.glyphs.get(code);
+    if (cached !== undefined) return cached;
+    let glyph: number;
+    if (program.kind === 'truetype') {
+      glyph = glyphForCode(program.font, this.options.encoding, code);
+    } else {
+      glyph = glyphForOutlineCode(
+        program.font,
+        this.options.encoding,
+        this.options.hasEncoding,
+        code,
+      );
+    }
+    this.glyphs.set(code, glyph);
+    return glyph;
+  }
+
+  private ensureProgram(): LoadedProgram | undefined {
     if (!this.programChecked) {
       this.programChecked = true;
-      const fontFile2 = this.options.fontFile2;
-      if (fontFile2 !== undefined) {
-        try {
-          const stream = this.options.document.resolve(fontFile2);
-          if (stream === null || typeof stream !== 'object' || stream.kind !== 'stream') {
-            throw new FontError('El /FontFile2 no es un stream');
-          }
-          const bytes = this.options.document.readStream(stream);
-          this.program = parseTrueType(bytes);
-        } catch (error) {
-          if (error instanceof FontError || error instanceof PdfError) {
-            this.programIssue = `No se pudo leer el programa de la fuente /${this.options.name}: ${error.message}`;
-          } else {
-            throw error;
-          }
+      try {
+        if (this.options.fontFile2 !== undefined) {
+          const bytes = this.readProgram(this.options.fontFile2);
+          this.program = { kind: 'truetype', font: parseTrueType(bytes) };
+        } else if (this.options.fontFile !== undefined) {
+          const bytes = this.readProgram(this.options.fontFile);
+          this.program = { kind: 'outline', font: parseType1(bytes) };
+        } else if (this.options.fontFile3 !== undefined) {
+          const bytes = this.readProgram(this.options.fontFile3);
+          this.program = { kind: 'outline', font: parseCff(bytes) };
+        }
+      } catch (error) {
+        if (error instanceof FontError || error instanceof PdfError) {
+          this.programIssue = `No se pudo leer el programa de la fuente /${this.options.name}: ${error.message}`;
+        } else {
+          throw error;
         }
       }
     }
@@ -154,15 +203,32 @@ class SimpleFont implements PdfFont {
     return this.program;
   }
 
+  private readProgram(object: PdfObject): Uint8Array {
+    const stream = this.options.document.resolve(object);
+    if (stream === null || typeof stream !== 'object' || stream.kind !== 'stream') {
+      throw new FontError('El programa de fuente incrustado no es un stream');
+    }
+    return this.options.document.readStream(stream);
+  }
+
   private computeUnicode(code: number): string | undefined {
     this.ensureToUnicode();
     const mapped = this.toUnicodeMap?.[code];
     if (mapped !== undefined) return mapped;
-    let name: string | undefined;
-    if (this.options.encodingNames !== undefined) {
-      name = this.options.encodingNames[code];
-    } else if (!this.options.symbolic && !this.options.hasEncoding) {
-      name = baseEncoding('StandardEncoding')[code];
+    const names = this.options.encodingNames;
+    let name = names?.[code];
+    if (name === undefined) {
+      const outlineProgram =
+        this.options.fontFile !== undefined || this.options.fontFile3 !== undefined;
+      if (!this.options.hasEncoding && outlineProgram) {
+        const program = this.ensureProgram();
+        if (program?.kind === 'outline') name = program.font.encodingNameForCode(code);
+        else if (program === undefined && !this.options.symbolic) {
+          name = baseEncoding('StandardEncoding')[code];
+        }
+      } else if (names === undefined && !this.options.hasEncoding && !this.options.symbolic) {
+        name = baseEncoding('StandardEncoding')[code];
+      }
     }
     if (name === undefined || name.length === 0) return undefined;
     return unicodeForGlyphName(name);
