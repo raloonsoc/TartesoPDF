@@ -29,7 +29,7 @@ export function parseDefaultAppearance(
     if (operator === 'Tf') {
       const [name, size] = operands.slice(-2);
       if (name !== null && typeof name === 'object' && name.kind === 'name') fontName = name.value;
-      if (typeof size === 'number' && size > 0) fontSize = size;
+      if (typeof size === 'number') fontSize = Math.max(size, 0);
       return;
     }
     const count = COLOR_COMPONENTS.get(operator);

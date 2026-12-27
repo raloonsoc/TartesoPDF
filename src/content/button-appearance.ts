@@ -8,6 +8,7 @@ import { FieldFont } from './field-font.ts';
 import { ZAPF_DINGBATS } from './field-fallback-fonts.ts';
 import { writeTextLine } from './field-text.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
+import type { PdfFont } from './simple-font.ts';
 import { writeSingleLine } from './text-field-appearance.ts';
 
 const MARK_SCALE = 0.8;
@@ -34,7 +35,10 @@ export function writeMark(
 ): void {
   if (state === undefined || state === OFF_STATE) return;
   const { builder, frame, color } = content;
-  const code = readCaption(context.document, content) ?? (kind === 'radio' ? DOT_CODE : CHECK_CODE);
+  const dingbats = context.fonts.getFont(ZAPF_DINGBATS, context.recorder).font;
+  const code =
+    visibleMark(dingbats, readCaption(context.document, content)) ??
+    (kind === 'radio' ? DOT_CODE : CHECK_CODE);
   const side = Math.min(frame.width, frame.height);
   if (kind === 'radio' && code === DOT_CODE) {
     builder.write(color);
@@ -43,11 +47,16 @@ export function writeMark(
     builder.write('f');
     return;
   }
-  const dingbats = context.fonts.getFont(ZAPF_DINGBATS, context.recorder).font;
   const character = dingbats.unicode(code.charCodeAt(0), 1) ?? '';
   const glyphs = new FieldFont(context, ZAPF_DINGBATS).shape(character);
   const size = content.size > 0 ? content.size : side * MARK_SCALE;
   const width = (glyphs[0]?.advance ?? 0) * size;
   const y = (frame.height - size * MARK_HEIGHT) / HALF;
   writeTextLine(builder, glyphs, { size, color }, (frame.width - width) / HALF, y);
+}
+
+function visibleMark(dingbats: PdfFont, caption: string | undefined): string | undefined {
+  const mark = caption?.trim().charAt(0) ?? '';
+  if (mark === '' || dingbats.outline(mark.charCodeAt(0), 1) === undefined) return undefined;
+  return mark;
 }

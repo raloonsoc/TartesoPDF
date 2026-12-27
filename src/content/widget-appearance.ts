@@ -5,6 +5,7 @@ import { writeCaption, writeMark } from './button-appearance.ts';
 import { writeChoiceField } from './choice-field-appearance.ts';
 import { parseDefaultAppearance } from './default-appearance.ts';
 import { type Field, fieldEntry, fieldNumber } from './field-attributes.ts';
+import type { FieldCache } from './field-cache.ts';
 import type { FieldContent } from './field-content.ts';
 import { FieldFont } from './field-font.ts';
 import { findDefaultFont, type ResourceOwner } from './font-lookup.ts';
@@ -23,6 +24,7 @@ type WidgetRequest = {
   readonly state: string | undefined;
   readonly existing: PdfStream | undefined;
   readonly budget: GenerationBudget;
+  readonly cache: FieldCache;
 };
 
 export function generateWidgetAppearance(
@@ -46,7 +48,8 @@ export function generateWidgetAppearance(
   builder.write('W n');
   const content = readContent(context, request, frame, builder);
   if (type.value === 'Tx') writeTextField(document, field, content, context.recorder);
-  else if (type.value === 'Ch') writeChoiceField(document, field, content, context.recorder);
+  else if (type.value === 'Ch')
+    writeChoiceField(document, field, content, request.cache, context.recorder);
   else if ((flags & PUSHBUTTON_FLAG) !== 0) writeCaption(document, content);
   else writeMark(context, content, radio ? 'radio' : 'check', request.state);
   builder.write('Q');

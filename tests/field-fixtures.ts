@@ -13,13 +13,16 @@ export type FieldSpec = {
   readonly form?: string;
   readonly font?: string;
   readonly page?: string;
+  readonly catalog?: string;
   readonly objects?: readonly (readonly [number, PdfFixture])[];
 };
 
 export function fieldPage(spec: FieldSpec): PageSpec {
   return {
-    page: `/Annots [10 0 R] ${spec.page ?? ''}`,
-    catalog: `/AcroForm << /Fields [10 0 R] /DR << /Font << /F ${FONT_OBJECT} 0 R >> >> ${spec.form ?? ''} >>`,
+    page: spec.page || '/Annots [10 0 R]',
+    catalog:
+      spec.catalog ??
+      `/AcroForm << /Fields [10 0 R] /DR << /Font << /F ${FONT_OBJECT} 0 R >> >> ${spec.form ?? ''} >>`,
     objects: [
       [10, `<< /Type /Annot /Subtype /Widget ${spec.widget} >>`],
       [FONT_OBJECT, spec.font ?? COURIER],

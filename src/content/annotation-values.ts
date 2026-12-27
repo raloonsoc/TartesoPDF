@@ -2,6 +2,8 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfName, PdfObject } from '../cos/objects.ts';
 import { asDictionary } from '../cos/page-attributes.ts';
 
+export const ITEM_WORK = 64;
+
 export function pdfName(value: string): PdfName {
   return { kind: 'name', value };
 }
@@ -61,8 +63,10 @@ export function numberList(
 ): readonly number[] | undefined {
   const items = arrayItems(document, object);
   if (items === undefined) return undefined;
+  const read = items.slice(0, maxItems);
+  document.chargeWork((read.length + 1) * ITEM_WORK);
   const numbers: number[] = [];
-  for (const item of items.slice(0, maxItems)) {
+  for (const item of read) {
     const value = document.resolve(item);
     if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
     numbers.push(value);

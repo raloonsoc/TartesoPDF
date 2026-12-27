@@ -171,7 +171,7 @@ describe('campos de selección', () => {
     expect(textOf({ widget })).toBe('Beta');
   });
 
-  test.each([['/V (c)'], ['/V (x) /I [2]']])(
+  test.each([['/V (c)'], ['/V (c) /I [0]']])(
     'una lista resalta la selección de %s desde /TI',
     (selection) => {
       const widget = `/FT /Ch /Rect [10 10 90 60] /DA (/F 10 Tf 0 g) ${options} /TI 1 ${selection}`;

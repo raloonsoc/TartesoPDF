@@ -5,6 +5,7 @@ import { counterRotation, fitToRectangle, readRectangle } from './annotation-pla
 import { nameEntry } from './annotation-values.ts';
 import { type AppearancePass, selectAppearance } from './appearance-selection.ts';
 import { readFormSettings } from './field-attributes.ts';
+import { createFieldCache } from './field-cache.ts';
 import { readFormGeometry } from './form-geometry.ts';
 import { drawFormXObject } from './form-xobject.ts';
 import { createGenerationBudget } from './generated-appearance.ts';
@@ -53,7 +54,8 @@ export function drawAnnotations(
   pageMatrix: Matrix,
 ): void {
   const pass: AppearancePass = {
-    settings: readFormSettings(context.document),
+    settings: readFormSettings(context.document, context.recorder),
+    cache: createFieldCache(),
     budget: createGenerationBudget(),
   };
   for (const item of annotations) {

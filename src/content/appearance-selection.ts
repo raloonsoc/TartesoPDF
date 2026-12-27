@@ -4,6 +4,7 @@ import { dictionaryEntry, nameEntry } from './annotation-values.ts';
 import type { Placement } from './annotation-placement.ts';
 import { buttonState, OFF_STATE } from './button-state.ts';
 import { type Field, fieldEntry, type FormSettings, readField } from './field-attributes.ts';
+import type { FieldCache } from './field-cache.ts';
 import type { GenerationBudget } from './generated-appearance.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
 import { generateMarkupAppearance, type PlacedAppearance } from './markup-appearance.ts';
@@ -13,9 +14,13 @@ import { generateWidgetAppearance } from './widget-appearance.ts';
 export type AppearancePass = {
   readonly settings: FormSettings;
   readonly budget: GenerationBudget;
+  readonly cache: FieldCache;
 };
 
-type Existing = { readonly stream: PdfStream | undefined; readonly state: string | undefined };
+type Normal = {
+  readonly stream: PdfStream | undefined;
+  readonly states: PdfDictionary | undefined;
+};
 
 export function selectAppearance(
   context: InterpreterContext,
@@ -24,28 +29,38 @@ export function selectAppearance(
   pass: AppearancePass,
 ): PlacedAppearance | undefined {
   const { document } = context;
+  const normal = readNormal(context, annotation);
+  const declared =
+    normal.stream ?? stateStream(context, normal, declaredState(context, annotation));
   if (nameEntry(document, annotation, 'Subtype') !== 'Widget') {
-    const { stream } = readAppearance(context, annotation, undefined);
-    if (stream !== undefined) return placed(stream);
+    if (declared !== undefined) return placed(declared);
     const form = pass.settings.dictionary;
     return generateMarkupAppearance(context, { annotation, form, budget: pass.budget });
   }
   const field = readField(document, annotation, pass.settings);
-  const existing = readAppearance(context, annotation, field);
-  if (!needsGeneration(context, field, existing)) return placed(existing.stream);
+  let existing = declared;
   try {
+    const kind = fieldKind(context, field);
+    let state: string | undefined;
+    if (kind === 'Btn' && normal.stream === undefined) {
+      const button = { document, cache: pass.cache, recorder: context.recorder };
+      state = buttonState(button, field, normal.states);
+      existing = stateStream(context, normal, state);
+    }
+    if (!needsGeneration(context, field, kind, existing, state, normal)) return placed(existing);
     const generated = generateWidgetAppearance(context, {
       field,
       rectangle: rectangle(),
-      state: existing.state,
-      existing: existing.stream,
+      state,
+      existing,
       budget: pass.budget,
+      cache: pass.cache,
     });
-    return placed(generated ?? existing.stream);
+    return placed(generated ?? existing);
   } catch (error) {
-    if (!(error instanceof PdfError) || existing.stream === undefined) throw error;
+    if (!(error instanceof PdfError) || existing === undefined) throw error;
     addProblem(context.recorder, `No se pudo rehacer la apariencia de un campo: ${error.message}`);
-    return placed(existing.stream);
+    return placed(existing);
   }
 }
 
@@ -53,55 +68,50 @@ function placed(stream: PdfStream | undefined): PlacedAppearance | undefined {
   return stream === undefined ? undefined : { stream, rectangle: undefined };
 }
 
-function needsGeneration(context: InterpreterContext, field: Field, existing: Existing): boolean {
-  const { document } = context;
-  const type = fieldEntry(document, field, 'FT');
-  const kind = type !== null && typeof type === 'object' && type.kind === 'name' ? type.value : '';
+function fieldKind(context: InterpreterContext, field: Field): string {
+  const type = fieldEntry(context.document, field, 'FT');
+  return type !== null && typeof type === 'object' && type.kind === 'name' ? type.value : '';
+}
+
+function needsGeneration(
+  context: InterpreterContext,
+  field: Field,
+  kind: string,
+  existing: PdfStream | undefined,
+  state: string | undefined,
+  normal: Normal,
+): boolean {
   if (kind === 'Tx' || kind === 'Ch') {
-    if (existing.stream === undefined) return true;
-    return field.settings.needAppearances && fieldEntry(document, field, 'V') !== null;
+    if (existing === undefined) return true;
+    return field.settings.needAppearances && fieldEntry(context.document, field, 'V') !== null;
   }
-  return (
-    existing.stream === undefined && !(existing.state === OFF_STATE && hasStates(context, field))
-  );
+  return existing === undefined && !(state === OFF_STATE && normal.states !== undefined);
 }
 
-function hasStates(context: InterpreterContext, field: Field): boolean {
-  return normalStates(context, field.widget) !== undefined;
+function declaredState(context: InterpreterContext, annotation: PdfDictionary): string | undefined {
+  return nameEntry(context.document, annotation, 'AS');
 }
 
-function normalStates(
-  context: InterpreterContext,
-  annotation: PdfDictionary,
-): PdfDictionary | undefined {
-  const appearances = dictionaryEntry(context.document, annotation, 'AP');
-  return dictionaryEntry(context.document, appearances, 'N');
-}
-
-function readAppearance(
-  context: InterpreterContext,
-  annotation: PdfDictionary,
-  field: Field | undefined,
-): Existing {
+function readNormal(context: InterpreterContext, annotation: PdfDictionary): Normal {
   const { document } = context;
   const appearances = dictionaryEntry(document, annotation, 'AP');
   const normal = document.resolve(appearances?.entries.get('N') ?? null);
-  const states =
-    normal !== null && typeof normal === 'object' && normal.kind === 'dictionary'
-      ? normal
-      : undefined;
-  const state =
-    field === undefined
-      ? nameEntry(document, annotation, 'AS')
-      : buttonState(document, field, states);
-  if (normal !== null && typeof normal === 'object' && normal.kind === 'stream') {
-    return { stream: normal, state };
+  if (normal === null || typeof normal !== 'object') {
+    return { stream: undefined, states: undefined };
   }
-  if (states === undefined || state === undefined) return { stream: undefined, state };
-  const selected = document.resolve(states.entries.get(state) ?? null);
-  const stream =
-    selected !== null && typeof selected === 'object' && selected.kind === 'stream'
-      ? selected
-      : undefined;
-  return { stream, state };
+  if (normal.kind === 'stream') return { stream: normal, states: undefined };
+  const states = normal.kind === 'dictionary' ? normal : undefined;
+  return { stream: undefined, states };
+}
+
+function stateStream(
+  context: InterpreterContext,
+  normal: Normal,
+  state: string | undefined,
+): PdfStream | undefined {
+  if (state === undefined) return undefined;
+  const selected = context.document.resolve(normal.states?.entries.get(state) ?? null);
+  return selected !== null && typeof selected === 'object' && selected.kind === 'stream'
+    ? selected
+    : undefined;
 }
