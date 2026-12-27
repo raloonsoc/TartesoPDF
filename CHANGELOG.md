@@ -11,3 +11,4 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 - Dibuja formas y colores de cada página y escribe cada imagen en formato PPM.
 - Dibuja texto con fuentes TrueType incrustadas y permite recuperar su texto y posición.
 - Dibuja las fuentes estándar no incrustadas con sustitutos libres incluidos en el ejecutable.
+- Dibuja las imágenes escaneadas en blanco y negro comprimidas con CCITTFaxDecode (Grupo 3 y Grupo 4) y JBIG2Decode, incluidos los segmentos compartidos de /JBIG2Globals.
