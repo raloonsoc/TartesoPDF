@@ -158,7 +158,8 @@ describe('Caracteres que la región preferida no tiene', () => {
   test.each(['Identity', 'Korea1'])(
     'un carácter CJK que ninguna región tiene avisa en %s',
     (ordering) => {
-      const result = draw({ ordering, text: '\u{2ebf0}' });
+      const toUnicode = '1 beginbfchar\n<fff0> <d87adff0>\nendbfchar';
+      const result = render({ ...identityFont({ ordering, text: 'A' }), toUnicode }, 0xfff0);
       expect(result.ink).toBe(0);
       expect(result.problems).toBe(1);
       expect(result.text).toBe('\u{2ebf0}');
