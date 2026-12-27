@@ -7,6 +7,7 @@ export type RasterSoftMask = {
   readonly width: number;
   readonly height: number;
   readonly values: Float32Array;
+  readonly outside?: number;
 };
 
 export type KnockoutBackdrop = {
@@ -149,7 +150,7 @@ export function compositePremultipliedPixel(
 
 export function softMaskValue(mask: RasterSoftMask, x: number, y: number): number {
   if (x < mask.left || x >= mask.left + mask.width || y < mask.top || y >= mask.top + mask.height) {
-    return 0;
+    return mask.outside ?? 0;
   }
   const index = (y - mask.top) * mask.width + (x - mask.left);
   const value = mask.values[index];

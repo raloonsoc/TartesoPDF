@@ -1,3 +1,4 @@
+import { paintsNothing } from './color-space.ts';
 import type { PdfObject, PdfString } from '../cos/objects.ts';
 import type { Color, GlyphRun, PaintSource } from './draw-target.ts';
 import { strokeStyleFromState } from './graphics-state.ts';
@@ -69,8 +70,8 @@ function emitRun(
   }
   let fill: Color | undefined;
   let fillSource: PaintSource | undefined;
-  if (renderModePaintsFill(graphics.renderMode) && graphics.fillSpace !== 'unsupported') {
-    if (graphics.fillSpace === 'pattern') {
+  if (renderModePaintsFill(graphics.renderMode) && !paintsNothing(graphics.fillSpace)) {
+    if (graphics.fillSpace.kind === 'pattern') {
       fillSource = fillPatternSource(context);
       if (fillSource !== undefined) fill = graphics.fillColor;
     } else {
@@ -79,8 +80,8 @@ function emitRun(
   }
   let stroke: GlyphRun['stroke'];
   let strokeSource: PaintSource | undefined;
-  if (renderModePaintsStroke(graphics.renderMode) && graphics.strokeSpace !== 'unsupported') {
-    if (graphics.strokeSpace === 'pattern') {
+  if (renderModePaintsStroke(graphics.renderMode) && !paintsNothing(graphics.strokeSpace)) {
+    if (graphics.strokeSpace.kind === 'pattern') {
       strokeSource = strokePatternSource(context);
       if (strokeSource !== undefined) {
         stroke = { color: graphics.strokeColor, style: strokeStyleFromState(graphics) };

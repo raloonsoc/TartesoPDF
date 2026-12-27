@@ -93,7 +93,7 @@ test('sc anota un problema si el número de componentes no coincide', () => {
 test('resuelve espacios de color con nombre y sus formas CalGray, CalRGB e ICCBased', () => {
   const { recording, report } = interpretContent({
     contents:
-      '/MiGray cs 0.5 sc 0 0 10 10 re f ' +
+      '/MiGray cs 0.25 sc 0 0 10 10 re f ' +
       '/MiRGB cs 1 0 0 sc 0 0 10 10 re f ' +
       '/MiCMYK cs 0 1 1 0 sc 0 0 10 10 re f ' +
       '/IccGray cs 1 sc 0 0 10 10 re f ' +
@@ -105,8 +105,9 @@ test('resuelve espacios de color con nombre y sus formas CalGray, CalRGB e ICCBa
     extraObjects: [
       [
         10,
-        '<< /MiGray [/CalGray << /WhitePoint [1 1 1] >>] ' +
-          '/MiRGB [/CalRGB << /WhitePoint [1 1 1] >>] ' +
+        '<< /MiGray [/CalGray << /WhitePoint [0.9505 1 1.089] >>] ' +
+          '/MiRGB [/CalRGB << /WhitePoint [0.9505 1 1.089] /Matrix ' +
+          '[0.4124 0.2126 0.0193 0.3576 0.7152 0.1192 0.1805 0.0722 0.9505] >>] ' +
           '/MiCMYK [/ICCBased 11 0 R] ' +
           '/IccGray [/ICCBased 12 0 R] ' +
           '/IccRgb [/ICCBased 13 0 R] ' +
@@ -122,7 +123,7 @@ test('resuelve espacios de color con nombre y sus formas CalGray, CalRGB e ICCBa
 
   expect(report.problemCount).toBe(0);
   expect(recording.fills.map((fill) => fill.color)).toEqual([
-    { red: 128, green: 128, blue: 128 },
+    { red: 137, green: 137, blue: 137 },
     { red: 255, green: 0, blue: 0 },
     { red: 255, green: 0, blue: 0 },
     { red: 255, green: 255, blue: 255 },
@@ -152,7 +153,7 @@ test('un espacio no admitido anota un problema y suprime la pintura hasta cambia
 test('un espacio no admitido en el trazo no suprime el relleno', () => {
   const { recording, report } = interpretContent({
     contents: '/Sep CS 0 0 10 10 re B',
-    resources: '<< /ColorSpace << /Sep [/Lab << /WhitePoint [1 1 1] >>] >> >>',
+    resources: '<< /ColorSpace << /Sep [/Desconocido << >>] >> >>',
   });
 
   expect(report.problemCount).toBe(1);

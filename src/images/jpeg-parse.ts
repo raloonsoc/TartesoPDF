@@ -1,7 +1,7 @@
 import { ImageError } from './image-error.ts';
 import { buildHuffmanTable } from './jpeg-huffman.ts';
 import {
-  MAX_IMAGE_COMPONENTS,
+  MAX_JPEG_COMPONENTS,
   MAX_IMAGE_DIMENSION,
   MAX_IMAGE_PIXELS,
   MAX_JPEG_SEGMENTS,
@@ -161,7 +161,7 @@ function parseFrame(payload: Uint8Array, progressive: boolean): JpegFrame {
     throw new ImageError(`Dimensiones JPEG fuera de los límites: ${width} × ${height}`);
   }
   const count = payload[5] ?? 0;
-  if (count < 1 || count > MAX_IMAGE_COMPONENTS || count === 2) {
+  if (count < 1 || count > MAX_JPEG_COMPONENTS || count === 2) {
     throw new ImageError(`Número de componentes JPEG no admitido: ${count}`);
   }
   if (payload.length < 6 + count * 3) throw new ImageError('Segmento SOF de JPEG truncado');

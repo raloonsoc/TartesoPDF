@@ -1,8 +1,9 @@
 import type { CosDocument } from '../cos/document.ts';
+import type { ColorSpace } from './color-space.ts';
 import type { PdfDictionary, PdfObject, PdfStream } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { unpackSamples } from '../images/samples.ts';
-import { resolveImageColorSpace } from './color-space.ts';
+import { resolveColorSpace } from './color-space-parse.ts';
 import { createComponentRows, type ComponentRows } from './image-component-rows.ts';
 import { readBitsPerComponent, readDecodeArray, readImageDimensions } from './image-fields.ts';
 
@@ -67,11 +68,11 @@ function readSoftMask(
   verifyMaskDimensions(document, dictionary, width, height, '/SMask');
   const colorSpaceObject = dictionary.entries.get('ColorSpace');
   if (colorSpaceObject === undefined) throw new PdfError('/SMask no tiene /ColorSpace');
-  const colorSpace = resolveImageColorSpace(document, resources, colorSpaceObject);
-  if (colorSpace.kind !== 'supported' || colorSpace.space !== 'gray') {
+  const colorSpace = resolveColorSpace(document, resources, colorSpaceObject);
+  if (colorSpace.kind !== 'supported' || !isGray(colorSpace.space)) {
     throw new PdfError('/SMask debe usar el espacio de color DeviceGray');
   }
-  const decode = readDecodeArray(document, dictionary, 1);
+  const decode = readDecodeArray(document, dictionary, [0, 1]);
   const bitsPerComponent = readBitsPerComponent(document, dictionary);
   const rows = createComponentRows(document, stream, {
     width,
@@ -297,6 +298,10 @@ function invertRows(rows: Iterator<Uint8Array>, width: number): Iterator<Uint8Ar
       return { done: false, value: output };
     },
   };
+}
+
+function isGray(space: ColorSpace): boolean {
+  return space.kind === 'gray' || space.kind === 'cal-gray';
 }
 
 function isTrue(document: CosDocument, entry: PdfObject | undefined): boolean {
