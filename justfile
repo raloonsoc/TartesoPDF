@@ -25,4 +25,7 @@ arena ruta: build
 conformidad ruta *opciones: build
     bun tests/arena/conformance.ts {{ruta}} {{opciones}}
 
+frio *opciones: build
+    bun tests/cold/measure.ts {{opciones}}
+
 release-preflight: format-check lint test build

@@ -1,0 +1,115 @@
+import { basename } from 'node:path';
+import { percentText } from '../arena/format-report.ts';
+import { formatTable } from '../arena/table.ts';
+import type { RasterFunction } from './profile.ts';
+
+const AREAS = {
+  'cobertura y barrido': ['coverage', 'band'],
+  'ordenación de aristas': ['edges', 'sort'],
+  'composición y relleno': ['composite', 'blend', 'fill', 'fill-source', 'surface'],
+  aplanado: ['flatten', 'path', 'simplify'],
+  'trazos y guiones': ['stroke', 'dash', 'outline', 'shape'],
+  recorte: ['clip', 'clip-region'],
+  imágenes: [
+    'draw-image',
+    'draw-image-aligned',
+    'draw-image-covered',
+    'draw-image-general',
+    'image-cell-area',
+    'image-draw-pixels',
+    'image-draw-types',
+    'image-grid',
+    'reduce-plane',
+  ],
+  transparencia: ['transparency', 'object-backdrop'],
+  'mallas y otros': ['mesh', 'paint-source', 'raster-error'],
+} as const;
+
+export type RasterArea = keyof typeof AREAS;
+
+const TOP_FUNCTIONS = 15;
+const DECIMALS = 1;
+
+function isArea(name: string): name is RasterArea {
+  return Object.hasOwn(AREAS, name);
+}
+
+const AREA_NAMES = Object.keys(AREAS).filter(isArea);
+
+export function rasterArea(file: string): RasterArea | undefined {
+  const stem = basename(file, '.ts');
+  return AREA_NAMES.find((area) => AREAS[area].some((entry) => entry === stem));
+}
+
+export type RasterShare = {
+  readonly label: string;
+  readonly pageMicros: number;
+  readonly pageMilliseconds: number | undefined;
+  readonly functions: readonly RasterFunction[];
+};
+
+export function rasterAreaTable(documents: readonly RasterShare[]): string {
+  const rows = AREA_NAMES.map((area) => [
+    area,
+    ...documents.map((document) => {
+      const micros = document.functions
+        .filter((entry) => rasterArea(entry.file) === area)
+        .reduce((sum, entry) => sum + entry.micros, 0);
+      return percentText(micros, document.pageMicros);
+    }),
+  ]);
+  return formatTable(['Grupo de raster', ...documents.map((document) => document.label)], rows, [
+    'left',
+    ...documents.map(() => 'right' as const),
+  ]);
+}
+
+type FunctionCost = {
+  readonly name: string;
+  readonly file: string;
+  total: number;
+  topLabel: string;
+  top: number;
+};
+
+export function rasterFunctionTable(documents: readonly RasterShare[]): string {
+  const costs = new Map<string, FunctionCost>();
+  let whole = 0;
+  for (const document of documents) {
+    if (document.pageMilliseconds === undefined || document.pageMicros === 0) continue;
+    for (const entry of document.functions) {
+      const spent = (entry.micros / document.pageMicros) * document.pageMilliseconds;
+      const key = `${entry.file} ${entry.name}`;
+      const cost = costs.get(key) ?? {
+        name: entry.name,
+        file: basename(entry.file),
+        total: 0,
+        topLabel: document.label,
+        top: 0,
+      };
+      cost.total += spent;
+      if (spent > cost.top) {
+        cost.top = spent;
+        cost.topLabel = document.label;
+      }
+      costs.set(key, cost);
+      whole += spent;
+    }
+  }
+  const rows = [...costs.values()]
+    .sort((left, right) => right.total - left.total)
+    .slice(0, TOP_FUNCTIONS)
+    .map((cost) => [
+      cost.name,
+      cost.file,
+      cost.total.toFixed(DECIMALS),
+      percentText(cost.total, whole),
+      cost.topLabel,
+      cost.top.toFixed(DECIMALS),
+    ]);
+  return formatTable(
+    ['Función', 'Fichero', 'ms (suma)', '% de raster', 'Documento que más aporta', 'sus ms'],
+    rows,
+    ['left', 'left', 'right', 'right', 'left', 'right'],
+  );
+}
