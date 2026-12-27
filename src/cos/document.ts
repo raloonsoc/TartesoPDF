@@ -59,6 +59,7 @@ export class CosDocument {
   private remainingDecryptedBytes: number;
   private pageBudget: PageBudget | undefined = undefined;
   private reportDamage: ((message: string) => void) | undefined = undefined;
+  private opening = true;
   private readonly encryption: DocumentEncryption | undefined;
   private readonly encryptedObjectNumber: number | undefined;
 
@@ -148,6 +149,10 @@ export class CosDocument {
       this.pageBudget = previousBudget;
       this.reportDamage = previousReport;
     }
+  }
+
+  finishOpening(): void {
+    this.opening = false;
   }
 
   chargeWork(units: number): void {
@@ -342,7 +347,7 @@ export class CosDocument {
     const data = this.readEncodedStream(value);
     const limit = Math.min(MAX_DECODED_STREAM_BYTES, this.remainingRetainedBytes);
     const budget = this.pageBudget;
-    const deadline = createOpenDeadline(this.limits);
+    const deadline = this.opening ? this.checkOpenDeadline : createOpenDeadline(this.limits);
     const bytes = decodeStream(
       data,
       dictionary,

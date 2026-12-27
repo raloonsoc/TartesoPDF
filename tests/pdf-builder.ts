@@ -25,6 +25,7 @@ export function buildCompressedPdf(
   objects: ReadonlyMap<number, PdfFixture>,
   trailerEntries = '',
   objectStreamEntries = '',
+  compress: (data: Uint8Array) => Uint8Array = deflateSync,
 ): Uint8Array {
   const pdf = new PdfBuilder();
   const streamNumber = highestNumber(objects.keys()) + 1;
@@ -45,7 +46,7 @@ export function buildCompressedPdf(
   }
   pdf.object(streamNumber, {
     dictionary: `/Type /ObjStm /N ${compressed.size} /First ${encoder.encode(header).length} /Filter /FlateDecode ${objectStreamEntries}`,
-    data: deflateSync(encoder.encode(header + body)),
+    data: compress(encoder.encode(header + body)),
   });
   return pdf.finishCompressed(streamNumber, compressed, trailerEntries);
 }

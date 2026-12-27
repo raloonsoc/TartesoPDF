@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { constants, deflateSync, inflateSync } from 'node:zlib';
+import { constants, deflateSync, inflateRawSync, inflateSync } from 'node:zlib';
 import { FilterError, FilterLimitError } from '../src/filters/filter-error.ts';
 import { decodeFlate } from '../src/filters/flate.ts';
 import { DeflateWriter } from './flate-fixtures.ts';
@@ -8,21 +8,44 @@ function literalLengths(entries: Record<number, number>, count = 257): number[] 
   return Array.from({ length: count }, (_, symbol) => entries[symbol] ?? 0);
 }
 
-function acceptedByZlib(data: Uint8Array): boolean {
+const ZLIB_HEADER_BYTES = 2;
+const EMPTY_FINAL_BLOCK = [0x03, 0x00];
+const SYNC_FLUSH_END = '0000ffff';
+
+function zlibOutput(data: Uint8Array): Buffer | undefined {
   try {
-    inflateSync(data, { finishFlush: constants.Z_SYNC_FLUSH });
-    return true;
+    return inflateSync(data);
   } catch {
-    return false;
+    return flushedZlibOutput(data);
   }
 }
 
-function acceptedStrictly(data: Uint8Array): boolean {
+function flushedZlibOutput(data: Uint8Array): Buffer | undefined {
+  if (Buffer.from(data.slice(-4)).toString('hex') !== SYNC_FLUSH_END) return undefined;
+  const body = data.subarray(ZLIB_HEADER_BYTES);
+  if (rawOutput(body) !== undefined) return undefined;
   try {
-    decodeFlate(data, 1 << 20, false);
-    return true;
+    const output = inflateSync(data, { finishFlush: constants.Z_SYNC_FLUSH });
+    const closed = rawOutput(Uint8Array.from([...body, ...EMPTY_FINAL_BLOCK]));
+    return closed?.equals(output) === true ? output : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function rawOutput(body: Uint8Array): Buffer | undefined {
+  try {
+    return inflateRawSync(body);
+  } catch {
+    return undefined;
+  }
+}
+
+function strictOutput(data: Uint8Array): Uint8Array | undefined {
+  try {
+    return decodeFlate(data, 1 << 20, false);
   } catch (error) {
-    if (error instanceof FilterError) return false;
+    if (error instanceof FilterError) return undefined;
     throw error;
   }
 }
@@ -44,8 +67,8 @@ describe('árboles de Huffman', () => {
   ])('%s se aceptan como en zlib', (_name, accepted, literals, distances) => {
     const data = new DeflateWriter().emptyDynamicBlock(literals, distances).flush();
 
-    expect(acceptedByZlib(data)).toBe(accepted);
-    expect(acceptedStrictly(data)).toBe(accepted);
+    expect(zlibOutput(data) !== undefined).toBe(accepted);
+    expect(strictOutput(data) !== undefined).toBe(accepted);
   });
 });
 
@@ -53,8 +76,8 @@ test('una cabecera zlib con la ventana fuera de rango no se acepta', () => {
   const data = new DeflateWriter().emptyFixedBlock().flush();
   data.set([0x88, 0x1c]);
 
-  expect(acceptedByZlib(data)).toBe(false);
-  expect(acceptedStrictly(data)).toBe(false);
+  expect(zlibOutput(data) !== undefined).toBe(false);
+  expect(strictOutput(data) !== undefined).toBe(false);
 });
 
 test('streams mutados se aceptan enteros igual que en zlib, con los mismos bytes', () => {
@@ -72,9 +95,13 @@ test('streams mutados se aceptan enteros igual que en zlib, con los mismos bytes
     const data = Uint8Array.from(streams[round % streams.length] ?? source);
     const at = random(round % 2 === 0 ? 40 : data.length);
     data[at] = (data[at] ?? 0) ^ (1 << random(8));
-    if (!acceptedStrictly(data)) continue;
-    const expected = inflateSync(data, { finishFlush: constants.Z_SYNC_FLUSH });
-    if (!expected.equals(decodeFlate(data, 1 << 20, false))) differences.push(`ronda ${round}`);
+    const expected = zlibOutput(data);
+    const actual = strictOutput(data);
+    if (actual === undefined) {
+      if (expected !== undefined) differences.push(`ronda ${round}: solo la acepta zlib`);
+    } else if (expected === undefined || !expected.equals(actual)) {
+      differences.push(`ronda ${round}: salida distinta`);
+    }
   }
 
   expect(differences).toEqual([]);

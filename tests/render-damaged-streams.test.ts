@@ -251,3 +251,78 @@ test('estirar una máscara de otra altura no descarta parte de una fila válida'
   expect(pixel(result, 50, 45)).toEqual(BLACK);
   expect(pixel(result, 50, 55)).toEqual(WHITE);
 });
+
+type Placement = readonly [number, number, number, number, number, number];
+
+const PLACEMENTS: readonly (readonly [string, Placement])[] = [
+  ['derecha', [40, 0, 0, 40, 30, 30]],
+  ['volteada', [40, 0, 0, -40, 30, 70]],
+  ['girada', [0, 40, -40, 0, 70, 30]],
+  ['inclinada', [30, 20, -20, 30, 45, 25]],
+];
+const EDGE_MARGIN = 0.05;
+
+function renderPlaced(placement: Placement, image: PdfFixture, mask: PdfFixture): RenderPageResult {
+  const objects = new Map<number, PdfFixture>([
+    [1, CATALOG],
+    [2, PAGES],
+    [
+      3,
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /XObject << /I 5 0 R >> >> >>',
+    ],
+    [4, text(`q ${placement.join(' ')} cm /I Do Q`)],
+    [5, image],
+    [6, mask],
+  ]);
+  return openDocument(buildClassicPdf(objects, '/Root 1 0 R')).renderPage(0, SIDE);
+}
+
+function imagePoint([a, b, c, d, e, f]: Placement, x: number, y: number): [number, number] {
+  const determinant = a * d - b * c;
+  const across = x + 0.5 - e;
+  const up = SIDE - (y + 0.5) - f;
+  return [(d * across - c * up) / determinant, (a * up - b * across) / determinant];
+}
+
+test.each(PLACEMENTS)(
+  'una imagen truncada %s con máscara de altura coprima coincide con la completa',
+  (_name, placement) => {
+    const rows = Uint8Array.from([0, 40, 80, 120, 160, 200, 240]);
+    const mask = {
+      dictionary: grayImage(1, 10),
+      data: Uint8Array.from([255, 0, 200, 30, 255, 90, 10, 255, 128, 255]),
+    };
+    const dictionary = `${grayImage(1, 7, '/SMask 6 0 R')} /Filter /FlateDecode`;
+    const image = (kept: number) => ({ dictionary, data: truncated(rows, kept) });
+    const complete = renderPlaced(placement, { dictionary, data: deflateSync(rows) }, mask);
+    const partial = renderPlaced(placement, image(7 + 5), mask);
+    const edge = 1 - 5 / 7;
+    const differences: string[] = [];
+    let compared = 0;
+    for (let y = 0; y < SIDE; y += 1) {
+      for (let x = 0; x < SIDE; x += 1) {
+        const [u, v] = imagePoint(placement, x, y);
+        if (u < 0 || u > 1 || v > 1 || v < 0 || Math.abs(v - edge) < EDGE_MARGIN) continue;
+        const expected = v > edge ? pixel(complete, x, y) : WHITE;
+        compared += 1;
+        if (pixel(partial, x, y).join() !== expected.join()) differences.push(`${x},${y}`);
+      }
+    }
+
+    expect(compared).toBeGreaterThan(1000);
+    expect(differences).toEqual([]);
+  },
+);
+
+test('estirar la máscara no desplaza sus filas sobre una fila válida', () => {
+  const result = renderImage(
+    {
+      dictionary: `${grayImage(1, 2, '/SMask 6 0 R')} /Filter /FlateDecode`,
+      data: truncated(new Uint8Array(2), 8),
+    },
+    { dictionary: grayImage(1, 3), data: Uint8Array.from([0, 255, 255]) },
+  );
+
+  expect(pixel(result, 50, 45)).toEqual(BLACK);
+  expect(pixel(result, 50, 55)).toEqual(WHITE);
+});

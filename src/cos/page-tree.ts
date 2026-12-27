@@ -92,6 +92,7 @@ export function readPages(document: CosDocument): readonly (Page | BrokenPage)[]
   }
 
   if (pages.length === 0 && cycle !== undefined) throw cycle;
+  document.finishOpening();
   return pages;
 }
 

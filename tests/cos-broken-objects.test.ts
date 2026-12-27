@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test';
-import { deflateSync } from 'node:zlib';
+import { constants, deflateSync } from 'node:zlib';
 import { BudgetExhaustedError, PageBudget } from '../src/cos/budget.ts';
 import { CosDocument } from '../src/cos/document.ts';
-import type { PdfReference } from '../src/cos/objects.ts';
+import type { PdfDictionary, PdfReference } from '../src/cos/objects.ts';
 import { FilterDamageError } from '../src/filters/filter-error.ts';
-import { PdfError, PdfStreamLimitError } from '../src/cos/pdf-error.ts';
+import { PdfError, PdfStreamLimitError, PdfUnrecoverableError } from '../src/cos/pdf-error.ts';
+import { readPages } from '../src/cos/page-tree.ts';
 import { decodeStream } from '../src/cos/stream-decoder.ts';
 import { DeflateWriter } from './flate-fixtures.ts';
 import { buildClassicPdf, buildCompressedPdf, type PdfFixture } from './pdf-builder.ts';
@@ -119,10 +120,10 @@ test('un stream estricto dañado no guarda en el error lo que llegó a decodific
 test('el tope y el cobro de un stream dañado son iguales en los dos modos', () => {
   const data = Uint8Array.from(deflateSync(new Uint8Array(1000)));
   data[data.length - 1] = (data.at(-1) ?? 0) ^ 1;
-  const dictionary = {
+  const dictionary: PdfDictionary = {
     kind: 'dictionary',
-    entries: new Map([['Filter', { kind: 'name', value: 'FlateDecode' } as const]]),
-  } as const;
+    entries: new Map([['Filter', { kind: 'name', value: 'FlateDecode' }]]),
+  };
   const decode = (limit: number, onDamage: (() => void) | undefined) => {
     let charged = 0;
     const charge = (bytes: number) => {
@@ -161,4 +162,33 @@ test('un stream de bloques vacíos respeta el plazo de la página', () => {
   const error = failure(() => document.withPageBudget(budget, () => document.readStream(stream)));
 
   expect(error).toBeInstanceOf(BudgetExhaustedError);
+});
+
+function openFlushedObjectStream(clock: { time: number }): CosDocument {
+  const bytes = buildCompressedPdf(
+    new Map([[1, '<< /Type /Font >>']]),
+    '/Root << /Type /Catalog /Pages << /Type /Pages /Kids [] >> >>',
+    '',
+    (data) => deflateSync(data, { finishFlush: constants.Z_SYNC_FLUSH }),
+  );
+  return CosDocument.open(bytes, { maxOpenMilliseconds: 10, now: () => clock.time });
+}
+
+test('un stream de objetos leído durante la apertura conserva su plazo', () => {
+  const clock = { time: 0 };
+  const document = openFlushedObjectStream(clock);
+  clock.time = 11;
+
+  const error = failure(() => document.resolve(reference(1)));
+
+  expect(error).toBeInstanceOf(PdfUnrecoverableError);
+});
+
+test('terminada la apertura, un plazo antiguo no impide leer un stream de objetos', () => {
+  const clock = { time: 0 };
+  const document = openFlushedObjectStream(clock);
+  readPages(document);
+  clock.time = 1000;
+
+  expect(document.resolve(reference(1))).toMatchObject({ kind: 'dictionary' });
 });
