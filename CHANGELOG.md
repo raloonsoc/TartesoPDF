@@ -24,4 +24,5 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 
 ### Corregido
 
+- Un objeto roto se analiza una sola vez: una página que lo pide miles de veces ya no se cuelga, y los árboles de páginas con millones de referencias ausentes o repetidas dejan de gastar gigabytes.
 - Coloca el texto vertical en su sitio: el vector de origen de `/W2` y `/DW2` se aplicaba con el signo invertido.

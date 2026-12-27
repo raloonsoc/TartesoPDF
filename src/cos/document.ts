@@ -16,6 +16,7 @@ import type { PdfDictionary, PdfObject, PdfStream } from './objects.ts';
 import {
   PdfError,
   PdfOffsetError,
+  PdfRecursionError,
   PdfStreamLimitError,
   PdfUnrecoverableError,
 } from './pdf-error.ts';
@@ -43,6 +44,7 @@ type StreamContext = {
 export class CosDocument {
   private readonly objects = new Map<number, PdfObject>();
   private readonly loading = new Set<number>();
+  private readonly failedObjects = new Map<number, PdfError>();
   private readonly streamBytes = new WeakMap<PdfStream, Uint8Array>();
   private readonly rawStreamBytes = new WeakMap<PdfStream, Uint8Array>();
   private readonly streamContexts = new WeakMap<PdfStream, StreamContext>();
@@ -108,14 +110,27 @@ export class CosDocument {
     return this.whileLoading(objectNumber, () => {
       let value = this.objects.get(objectNumber);
       if (value === undefined) {
-        value =
-          entry.kind === 'offset'
-            ? this.readIndirectObject(objectNumber, entry)
-            : readCompressedObject(this.loadObjectStream(entry.streamNumber), objectNumber);
+        value = this.loadObject(objectNumber, entry);
         this.objects.set(objectNumber, value);
       }
       return this.resolve(value);
     });
+  }
+
+  private loadObject(number: number, entry: Exclude<XrefEntry, { kind: 'free' }>): PdfObject {
+    const failed = this.failedObjects.get(number);
+    if (failed !== undefined) throw failed;
+    this.pageBudget?.checkDeadline();
+    try {
+      return entry.kind === 'offset'
+        ? this.readIndirectObject(number, entry)
+        : readCompressedObject(this.loadObjectStream(entry.streamNumber), number);
+    } catch (error) {
+      if (error instanceof PdfError && !(error instanceof PdfRecursionError)) {
+        this.failedObjects.set(number, error);
+      }
+      throw error;
+    }
   }
 
   withPageBudget<T>(budget: PageBudget, run: () => T): T {
@@ -362,9 +377,10 @@ export class CosDocument {
   }
 
   private whileLoading<T>(number: number, read: () => T): T {
-    if (this.loading.has(number)) throw new PdfError(`Ciclo al resolver el objeto ${number}`);
+    if (this.loading.has(number))
+      throw new PdfRecursionError(`Ciclo al resolver el objeto ${number}`);
     if (this.loading.size >= MAX_RESOLUTION_DEPTH) {
-      throw new PdfError('Profundidad máxima de resolución de objetos superada');
+      throw new PdfRecursionError('Profundidad máxima de resolución de objetos superada');
     }
     this.loading.add(number);
     try {

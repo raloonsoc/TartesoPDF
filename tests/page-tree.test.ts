@@ -236,3 +236,19 @@ test('resuelve los atributos heredados solo si la hoja los necesita', () => {
   expect(pages[0]).toMatchObject({ resources: undefined });
   expect(pages[1]).toMatchObject({ error: expect.any(PdfError) });
 });
+
+test('las hojas repetidas o ausentes no ocupan memoria cada una', () => {
+  const pages = readClassic(
+    new Map([
+      [1, CATALOG],
+      [2, '<< /Kids [3 0 R 3 0 R 9 0 R 9 0 R 4 0 R] /MediaBox [0 0 9 9] >>'],
+      [3, '<< /Type /Page >>'],
+      [4, '<< /Kids [3 0 R] /MediaBox [0 0 5 5] >>'],
+    ]),
+  );
+
+  expect(pages[1]).toBe(pages[0]);
+  expect(pages[3]).toBe(pages[2]);
+  expect(pages[4]).toMatchObject({ mediaBox: { right: 5, top: 5 } });
+  expect(pages[0]).toMatchObject({ mediaBox: { right: 9, top: 9 } });
+});
