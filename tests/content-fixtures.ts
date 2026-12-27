@@ -7,7 +7,11 @@ import type {
   GlyphRun,
   StrokeStyle,
 } from '../src/content/draw-target.ts';
-import { type ContentReport, interpretPage } from '../src/content/interpreter.ts';
+import {
+  type ContentReport,
+  type InterpretOptions,
+  interpretPage,
+} from '../src/content/interpreter.ts';
 import { IDENTITY, type Matrix } from '../src/content/matrix.ts';
 import { PathVerb, type Path } from '../src/content/path.ts';
 import { buildClassicPdf, type PdfFixture } from './pdf-builder.ts';
@@ -39,11 +43,21 @@ export type StrokeCall = {
   readonly color: Color;
 };
 
+export type ImageCall = {
+  readonly image: {
+    readonly width: number;
+    readonly height: number;
+    rows(): Iterator<Uint8Array>;
+  };
+  readonly matrix: Matrix;
+};
+
 export type Recording = {
   readonly target: DrawTarget;
   readonly fills: FillCall[];
   readonly strokes: StrokeCall[];
   readonly runs: GlyphRun[];
+  readonly images: ImageCall[];
   readonly calls: string[];
 };
 
@@ -105,6 +119,7 @@ export function createRecordingTarget(): Recording {
   const fills: FillCall[] = [];
   const strokes: StrokeCall[] = [];
   const runs: GlyphRun[] = [];
+  const images: ImageCall[] = [];
   const calls: string[] = [];
   const target: DrawTarget = {
     fillPath(path, rule, matrix, color) {
@@ -119,17 +134,29 @@ export function createRecordingTarget(): Recording {
       calls.push('showGlyphs');
       runs.push(run);
     },
+    drawImage(image, matrix) {
+      calls.push('drawImage');
+      images.push({ image, matrix });
+    },
   };
-  return { target, fills, strokes, runs, calls };
+  return { target, fills, strokes, runs, images, calls };
 }
 
 export function interpretContent(
   options: ContentOptions,
   initialMatrix: Matrix = IDENTITY,
+  interpretOptions?: InterpretOptions,
 ): Interpreted {
   const { document, page } = buildContentPage(options);
   const recording = createRecordingTarget();
-  const report = interpretPage(document, page, initialMatrix, recording.target);
+  const report = interpretPage(
+    document,
+    page,
+    initialMatrix,
+    recording.target,
+    undefined,
+    interpretOptions,
+  );
   return { document, page, recording, report };
 }
 

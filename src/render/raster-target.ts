@@ -1,11 +1,17 @@
 import type { DrawTarget } from '../content/draw-target.ts';
 import { type Matrix, multiply } from '../content/matrix.ts';
+import { PdfError } from '../cos/pdf-error.ts';
+import { ImageError } from '../images/image-error.ts';
+import { drawImage } from '../raster/draw-image.ts';
+import { MAX_IMAGE_DRAW_WORK } from '../raster/image-draw-types.ts';
 import { fillPath } from '../raster/fill.ts';
 import { transformPath } from '../raster/path.ts';
+import { RasterError } from '../raster/raster-error.ts';
 import { strokePath } from '../raster/stroke.ts';
 import type { Surface } from '../raster/surface.ts';
 
 export function createRasterTarget(surface: Surface): DrawTarget {
+  const imageBudget = { remaining: MAX_IMAGE_DRAW_WORK };
   return {
     fillPath(path, rule, matrix, color) {
       fillPath(surface, transformPath(path, matrix), rule, color);
@@ -42,6 +48,18 @@ export function createRasterTarget(surface: Surface): DrawTarget {
           const userPath = transformPath(outline, glyphMatrix);
           strokePath(surface, userPath, run.stroke.style, matrix, run.stroke.color);
         }
+      }
+    },
+    drawImage(image, matrix) {
+      try {
+        drawImage(surface, image, matrix, imageBudget);
+      } catch (error) {
+        if (error instanceof ImageError || error instanceof RasterError) {
+          throw new PdfError(`No se pudo dibujar la imagen: ${error.message}`, undefined, {
+            cause: error,
+          });
+        }
+        throw error;
       }
     },
   };

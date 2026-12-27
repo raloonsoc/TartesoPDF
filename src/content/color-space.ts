@@ -43,6 +43,94 @@ export function colorFromComponents(space: SupportedColorSpace, components: Floa
   }
 }
 
+export type ImageColorSpaceResolution =
+  | { readonly kind: 'supported'; readonly space: SupportedColorSpace; readonly components: number }
+  | { readonly kind: 'unsupported'; readonly problem: string };
+
+const MAX_COLOR_SPACE_DEPTH = 8;
+
+export function resolveImageColorSpace(
+  document: CosDocument,
+  resources: PdfDictionary | undefined,
+  object: PdfObject,
+): ImageColorSpaceResolution {
+  return resolveImageColorSpaceAt(document, resources, object, 0);
+}
+
+function resolveImageColorSpaceAt(
+  document: CosDocument,
+  resources: PdfDictionary | undefined,
+  object: PdfObject,
+  depth: number,
+): ImageColorSpaceResolution {
+  if (depth >= MAX_COLOR_SPACE_DEPTH) {
+    return {
+      kind: 'unsupported',
+      problem: 'Demasiados niveles en el espacio de color de la imagen',
+    };
+  }
+  const value = document.resolve(object);
+  if (value === null || typeof value !== 'object') {
+    return { kind: 'unsupported', problem: 'El espacio de color de la imagen no es válido' };
+  }
+  if (value.kind === 'name') {
+    const direct = deviceColorSpace(value.value);
+    if (direct !== undefined) return supportedImageSpace(direct);
+    if (resources === undefined) {
+      return {
+        kind: 'unsupported',
+        problem: `No se encontró el espacio de color /${value.value} en los recursos`,
+      };
+    }
+    const colorSpacesEntry = resources.entries.get('ColorSpace');
+    if (colorSpacesEntry === undefined) {
+      return {
+        kind: 'unsupported',
+        problem: `No se encontró el espacio de color /${value.value} en los recursos`,
+      };
+    }
+    const colorSpaces = asDictionary(document.resolve(colorSpacesEntry));
+    if (colorSpaces === undefined) {
+      return {
+        kind: 'unsupported',
+        problem: 'El diccionario /ColorSpace de los recursos no es válido',
+      };
+    }
+    const entry = colorSpaces.entries.get(value.value);
+    if (entry === undefined) {
+      return {
+        kind: 'unsupported',
+        problem: `No se encontró el espacio de color /${value.value} en los recursos`,
+      };
+    }
+    return resolveImageColorSpaceAt(document, resources, entry, depth + 1);
+  }
+  if (value.kind !== 'array') {
+    return { kind: 'unsupported', problem: 'El espacio de color de la imagen no es válido' };
+  }
+  const familyItem = value.items[0];
+  if (familyItem === undefined) {
+    return { kind: 'unsupported', problem: 'El espacio de color de la imagen está vacío' };
+  }
+  const family = document.resolve(familyItem);
+  if (family === null || typeof family !== 'object' || family.kind !== 'name') {
+    return { kind: 'unsupported', problem: 'El espacio de color de la imagen no tiene familia' };
+  }
+  if (family.value === 'Indexed') {
+    return {
+      kind: 'unsupported',
+      problem: 'El espacio de color /Indexed todavía no se admite en imágenes',
+    };
+  }
+  const resolved = resolveColorSpaceObject(document, value);
+  if (resolved.kind === 'unsupported') return resolved;
+  return supportedImageSpace(resolved.space);
+}
+
+function supportedImageSpace(space: SupportedColorSpace): ImageColorSpaceResolution {
+  return { kind: 'supported', space, components: colorComponentCount(space) };
+}
+
 export function resolveColorSpace(
   document: CosDocument,
   resources: PdfDictionary | undefined,

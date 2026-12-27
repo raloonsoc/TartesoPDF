@@ -9,7 +9,7 @@ import { type ObjectStream, readCompressedObject, readObjectStream } from './obj
 import type { PdfDictionary, PdfObject, PdfStream } from './objects.ts';
 import { PdfError, PdfOffsetError, PdfUnrecoverableError } from './pdf-error.ts';
 import { MAX_DECODED_STREAM_BYTES, readStreamData } from './stream-data.ts';
-import { decodeStream } from './stream-decoder.ts';
+import { type DecodedImageStream, decodeStream, decodeStreamForImage } from './stream-decoder.ts';
 import { readXref } from './xref.ts';
 import { rebuildXref } from './xref-recovery.ts';
 import type { XrefEntry } from './xref-section.ts';
@@ -95,6 +95,17 @@ export class CosDocument {
   readStream(stream: PdfStream): Uint8Array {
     const data = this.readEncodedStream(stream);
     return decodeStream(
+      data,
+      stream.dictionary,
+      (object) => this.resolve(object),
+      MAX_DECODED_STREAM_BYTES,
+      this.encryption !== undefined,
+    );
+  }
+
+  readImageStream(stream: PdfStream): DecodedImageStream {
+    const data = this.readEncodedStream(stream);
+    return decodeStreamForImage(
       data,
       stream.dictionary,
       (object) => this.resolve(object),

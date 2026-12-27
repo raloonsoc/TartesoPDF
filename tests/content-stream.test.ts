@@ -136,8 +136,7 @@ test('un operador desconocido y operandos incorrectos no impiden los rellenos ve
 
 test('los operadores que aún no se dibujan se reconocen e ignoran sin problema', () => {
   const { recording, report } = interpretContent({
-    contents:
-      '/Im1 Do /Sh1 sh /Tag BMC /Tag << /A 1 >> BDC EMC /Tag MP /X DP 0 0 d0 0 0 0 0 0 0 d1',
+    contents: '/Sh1 sh /Tag BMC /Tag << /A 1 >> BDC EMC /Tag MP /X DP 0 0 d0 0 0 0 0 0 0 d1',
   });
 
   expect(report.problemCount).toBe(0);
