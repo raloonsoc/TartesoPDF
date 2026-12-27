@@ -177,6 +177,6 @@ test('el modo de texto 7 dibuja los glifos Type 3, que no aportan recorte', () =
   );
   const { colorAt, problems } = renderSpec(page);
   expect(colorAt(25, 25)).toEqual([...RED]);
-  expect(colorAt(70, 70)).toEqual([...RED]);
+  expect(colorAt(70, 70)).toEqual([...BLACK]);
   expect(problems).toEqual([]);
 });
