@@ -4,6 +4,8 @@ import { MAX_JPX_RETAINED_BYTES, MAX_JPX_WORK } from './image-limits.ts';
 
 export class JpxDataError extends ImageError {}
 
+export class JpxMemoryError extends ImageError {}
+
 export type JpxBudget = {
   retained: number;
   work: number;
@@ -22,7 +24,7 @@ export function spendWork(budget: JpxBudget, units: number): void {
 
 export function spendMemory(budget: JpxBudget, bytes: number): void {
   if (!(bytes <= budget.retained)) {
-    throw new ImageError('JPX: se agotó el presupuesto de memoria');
+    throw new JpxMemoryError('JPX: se agotó el presupuesto de memoria');
   }
   budget.retained -= bytes;
 }

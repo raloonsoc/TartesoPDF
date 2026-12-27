@@ -8,11 +8,11 @@ import {
   readJpegSegment,
   type ParsedJpegHeader,
 } from './jpeg-parse.ts';
-import type { ScaleRequest } from './image-scale.ts';
+import type { ImageExtent } from './image-extent.ts';
 import { allocateCoefficients, type CoefficientPlane, storeBlock } from './jpeg-coefficients.ts';
 import { decodeProgressiveScan } from './jpeg-progressive-scan.ts';
 import { createJpegRowBuffers, generateJpegRows } from './jpeg-rows.ts';
-import { chooseJpegScale, fullScale, type JpegScale } from './jpeg-scale.ts';
+import { chooseJpegScale, fullScale, type JpegReduction, type JpegScale } from './jpeg-scale.ts';
 import { iterateBaselineBlocks } from './jpeg-scan.ts';
 import type { DecodeBudget, JpegFrame, JpegScan, JpegTables } from './jpeg-types.ts';
 import { MAX_JPEG_SCANS, MAX_JPEG_SEGMENTS } from './image-limits.ts';
@@ -31,13 +31,14 @@ export type JpegImage = {
   readonly components: number;
   readonly sourceWidth: number;
   readonly sourceHeight: number;
+  readonly extent: ImageExtent | undefined;
   rows(): Iterator<Uint8Array>;
 };
 
 export function decodeJpeg(
   data: Uint8Array,
   colorTransform?: 0 | 1,
-  request?: ScaleRequest,
+  reduction: JpegReduction = {},
 ): JpegImage {
   const header = parseJpegHeader(data);
   const { frame } = header;
@@ -46,12 +47,13 @@ export function decodeJpeg(
       colorTransform === 1 && frame.components.length === 4 ? 2 : colorTransform;
   }
   const streamable = isStreamableBaseline(frame, header.firstScan);
-  const scale = streamable ? fullScale(frame) : chooseJpegScale(frame, request);
+  const scale = streamable ? fullScale(frame) : chooseJpegScale(frame, reduction);
   return {
     width: scale.width,
     height: scale.height,
     sourceWidth: frame.width,
     sourceHeight: frame.height,
+    extent: scale.extent,
     components: frame.components.length,
     rows() {
       if (streamable) return streamBaseline(data, header, scale);

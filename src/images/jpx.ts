@@ -1,11 +1,17 @@
 import type { ChargeWork } from './charge-work.ts';
 import { type JpxColorSpace, readContainer } from './jpx-boxes.ts';
-import { createJpxBudget, type JpxBudget, JpxDataError, spendMemory } from './jpx-budget.ts';
+import {
+  createJpxBudget,
+  type JpxBudget,
+  JpxDataError,
+  JpxMemoryError,
+  spendMemory,
+} from './jpx-budget.ts';
 import { assembleChannels, type Channel, createRows } from './jpx-channels.ts';
-import type { ScaleRequest } from './image-scale.ts';
+import type { ImageExtent } from './image-extent.ts';
 import { type Codestream, readCodestream } from './jpx-codestream.ts';
 import type { Plane } from './jpx-plane.ts';
-import { chooseJpxHalvings, createPlanes, reducedFrame } from './jpx-reduction.ts';
+import { createPlanes, maxHalvings, reducedFrame } from './jpx-reduction.ts';
 import { decodeTile } from './jpx-tile.ts';
 
 export type JpxImage = {
@@ -13,6 +19,7 @@ export type JpxImage = {
   readonly height: number;
   readonly sourceWidth: number;
   readonly sourceHeight: number;
+  readonly extent: ImageExtent | undefined;
   readonly colorSpace: JpxColorSpace | undefined;
   readonly colors: readonly number[];
   readonly declaredColors: boolean;
@@ -26,7 +33,7 @@ export type JpxOptions = {
   readonly applyPalette?: boolean;
   readonly convertYcc?: boolean;
   readonly budget?: JpxBudget;
-  readonly target?: ScaleRequest | undefined;
+  readonly reducible?: boolean;
 };
 
 const ROW_BYTES_PER_COLUMN = 16;
@@ -37,17 +44,37 @@ export function decodeJpx(
   options?: JpxOptions,
 ): JpxImage {
   const budget = options?.budget ?? createJpxBudget(chargeWork);
-  const applyPalette = options?.applyPalette ?? true;
-  const convertYcc = options?.convertYcc ?? true;
   const container = readContainer(data, budget);
   const codestream = readCodestream(container.codestream, budget);
-  const indexed = container.palette !== undefined;
-  const halvings = indexed ? 0 : chooseJpxHalvings(codestream, options?.target);
+  const reducible = options?.reducible === true && container.palette === undefined;
+  const limit = reducible ? maxHalvings(codestream) : 0;
+  const { retained, work } = budget;
+  for (let halvings = 0; ; halvings++) {
+    try {
+      return decodeReduced(container, codestream, halvings, budget, chargeWork, options);
+    } catch (error) {
+      if (!(error instanceof JpxMemoryError) || halvings >= limit) throw error;
+      budget.retained = retained;
+      budget.work = work;
+    }
+  }
+}
+
+function decodeReduced(
+  container: ReturnType<typeof readContainer>,
+  codestream: Codestream,
+  halvings: number,
+  budget: JpxBudget,
+  chargeWork: ChargeWork | undefined,
+  options: JpxOptions | undefined,
+): JpxImage {
+  const applyPalette = options?.applyPalette ?? true;
+  const convertYcc = options?.convertYcc ?? true;
   const planes = createPlanes(codestream, halvings);
   const problem = decodeTiles(codestream, planes, budget);
   const { size } = codestream;
   const channels: readonly Channel[] = assembleChannels(container, planes, applyPalette);
-  const frame = reducedFrame(size, halvings);
+  const { frame, extent } = reducedFrame(size, halvings);
   spendMemory(budget, channels.length * frame.width * ROW_BYTES_PER_COLUMN);
   const { colors, declaredColors, opacity, colorSpace } = describeChannels(container, channels);
   return {
@@ -55,6 +82,7 @@ export function decodeJpx(
     height: frame.height,
     sourceWidth: size.x1 - size.x0,
     sourceHeight: size.y1 - size.y0,
+    extent,
     colorSpace,
     colors,
     declaredColors,

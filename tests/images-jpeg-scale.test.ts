@@ -6,6 +6,11 @@ import { buildProgressiveJpeg, type JpegPlane } from './jpeg-progressive-builder
 const SIDE = 40;
 const BLOCK_AREA = 64;
 const MAX_ROUNDING_ERROR = 1;
+const SMOOTH_REDUCTIONS = [
+  [2, 2496],
+  [4, 864],
+  [8, 432],
+] as const;
 
 function noise(seed: number): number {
   return (Math.imul(seed, 0x9e3779b1) >>> 8) % 251;
@@ -79,8 +84,20 @@ function boxReduced(image: JpegImage, factor: number): number[] {
   return output;
 }
 
-function scaled(data: Uint8Array, width: number, height: number): JpegImage {
-  return decodeJpeg(data, undefined, { width, height, reduceFrom: 0 });
+const BYTES_PER_COEFFICIENT = 2;
+const MASK_BYTES = 8;
+
+function coefficientBytes(side: number): number {
+  return Math.ceil(side / 8) ** 2 * BLOCK_AREA * BYTES_PER_COEFFICIENT;
+}
+
+function scaled(data: Uint8Array, maxCoefficientBytes: number): JpegImage {
+  return decodeJpeg(data, undefined, { reducible: true, maxCoefficientBytes });
+}
+
+function bytesAt(points: number): number {
+  const mask = points < 8 ? MASK_BYTES : 0;
+  return Math.ceil(SIDE / 8) ** 2 * (points * points * BYTES_PER_COEFFICIENT + mask);
 }
 
 describe('decodificación de JPEG progresivo a escala', () => {
@@ -103,7 +120,7 @@ describe('decodificación de JPEG progresivo a escala', () => {
     ['1/8', 1],
   ])('a %s no desincroniza los refinamientos AC', (_name, points) => {
     const side = (SIDE * points) / 8;
-    const image = scaled(data, side, side);
+    const image = scaled(data, bytesAt(points));
 
     expect([image.width, image.height]).toEqual([side, side]);
     const output = samplesOf(image);
@@ -115,12 +132,22 @@ describe('decodificación de JPEG progresivo a escala', () => {
     }
   });
 
-  test('nunca queda por debajo del tamaño que se dibuja', () => {
-    expect(scaled(data, 21, 3).width).toBe(SIDE);
-    expect(scaled(data, 20, 20).width).toBe(20);
-    expect(scaled(data, 3, 11).width).toBe(SIDE / 2);
-    expect(scaled(data, 1, 1).width).toBe(SIDE / 8);
-    expect(scaled(data, 0, 0).width).toBe(SIDE / 8);
+  test('reduce lo mínimo para que los coeficientes quepan', () => {
+    expect(scaled(data, bytesAt(8)).width).toBe(SIDE);
+    expect(scaled(data, bytesAt(8) - 1).width).toBe(SIDE / 2);
+    expect(scaled(data, bytesAt(4) - 1).width).toBe(SIDE / 4);
+    expect(scaled(data, bytesAt(2) - 1).width).toBe(SIDE / 8);
+  });
+
+  test('da la extensión real de una imagen cuyo lado no es múltiplo de la reducción', () => {
+    const side = SIDE + 1;
+    const odd = buildProgressiveJpeg({ width: side, height: side, planes: [plane(0)] });
+
+    const image = scaled(odd, coefficientBytes(side) - 1);
+
+    expect([image.width, image.height]).toEqual([21, 21]);
+    expect(image.extent).toEqual({ left: 0, top: 0, width: 20.5, height: 20.5 });
+    expect(decodeJpeg(odd).extent).toBeUndefined();
   });
 
   test('no reserva coeficientes para un fichero pequeño que declara una imagen enorme', () => {
@@ -132,28 +159,21 @@ describe('decodificación de JPEG progresivo a escala', () => {
     const frame = forged.findIndex((byte, index) => byte === 0xff && forged[index + 1] === 0xc2);
     forged.set([0x9c, 0x40, 0x9c, 0x40], frame + 5);
 
-    const image = scaled(forged, 1, 1);
+    const image = scaled(forged, 1);
 
     expect(() => image.rows().next()).toThrow('límite de coeficientes');
   });
 
-  test('a tamaño natural o ampliada entrega los mismos píxeles', () => {
-    expect(samplesOf(scaled(data, SIDE, SIDE))).toEqual(samplesOf(decodeJpeg(data)));
-    expect(samplesOf(scaled(data, 500, 500))).toEqual(samplesOf(decodeJpeg(data)));
+  test('sin permiso para reducir entrega la imagen completa', () => {
+    const image = decodeJpeg(data, undefined, { maxCoefficientBytes: 1 });
+
+    expect(image.width).toBe(SIDE);
   });
 
-  test('una imagen corriente no se reduce', () => {
-    const image = decodeJpeg(data, undefined, { width: 5, height: 5 });
-
-    expect([image.width, image.height]).toEqual([SIDE, SIDE]);
-  });
-
-  // Tolerancia frente a la decodificación completa promediada: error medio
-  // de 3 niveles y máximo de 24 sobre 255, por descartar frecuencias altas.
   test('se parece a la decodificación completa reducida', () => {
     const smooth = bytesFromBase64(PROGRESSIVE_SMOOTH_420);
-    for (const factor of [2, 4, 8]) {
-      const image = scaled(smooth, 40 / factor, 24 / factor);
+    for (const [factor, bytes] of SMOOTH_REDUCTIONS) {
+      const image = scaled(smooth, bytes);
       const expected = boxReduced(decodeJpeg(smooth), factor);
       const output = samplesOf(image);
       const errors = expected.map((value, index) => Math.abs((output[index] ?? 0) - value));

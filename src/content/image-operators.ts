@@ -5,7 +5,6 @@ import { drawFormXObject, readXObjectSubtype } from './form-xobject.ts';
 import { fillPaintFromState } from './graphics-state.ts';
 import { loadInlineImage, loadPageImage, loadReplayedInlineImage } from './image-cache.ts';
 import type { PdfObject } from '../cos/objects.ts';
-import type { ScaleRequest } from '../images/image-scale.ts';
 import { findImageXObjectStream } from './image-xobject.ts';
 import { isHidden } from './marked-content.ts';
 import { isStreamVisible } from './optional-content.ts';
@@ -46,13 +45,7 @@ function opDrawXObject(
     return;
   }
   if (!context.drawImages) return;
-  const image = loadPageImage(
-    context.document,
-    context.resources,
-    name,
-    context.imageState,
-    drawnSize(context.graphics.ctm),
-  );
+  const image = loadPageImage(context.document, context.resources, name, context.imageState);
   paintImage(context, image, stream.dictionary.entries.has('SMask'));
 }
 
@@ -64,31 +57,26 @@ function opDrawInlineImage(context: InterpreterContext, operands: readonly Opera
   }
   if (data === null || typeof data !== 'object' || data.kind !== 'string') return;
   const { document, resources, imageState } = context;
-  const target = drawnSize(context.graphics.ctm);
   const image = context.retainsInlineImages
-    ? loadReplayedInlineImage(document, resources, data, dictionary, imageState, target)
+    ? loadReplayedInlineImage(document, resources, data, dictionary, imageState)
     : loadInlineImage(
         document,
         resources,
         document.createInlineStream(dictionary, data.bytes),
         imageState,
-        target,
       );
   paintImage(context, image, false);
 }
 
-function drawnSize({ a, b, c, d }: Matrix): ScaleRequest {
-  return { width: Math.hypot(a, b), height: Math.hypot(c, d) };
-}
-
 function paintImage(context: InterpreterContext, image: DrawImage, ownSoftMask: boolean): void {
+  const { extent = { left: 0, top: 0, width: image.width, height: image.height } } = image;
   const unitMatrix: Matrix = {
-    a: 1 / image.width,
+    a: 1 / extent.width,
     b: 0,
     c: 0,
-    d: -1 / image.height,
-    e: 0,
-    f: 1,
+    d: -1 / extent.height,
+    e: 0 - extent.left / extent.width,
+    f: 1 + extent.top / extent.height,
   };
   if (image.problem !== undefined) addProblem(context.recorder, image.problem);
   const matrix = multiply(unitMatrix, context.graphics.ctm);

@@ -6,6 +6,7 @@ import {
   type RasterImage,
   type RasterMatrix,
   imageChannels,
+  imageExtent,
 } from './image-draw-types.ts';
 import { blendPixel, resampleAlignedRow, type StencilInk } from './image-draw-pixels.ts';
 import { RasterError } from './raster-error.ts';
@@ -38,6 +39,8 @@ export function drawAligned(
 ): void {
   const width = image.width;
   const height = image.height;
+  const extent = imageExtent(image);
+  const bottom = extent.top + extent.height;
   const layout = createLayout(surface, width, height, matrix, swapped, clip);
   const innerCount = layout.innerHigh - layout.innerLow;
   const outerLineCount = layout.outerHigh - layout.outerLow;
@@ -54,7 +57,8 @@ export function drawAligned(
   const innerCoverage = new Float64Array(innerCount);
   prepareInnerIntervals(
     layout,
-    width,
+    extent.left,
+    extent.left + extent.width,
     innerStart,
     innerEnd,
     innerPixelStart,
@@ -78,8 +82,8 @@ export function drawAligned(
     const low = Math.min(first, second);
     const high = Math.max(first, second);
     const fullLength = high - low;
-    const clippedLow = Math.max(0, low);
-    const clippedHigh = Math.min(height, high);
+    const clippedLow = Math.max(extent.top, low);
+    const clippedHigh = Math.min(bottom, high);
     if (clippedHigh - clippedLow <= EDGE_EPSILON || fullLength <= 0) continue;
     const outerCoverage = (clippedHigh - clippedLow) / fullLength;
     const firstRow = Math.floor(clippedLow);
@@ -212,7 +216,8 @@ function createLayout(
 
 function prepareInnerIntervals(
   layout: AxisAlignedLayout,
-  width: number,
+  from: number,
+  to: number,
   innerStart: Float64Array,
   innerEnd: Float64Array,
   innerPixelStart: Int32Array,
@@ -227,8 +232,8 @@ function prepareInnerIntervals(
     const low = Math.min(first, second);
     const high = Math.max(first, second);
     const fullLength = high - low;
-    const clippedLow = Math.max(0, low);
-    const clippedHigh = Math.min(width, high);
+    const clippedLow = Math.max(from, low);
+    const clippedHigh = Math.min(to, high);
     if (clippedHigh - clippedLow <= EDGE_EPSILON || fullLength <= 0) {
       innerCoverage[index] = 0;
       continue;

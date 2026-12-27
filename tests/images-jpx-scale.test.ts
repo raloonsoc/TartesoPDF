@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { decodeJpx, type JpxImage } from '../src/images/jpx.ts';
+import { createJpxBudget, JpxMemoryError } from '../src/images/jpx-budget.ts';
 import { fromBase64 } from './ccitt-fixtures.ts';
 import {
   RAMP_COMPONENT_LEVELS,
   RAMP_IRREVERSIBLE,
+  OFFSET_SUBSAMPLED,
   RAMP_LAYERS,
   RAMP_SUBSAMPLED,
   RAMP_TILE_LEVELS,
@@ -24,14 +26,40 @@ const BLUE: Ramp = (x, y) => x + 2 * y + 30;
 const BLUE_CHROMA: Ramp = (x, y) => 4 * x + 2 * y + 10;
 const RED_CHROMA: Ramp = (x, y) => 2 * x + 4 * y + 20;
 
-function scaled(fixture: string, halvings: number): JpxImage {
-  return decodeJpx(fromBase64(fixture), undefined, {
-    target: { width: WIDTH / 2 ** halvings, height: HEIGHT / 2 ** halvings, reduceFrom: 0 },
-  });
+function decodeWithin(data: Uint8Array, capacity: number): JpxImage | undefined {
+  const budget = createJpxBudget();
+  budget.retained = capacity;
+  try {
+    return decodeJpx(data, undefined, { budget, reducible: true });
+  } catch (error) {
+    if (error instanceof JpxMemoryError) return undefined;
+    throw error;
+  }
 }
 
-// La extensión simétrica de la wavelet desvía las muestras del borde de la
-// imagen y de cada baldosa; las del interior de una rampa son exactas.
+function reducedWithin(fixture: string, side: number): JpxImage {
+  const data = fromBase64(fixture);
+  let low = 0;
+  let high = createJpxBudget().retained;
+  while (high - low > 1) {
+    const middle = Math.floor((low + high) / 2);
+    const image = decodeWithin(data, middle);
+    if (image !== undefined && scaleOf(image) <= side) high = middle;
+    else low = middle;
+  }
+  const image = decodeWithin(data, high);
+  if (image === undefined) throw new Error('no cabe con ningún presupuesto');
+  return image;
+}
+
+function scaleOf({ sourceWidth, extent }: JpxImage): number {
+  return extent === undefined ? 1 : Math.round(sourceWidth / extent.width);
+}
+
+function scaled(fixture: string, halvings: number): JpxImage {
+  return reducedWithin(fixture, 2 ** halvings);
+}
+
 function expectRamps(
   image: JpxImage,
   halvings: number,
@@ -39,15 +67,17 @@ function expectRamps(
   tileSide = Math.max(WIDTH, HEIGHT),
 ): void {
   const tile = tileSide / 2 ** halvings;
+  const width = WIDTH / 2 ** halvings;
+  const height = HEIGHT / 2 ** halvings;
   expect(image.problem).toBeUndefined();
-  expect([image.width, image.height]).toEqual([WIDTH / 2 ** halvings, HEIGHT / 2 ** halvings]);
+  expect([image.extent?.width, image.extent?.height]).toEqual([width, height]);
   const rows = image.rows(image.colors);
-  for (let y = 0; y < image.height; y++) {
+  for (let y = 0; y < height; y++) {
     const next = rows.next();
     if (next.done) throw new Error('faltan filas');
-    for (let x = 0; x < image.width; x++) {
+    for (let x = 0; x < width; x++) {
       const edge = [x, y].some((at) => at % tile === 0 || at % tile === tile - 1);
-      const last = x === image.width - 1 || y === image.height - 1;
+      const last = x === width - 1 || y === height - 1;
       for (const [component, ramp] of ramps.entries()) {
         const actual = next.value[x * ramps.length + component] ?? -1;
         expect(Math.abs(actual - ramp(x, y))).toBeLessThanOrEqual(
@@ -65,8 +95,8 @@ function read(image: JpxImage): number[] {
   return output;
 }
 
-function sampled(ramp: Ramp, step: number, offset = 0): Ramp {
-  return (x, y) => ramp(x * step + offset, y * step + offset);
+function sampled(ramp: Ramp, step: number): Ramp {
+  return (x, y) => ramp(x * step, y * step);
 }
 
 describe('decodificación de JPEG 2000 a escala', () => {
@@ -114,51 +144,48 @@ describe('decodificación de JPEG 2000 a escala', () => {
     'promedia los componentes con menos de los %i niveles que se descartan',
     (halvings) => {
       const step = 2 ** halvings;
-      const missing = (levels: number) => Math.max(0, halvings - levels);
-      const average = (ramp: Ramp, levels: number) =>
-        sampled(ramp, step, ((2 ** missing(levels) - 1) / 2) * 2 ** Math.min(halvings, levels));
 
       expectRamps(scaled(RAMP_COMPONENT_LEVELS, halvings), halvings, [
         sampled(RED, step),
-        average(GREEN, 1),
-        average(BLUE, 0),
+        sampled(GREEN, step),
+        sampled(BLUE, step),
       ]);
     },
   );
 
   test.each([1, 2, 3])('reduce por igual baldosas con distintos niveles a %i', (halvings) => {
     const step = 2 ** halvings;
-    const image = scaled(RAMP_TILE_LEVELS, halvings);
-    const half = image.width / 2;
-    const shift = (2 ** Math.max(0, halvings - 1) - 1) / 2;
-    const second: Ramp = (x, y) => RED(x * step + 2 * shift, y * step + 2 * shift);
 
-    expectRamps(
-      image,
-      halvings,
-      [(x, y) => (x < half ? sampled(RED, step)(x, y) : second(x, y))],
-      TILE_SIDE,
-    );
+    expectRamps(scaled(RAMP_TILE_LEVELS, halvings), halvings, [sampled(RED, step)], TILE_SIDE);
   });
 
-  test('nunca reduce una imagen hasta dejarla sin píxeles', () => {
-    const image = decodeJpx(fromBase64(RAMP_LAYERS), undefined, {
-      target: { width: 0, height: 0, reduceFrom: 0 },
-    });
+  test.each([1, 2, 3])('sitúa la banda LL en las posiciones de la rejilla a %i', (halvings) => {
+    const step = 2 ** halvings;
 
-    expect([image.width, image.height]).toEqual([WIDTH / 8, HEIGHT / 8]);
+    const image = scaled(RAMP_LAYERS, halvings);
+
+    expect(image.extent?.left).toBeCloseTo((step - 1) / (2 * step), 10);
+    expect(image.extent?.top).toBeCloseTo((step - 1) / (2 * step), 10);
   });
 
-  test('a tamaño natural y en imágenes corrientes entrega los mismos píxeles', () => {
-    const full = decodeJpx(fromBase64(RAMP_LAYERS));
-    const natural = decodeJpx(fromBase64(RAMP_LAYERS), undefined, {
-      target: { width: WIDTH, height: HEIGHT, reduceFrom: 0 },
-    });
-    const ordinary = decodeJpx(fromBase64(RAMP_LAYERS), undefined, {
-      target: { width: 4, height: 3 },
-    });
+  test('conserva una muestra por componente con submuestreo y origen desplazado', () => {
+    const image = reducedWithin(OFFSET_SUBSAMPLED, 1024);
 
-    expect(read(natural)).toEqual(read(full));
-    expect([ordinary.width, ordinary.height]).toEqual([WIDTH, HEIGHT]);
+    expect(read(image).slice(0, 3)).toEqual([200, 40, 90]);
+  });
+
+  test('nunca reduce una imagen hasta dejarla sin niveles', () => {
+    const image = reducedWithin(RAMP_LAYERS, 1024);
+
+    expect(image.extent?.width).toBe(WIDTH / 8);
+  });
+
+  test('si cabe entera entrega los mismos píxeles que sin permiso para reducir', () => {
+    const data = fromBase64(RAMP_LAYERS);
+
+    const whole = decodeJpx(data, undefined, { reducible: true });
+
+    expect(whole.extent).toBeUndefined();
+    expect(read(whole)).toEqual(read(decodeJpx(data)));
   });
 });

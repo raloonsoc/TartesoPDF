@@ -203,3 +203,86 @@ describe('imágenes grandes dibujadas a escala', () => {
     expectColor(colorAt(0.5, 0.5), [128, 128, 128]);
   });
 });
+
+describe('fidelidad de las imágenes reducidas', () => {
+  const GRAY_DCT = `/ColorSpace /DeviceGray ${DCT}`;
+
+  test(
+    'no desplaza las columnas de una imagen cuyo tamaño no es múltiplo de la escala',
+    () => {
+      const [width, height, side] = [8193, 8200, 1024];
+      const sampleAt = (column: number) => (Math.floor(column / 16) % 2 === 0 ? 16 : 239);
+      const dark = flatBlock(16);
+      const light = flatBlock(239);
+      const data = buildProgressiveJpeg({
+        width,
+        height,
+        planes: [{ h: 1, v: 1, block: (x) => (Math.floor(x / 2) % 2 === 0 ? dark : light) }],
+        scans: [{ components: [0], start: 0, end: 0, high: 0, low: 0 }],
+      });
+
+      const { colorAt, problems } = render(
+        {
+          image: `/Width ${width} /Height ${height} ${GRAY_DCT}`,
+          data,
+          content: '600 0 0 800 0 0 cm /Im Do',
+        },
+        side,
+      );
+
+      expect(problems).toEqual([]);
+      const columns = Math.floor((side * 600) / 800);
+      for (let x = 0; x < columns; x++) {
+        const from = (x * width) / columns;
+        const to = ((x + 1) * width) / columns;
+        let sum = 0;
+        for (let at = Math.floor(from); at < to; at++) {
+          sum += (Math.min(at + 1, to) - Math.max(at, from)) * sampleAt(at);
+        }
+        const actual = colorAt((x + 0.5) / columns, 0.5)[0] ?? -1;
+        expect(Math.abs(actual - sum / (to - from))).toBeLessThanOrEqual(TOLERANCE);
+      }
+    },
+    TIMEOUT_MILLISECONDS,
+  );
+});
+
+describe('imágenes que caben enteras', () => {
+  const size = { width: 4096, height: 2048 };
+  const stripes = new Int32Array(64);
+  stripes[4] = 1016;
+  const data = buildProgressiveJpeg({
+    ...size,
+    planes: [{ h: 1, v: 1, block: () => stripes }],
+    scans: [
+      { components: [0], start: 0, end: 0, high: 0, low: 0 },
+      { components: [0], start: 1, end: 63, high: 0, low: 0 },
+    ],
+  });
+  const image = `/Width ${size.width} /Height ${size.height} /ColorSpace /DeviceGray ${DCT}`;
+  const masked: Scene = {
+    image: `${image} /SMask 6 0 R`,
+    data,
+    objects: [[6, { dictionary: `/Type /XObject /Subtype /Image ${image}`, data }]],
+  };
+  const small = 'q 75 0 0 50 0 0 cm /Im Do Q';
+  const large = 'q 4096 0 0 2048 0 400 cm /Im Do Q';
+  const sample = (content: string) =>
+    render({ ...masked, content }, 800).colorAt(0.06, 0.97)[0] ?? -1;
+
+  test(
+    'mantienen la correlación entre el color y la máscara al dibujarse pequeñas',
+    () => {
+      expect(sample(small)).toBeGreaterThanOrEqual(255 - TOLERANCE);
+    },
+    TIMEOUT_MILLISECONDS,
+  );
+
+  test(
+    'se dibujan igual sea cual sea el tamaño al que se dibujaron antes',
+    () => {
+      expect(sample(`${large} ${large} ${small}`)).toBe(sample(small));
+    },
+    TIMEOUT_MILLISECONDS,
+  );
+});

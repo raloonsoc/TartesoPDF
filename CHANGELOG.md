@@ -28,7 +28,7 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 - Dibuja sin apariencia los resaltados, subrayados, formas, líneas, tinta, texto libre, notas y bordes de enlace; oculta las anotaciones no estándar con `Invisible` y no gira el icono de las notas.
 - TartesoPDF estrena logo, icono y guía de marca, con una cara tallada en piedra inspirada en la civilización tartésica.
 - Dibuja el texto CJK de las fuentes `Identity` sin incrustar y los símbolos de Wingdings, Webdings y Marlett, y distingue la negrita al sustituir fuentes CJK.
-- Dibuja los JPEG progresivos y las imágenes JPEG 2000 grandes a la resolución que se ven, en lugar de dejarlas en blanco por falta de memoria: un A4 en color a 600 ppp o un escaneo de 12608 × 16806. En las imágenes de más de 8 megapíxeles que se dibujan a la mitad de su tamaño o menos, tarda menos y gasta menos memoria.
+- Dibuja los JPEG progresivos y las imágenes JPEG 2000 grandes a la resolución que se ven, en lugar de dejarlas en blanco por falta de memoria: un A4 en color a 600 ppp o un escaneo de 12608 × 16806. Solo se reducen las imágenes que no caben enteras, y lo mínimo para que quepan.
 
 ### Corregido
 

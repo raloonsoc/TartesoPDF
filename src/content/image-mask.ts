@@ -2,7 +2,6 @@ import type { CosDocument } from '../cos/document.ts';
 import { type ColorSpace, DEVICE_GRAY, withoutIccIdentity } from './color-space.ts';
 import type { PdfDictionary, PdfObject, PdfStream } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
-import type { ScaleRequest } from '../images/image-scale.ts';
 import type { JpxBudget } from '../images/jpx-budget.ts';
 import type { ImagePlane } from './draw-target.ts';
 import { resolveColorSpace } from './color-space-parse.ts';
@@ -19,19 +18,8 @@ import { clearRowsFrom } from './missing-rows.ts';
 
 export type ImageMaskSet = ImagePlane & {
   readonly matte: readonly number[] | undefined;
-  readonly reducedTo?: ImageDimensions | undefined;
+  readonly declared: ImageDimensions;
 };
-
-type MaskScaling = {
-  readonly target: ScaleRequest | undefined;
-  readonly fullGrid: ImageDimensions | undefined;
-};
-
-export function hasMatte(document: CosDocument, dictionary: PdfDictionary): boolean {
-  const mask = document.resolve(dictionary.entries.get('SMask') ?? null);
-  if (mask === null || typeof mask !== 'object' || mask.kind !== 'stream') return false;
-  return mask.dictionary.entries.has('Matte');
-}
 
 export function readImageMasks(
   document: CosDocument,
@@ -40,23 +28,15 @@ export function readImageMasks(
   baseComponents: number,
   resources: PdfDictionary | undefined,
   budget: JpxBudget,
-  scaling: MaskScaling,
 ): ImageMaskSet | undefined {
   const softEntry = dictionary.entries.get('SMask');
   if (softEntry !== undefined) {
-    return readSoftMask(
-      document,
-      baseStream,
-      softEntry,
-      baseComponents,
-      resources,
-      budget,
-      scaling,
-    );
+    return readSoftMask(document, baseStream, softEntry, baseComponents, resources, budget);
   }
   const maskEntry = dictionary.entries.get('Mask');
   if (maskEntry === undefined || isColorKey(document, maskEntry)) return undefined;
-  return { ...readStencilMask(document, baseStream, maskEntry, budget), matte: undefined };
+  const stencil = readStencilMask(document, baseStream, maskEntry, budget);
+  return { ...stencil, matte: undefined, declared: stencil };
 }
 
 function isColorKey(document: CosDocument, entry: PdfObject): boolean {
@@ -71,7 +51,6 @@ function readSoftMask(
   baseComponents: number,
   resources: PdfDictionary | undefined,
   budget: JpxBudget,
-  { target, fullGrid }: MaskScaling,
 ): ImageMaskSet {
   const stream = resolveMaskStream(document, baseStream, entry, '/SMask');
   rejectNestedMasks(document, stream, baseStream, '/SMask', ['SMask', 'Mask']);
@@ -81,19 +60,24 @@ function readSoftMask(
     throw new PdfError('/SMask no puede ser una máscara de imagen /ImageMask');
   }
   const size = readImageDimensions(document, dictionary, '/SMask');
-  const sharesFullGrid = fullGrid?.width === size.width && fullGrid.height === size.height;
-  const ownTarget = sharesFullGrid ? undefined : target;
   if (isJpxStream(document, dictionary)) {
-    const source = readJpxSource(document, stream, DEVICE_GRAY, budget, ownTarget);
+    const source = readJpxSource(document, stream, DEVICE_GRAY, budget, true);
     const decode = dictionary.entries.has('ColorSpace')
       ? readDecodeArray(document, dictionary, [0, 1])
       : [0, 1];
     const rows = source.components(decode);
     const matte = readMatte(document, dictionary, baseComponents);
-    const { width, height, sourceWidth, sourceHeight } = source;
-    const reduced = width !== sourceWidth || height !== sourceHeight;
-    const reducedTo = reduced ? { width, height } : undefined;
-    return { width, height, rows: () => rows.rows(), problem: rows.problem, matte, reducedTo };
+    const { width, height, extent, sourceWidth, sourceHeight } = source;
+    const declared = { width: sourceWidth, height: sourceHeight };
+    return {
+      width,
+      height,
+      extent,
+      declared,
+      rows: () => rows.rows(),
+      problem: rows.problem,
+      matte,
+    };
   }
   const colorSpaceObject = dictionary.entries.get('ColorSpace');
   if (colorSpaceObject === undefined) throw new PdfError('/SMask no tiene /ColorSpace');
@@ -107,10 +91,9 @@ function readSoftMask(
     document,
     stream,
     { ...size, components: 1, bitsPerComponent, decode },
-    ownTarget,
+    true,
   );
-  const { width, height } = rows;
-  const reduced = width !== size.width || height !== size.height;
+  const { width, height, extent } = rows;
   const matte = readMatte(document, dictionary, baseComponents);
   return {
     width,
@@ -118,7 +101,8 @@ function readSoftMask(
     rows: () => clearRowsFrom(rows.rows(), rows.validRows, height),
     problem: rows.problem,
     matte,
-    reducedTo: reduced ? { width, height } : undefined,
+    extent,
+    declared: size,
   };
 }
 

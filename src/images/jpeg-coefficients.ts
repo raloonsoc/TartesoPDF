@@ -16,7 +16,7 @@ export type CoefficientPlane = BlockShape & {
 
 export const BLOCK_SIDE = 8;
 const MASK_WORDS = 2;
-const MAX_COEFFICIENT_BYTES = MAX_JPEG_COEFFICIENTS * Int16Array.BYTES_PER_ELEMENT;
+export const MAX_COEFFICIENT_BYTES = MAX_JPEG_COEFFICIENTS * Int16Array.BYTES_PER_ELEMENT;
 
 export function coefficientBytes(frame: JpegFrame, shapes: readonly BlockShape[]): number {
   let total = 0;
@@ -33,15 +33,12 @@ export function coefficientBytes(frame: JpegFrame, shapes: readonly BlockShape[]
   return total;
 }
 
-export function fitsCoefficientLimit(bytes: number): boolean {
-  return Number.isSafeInteger(bytes) && bytes <= MAX_COEFFICIENT_BYTES;
-}
-
 export function allocateCoefficients(
   frame: JpegFrame,
   shapes: readonly BlockShape[],
 ): CoefficientPlane[] {
-  if (!fitsCoefficientLimit(coefficientBytes(frame, shapes))) {
+  const bytes = coefficientBytes(frame, shapes);
+  if (!Number.isSafeInteger(bytes) || bytes > MAX_COEFFICIENT_BYTES) {
     throw new ImageError('El JPEG progresivo supera el límite de coeficientes');
   }
   return frame.components.map((component, index) => {

@@ -28,6 +28,38 @@ export function mergeAxes(imageSize: number, coverageSize: number): MergedAxis {
   return { count, edges, image, coverage };
 }
 
+export type AxisWindow = {
+  readonly size: number;
+  readonly start: number;
+  readonly length: number;
+};
+
+export function mergeWindows(image: AxisWindow, coverage: AxisWindow): MergedAxis {
+  const capacity = image.size + coverage.size;
+  const edges = new Float64Array(capacity + 1);
+  const imageCells = new Int32Array(capacity);
+  const coverageCells = new Int32Array(capacity);
+  let count = 0;
+  let imageIndex = Math.floor(image.start);
+  let coverageIndex = Math.floor(coverage.start);
+  let position = 0;
+  while (position < 1 && imageIndex < image.size && coverageIndex < coverage.size) {
+    const imageEnd = (imageIndex + 1 - image.start) / image.length;
+    const coverageEnd = (coverageIndex + 1 - coverage.start) / coverage.length;
+    const end = Math.min(1, imageEnd, coverageEnd);
+    if (end > position) {
+      imageCells[count] = imageIndex;
+      coverageCells[count] = coverageIndex;
+      count += 1;
+      edges[count] = end;
+      position = end;
+    }
+    if (imageEnd <= position) imageIndex += 1;
+    if (coverageEnd <= position) coverageIndex += 1;
+  }
+  return { count, edges, image: imageCells, coverage: coverageCells };
+}
+
 export function firstSegment(axis: MergedAxis, start: number): number {
   let low = 0;
   let high = axis.count - 1;

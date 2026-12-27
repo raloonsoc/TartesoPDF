@@ -1,9 +1,9 @@
-import { halvingsFor, MIN_REDUCED_PIXELS, type ScaleRequest } from './image-scale.ts';
+import type { ImageExtent } from './image-extent.ts';
 import {
   BLOCK_SIDE,
   type BlockShape,
   coefficientBytes,
-  fitsCoefficientLimit,
+  MAX_COEFFICIENT_BYTES,
 } from './jpeg-coefficients.ts';
 import type { JpegFrame } from './jpeg-types.ts';
 
@@ -12,30 +12,40 @@ const MAX_HALVINGS = 3;
 export type JpegScale = {
   readonly width: number;
   readonly height: number;
+  readonly extent: ImageExtent | undefined;
   readonly points: number;
   readonly shapes: readonly BlockShape[];
+};
+
+export type JpegReduction = {
+  readonly reducible?: boolean;
+  readonly maxCoefficientBytes?: number | undefined;
 };
 
 export function fullScale(frame: JpegFrame): JpegScale {
   return scaleBy(frame, 0);
 }
 
-export function chooseJpegScale(frame: JpegFrame, request: ScaleRequest | undefined): JpegScale {
-  const full = fullScale(frame);
-  if (request === undefined) return full;
-  const halvings = halvingsFor(frame.width, frame.height, request, MAX_HALVINGS);
-  if (halvings === 0) return full;
-  const large = frame.width * frame.height >= (request.reduceFrom ?? MIN_REDUCED_PIXELS);
-  if (!large && fitsCoefficientLimit(coefficientBytes(frame, full.shapes))) return full;
-  return scaleBy(frame, halvings);
+export function chooseJpegScale(frame: JpegFrame, reduction: JpegReduction): JpegScale {
+  const limit = reduction.maxCoefficientBytes ?? MAX_COEFFICIENT_BYTES;
+  let scale = fullScale(frame);
+  if (reduction.reducible !== true) return scale;
+  for (let halvings = 1; halvings <= MAX_HALVINGS; halvings++) {
+    if (coefficientBytes(frame, scale.shapes) <= limit) break;
+    scale = scaleBy(frame, halvings);
+  }
+  return scale;
 }
 
 function scaleBy(frame: JpegFrame, halvings: number): JpegScale {
   const points = BLOCK_SIDE >> halvings;
   const factor = 2 ** halvings;
+  const width = frame.width / factor;
+  const height = frame.height / factor;
   return {
-    width: Math.ceil(frame.width / factor),
-    height: Math.ceil(frame.height / factor),
+    width: Math.ceil(width),
+    height: Math.ceil(height),
+    extent: halvings === 0 ? undefined : { left: 0, top: 0, width, height },
     points,
     shapes: frame.components.map((component) => ({
       pointsX: componentPoints(points, frame.maxH, component.h),

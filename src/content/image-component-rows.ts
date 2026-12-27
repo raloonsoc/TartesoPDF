@@ -2,7 +2,7 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfStream } from '../cos/objects.ts';
 import { MAX_DECODED_STREAM_BYTES } from '../cos/stream-data.ts';
 import { ImageError } from '../images/image-error.ts';
-import type { ScaleRequest } from '../images/image-scale.ts';
+import type { ImageExtent } from '../images/image-extent.ts';
 import { decodeJpeg } from '../images/jpeg.ts';
 import { completeTruncatedRows, unpackSamples, unpackWideSamples } from '../images/samples.ts';
 import { readImageData } from './image-samples.ts';
@@ -12,6 +12,7 @@ const MAX_COMPONENT_VALUE = 255;
 export type ComponentRows = {
   readonly width: number;
   readonly height: number;
+  readonly extent?: ImageExtent | undefined;
   readonly validRows: number;
   rows(): Iterator<Uint8Array>;
   readonly problem?: string | undefined;
@@ -20,6 +21,7 @@ export type ComponentRows = {
 export type SampleRows = {
   readonly width: number;
   readonly height: number;
+  readonly extent?: ImageExtent | undefined;
   readonly maxSample: number;
   readonly validRows: number;
   readonly problem?: string | undefined;
@@ -41,11 +43,11 @@ export function createComponentRows(
   document: CosDocument,
   stream: PdfStream,
   options: ComponentRowsOptions,
-  target?: ScaleRequest,
+  reducible: boolean,
 ): ComponentRows {
   const streamData = readImageData(document, stream, options.width, options.height);
   if (streamData.kind === 'dct') {
-    const jpeg = decodeJpeg(streamData.data, streamData.colorTransform, target);
+    const jpeg = decodeJpeg(streamData.data, streamData.colorTransform, { reducible });
     if (jpeg.sourceWidth !== options.width || jpeg.sourceHeight !== options.height) {
       throw new ImageError(
         `El JPEG mide ${jpeg.sourceWidth} × ${jpeg.sourceHeight} y la imagen declara ${options.width} × ${options.height}`,
@@ -56,10 +58,11 @@ export function createComponentRows(
         `El JPEG tiene ${jpeg.components} componentes y el espacio de color espera ${options.components}`,
       );
     }
-    const { width, height } = jpeg;
+    const { width, height, extent } = jpeg;
     return {
       width,
       height,
+      extent,
       validRows: height,
       rows: () => applyDecodeToRows(jpeg.rows(), { ...options, width }),
     };
@@ -104,7 +107,7 @@ export function createSampleRows(
   document: CosDocument,
   stream: PdfStream,
   options: Omit<ComponentRowsOptions, 'decode'>,
-  target?: ScaleRequest,
+  reducible: boolean,
 ): SampleRows {
   const { width, height, components, bitsPerComponent } = options;
   if (bitsPerComponent === WIDE_BITS) {
@@ -124,7 +127,7 @@ export function createSampleRows(
     }
   }
   const decode = Array.from({ length: components * 2 }, (_, index) => index % 2);
-  const bytes = createComponentRows(document, stream, { ...options, decode }, target);
+  const bytes = createComponentRows(document, stream, { ...options, decode }, reducible);
   return { ...bytes, maxSample: MAX_COMPONENT_VALUE };
 }
 
