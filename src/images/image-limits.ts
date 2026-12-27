@@ -27,4 +27,5 @@ export const MAX_JPX_PROGRESSIONS = 4096;
 export const MAX_JPX_BOXES = 4096;
 export const MAX_JPX_PALETTE_ENTRIES = 1024;
 export const MAX_JPX_RETAINED_BYTES = 640 * 1024 * 1024;
+export const MAX_JPX_REDUCED_BYTES = 320 * 1024 * 1024;
 export const MAX_JPX_WORK = 2 ** 33;

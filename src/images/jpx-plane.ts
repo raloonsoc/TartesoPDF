@@ -12,6 +12,9 @@ export type Plane = Area & {
   readonly depth: number;
   readonly xStep: number;
   readonly yStep: number;
+  readonly halvingsX: number;
+  readonly halvingsY: number;
+  readonly gridScale: number;
   readonly grid: ImageSize;
   readonly tiles: Map<number, PlaneTile>;
 };
@@ -23,11 +26,15 @@ export function planeTile(plane: Plane, index: number, area: Area, budget: JpxBu
   if (existing !== undefined) return existing;
   const { x0, y0, x1, y1 } = area;
   const samples = (x1 - x0) * (y1 - y0);
-  spendMemory(budget, PLANE_TILE_BYTES + samples * (plane.depth > 8 ? 2 : 1));
+  spendMemory(budget, planeTileBytes(plane, samples));
   const data = plane.depth > 8 ? new Uint16Array(samples) : new Uint8Array(samples);
   const tile = { x0, y0, x1, y1, data };
   plane.tiles.set(index, tile);
   return tile;
+}
+
+export function planeTileBytes({ depth }: Plane, samples: number): number {
+  return PLANE_TILE_BYTES + samples * (depth > 8 ? 2 : 1);
 }
 
 export function createLineReader(plane: Plane): (line: number) => PlaneSamples {
@@ -46,7 +53,7 @@ export function createLineReader(plane: Plane): (line: number) => PlaneSamples {
 function readLine(plane: Plane, y: number, output: PlaneSamples): void {
   const { tileY, tileHeight, tilesWide } = plane.grid;
   output.fill(2 ** (plane.depth - 1));
-  const first = Math.floor((y * plane.yStep - tileY) / tileHeight) * tilesWide;
+  const first = Math.floor((y * plane.yStep * plane.gridScale - tileY) / tileHeight) * tilesWide;
   for (let index = first; index < first + tilesWide; index++) {
     const tile = plane.tiles.get(index);
     if (tile === undefined) continue;

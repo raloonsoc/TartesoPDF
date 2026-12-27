@@ -12,6 +12,7 @@ import type { PacketStyle, Progression } from './jpx-markers.ts';
 import { type PacketReading, readPacket } from './jpx-packets.ts';
 import { type Plane, planeTile, type PlaneTile } from './jpx-plane.ts';
 import { visitPackets } from './jpx-progression.ts';
+import { averageSamples } from './jpx-reduction.ts';
 import {
   createScratch,
   decodeComponent,
@@ -23,17 +24,35 @@ import { inverseColorTransform } from './jpx-transform.ts';
 const DEFAULT_RESOLUTION_END = 33;
 const DEFAULT_COMPONENT_END = 16_384;
 const SAMPLE_BYTES = 4;
-const STORE_WORK = 4;
+export const STORE_WORK = 4;
 const TRANSFORMED = 3;
 const TRUNCATED = 'JPX: faltan paquetes en una baldosa';
 
-export function decodeTile(
+type ParsedTile = {
+  readonly tile: Tile;
+  readonly style: PacketStyle;
+  readonly bytes: number;
+  readonly problem: string | undefined;
+};
+
+export type Reduction = {
+  readonly top: number;
+  readonly remainingX: number;
+  readonly remainingY: number;
+};
+
+export type Group = {
+  readonly start: number;
+  readonly count: number;
+  readonly transform: boolean;
+};
+
+export function parseTile(
   codestream: Codestream,
   index: number,
   stream: TileStream,
-  planes: readonly Plane[],
   budget: JpxBudget,
-): string | undefined {
+): ParsedTile {
   const { size, main } = codestream;
   const area = tileArea(size, index);
   const style = stream.parameters.packet ?? main.packet;
@@ -51,10 +70,36 @@ export function decodeTile(
     if (!(error instanceof JpxDataError)) throw error;
     problem = error.message;
   }
+  return { tile, style, bytes: bytes + reading.bytes, problem };
+}
+
+export function decodeTile(
+  codestream: Codestream,
+  index: number,
+  stream: TileStream,
+  planes: readonly Plane[],
+  budget: JpxBudget,
+): string | undefined {
+  const { tile, style, bytes, problem } = parseTile(codestream, index, stream, budget);
   const scratch = createScratch(budget);
-  decodeSamples(scratch, index, tile, style, planes);
-  releaseMemory(budget, bytes + reading.bytes);
+  if (style.transform && !canTransform(tile) && tile.components.length >= TRANSFORMED) {
+    scratch.problem = 'JPX: la transformada de color no encaja con sus componentes';
+  }
+  for (const group of groupsOf(tile, style)) {
+    decodeGroup(scratch, index, tile, group, planes);
+  }
+  releaseMemory(budget, bytes);
   return problem ?? scratch.problem;
+}
+
+export function groupsOf(tile: Tile, style: PacketStyle): Group[] {
+  const transformed = style.transform && canTransform(tile);
+  const first = transformed ? TRANSFORMED : 0;
+  const groups: Group[] = transformed ? [{ start: 0, count: TRANSFORMED, transform: true }] : [];
+  for (let start = first; start < tile.components.length; start++) {
+    groups.push({ start, count: 1, transform: false });
+  }
+  return groups;
 }
 
 function createReading(
@@ -105,27 +150,6 @@ function progressionsOf(
   ];
 }
 
-function decodeSamples(
-  scratch: Scratch,
-  index: number,
-  tile: Tile,
-  style: PacketStyle,
-  planes: readonly Plane[],
-): void {
-  const transformed = style.transform && canTransform(tile);
-  if (style.transform && !transformed && tile.components.length >= TRANSFORMED) {
-    scratch.problem = 'JPX: la transformada de color no encaja con sus componentes';
-  }
-  let first = 0;
-  if (transformed) {
-    decodeGroup(scratch, index, tile, 0, TRANSFORMED, planes, true);
-    first = TRANSFORMED;
-  }
-  for (let component = first; component < tile.components.length; component++) {
-    decodeGroup(scratch, index, tile, component, 1, planes, false);
-  }
-}
-
 function canTransform(tile: Tile): boolean {
   const [first, second, third] = tile.components;
   if (first === undefined || second === undefined || third === undefined) return false;
@@ -139,58 +163,88 @@ function canTransform(tile: Tile): boolean {
   );
 }
 
+export function groupLayout(tile: Tile, { start, count }: Group, planes: readonly Plane[]) {
+  const components = tile.components.slice(start, start + count);
+  const reductions = components.map((component, offset) =>
+    reductionOf(component, planes[start + offset]),
+  );
+  if (!components.some((component, offset) => hasCodedBlocks(component, reductions[offset]?.top))) {
+    return undefined;
+  }
+  const sizes = components.map((component, offset) =>
+    areaOf(component.resolutions[reductions[offset]?.top ?? 0]),
+  );
+  const halfSize = Math.max(
+    ...components.map((component, offset) =>
+      areaOf(component.resolutions[(reductions[offset]?.top ?? 0) - 1]),
+    ),
+  );
+  const bytes = (sizes.reduce((sum, size) => sum + size, 0) + halfSize) * SAMPLE_BYTES;
+  return { components, reductions, sizes, halfSize, bytes };
+}
+
 function decodeGroup(
   scratch: Scratch,
   index: number,
   tile: Tile,
-  start: number,
-  count: number,
+  group: Group,
   planes: readonly Plane[],
-  transform: boolean,
 ): void {
-  const components = tile.components.slice(start, start + count);
-  const reference = components[0];
-  if (reference === undefined || !components.some(hasCodedBlocks)) return;
+  const layout = groupLayout(tile, group, planes);
+  if (layout === undefined) return;
+  const { components, reductions, sizes, halfSize, bytes } = layout;
+  const { start, count, transform } = group;
   const { budget } = scratch;
-  const size = areaOf(reference);
-  const halfSize = Math.max(...components.map(halfSizeOf));
-  const bytes = (size * count + halfSize) * SAMPLE_BYTES;
   spendMemory(budget, bytes);
+  const reversible = components[0]?.style.reversible === true;
   const create = (length: number): Samples =>
-    reference.style.reversible ? new Int32Array(length) : new Float32Array(length);
+    reversible ? new Int32Array(length) : new Float32Array(length);
   const half = create(halfSize);
+  let area: Area | undefined;
   const buffers = components.map((component, offset) => {
-    const full = create(size);
+    const { top = 0, remainingX = 0, remainingY = 0 } = reductions[offset] ?? {};
+    const full = create(sizes[offset] ?? 0);
     const depth = planes[start + offset]?.depth ?? 8;
-    decodeComponent(scratch, component, depth, full, half);
-    return full;
+    decodeComponent(scratch, component, depth, full, half, top);
+    const resolution = component.resolutions[top] ?? component;
+    area = averageSamples(budget, full, resolution, remainingX, remainingY);
+    return full.subarray(0, areaOf(area));
   });
   if (transform) {
-    spendWork(budget, size * count * STORE_WORK);
+    spendWork(budget, (buffers[0]?.length ?? 0) * count * STORE_WORK);
     inverseColorTransform(buffers);
   }
   for (const [offset, buffer] of buffers.entries()) {
     const plane = planes[start + offset];
-    if (plane === undefined) continue;
-    store(budget, buffer, plane, planeTile(plane, index, reference, budget));
+    if (plane === undefined || area === undefined) continue;
+    store(budget, buffer, plane, planeTile(plane, index, area, budget));
   }
   releaseMemory(budget, bytes);
 }
 
-function areaOf(area: Area): number {
-  return (area.x1 - area.x0) * (area.y1 - area.y0);
+function reductionOf(component: TileComponent, plane: Plane | undefined): Reduction {
+  const levels = component.resolutions.length - 1;
+  const halvingsX = plane?.halvingsX ?? 0;
+  const halvingsY = plane?.halvingsY ?? 0;
+  const dropped = Math.min(levels, halvingsX, halvingsY);
+  return {
+    top: levels - dropped,
+    remainingX: halvingsX - dropped,
+    remainingY: halvingsY - dropped,
+  };
 }
 
-function halfSizeOf({ resolutions }: TileComponent): number {
-  const lower = resolutions[resolutions.length - 2];
-  return lower === undefined ? 0 : areaOf(lower);
+export function areaOf(area: Area | undefined): number {
+  return area === undefined ? 0 : (area.x1 - area.x0) * (area.y1 - area.y0);
 }
 
-function hasCodedBlocks({ resolutions }: TileComponent): boolean {
-  return resolutions.some((resolution) =>
-    resolution.precincts.some((precinct) =>
-      precinct.bands.some(({ blocks }) => blocks.some((block) => block.passes > 0)),
-    ),
+function hasCodedBlocks({ resolutions }: TileComponent, top: number = 0): boolean {
+  return resolutions.some(
+    (resolution, index) =>
+      index <= top &&
+      resolution.precincts.some((precinct) =>
+        precinct.bands.some(({ blocks }) => blocks.some((block) => block.passes > 0)),
+      ),
   );
 }
 

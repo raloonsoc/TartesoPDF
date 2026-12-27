@@ -272,6 +272,7 @@ describe('caché de colores de imagen', () => {
             width: pixels.length,
             height: 1,
             matte: new Array<number>(components).fill(0),
+            declared: { width: pixels.length, height: 1 },
             rows: () => [Uint8Array.from(alphas)].values(),
           };
     const row = createConvertedRows(

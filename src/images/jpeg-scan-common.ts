@@ -10,7 +10,7 @@ export const ZIGZAG = Uint8Array.from([
   45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
 ]);
 
-export function blockOffset(
+export function blockNumber(
   component: JpegFrame['components'][number],
   blockX: number,
   blockY: number,
@@ -23,7 +23,7 @@ export function blockOffset(
   ) {
     throw new ImageError('Bloque JPEG fuera de la rejilla');
   }
-  return (blockY * component.paddedBlocksWide + blockX) * BLOCK_AREA;
+  return blockY * component.paddedBlocksWide + blockX;
 }
 
 export function requireTable(table: HuffmanTable | undefined, kind: string): HuffmanTable {

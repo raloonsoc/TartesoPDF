@@ -4,9 +4,17 @@ import type { Surface } from './surface.ts';
 
 export type ImageFormat = 'rgb' | 'rgba-premultiplied' | 'stencil';
 
+export type ImageExtent = {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+};
+
 export type ImagePlane = {
   readonly width: number;
   readonly height: number;
+  readonly extent?: ImageExtent | undefined;
   rows(): Iterator<Uint8Array>;
 };
 
@@ -32,6 +40,10 @@ export function checkImageWork(work: number): void {
   }
 }
 export const MAX_BUFFERED_SOURCE_BYTES = 256 * 1024 * 1024;
+
+export function imageExtent({ width, height, extent }: ImagePlane): ImageExtent {
+  return extent ?? { left: 0, top: 0, width, height };
+}
 
 export type ImageChannels = 1 | 3 | 4;
 

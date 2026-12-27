@@ -148,6 +148,7 @@ function materializeImage(source: DrawImage): DrawImage {
     height: source.height,
     format: source.format,
     shownRows: source.shownRows,
+    extent: source.extent,
     problem: source.problem,
     rows: materializeRows(source, source.width * channelCount(source)),
     coverage:
@@ -156,6 +157,7 @@ function materializeImage(source: DrawImage): DrawImage {
         : {
             width: coverage.width,
             height: coverage.height,
+            extent: coverage.extent,
             problem: coverage.problem,
             rows: materializeRows(coverage, coverage.width),
           },

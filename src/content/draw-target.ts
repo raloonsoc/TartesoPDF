@@ -1,3 +1,4 @@
+import type { ImageExtent } from '../images/image-extent.ts';
 import type { Matrix } from './matrix.ts';
 import type { Path } from './path.ts';
 import type { TilingPattern } from './pattern.ts';
@@ -127,6 +128,7 @@ export type StencilPaint = {
 export type ImagePlane = {
   readonly width: number;
   readonly height: number;
+  readonly extent?: ImageExtent | undefined;
   readonly problem?: string | undefined;
   rows(): Iterator<Uint8Array>;
 };

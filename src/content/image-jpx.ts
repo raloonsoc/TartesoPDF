@@ -2,6 +2,7 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { ImageError } from '../images/image-error.ts';
+import type { ImageExtent } from '../images/image-extent.ts';
 import { decodeJpx, type JpxImage, type JpxOptions } from '../images/jpx.ts';
 import type { JpxColorSpace } from '../images/jpx-boxes.ts';
 import type { JpxBudget } from '../images/jpx-budget.ts';
@@ -99,6 +100,9 @@ export function jpxByteRows(
 export type JpxSource = {
   readonly width: number;
   readonly height: number;
+  readonly sourceWidth: number;
+  readonly sourceHeight: number;
+  readonly extent: ImageExtent | undefined;
   readonly space: ColorSpace;
   readonly bitsPerComponent: number;
   readonly decode: readonly number[] | undefined;
@@ -112,29 +116,40 @@ export function readJpxSource(
   stream: PdfStream,
   declared: ColorSpace | undefined,
   budget: JpxBudget,
+  reducible: boolean,
 ): JpxSource {
   const image = readJpx(document, stream, {
     applyPalette: declared?.kind !== 'indexed',
     convertYcc: declared === undefined,
     budget,
+    reducible,
   });
   const space = declared ?? jpxColorSpace(image);
   const channels = jpxColorChannels(image, space.components);
   const depth = image.depth(channels);
-  const { width, height, problem } = image;
+  const { width, height, extent, problem } = image;
   return {
     width,
     height,
+    extent,
+    sourceWidth: image.sourceWidth,
+    sourceHeight: image.sourceHeight,
     space,
     bitsPerComponent: depth,
     decode: declared === undefined ? image.cielab?.decode : undefined,
     samples: {
+      width,
+      height,
+      extent,
       maxSample: 2 ** depth - 1,
       validRows: height,
       problem,
       rows: () => image.rows(channels),
     },
     components: (decode) => ({
+      width,
+      height,
+      extent,
       validRows: height,
       problem,
       rows: () => jpxByteRows(image, channels, decode),
@@ -154,10 +169,12 @@ function readOpacity(
   const spare = image.colors.length > matteComponents ? image.colors[matteComponents] : undefined;
   const channel = image.opacity?.channel ?? spare;
   if (channel === undefined) return undefined;
-  const { width, height } = image;
+  const { width, height, extent, sourceWidth, sourceHeight } = image;
   return {
     width,
     height,
+    extent,
+    declared: { width: sourceWidth, height: sourceHeight },
     rows: () => jpxByteRows(image, [channel], [0, 1]),
     matte:
       mode === 2

@@ -239,7 +239,9 @@ describe('reservas de JPEG 2000 que dependen del fichero', () => {
       components: [],
     };
 
-    planeTile({ ...area, depth: 8, xStep: 1, yStep: 1, grid, tiles: new Map() }, 0, area, budget);
+    const steps = { xStep: 1, yStep: 1, halvingsX: 0, halvingsY: 0, gridScale: 1 };
+
+    planeTile({ ...area, ...steps, depth: 8, grid, tiles: new Map() }, 0, area, budget);
 
     expect(used()).toBeGreaterThan(128);
   });

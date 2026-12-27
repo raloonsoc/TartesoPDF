@@ -10,6 +10,7 @@ import {
   type RasterImage,
   type RasterMatrix,
   imageChannels,
+  imageExtent,
 } from './image-draw-types.ts';
 import { footprintAreaWithin, setPixelFootprint } from './image-cell-area.ts';
 import { blendPixel, type StencilInk } from './image-draw-pixels.ts';
@@ -32,6 +33,9 @@ export function drawGeneral(
   const width = image.width;
   const height = image.height;
   const channels = imageChannels(image);
+  const { left, top, ...extent } = imageExtent(image);
+  const right = left + extent.width;
+  const bottom = top + extent.height;
   const determinant = matrix.a * matrix.d - matrix.b * matrix.c;
   const inverse: RasterMatrix = {
     a: matrix.d / determinant,
@@ -78,7 +82,7 @@ export function drawGeneral(
       const maxU = Math.max(u0, u1, u2, u3);
       const minV = Math.min(v0, v1, v2, v3);
       const maxV = Math.max(v0, v1, v2, v3);
-      if (maxU <= 0 || minU >= width || maxV <= 0 || minV >= height) continue;
+      if (maxU <= left || minU >= right || maxV <= top || minV >= bottom) continue;
       const firstX = Math.max(0, Math.floor(minU));
       const lastX = Math.min(width - 1, Math.ceil(maxU) - 1);
       const firstY = Math.max(0, Math.floor(minV));
@@ -97,7 +101,12 @@ export function drawGeneral(
       setPixelFootprint(u0, v0, u1, v1, u2, v2, u3, v3);
       for (let sourceY = firstY; sourceY <= lastY; sourceY++) {
         for (let sourceX = firstX; sourceX <= lastX; sourceX++) {
-          const area = footprintAreaWithin(sourceX, sourceX + 1, sourceY, sourceY + 1);
+          const area = footprintAreaWithin(
+            Math.max(left, sourceX),
+            Math.min(right, sourceX + 1),
+            Math.max(top, sourceY),
+            Math.min(bottom, sourceY + 1),
+          );
           if (area <= EDGE_EPSILON) continue;
           const offset = (sourceY * width + sourceX) * channels;
           totalArea += area;

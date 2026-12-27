@@ -1,16 +1,29 @@
 import type { ChargeWork } from './charge-work.ts';
+import type { ImageExtent } from './image-extent.ts';
+import { MAX_JPX_REDUCED_BYTES } from './image-limits.ts';
 import { type JpxColorSpace, readContainer } from './jpx-boxes.ts';
-import { createJpxBudget, type JpxBudget, JpxDataError, spendMemory } from './jpx-budget.ts';
-import { type CielabEncoding, cielabEncoding } from './jpx-cielab.ts';
+import {
+  createJpxBudget,
+  type JpxBudget,
+  JpxDataError,
+  JpxMemoryError,
+  JpxWorkError,
+  spendMemory,
+} from './jpx-budget.ts';
 import { assembleChannels, type Channel, createRows } from './jpx-channels.ts';
+import { type CielabEncoding, cielabEncoding } from './jpx-cielab.ts';
 import { type Codestream, readCodestream } from './jpx-codestream.ts';
-import { scaleArea } from './jpx-geometry.ts';
+import { estimateHalvings } from './jpx-estimate.ts';
 import type { Plane } from './jpx-plane.ts';
+import { createPlanes, maxHalvings, reducedFrame } from './jpx-reduction.ts';
 import { decodeTile } from './jpx-tile.ts';
 
 export type JpxImage = {
   readonly width: number;
   readonly height: number;
+  readonly sourceWidth: number;
+  readonly sourceHeight: number;
+  readonly extent: ImageExtent | undefined;
   readonly colorSpace: JpxColorSpace | undefined;
   readonly cielab: CielabEncoding | undefined;
   readonly colors: readonly number[];
@@ -25,9 +38,11 @@ export type JpxOptions = {
   readonly applyPalette?: boolean;
   readonly convertYcc?: boolean;
   readonly budget?: JpxBudget;
+  readonly reducible?: boolean;
 };
 
 const ROW_BYTES_PER_COLUMN = 16;
+const MAX_ATTEMPTS_WORK = 2;
 const CIELAB_COMPONENTS = 3;
 
 export function decodeJpx(
@@ -36,15 +51,46 @@ export function decodeJpx(
   options?: JpxOptions,
 ): JpxImage {
   const budget = options?.budget ?? createJpxBudget(chargeWork);
-  const applyPalette = options?.applyPalette ?? true;
-  const convertYcc = options?.convertYcc ?? true;
   const container = readContainer(data, budget);
   const codestream = readCodestream(container.codestream, budget);
-  const planes = createPlanes(codestream);
+  const reducible = options?.reducible === true && container.palette === undefined;
+  const limit = reducible ? maxHalvings(codestream) : 0;
+  const { retained, work } = budget;
+  let allowance = work * MAX_ATTEMPTS_WORK;
+  const available = (halvings: number) =>
+    halvings > 0 && halvings < limit ? Math.min(retained, MAX_JPX_REDUCED_BYTES) : retained;
+  for (let halvings = estimateHalvings(codestream, limit, budget, available); ; halvings++) {
+    const reserved = retained - available(halvings);
+    const granted = Math.min(work, allowance);
+    budget.work = granted;
+    budget.retained = retained - reserved;
+    try {
+      const image = decodeReduced(container, codestream, halvings, budget, chargeWork, options);
+      budget.retained += reserved;
+      return image;
+    } catch (error) {
+      const exhausted = error instanceof JpxMemoryError || error instanceof JpxWorkError;
+      allowance -= granted - Math.max(0, budget.work);
+      if (!exhausted || halvings >= limit || allowance <= 0) throw error;
+    }
+  }
+}
+
+function decodeReduced(
+  container: ReturnType<typeof readContainer>,
+  codestream: Codestream,
+  halvings: number,
+  budget: JpxBudget,
+  chargeWork: ChargeWork | undefined,
+  options: JpxOptions | undefined,
+): JpxImage {
+  const applyPalette = options?.applyPalette ?? true;
+  const convertYcc = options?.convertYcc ?? true;
+  const planes = createPlanes(codestream, halvings);
   const problem = decodeTiles(codestream, planes, budget);
   const { size } = codestream;
   const channels: readonly Channel[] = assembleChannels(container, planes, applyPalette);
-  const frame = { x0: size.x0, y0: size.y0, width: size.x1 - size.x0, height: size.y1 - size.y0 };
+  const { frame, extent } = reducedFrame(size, halvings);
   spendMemory(budget, channels.length * frame.width * ROW_BYTES_PER_COLUMN);
   const { colors, declaredColors, opacity, colorSpace } = describeChannels(container, channels);
   const cielab =
@@ -57,6 +103,9 @@ export function decodeJpx(
   return {
     width: frame.width,
     height: frame.height,
+    sourceWidth: size.x1 - size.x0,
+    sourceHeight: size.y1 - size.y0,
+    extent,
     colorSpace,
     cielab,
     colors,
@@ -104,13 +153,6 @@ function describeChannels(
     .filter((index) => (declaredColors ? defined.has(index) : !others.has(index)))
     .sort((left, right) => (order.get(left) ?? left + 1) - (order.get(right) ?? right + 1));
   return { colors, declaredColors, opacity, colorSpace: container.color };
-}
-
-function createPlanes({ size }: Codestream): Plane[] {
-  return size.components.map(({ depth, xStep, yStep }) => {
-    const area = scaleArea(size, xStep, yStep);
-    return { ...area, depth, xStep, yStep, grid: size, tiles: new Map() };
-  });
 }
 
 function decodeTiles(

@@ -81,13 +81,14 @@ function paintImage(
   image: DrawImage,
   dictionary: PdfDictionary,
 ): void {
+  const { extent = { left: 0, top: 0, width: image.width, height: image.height } } = image;
   const unitMatrix: Matrix = {
-    a: 1 / image.width,
+    a: 1 / extent.width,
     b: 0,
     c: 0,
-    d: -1 / image.height,
-    e: 0,
-    f: 1,
+    d: -1 / extent.height,
+    e: 0 - extent.left / extent.width,
+    f: 1 + extent.top / extent.height,
   };
   if (image.problem !== undefined) addProblem(context.recorder, image.problem);
   const matrix = multiply(unitMatrix, context.graphics.ctm);

@@ -7,13 +7,19 @@ import { type ColorSpace, DEVICE_GRAY, withoutIccIdentity } from './color-space.
 import { resolveColorSpace } from './color-space-parse.ts';
 import type { ImagePlane } from './draw-target.ts';
 import { createComponentRows } from './image-component-rows.ts';
-import { readBitsPerComponent, readDecodeArray, readImageDimensions } from './image-fields.ts';
+import {
+  type ImageDimensions,
+  readBitsPerComponent,
+  readDecodeArray,
+  readImageDimensions,
+} from './image-fields.ts';
 import { isJpxStream, readJpxSource } from './image-jpx.ts';
 import { isStencilImage, readStencil } from './image-stencil.ts';
 import { clearRowsFrom } from './missing-rows.ts';
 
 export type ImageMaskSet = ImagePlane & {
   readonly matte: readonly number[] | undefined;
+  readonly declared: ImageDimensions;
 };
 
 export function readImageMasks(
@@ -30,7 +36,8 @@ export function readImageMasks(
   }
   const maskEntry = dictionary.entries.get('Mask');
   if (maskEntry === undefined || isColorKey(document, maskEntry)) return undefined;
-  return { ...readStencilMask(document, baseStream, maskEntry, budget), matte: undefined };
+  const stencil = readStencilMask(document, baseStream, maskEntry, budget);
+  return { ...stencil, matte: undefined, declared: stencil };
 }
 
 export function softMaskEntry(
@@ -100,16 +107,24 @@ function readSoftMask(
   }
   const size = readImageDimensions(document, dictionary, '/SMask');
   if (isJpxStream(document, dictionary)) {
-    const source = readJpxSource(document, stream, DEVICE_GRAY, budget);
+    const source = readJpxSource(document, stream, DEVICE_GRAY, budget, true);
     const decode = dictionary.entries.has('ColorSpace')
       ? readDecodeArray(document, dictionary, [0, 1])
       : [0, 1];
     const rows = source.components(decode);
     const matte = readMatte(document, dictionary, baseComponents);
-    const { width, height } = source;
-    return { width, height, rows: () => rows.rows(), problem: rows.problem, matte };
+    const { width, height, extent, sourceWidth, sourceHeight } = source;
+    const declared = { width: sourceWidth, height: sourceHeight };
+    return {
+      width,
+      height,
+      extent,
+      declared,
+      rows: () => rows.rows(),
+      problem: rows.problem,
+      matte,
+    };
   }
-  const { width, height } = size;
   const colorSpaceObject = dictionary.entries.get('ColorSpace');
   if (colorSpaceObject === undefined) throw new PdfError('/SMask no tiene /ColorSpace');
   const colorSpace = resolveColorSpace(document, resources, colorSpaceObject, false);
@@ -118,13 +133,13 @@ function readSoftMask(
   }
   const decode = readDecodeArray(document, dictionary, [0, 1]);
   const bitsPerComponent = readBitsPerComponent(document, dictionary);
-  const rows = createComponentRows(document, stream, {
-    width,
-    height,
-    components: 1,
-    bitsPerComponent,
-    decode,
-  });
+  const rows = createComponentRows(
+    document,
+    stream,
+    { ...size, components: 1, bitsPerComponent, decode },
+    true,
+  );
+  const { width, height, extent } = rows;
   const matte = readMatte(document, dictionary, baseComponents);
   return {
     width,
@@ -132,6 +147,8 @@ function readSoftMask(
     rows: () => clearRowsFrom(rows.rows(), rows.validRows, height),
     problem: rows.problem,
     matte,
+    extent,
+    declared: size,
   };
 }
 

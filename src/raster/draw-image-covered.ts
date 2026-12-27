@@ -9,12 +9,19 @@ import {
   deviceBounds,
   type ImagePlane,
   imageChannels,
+  imageExtent,
   MAX_BUFFERED_SOURCE_BYTES,
   MAX_IMAGE_DRAW_WORK,
   type RasterImage,
   type RasterMatrix,
 } from './image-draw-types.ts';
-import { firstSegment, lastSegment, type MergedAxis, mergeAxes } from './image-grid.ts';
+import {
+  firstSegment,
+  lastSegment,
+  type MergedAxis,
+  mergeAxes,
+  mergeWindows,
+} from './image-grid.ts';
 import { RasterError } from './raster-error.ts';
 import { reducePlane } from './reduce-plane.ts';
 import type { Surface } from './surface.ts';
@@ -30,6 +37,8 @@ type Sampler = {
   readonly rows: MergedAxis;
   readonly image: ImagePlane;
   readonly plane: ImagePlane;
+  readonly width: number;
+  readonly height: number;
   readonly channels: number;
   readonly charge: WorkCharge | undefined;
   red: number;
@@ -70,23 +79,33 @@ export function drawCovered(
   paint?: PaintOptions,
   ink?: StencilInk,
 ): void {
-  const bounds = deviceBounds(surface, image.width, image.height, matrix, clip);
+  const extent = imageExtent(image);
+  const placed: RasterMatrix = {
+    ...matrix,
+    e: matrix.e + matrix.a * extent.left + matrix.c * extent.top,
+    f: matrix.f + matrix.b * extent.left + matrix.d * extent.top,
+  };
+  const bounds = deviceBounds(surface, extent.width, extent.height, placed, clip);
   if (bounds.minimumX >= bounds.maximumX || bounds.minimumY >= bounds.maximumY) return;
-  const plane = reducePlane(
-    source,
-    image,
-    Math.hypot(matrix.a, matrix.b) * image.width,
-    Math.hypot(matrix.c, matrix.d) * image.height,
-    charge,
-  );
+  const plane =
+    source.extent === undefined
+      ? reducePlane(
+          source,
+          image,
+          Math.hypot(matrix.a, matrix.b) * extent.width,
+          Math.hypot(matrix.c, matrix.d) * extent.height,
+          charge,
+        )
+      : source;
   const axisWork = image.width + plane.width + image.height + plane.height;
   checkImageWork(axisWork);
   charge?.(axisWork);
   const sampler: Sampler = {
-    columns: mergeAxes(image.width, plane.width),
-    rows: mergeAxes(image.height, plane.height),
+    ...mergeGrids(image, plane),
     image,
     plane,
+    width: extent.width,
+    height: extent.height,
     channels: imageChannels(image),
     charge,
     red: 0,
@@ -99,10 +118,34 @@ export function drawCovered(
   };
   const target = { surface, clip, paint, ink, bounds };
   if (orientation === 'oblique') {
-    drawOblique(target, sampler, matrix);
+    drawOblique(target, sampler, placed);
     return;
   }
-  drawStraight(target, sampler, matrix, orientation === 'swapped');
+  drawStraight(target, sampler, placed, orientation === 'swapped');
+}
+
+function mergeGrids(
+  image: ImagePlane,
+  plane: ImagePlane,
+): { readonly columns: MergedAxis; readonly rows: MergedAxis } {
+  if (image.extent === undefined && plane.extent === undefined) {
+    return {
+      columns: mergeAxes(image.width, plane.width),
+      rows: mergeAxes(image.height, plane.height),
+    };
+  }
+  const first = imageExtent(image);
+  const second = imageExtent(plane);
+  return {
+    columns: mergeWindows(
+      { size: image.width, start: first.left, length: first.width },
+      { size: plane.width, start: second.left, length: second.width },
+    ),
+    rows: mergeWindows(
+      { size: image.height, start: first.top, length: first.height },
+      { size: plane.height, start: second.top, length: second.height },
+    ),
+  };
 }
 
 function loadPlanes(sampler: Sampler, samplingWork: number): void {
@@ -124,14 +167,14 @@ function drawStraight(
   matrix: RasterMatrix,
   swapped: boolean,
 ): void {
-  const { image, columns, rows } = sampler;
+  const { width, height, columns, rows } = sampler;
   const { minimumX, maximumX, minimumY, maximumY } = target.bounds;
   const across = swapped
-    ? createSpans(columns, matrix.f, matrix.b * image.width, minimumY, maximumY)
-    : createSpans(columns, matrix.e, matrix.a * image.width, minimumX, maximumX);
+    ? createSpans(columns, matrix.f, matrix.b * width, minimumY, maximumY)
+    : createSpans(columns, matrix.e, matrix.a * width, minimumX, maximumX);
   const down = swapped
-    ? createSpans(rows, matrix.e, matrix.c * image.height, minimumX, maximumX)
-    : createSpans(rows, matrix.f, matrix.d * image.height, minimumY, maximumY);
+    ? createSpans(rows, matrix.e, matrix.c * height, minimumX, maximumX)
+    : createSpans(rows, matrix.f, matrix.d * height, minimumY, maximumY);
   const samplingWork = across.total * down.total;
   loadPlanes(sampler, samplingWork);
   const rowWork = Math.ceil(samplingWork / (maximumY - minimumY));
@@ -202,17 +245,17 @@ function sampleRectangle(
 }
 
 function drawOblique(target: Target, sampler: Sampler, matrix: RasterMatrix): void {
-  const { image, plane, columns, rows } = sampler;
+  const { width, height, plane, columns, rows } = sampler;
   const { minimumX, maximumX, minimumY, maximumY } = target.bounds;
   const determinant = matrix.a * matrix.d - matrix.b * matrix.c;
-  const uByX = matrix.d / determinant / image.width;
-  const uByY = -matrix.c / determinant / image.width;
-  const uOrigin = (matrix.c * matrix.f - matrix.d * matrix.e) / determinant / image.width;
-  const vByX = -matrix.b / determinant / image.height;
-  const vByY = matrix.a / determinant / image.height;
-  const vOrigin = (matrix.b * matrix.e - matrix.a * matrix.f) / determinant / image.height;
-  const across = cellsPerPixel(columns, Math.abs(uByX) + Math.abs(uByY), image.width, plane.width);
-  const down = cellsPerPixel(rows, Math.abs(vByX) + Math.abs(vByY), image.height, plane.height);
+  const uByX = matrix.d / determinant / width;
+  const uByY = -matrix.c / determinant / width;
+  const uOrigin = (matrix.c * matrix.f - matrix.d * matrix.e) / determinant / width;
+  const vByX = -matrix.b / determinant / height;
+  const vByY = matrix.a / determinant / height;
+  const vOrigin = (matrix.b * matrix.e - matrix.a * matrix.f) / determinant / height;
+  const across = cellsPerPixel(columns, Math.abs(uByX) + Math.abs(uByY), width, plane.width);
+  const down = cellsPerPixel(rows, Math.abs(vByX) + Math.abs(vByY), height, plane.height);
   loadPlanes(sampler, (maximumX - minimumX) * (maximumY - minimumY) * across * down);
   const footprint = Math.abs(uByX * vByY - uByY * vByX);
   let work = 0;
