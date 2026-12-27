@@ -1,6 +1,7 @@
 import { PdfError } from '../cos/pdf-error.ts';
 import { ImageError } from '../images/image-error.ts';
 import { CHANNEL_MAX, type ColorSpace, toChannel, writeRgb } from './color-space.ts';
+import { type ColorKey, matchesColorKey } from './image-color-key.ts';
 import type { ImageMaskSet } from './image-mask.ts';
 
 const RGB_CHANNELS = 3;
@@ -33,6 +34,7 @@ export function createConvertedRows(
   rows: Iterator<Samples>,
   masks: ImageMaskSet | undefined,
   maxSample: number = CHANNEL_MAX,
+  colorKey?: ColorKey,
 ): Iterator<Uint8Array> {
   const colors = createColorCache({
     space,
@@ -45,7 +47,8 @@ export function createConvertedRows(
   });
   const alphaRows = masks?.rows();
   const matted = masks?.matte !== undefined;
-  const channels = masks === undefined && space.kind !== 'none' ? RGB_CHANNELS : RGBA_CHANNELS;
+  const opaque = masks === undefined && colorKey === undefined && space.kind !== 'none';
+  const channels = opaque ? RGB_CHANNELS : RGBA_CHANNELS;
   return {
     next(): IteratorResult<Uint8Array> {
       const next = rows.next();
@@ -59,8 +62,10 @@ export function createConvertedRows(
       if (space.kind === 'none') return { done: false, value: output };
       for (let x = 0; x < width; x++) {
         const destination = x * channels;
+        if (colorKey !== undefined && matchesColorKey(colorKey, row, x * space.components))
+          continue;
         const alphaByte = alphaRow === undefined ? CHANNEL_MAX : (alphaRow[x] ?? 0);
-        if (alphaRow !== undefined) output[destination + 3] = alphaByte;
+        if (channels === RGBA_CHANNELS) output[destination + 3] = alphaByte;
         if (matted && alphaByte === 0) continue;
         const color = colors.find(row, x * space.components, alphaByte);
         const scale = matted ? 1 : alphaByte / CHANNEL_MAX;
