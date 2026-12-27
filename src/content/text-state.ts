@@ -14,6 +14,7 @@ export type TextStateFields = {
   fontSize: number;
   rise: number;
   renderMode: number;
+  textKnockout: boolean;
 };
 
 export function createTextStateFields(): TextStateFields {
@@ -26,6 +27,7 @@ export function createTextStateFields(): TextStateFields {
     fontSize: 0,
     rise: 0,
     renderMode: 0,
+    textKnockout: true,
   };
 }
 
@@ -35,6 +37,9 @@ export type TextObjectState = {
   glyphCount: number;
   glyphLimitReported: boolean;
   clip: TextClipAccumulator;
+  knockout: boolean;
+  knockoutLikely: boolean;
+  knockoutStarted: boolean;
 };
 
 export function createTextObjectState(): TextObjectState {
@@ -44,6 +49,9 @@ export function createTextObjectState(): TextObjectState {
     glyphCount: 0,
     glyphLimitReported: false,
     clip: createTextClipAccumulator(),
+    knockout: false,
+    knockoutLikely: false,
+    knockoutStarted: false,
   };
 }
 

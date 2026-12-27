@@ -29,15 +29,18 @@ export function renderPage(
   const geometry = computePageGeometry(page.cropBox, page.rotation, page.userUnit, longSidePixels);
   const surface = createTransparentSurface(geometry.widthPixels, geometry.heightPixels);
   const budget = new PageBudget(limits);
-  const target = createRasterTarget(surface, budget.chargeWork);
+  const degradations: string[] = [];
+  const target = createRasterTarget(surface, budget.chargeWork, (message) => {
+    degradations.push(message);
+  });
   const report = interpretPage(document, page, geometry.matrix, target, fonts, { budget });
   compositeOverPaper(surface, WHITE);
   return {
     surface,
     widthPoints: geometry.widthPoints,
     heightPoints: geometry.heightPoints,
-    problems: report.problems,
-    problemCount: report.problemCount,
+    problems: [...report.problems, ...degradations],
+    problemCount: report.problemCount + degradations.length,
     completion: report.completion,
   };
 }

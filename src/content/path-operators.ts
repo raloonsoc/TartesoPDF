@@ -27,6 +27,7 @@ import {
   takePath,
 } from './path-builder.ts';
 
+import { composesSingleObjects } from './text-knockout.ts';
 const POINT_OPERANDS = 2;
 const RECTANGLE_OPERANDS = 4;
 const CURVE_V_OPERANDS = 4;
@@ -186,11 +187,22 @@ function paintFillStroke(context: InterpreterContext, rule: FillRule, close: boo
   if (close) closeSubpath(context.path);
   const clipRule = context.path.pendingClip;
   const path = takePath(context.path);
-  if (path !== undefined) {
+  if (path !== undefined) emitSingleObject(context, path, rule);
+  applyPendingClip(context, path, clipRule);
+}
+
+function emitSingleObject(context: InterpreterContext, path: Path, rule: FillRule): void {
+  const needsObject =
+    composesSingleObjects(context) &&
+    (fillPaintFromState(context.graphics) !== undefined ||
+      strokePaintFromState(context.graphics) !== undefined);
+  if (needsObject) context.target.beginObject?.();
+  try {
     emitFill(context, path, rule);
     emitStroke(context, path);
+  } finally {
+    if (needsObject) context.target.endObject?.();
   }
-  applyPendingClip(context, path, clipRule);
 }
 
 function applyPendingClip(

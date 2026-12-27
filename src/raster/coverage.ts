@@ -360,7 +360,19 @@ function writeFillRow(
       effective *= clipCoverageAt(clip, column, row);
       if (effective <= 0) continue;
     }
-    compositePixel(surface, column, row, sourceRed, sourceGreen, sourceBlue, 1, effective, paint);
+    compositePixel(
+      surface,
+      column,
+      row,
+      sourceRed,
+      sourceGreen,
+      sourceBlue,
+      1,
+      effective,
+      paint,
+      effective,
+      Math.min(coverage, 1),
+    );
   }
 }
 

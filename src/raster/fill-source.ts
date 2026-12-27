@@ -53,6 +53,8 @@ export function fillPathWithSource(
           alpha,
           effective,
           paint,
+          effective,
+          Math.min(coverage, 1),
         );
       }
     },

@@ -7,7 +7,7 @@ import { type Clip, isEmptyClip } from '../raster/clip-region.ts';
 import { drawImage as drawRasterImage } from '../raster/draw-image.ts';
 import { type Path, PathVerb, transformPath } from '../raster/path.ts';
 import { RasterError } from '../raster/raster-error.ts';
-import { paintArea, type TileTargetFactory } from './frame-paint.ts';
+import { paintArea, type TilePainter } from './frame-paint.ts';
 import { imageRegion, paintBounds } from './paint-region.ts';
 import { createStencilInk } from './paint-source.ts';
 import {
@@ -21,7 +21,7 @@ import {
 export function drawFrameImage(
   state: SharedRenderState,
   frame: Frame,
-  createTileTarget: TileTargetFactory,
+  paintTile: TilePainter,
   image: DrawImage,
   matrix: Matrix,
   paint?: PaintState,
@@ -35,7 +35,7 @@ export function drawFrameImage(
     try {
       const clip = clipShownRows(state, frame, image, shownRows, matrix);
       const whole = { ...image, shownRows: undefined };
-      drawFrameImage(state, { ...frame, clip }, createTileTarget, whole, matrix, paint, stencil);
+      drawFrameImage(state, { ...frame, clip }, paintTile, whole, matrix, paint, stencil);
     } finally {
       state.clipBudget.remainingMaskBytes = remainingMaskBytes;
     }
@@ -59,7 +59,7 @@ export function drawFrameImage(
             frame.originX,
             frame.originY,
             state.paintSources,
-            createTileTarget,
+            paintTile,
             paintArea(state, frame, () => covered),
           );
     drawRasterImage(frame.surface, image, localMatrix, state.charge, frame.clip, options, ink);
