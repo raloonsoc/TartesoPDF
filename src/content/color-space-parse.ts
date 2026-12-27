@@ -14,6 +14,7 @@ import {
 import { iccColorSpace } from './icc-space.ts';
 import { createIndexedSpace } from './indexed-color-space.ts';
 import { compileFunction } from './pdf-function.ts';
+import { pageScope, reportPageProblem } from './page-scope.ts';
 
 export type ColorSpaceResolution =
   | { readonly kind: 'supported'; readonly space: ColorSpace }
@@ -38,7 +39,7 @@ type CachedSpace = {
 const MAX_COLOR_SPACE_DEPTH = 8;
 const NAMED_DEPTH = 1;
 
-const cache = new WeakMap<PdfArray, CachedSpace>();
+const caches = new WeakMap<object, WeakMap<PdfArray, CachedSpace>>();
 
 export function resolveColorSpace(
   document: CosDocument,
@@ -63,6 +64,7 @@ function parse(state: ParseState, object: PdfObject, depth: number): Parsed {
     return parseName(state, value.value, depth);
   }
   if (!isArray(value)) throw new PdfError('El espacio de color no es válido');
+  const cache = scopedCache(state.document);
   const cached = cache.get(value);
   if (
     cached !== undefined &&
@@ -86,6 +88,16 @@ function parse(state: ParseState, object: PdfObject, depth: number): Parsed {
   } finally {
     state.active.delete(value);
   }
+}
+
+function scopedCache(document: CosDocument): WeakMap<PdfArray, CachedSpace> {
+  const scope = pageScope(document);
+  let cache = caches.get(scope);
+  if (cache === undefined) {
+    cache = new WeakMap();
+    caches.set(scope, cache);
+  }
+  return cache;
 }
 
 function parseName(state: ParseState, name: string, depth: number): Parsed {
@@ -112,27 +124,39 @@ function remapDevice(
 ): ColorSpace {
   if (!state.remap) return device;
   const key = `Default${name.slice('Device'.length)}`;
-  const spaces = asDictionary(
-    state.document.resolve(state.resources?.entries.get('ColorSpace') ?? null),
-  );
-  const entry = spaces?.entries.get(key);
-  if (entry === undefined) return device;
   let problem: string;
   try {
+    const listed = state.resources?.entries.get('ColorSpace') ?? null;
+    const entry = asDictionary(state.document.resolve(listed))?.entries.get(key);
+    if (entry === undefined) return device;
     const parsed = parse({ ...state, remap: false }, entry, depth + 1);
-    if (parsed.kind === 'supported' && canReplace(parsed.space, device)) return parsed.space;
+    if (parsed.kind === 'supported' && canReplace(parsed.space, device)) {
+      return passingDeviceValues(parsed.space);
+    }
     problem = 'no es compatible con el espacio de dispositivo';
   } catch (error) {
     if (!(error instanceof PdfError)) throw error;
     problem = error.message;
   }
-  state.document.reportProblem(`Se ignora /${key}: ${problem}`);
+  reportPageProblem(state.document, `Se ignora /${key}: ${problem}`);
   return device;
 }
 
 function canReplace(space: ColorSpace, device: ColorSpace): boolean {
   if (space.kind === 'lab' || space.kind === 'indexed') return false;
   return space.components === device.components;
+}
+
+function passingDeviceValues(space: ColorSpace): ColorSpace {
+  if (space.ranges.every((bound, index) => bound === index % 2)) return space;
+  const { components } = space;
+  return {
+    kind: 'icc',
+    components,
+    ranges: unitRanges(components),
+    alternate: space,
+    clipped: new Float64Array(components),
+  };
 }
 
 function parseArray(state: ParseState, array: PdfArray, depth: number): Parsed {

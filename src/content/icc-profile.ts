@@ -1,9 +1,14 @@
-import { CURVE_SAMPLES, readFixed, readSignature, writeCurveSamples } from './icc-curve.ts';
+import { type Curve, readFixed, readProfileCurve, readSignature } from './icc-curve.ts';
 import { IccError } from './icc-error.ts';
 
+type Curves = {
+  readonly curves: readonly Curve[];
+  readonly retainedBytes: number;
+};
+
 export type IccProfile =
-  | { readonly kind: 'gray'; readonly curves: Float32Array }
-  | { readonly kind: 'matrix'; readonly curves: Float32Array; readonly primaries: Float64Array }
+  | (Curves & { readonly kind: 'gray' })
+  | (Curves & { readonly kind: 'matrix'; readonly primaries: Float64Array })
   | { readonly kind: 'unused' };
 
 type Tags = ReadonlyMap<string, DataView>;
@@ -40,8 +45,8 @@ export function parseIccProfile(bytes: Uint8Array, components: number): IccProfi
     if (tags.has('A2B0')) return { kind: 'unused' };
     throw new IccError('El perfil no trae ni matriz con curvas ni tabla');
   }
-  if (space === 'GRAY') return { kind: 'gray', curves: readCurves(tags, ['kTRC']) };
-  return { kind: 'matrix', curves: readCurves(tags, CURVE_TAGS), primaries: readPrimaries(tags) };
+  if (space === 'GRAY') return { kind: 'gray', ...readCurves(tags, ['kTRC']) };
+  return { kind: 'matrix', ...readCurves(tags, CURVE_TAGS), primaries: readPrimaries(tags) };
 }
 
 function readHeader(bytes: Uint8Array): DataView {
@@ -78,13 +83,12 @@ function readTags(view: DataView): Tags {
   return tags;
 }
 
-function readCurves(tags: Tags, names: readonly string[]): Float32Array {
-  const curves = new Float32Array(names.length * CURVE_SAMPLES);
-  for (const [channel, name] of names.entries()) {
-    const out = curves.subarray(channel * CURVE_SAMPLES, (channel + 1) * CURVE_SAMPLES);
-    writeCurveSamples(requireTag(tags, name), out);
-  }
-  return curves;
+function readCurves(tags: Tags, names: readonly string[]): Curves {
+  const read = names.map((name) => readProfileCurve(requireTag(tags, name)));
+  return {
+    curves: read.map((curve) => curve.evaluate),
+    retainedBytes: read.reduce((total, curve) => total + curve.retainedBytes, 0),
+  };
 }
 
 function readPrimaries(tags: Tags): Float64Array {

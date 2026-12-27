@@ -22,6 +22,7 @@ import { createOperatorBudget, readContentOperators } from './operator-reader.ts
 import type { Operand } from './operand-parser.ts';
 import { createOptionalContent } from './optional-content.ts';
 import { PATH_HANDLERS } from './path-operators.ts';
+import { runInPageScope } from './page-scope.ts';
 import { createPathState } from './path-builder.ts';
 import {
   createPatternState,
@@ -110,7 +111,8 @@ export function interpretPage(
       completion = { kind: 'partial', exhausted: error.resource };
     }
   };
-  document.withPageBudget(budget, interpret, (message) => addProblem(recorder, message));
+  const report = (message: string): void => addProblem(recorder, message);
+  runInPageScope(document, report, () => document.withPageBudget(budget, interpret, report));
   return { problems: recorder.problems, problemCount: recorder.problemCount, completion };
 }
 

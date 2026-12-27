@@ -3,13 +3,14 @@ import { ImageError } from '../images/image-error.ts';
 import { CHANNEL_MAX, type ColorSpace, toChannel, writeRgb } from './color-space.ts';
 import { type ColorKey, matchesColorKey } from './image-color-key.ts';
 import type { ImageMaskSet } from './image-mask.ts';
-import { createProfileRows } from './profile-transform.ts';
+import { createProfileRows, type ProfileSamples } from './profile-transform.ts';
 
 const RGB_CHANNELS = 3;
 const RGBA_CHANNELS = 4;
 const CACHE_BITS = 12;
 const CACHE_SIZE = 1 << CACHE_BITS;
 const HASH_FACTOR = 0x9e3779b1;
+const UNKNOWN_COST = { pixels: Number.POSITIVE_INFINITY, chargeWork: () => {} };
 
 type Samples = Uint8Array | Uint16Array;
 
@@ -36,11 +37,12 @@ export function createConvertedRows(
   masks: ImageMaskSet | undefined,
   maxSample: number = CHANNEL_MAX,
   colorKey?: ColorKey,
+  cost: Pick<ProfileSamples, 'pixels' | 'chargeWork'> = UNKNOWN_COST,
 ): Iterator<Uint8Array> {
   const table = Float64Array.from(decode);
   const profile =
     space.kind === 'profile' && masks?.matte === undefined
-      ? createProfileRows(space.profile, space.ranges, table, maxSample)
+      ? createProfileRows(space.profile, space.ranges, table, { ...cost, maxSample })
       : undefined;
   const colors =
     profile ?? createColorCache(createConverter(space, table, maxSample, masks?.matte));

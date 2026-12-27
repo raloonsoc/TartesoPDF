@@ -1,8 +1,8 @@
 import { encodeSrgb } from './cie-color.ts';
-import { CURVE_SAMPLES, interpolate } from './icc-curve.ts';
+import type { Curve } from './icc-curve.ts';
 
 export type ProfileTransform = {
-  readonly curves: Float32Array;
+  readonly curves: readonly Curve[];
   readonly matrix: Float64Array | undefined;
 };
 
@@ -14,8 +14,19 @@ export type ProfileRows = {
 
 const ENCODE_STEPS = 4096;
 const BYTE_MAX = 255;
+const WORK_PER_PREPARED_LEVEL = 16;
+
+export type ProfileSamples = {
+  readonly maxSample: number;
+  readonly pixels: number;
+  readonly chargeWork: (units: number) => void;
+};
+
+type Level = (channel: number, sample: number) => number;
 
 let encodeTable: Uint8Array | undefined;
+
+const encodedRgb = new Uint8Array(3);
 
 export function writeProfileRgb(
   profile: ProfileTransform,
@@ -31,12 +42,9 @@ export function writeProfileRgb(
   }
   const second = linearize(profile, 1, values[1] ?? 0);
   const third = linearize(profile, 2, values[2] ?? 0);
-  for (let row = 0; row < 3; row++) {
-    const linear =
-      (matrix[row * 3] ?? 0) * first +
-      (matrix[row * 3 + 1] ?? 0) * second +
-      (matrix[row * 3 + 2] ?? 0) * third;
-    rgb[row] = encodeByte(bytes, linear) / BYTE_MAX;
+  writeMatrixBytes(bytes, matrix, first, second, third, encodedRgb, 0);
+  for (let channel = 0; channel < 3; channel++) {
+    rgb[channel] = (encodedRgb[channel] ?? 0) / BYTE_MAX;
   }
 }
 
@@ -44,59 +52,72 @@ export function createProfileRows(
   profile: ProfileTransform,
   ranges: Float64Array,
   decode: Float64Array,
-  maxSample: number,
+  { maxSample, pixels, chargeWork }: ProfileSamples,
 ): ProfileRows {
-  const bytes = sharedEncodeTable();
-  const { matrix } = profile;
   const levels = maxSample + 1;
-  const table = new Uint8Array(3);
-  const linear = (channel: number, sample: number): number => {
+  const level: Level = (channel, sample) => {
     const low = decode[2 * channel] ?? 0;
     const high = decode[2 * channel + 1] ?? 1;
     const value = low + (sample / maxSample) * (high - low);
-    const bounded = Math.min(
-      ranges[2 * channel + 1] ?? 1,
-      Math.max(ranges[2 * channel] ?? 0, value),
-    );
-    return linearize(profile, channel, bounded);
+    const bottom = ranges[2 * channel] ?? 0;
+    const top = ranges[2 * channel + 1] ?? 1;
+    return linearize(profile, channel, Math.min(top, Math.max(bottom, value)));
   };
-  if (matrix === undefined) {
-    const grays = new Uint8Array(levels);
-    for (let sample = 0; sample < levels; sample++) {
-      grays[sample] = encodeByte(bytes, linear(0, sample));
-    }
-    return {
-      table,
-      find(row, start) {
-        table.fill(grays[row[start] ?? 0] ?? 0);
-        return 0;
-      },
-      convert(row, output, width) {
-        for (let x = 0; x < width; x++) {
-          const gray = grays[row[x] ?? 0] ?? 0;
-          output[3 * x] = gray;
-          output[3 * x + 1] = gray;
-          output[3 * x + 2] = gray;
-        }
-      },
-    };
+  const prepare = pixels >= levels;
+  if (prepare) chargeWork(levels * profile.curves.length * WORK_PER_PREPARED_LEVEL);
+  const { matrix } = profile;
+  if (matrix === undefined) return grayRows(level, levels, prepare);
+  return colorRows(matrix, level, levels, prepare);
+}
+
+function grayRows(level: Level, levels: number, prepare: boolean): ProfileRows {
+  const bytes = sharedEncodeTable();
+  const encode = (sample: number): number => encodeByte(bytes, level(0, sample));
+  let gray = encode;
+  if (prepare) {
+    const grays = Uint8Array.from({ length: levels }, (_, sample) => encode(sample));
+    gray = (sample) => grays[sample] ?? 0;
   }
-  const parts = new Float32Array(levels * 9);
-  for (let channel = 0; channel < 3; channel++) {
-    for (let sample = 0; sample < levels; sample++) {
-      const level = linear(channel, sample);
-      for (let output = 0; output < 3; output++) {
-        parts[(channel * levels + sample) * 3 + output] =
-          (matrix[output * 3 + channel] ?? 0) * level;
+  const table = new Uint8Array(3);
+  return {
+    table,
+    find(row, start) {
+      table.fill(gray(row[start] ?? 0));
+      return 0;
+    },
+    convert(row, output, width) {
+      for (let x = 0; x < width; x++) {
+        const value = gray(row[x] ?? 0);
+        output[3 * x] = value;
+        output[3 * x + 1] = value;
+        output[3 * x + 2] = value;
       }
-    }
-  }
+    },
+  };
+}
+
+function colorRows(
+  matrix: Float64Array,
+  level: Level,
+  levels: number,
+  prepare: boolean,
+): ProfileRows {
+  const bytes = sharedEncodeTable();
+  const table = new Uint8Array(3);
+  const parts = prepare ? matrixParts(matrix, level, levels) : undefined;
   const convertAt = (
     row: Uint8Array | Uint16Array,
     start: number,
     output: Uint8Array,
     offset: number,
   ): void => {
+    if (parts === undefined) {
+      const first = level(0, row[start] ?? 0);
+      const second = level(1, row[start + 1] ?? 0);
+      const third = level(2, row[start + 2] ?? 0);
+      writeMatrixBytes(bytes, matrix, first, second, third, output, offset);
+      return;
+    }
     const first = (row[start] ?? 0) * 3;
     const second = (levels + (row[start + 1] ?? 0)) * 3;
     const third = (2 * levels + (row[start + 2] ?? 0)) * 3;
@@ -121,9 +142,43 @@ export function createProfileRows(
   };
 }
 
+function matrixParts(matrix: Float64Array, level: Level, levels: number): Float64Array {
+  const parts = new Float64Array(levels * 9);
+  for (let channel = 0; channel < 3; channel++) {
+    for (let sample = 0; sample < levels; sample++) {
+      const linear = level(channel, sample);
+      const at = (channel * levels + sample) * 3;
+      for (let output = 0; output < 3; output++) {
+        parts[at + output] = (matrix[output * 3 + channel] ?? 0) * linear;
+      }
+    }
+  }
+  return parts;
+}
+
+function writeMatrixBytes(
+  bytes: Uint8Array,
+  matrix: Float64Array,
+  first: number,
+  second: number,
+  third: number,
+  output: Uint8Array,
+  offset: number,
+): void {
+  for (let row = 0; row < 3; row++) {
+    output[offset + row] = encodeByte(
+      bytes,
+      (matrix[row * 3] ?? 0) * first +
+        (matrix[row * 3 + 1] ?? 0) * second +
+        (matrix[row * 3 + 2] ?? 0) * third,
+    );
+  }
+}
+
 function linearize(profile: ProfileTransform, channel: number, value: number): number {
-  const bounded = value > 0 ? Math.min(1, value) : 0;
-  return interpolate(profile.curves, channel * CURVE_SAMPLES, CURVE_SAMPLES, bounded);
+  const curve = profile.curves[channel];
+  if (curve === undefined) return 0;
+  return curve(value > 0 ? Math.min(1, value) : 0);
 }
 
 function encodeByte(bytes: Uint8Array, linear: number): number {

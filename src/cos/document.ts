@@ -135,14 +135,6 @@ export class CosDocument {
     this.opening = false;
   }
 
-  get pageScope(): object | undefined {
-    return this.pageBudget;
-  }
-
-  reportProblem(message: string): void {
-    this.reportDamage?.(message);
-  }
-
   chargeWork(units: number): void {
     this.pageBudget?.chargeWork(units);
   }

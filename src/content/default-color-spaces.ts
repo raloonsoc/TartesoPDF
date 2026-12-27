@@ -9,6 +9,7 @@ import {
 } from './color-space.ts';
 import { resolveColorSpace } from './color-space-parse.ts';
 import type { GraphicsState } from './graphics-state.ts';
+import { pageScope } from './page-scope.ts';
 
 export type DeviceName = 'DeviceGray' | 'DeviceRGB' | 'DeviceCMYK';
 
@@ -18,7 +19,9 @@ const DEVICES: Readonly<Record<DeviceName, ColorSpace>> = {
   DeviceCMYK: DEVICE_CMYK,
 };
 
-const cache = new WeakMap<PdfDictionary, Partial<Record<DeviceName, ColorSpace>>>();
+type SelectedSpaces = Partial<Record<DeviceName, ColorSpace>>;
+
+const caches = new WeakMap<object, WeakMap<PdfDictionary, SelectedSpaces>>();
 
 export function selectedDeviceSpace(
   document: CosDocument,
@@ -26,6 +29,12 @@ export function selectedDeviceSpace(
   name: DeviceName,
 ): ColorSpace {
   if (resources === undefined) return DEVICES[name];
+  const scope = pageScope(document);
+  let cache = caches.get(scope);
+  if (cache === undefined) {
+    cache = new WeakMap();
+    caches.set(scope, cache);
+  }
   let spaces = cache.get(resources);
   if (spaces === undefined) {
     spaces = {};
