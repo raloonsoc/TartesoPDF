@@ -27,6 +27,7 @@ import {
   takePath,
 } from './path-builder.ts';
 
+import { composesSingleObjects } from './text-knockout.ts';
 const POINT_OPERANDS = 2;
 const RECTANGLE_OPERANDS = 4;
 const CURVE_V_OPERANDS = 4;
@@ -192,8 +193,9 @@ function paintFillStroke(context: InterpreterContext, rule: FillRule, close: boo
 
 function emitSingleObject(context: InterpreterContext, path: Path, rule: FillRule): void {
   const needsObject =
-    fillPaintFromState(context.graphics) !== undefined ||
-    strokePaintFromState(context.graphics) !== undefined;
+    composesSingleObjects(context) &&
+    (fillPaintFromState(context.graphics) !== undefined ||
+      strokePaintFromState(context.graphics) !== undefined);
   if (needsObject) context.target.beginObject?.();
   try {
     emitFill(context, path, rule);

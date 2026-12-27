@@ -140,16 +140,8 @@ function readBlendMode(
     return 'normal';
   }
   if (value !== null && typeof value === 'object' && value.kind === 'array') {
-    let malformed = false;
-    for (const item of value.items) {
-      const resolved = document.resolve(item);
-      if (resolved === null || typeof resolved !== 'object' || resolved.kind !== 'name') {
-        malformed = true;
-        continue;
-      }
-      const mode = blendModeFromName(resolved.value);
-      if (mode !== undefined) return mode;
-    }
+    const { mode, malformed } = firstBlendMode(document, value.items);
+    if (mode !== undefined) return mode;
     addProblem(
       recorder,
       malformed
@@ -160,6 +152,25 @@ function readBlendMode(
   }
   addProblem(recorder, `Valor inválido para /BM en el estado gráfico /${name}`);
   return 'normal';
+}
+
+export function firstBlendMode(
+  document: CosDocument,
+  items: readonly PdfObject[],
+  visit?: () => void,
+): { readonly mode: BlendMode | undefined; readonly malformed: boolean } {
+  let malformed = false;
+  for (const item of items) {
+    visit?.();
+    const resolved = document.resolve(item);
+    if (resolved === null || typeof resolved !== 'object' || resolved.kind !== 'name') {
+      malformed = true;
+      continue;
+    }
+    const mode = blendModeFromName(resolved.value);
+    if (mode !== undefined) return { mode, malformed };
+  }
+  return { mode: undefined, malformed };
 }
 
 export function blendModeFromName(name: string): BlendMode | undefined {

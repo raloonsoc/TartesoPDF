@@ -6,7 +6,6 @@ import {
   type RasterSoftMask,
   softMaskValue,
 } from './composite.ts';
-import type { ObjectBackdrop } from './object-backdrop.ts';
 import { RasterError } from './raster-error.ts';
 import { createTransparentSurface, type Surface } from './surface.ts';
 
@@ -120,7 +119,6 @@ export type LayerCompositeOptions = {
   readonly destinationShape: Uint8ClampedArray | undefined;
   readonly sourceCoverage?: Uint8ClampedArray | undefined;
   readonly destinationCoverage?: Uint8ClampedArray | undefined;
-  readonly destinationObject?: ObjectBackdrop | undefined;
 };
 
 export function compositeTransparencyLayer(
@@ -358,9 +356,7 @@ function createPaint(
   shape: Uint8ClampedArray | undefined,
 ): PaintOptions | undefined {
   const coverageMask = options.destinationCoverage;
-  const object = options.destinationObject;
   if (
-    object === undefined &&
     options.opacity >= 1 &&
     options.blendMode === 'normal' &&
     options.softMask === undefined &&
@@ -375,7 +371,6 @@ function createPaint(
     blendMode: options.blendMode,
     softMask: options.softMask,
     knockout: options.knockout,
-    ...(object === undefined ? {} : { object }),
   };
   if (shape !== undefined && coverageMask !== undefined) {
     return { ...base, shape, coverageMask };

@@ -12,7 +12,7 @@ import { RasterError } from '../raster/raster-error.ts';
 import { strokePath as strokeRasterPath } from '../raster/stroke.ts';
 import type { Surface } from '../raster/surface.ts';
 import { pixelSourceFor, type TilePainter } from './frame-paint.ts';
-import { beginObject, endObject, releaseObjectScope } from './object-scope.ts';
+import { beginObject, endObject, releaseObjectScope, suspendObject } from './object-scope.ts';
 import { paintBounds, pathRegion } from './paint-region.ts';
 import { PATH_VERB_WORK, showGlyphRun } from './raster-glyphs.ts';
 import { drawFrameImage } from './raster-images.ts';
@@ -189,6 +189,9 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
     },
     endObject() {
       endObject(currentFrame(frames).object);
+    },
+    suspendObject() {
+      return suspendObject(currentFrame(frames).object);
     },
     beginTransparencyGroup(request) {
       beginTransparencyGroup(frames, state, request);

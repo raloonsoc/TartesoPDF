@@ -1,5 +1,6 @@
 import { type BlendMode, blendRgb } from './blend.ts';
 import {
+  accumulateCoverage,
   backdropIndex,
   type BackdropTile,
   type ObjectBackdrop,
@@ -52,7 +53,9 @@ export function compositePixel(
   if (!(coverage > 0) || !(sourceAlpha > 0)) return;
   const object = paint?.object;
   const tile =
-    object === undefined ? undefined : recallBackdrop(object, surface, x, y, paint?.shape);
+    object === undefined
+      ? undefined
+      : recallBackdrop(object, surface, x, y, paint?.shape, paint?.coverageMask);
   const opacity = paint?.opacity ?? FULL_ALPHA;
   const mask = paint?.softMask;
   const maskValue = mask === undefined ? FULL_ALPHA : softMaskValue(mask, x, y);
@@ -65,18 +68,16 @@ export function compositePixel(
   const clippedAway = tile === undefined ? 0 : clampUnit(unclippedCoverage - coverage);
   if (coverageMask !== undefined) {
     const coverageIndex = y * surface.width + x;
-    const previousCoverage = (coverageMask[coverageIndex] ?? 0) / MAX_CHANNEL;
-    coverageMask[coverageIndex] = Math.round(
-      (shapeCoverage + previousCoverage * (1 - shapeCoverage)) * MAX_CHANNEL,
-    );
+    const initial = tile?.coverage?.[backdropIndex(x, y)] ?? 0;
+    const added = tile === undefined ? shapeCoverage : clampUnit(geometryCoverage);
+    accumulateCoverage(coverageMask, coverageIndex, shapeCoverage, added, initial);
   }
   const retained = knocksOut ? 1 - shapeCoverage : 1 - effectiveAlpha;
   const shape = paint?.shape;
   if (shape !== undefined) {
     const shapeIndex = y * surface.width + x;
     const previousShape = (shape[shapeIndex] ?? 0) / MAX_CHANNEL;
-    const initialShape =
-      tile === undefined ? 0 : (tile.shape[backdropIndex(x, y)] ?? 0) / MAX_CHANNEL;
+    const initialShape = (tile?.shape?.[backdropIndex(x, y)] ?? 0) / MAX_CHANNEL;
     const restored = knockout === undefined ? shapeCoverage - effectiveAlpha : clippedAway;
     const added = effectiveAlpha + initialShape * restored;
     shape[shapeIndex] = Math.round((added + previousShape * retained) * MAX_CHANNEL);

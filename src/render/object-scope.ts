@@ -28,6 +28,14 @@ export function endObject(scope: ObjectScope): void {
   if (scope.depth > 0) scope.depth -= 1;
 }
 
+export function suspendObject(scope: ObjectScope): () => void {
+  const { depth } = scope;
+  scope.depth = 0;
+  return () => {
+    scope.depth = depth;
+  };
+}
+
 export function objectBackdrop(
   scope: ObjectScope,
   width: number,

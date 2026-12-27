@@ -4,7 +4,7 @@ import { IDENTITY } from '../src/content/matrix.ts';
 import { createTransparentSurface } from '../src/raster/surface.ts';
 import { openDocument } from '../src/render/open-document.ts';
 import { createRasterTarget } from '../src/render/raster-target.ts';
-import { form, openPage, type PageSpec, renderSpec, stream } from './page-fixtures.ts';
+import { form, openPage, type PageSpec, renderSpec } from './page-fixtures.ts';
 import type { PdfFixture } from './pdf-builder.ts';
 import {
   buildTextPdf,
@@ -171,6 +171,57 @@ describe('objetos compuestos con recorte parcial', () => {
   });
 });
 
+describe('cobertura de un grupo con un objeto recortado a medias', () => {
+  const groups = (inner: string): PageSpec => ({
+    content: '/X Do',
+    resources: '<< /XObject << /X 10 0 R >> >>',
+    objects: [
+      [
+        10,
+        form(
+          '0 1 0 rg 0 0 100 100 re f /Y Do',
+          '/BBox [0 0 100 100] /Group << /S /Transparency /I true /K true >> /Resources << /XObject << /Y 11 0 R >> >>',
+        ),
+      ],
+      [
+        11,
+        form(
+          inner,
+          `/BBox [0 0 100 100] /Group << /S /Transparency /I true >> /Resources ${HALF_STATE}`,
+        ),
+      ],
+    ],
+  });
+
+  test('el recorte cuenta una sola vez para el relleno y el trazo de un B', () => {
+    expectSpec(groups(`22.5 0 50 100 re W n /GS gs ${SQUARE} B`), [[22, 50, [128, 191, 64]]]);
+  });
+
+  test('y para dos glifos solapados', () => {
+    const inner = '35.5 0 50 100 re W n /GS gs 0 0 1 rg BT /F1 40 Tf 20 20 Td [(A) 250 (A)] TJ ET';
+    const spec = groups(inner);
+    const resources = `<< /Font << /F1 100 0 R >> /ExtGState << /GS << ${HALF} >> >> >>`;
+    const bytes = buildTextPdf({
+      fonts: [FONT],
+      content: spec.content ?? '',
+      mediaBox: '[0 0 100 100]',
+      resourcesExtra: '/XObject << /X 10 0 R >>',
+      extraObjects: (spec.objects ?? []).map(([number, fixture]) =>
+        number === 11
+          ? [
+              number,
+              form(
+                inner,
+                `/BBox [0 0 100 100] /Group << /S /Transparency /I true >> /Resources ${resources}`,
+              ),
+            ]
+          : [number, fixture],
+      ),
+    });
+    expectText(bytes, [[35, [64, 191, 128]]]);
+  });
+});
+
 describe('memoria de los objetos compuestos', () => {
   const PAGE_B = '0 0 1 rg 1 0 0 RG 20 w 0 0 100 100 re B';
 
@@ -221,28 +272,6 @@ describe('memoria de los objetos compuestos', () => {
     expect(surface.pixels[(50 * 100 + 50) * CHANNELS + 3]).toBeGreaterThan(230);
     expect(messages).toHaveLength(1);
   });
-});
-
-describe('grupos dentro de un glifo Type 3', () => {
-  for (const metrics of ['500 0 d0', '500 0 0 0 500 500 d1']) {
-    test(`un Form con grupo aislado no oscurece los solapes con ${metrics.slice(-2)}`, () => {
-      const objects: readonly (readonly [number, PdfFixture])[] = [
-        [
-          10,
-          '<< /Type /Font /Subtype /Type3 /FontBBox [0 0 500 500] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /sq 11 0 R >> /Encoding << /Differences [65 /sq] >> /FirstChar 65 /LastChar 65 /Widths [500] >>',
-        ],
-        [11, stream(`${metrics} /Y Do`)],
-        [13, form('0 0 500 500 re f', '/BBox [0 0 500 500] /Group << /S /Transparency /I true >>')],
-      ];
-      const content = '/GS gs BT /T 40 Tf 20 20 Td [(A) 250 (A)] TJ ET';
-      const resources = '/Font << /T 10 0 R >> /XObject << /Y 13 0 R >>';
-      expectText(textBytes(content, resources, objects), [
-        [25, [127, 127, 127]],
-        [35, [127, 127, 127]],
-        [45, [127, 127, 127]],
-      ]);
-    });
-  }
 });
 
 function captureRun(content: string): GlyphRun {

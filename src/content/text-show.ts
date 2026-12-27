@@ -13,7 +13,7 @@ import { fillPatternSource, strokePatternSource } from './paint-selection.ts';
 import { addProblem } from './problem-report.ts';
 import type { DecodedCode, PdfFont, VerticalMetrics } from './simple-font.ts';
 import { appendRunToTextClip } from './text-clip.ts';
-import { startTextKnockout } from './text-knockout.ts';
+import { composesSingleObjects, startTextKnockout } from './text-knockout.ts';
 import {
   renderModeClips,
   renderModePaintsFill,
@@ -118,7 +118,7 @@ function emitRun(
   const translucent =
     (renderModePaintsFill(graphics.renderMode) && fillPaintFromState(graphics) !== undefined) ||
     (renderModePaintsStroke(graphics.renderMode) && strokePaintFromState(graphics) !== undefined);
-  if (!hidden) startTextKnockout(context, translucent);
+  if (!hidden && type3 === undefined) startTextKnockout(context, translucent);
   const run: GlyphRun = {
     font,
     codes,
@@ -138,13 +138,23 @@ function emitRun(
     blendMode: graphics.blendMode,
     softMask: graphics.softMask,
     separateGlyphObjects:
-      translucent && fill !== undefined && stroke !== undefined && !context.textObject.knockout,
+      composesSingleObjects(context) &&
+      translucent &&
+      fill !== undefined &&
+      stroke !== undefined &&
+      !context.textObject.knockout,
     fillSource,
     strokeSource,
   };
   if (hidden) return;
   context.target.showGlyphs(run);
-  if (type3 !== undefined && paintsType3(context)) paintType3Run(context, type3, run);
+  if (type3 === undefined || !paintsType3(context)) return;
+  const resume = context.target.suspendObject?.();
+  try {
+    paintType3Run(context, type3, run);
+  } finally {
+    resume?.();
+  }
 }
 
 function paintsType3(context: InterpreterContext): boolean {

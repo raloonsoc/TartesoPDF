@@ -208,14 +208,11 @@ export function beginTransparencyGroup(
   let coverage: Uint8ClampedArray | undefined;
   let knockoutBackdrop: Surface | undefined;
   let knockoutEnabled = false;
-  const insideObject = parent.object.depth > 0;
-  const isolated = request.isolated || (insideObject && parent.knockout === undefined);
-  const needsCoverage =
-    insideObject || parent.knockout !== undefined || parent.coverage !== undefined;
+  const needsCoverage = parent.knockout !== undefined || parent.coverage !== undefined;
   chargeLayerWork(state, width, height);
   try {
     validateTransparencyLayer(width, height);
-    if (isolated) {
+    if (request.isolated) {
       layer = allocateTransparencyLayer(width, height, state.transparencyBudget);
     } else {
       layer =
@@ -236,7 +233,7 @@ export function beginTransparencyGroup(
     }
     if (request.knockout) {
       knockoutEnabled = true;
-      if (!isolated && parentBackdrop !== undefined) {
+      if (!request.isolated && parentBackdrop !== undefined) {
         knockoutBackdrop = copyTransparencyRegion(
           parentBackdrop,
           left - parent.originX,
@@ -267,7 +264,7 @@ export function beginTransparencyGroup(
     coverage,
     object: createObjectScope(),
     group: {
-      isolated,
+      isolated: request.isolated,
       opacity,
       blendMode,
       softMask: request.softMask,
@@ -305,7 +302,6 @@ export function endTransparencyGroup(frames: Frame[], state: SharedRenderState):
         destinationShape: parent.shape,
         sourceCoverage: child.coverage,
         destinationCoverage: parent.coverage,
-        destinationObject: frameBackdrop(state, parent),
       },
       state.transparencyBudget,
     );

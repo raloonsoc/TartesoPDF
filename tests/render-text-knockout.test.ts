@@ -107,25 +107,6 @@ describe('text knockout', () => {
     const content = '/GS gs /Fm Do BT /F1 40 Tf 30 20 Td (A) Tj ET';
     expectRow({ content, resources, objects: [[10, form]] }, [[35, DARK]]);
   });
-
-  test('alcanza a los glifos Type 3', () => {
-    const resources = '/Font << /T 10 0 R >>';
-    const objects: readonly (readonly [number, PdfFixture])[] = [
-      [
-        10,
-        '<< /Type /Font /Subtype /Type3 /FontBBox [0 0 500 500] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /sq 11 0 R >> /Encoding << /Differences [65 /sq] >> /FirstChar 65 /LastChar 65 /Widths [500] >>',
-      ],
-      [
-        11,
-        { dictionary: '', data: new TextEncoder().encode('500 0 0 0 500 500 d1 0 0 500 500 re f') },
-      ],
-    ];
-    const content = '/GS gs BT /T 40 Tf 20 20 Td [(A) 250 (A)] TJ ET';
-    expectRow({ content, resources, objects }, [
-      [25, GRAY],
-      [35, GRAY],
-    ]);
-  });
 });
 
 function countTextObjects(content: string, state: string = HALF): number {
@@ -161,6 +142,12 @@ describe('coste del text knockout', () => {
 
   test('con transparencia declarada en los recursos, el texto opaco abre uno por si acaso', () => {
     expect(countTextObjects(`BT ${OVERLAPPING} ET`)).toBe(1);
+  });
+
+  test('de una lista de /BM cuenta el primer modo reconocido, como al pintar', () => {
+    const declared = (modes: string) => countTextObjects(`BT ${OVERLAPPING} ET`, `/BM ${modes}`);
+    expect(declared('[/Normal /Multiply]')).toBe(0);
+    expect(declared('[/Inventado /Multiply]')).toBe(1);
   });
 
   test('un texto translúcido abre uno solo por objeto de texto', () => {

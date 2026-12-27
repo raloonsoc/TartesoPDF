@@ -155,6 +155,7 @@ export type DrawTarget = {
   restoreClip?(): void;
   beginObject?(): void;
   endObject?(): void;
+  suspendObject?(): () => void;
   beginTransparencyGroup?(request: TransparencyGroupRequest): void;
   endTransparencyGroup?(): void;
   setSoftMask?(

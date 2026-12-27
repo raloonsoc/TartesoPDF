@@ -9,7 +9,8 @@ const TILE_SIDE = 1 << TILE_SHIFT;
 const TILE_MASK = TILE_SIDE - 1;
 const TILE_PIXELS = TILE_SIDE * TILE_SIDE;
 const CHANNELS = 4;
-const TILE_BYTES = TILE_PIXELS * (CHANNELS + 2);
+const MAX_CHANNEL = 255;
+const TILE_BYTES = TILE_PIXELS * (CHANNELS + 3);
 
 export type BackdropBudget = {
   remainingBytes: number;
@@ -17,8 +18,9 @@ export type BackdropBudget = {
 
 export type BackdropTile = {
   readonly pixels: Uint8ClampedArray;
-  readonly shape: Uint8ClampedArray;
+  shape: Uint8ClampedArray | undefined;
   readonly touched: Uint8Array;
+  coverage: Uint8ClampedArray | undefined;
   object: number;
 };
 
@@ -60,12 +62,26 @@ export function backdropIndex(x: number, y: number): number {
   return ((y & TILE_MASK) << TILE_SHIFT) | (x & TILE_MASK);
 }
 
+export function accumulateCoverage(
+  mask: Uint8ClampedArray,
+  index: number,
+  shape: number,
+  clipped: number,
+  initialByte: number,
+): void {
+  const initial = initialByte / MAX_CHANNEL;
+  const added = shape * initial + clipped * (1 - initial);
+  const previous = (mask[index] ?? 0) / MAX_CHANNEL;
+  mask[index] = Math.round((added + previous * (1 - shape)) * MAX_CHANNEL);
+}
+
 export function recallBackdrop(
   backdrop: ObjectBackdrop,
   surface: Surface,
   x: number,
   y: number,
   shape: Uint8ClampedArray | undefined,
+  coverage: Uint8ClampedArray | undefined,
 ): BackdropTile | undefined {
   const position = (y >> TILE_SHIFT) * backdrop.columns + (x >> TILE_SHIFT);
   let tile = backdrop.tiles[position];
@@ -88,7 +104,14 @@ export function recallBackdrop(
   tile.pixels[target + 1] = pixels[source + 1] ?? 0;
   tile.pixels[target + 2] = pixels[source + 2] ?? 0;
   tile.pixels[target + 3] = pixels[source + 3] ?? 0;
-  if (shape !== undefined) tile.shape[local] = shape[index] ?? 0;
+  if (shape !== undefined) {
+    tile.shape ??= new Uint8ClampedArray(TILE_PIXELS);
+    tile.shape[local] = shape[index] ?? 0;
+  }
+  if (coverage !== undefined) {
+    tile.coverage ??= new Uint8ClampedArray(TILE_PIXELS);
+    tile.coverage[local] = coverage[index] ?? 0;
+  }
   return undefined;
 }
 
@@ -99,8 +122,9 @@ function backdropBytes(width: number, height: number): number {
 function createTile(): BackdropTile {
   return {
     pixels: new Uint8ClampedArray(TILE_PIXELS * CHANNELS),
-    shape: new Uint8ClampedArray(TILE_PIXELS),
+    shape: undefined,
     touched: new Uint8Array(TILE_PIXELS),
+    coverage: undefined,
     object: 0,
   };
 }

@@ -2,7 +2,7 @@ import type { PdfDictionary, PdfObject } from '../cos/objects.ts';
 import { asDictionary } from '../cos/page-attributes.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import type { DrawTarget } from './draw-target.ts';
-import { blendModeFromName } from './extgstate.ts';
+import { blendModeFromName, firstBlendMode } from './extgstate.ts';
 import { fillPaintFromState, strokePaintFromState } from './graphics-state.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
 import type { TextObjectState } from './text-state.ts';
@@ -24,7 +24,12 @@ export function beginTextKnockout(context: InterpreterContext): void {
       declaresTransparency(context));
 }
 
+export function composesSingleObjects(context: InterpreterContext): boolean {
+  return context.glyphs.active.size === 0;
+}
+
 export function startTextKnockout(context: InterpreterContext, translucent: boolean): void {
+  if (!composesSingleObjects(context)) return;
   const textObject = context.textObject;
   if (!textObject.knockout || textObject.knockoutStarted) return;
   if (!translucent && !textObject.knockoutLikely) return;
@@ -82,11 +87,11 @@ function isBlending(context: InterpreterContext, mode: PdfObject): boolean {
   if (mode === null || typeof mode !== 'object') return false;
   if (mode.kind === 'name') return blendModeFromName(mode.value) !== 'normal';
   if (mode.kind !== 'array') return false;
-  return mode.items.some((item) => {
-    const name = context.document.resolve(item);
-    if (name === null || typeof name !== 'object' || name.kind !== 'name') return false;
-    return blendModeFromName(name.value) !== 'normal';
-  });
+  const { document } = context;
+  const recognized = firstBlendMode(document, mode.items, () =>
+    document.chargeWork(SCANNED_STATE_WORK),
+  );
+  return recognized.mode !== undefined && recognized.mode !== 'normal';
 }
 
 function isName(value: PdfObject, expected: string): boolean {
