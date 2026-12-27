@@ -5,6 +5,7 @@ import {
   builtInEncodingUnicode,
   builtInEncodingUnicodeForName,
 } from '../src/fonts/standard-encodings.ts';
+import { parseFontProgram } from '../src/fonts/font-program.ts';
 import {
   resolveStandardFallback,
   type StandardFallbackFont,
@@ -243,10 +244,56 @@ describe('Selección de fuentes de repuesto estándar', () => {
   });
 });
 
+function glyphCountOf(file: string): number {
+  const bytes = readFileSync(new URL(`../src/fonts/fallback/${file}`, import.meta.url));
+  return parseFontProgram(new Uint8Array(bytes)).font.glyphCount;
+}
+
+function faceGlyphCount(name: string, text = 'A'): number | undefined {
+  return requireFallback(request([name])).glyphForUnicode(text)?.font.glyphCount;
+}
+
+describe('Sustituta de Times', () => {
+  test('los cuatro estilos de Times y NimbusRom se dibujan con XITS', () => {
+    const cases = [
+      ['Times-Roman', 'XITS-Regular.otf'],
+      ['Times-Bold', 'XITS-Bold.otf'],
+      ['Times-Italic', 'XITS-Italic.otf'],
+      ['Times-BoldItalic', 'XITS-BoldItalic.otf'],
+      ['ABCDEF+Times,Bold', 'XITS-Bold.otf'],
+      ['NimbusRomNo9L-Regu', 'XITS-Regular.otf'],
+      ['NimbusRoman-BoldItalic', 'XITS-BoldItalic.otf'],
+    ] as const;
+    for (const [name, file] of cases) expect(faceGlyphCount(name)).toBe(glyphCountOf(file));
+  });
+
+  test('TimesNewRoman y las demás serif siguen con Liberation Serif', () => {
+    const regular = glyphCountOf('LiberationSerif-Regular.ttf');
+    for (const name of ['TimesNewRoman', 'TimesNewRomanPSMT', 'Times New Roman', 'Georgia']) {
+      expect(faceGlyphCount(name)).toBe(regular);
+    }
+    expect(faceGlyphCount('TimesNewRoman,Italic')).toBe(glyphCountOf('LiberationSerif-Italic.ttf'));
+  });
+
+  test('un glifo que falta en XITS sale de Liberation Serif', () => {
+    expect(faceGlyphCount('Times-Italic', '\u2260')).toBe(
+      glyphCountOf('LiberationSerif-Italic.ttf'),
+    );
+    expect(faceGlyphCount('Times-Roman', '\u2260')).toBe(glyphCountOf('XITS-Regular.otf'));
+  });
+
+  test('conserva los avances estándar donde XITS mide otra cosa', () => {
+    const times = requireFallback(request(['Times-Roman']));
+    expect(times.advanceForCode(0x2b, undefined)).toBe(0.564);
+    expect(times.advanceForCode(0x41, undefined)).toBe(0.722);
+    expect(requireFallback(request(['Times-Bold'])).advanceForCode(0x3d, undefined)).toBe(0.57);
+  });
+});
+
 describe('Recursos y licencias de las fuentes de repuesto', () => {
   const directory = new URL('../src/fonts/fallback/', import.meta.url);
 
-  test('incluye solo los quince TTF y las licencias necesarias', () => {
+  test('incluye solo las diecinueve fuentes y las licencias necesarias', () => {
     const files = readdirSync(directory).sort();
     expect(files).toEqual([
       'LICENSE-SIL',
@@ -268,8 +315,14 @@ describe('Recursos y licencias de las fuentes de repuesto', () => {
       'NotoSansSymbols.ttf',
       'NotoSansSymbols2-OFL.txt',
       'NotoSansSymbols2-Regular.ttf',
+      'XITS-Bold.otf',
+      'XITS-BoldItalic.otf',
+      'XITS-FONTLOG.txt',
+      'XITS-Italic.otf',
+      'XITS-OFL.txt',
+      'XITS-Regular.otf',
     ]);
-    for (const name of files.filter((file) => file.endsWith('.ttf'))) {
+    for (const name of files.filter((file) => /\.(?:ttf|otf)$/.test(file))) {
       expect(readFileSync(new URL(name, directory)).length).toBeGreaterThan(100_000);
     }
   });
@@ -285,9 +338,18 @@ describe('Recursos y licencias de las fuentes de repuesto', () => {
     }
   });
 
+  test('conserva la licencia OFL y el registro de cambios de XITS', () => {
+    const license = readFileSync(new URL('XITS-OFL.txt', directory), 'utf8');
+    expect(license).toContain('SIL OPEN FONT LICENSE');
+    expect(license).toContain('Reserved Font Name STIX Fonts');
+    expect(readFileSync(new URL('XITS-FONTLOG.txt', directory), 'utf8')).toContain('XITS');
+  });
+
   test('la documentación declara procedencia, licencias y límites', () => {
     const docs = readFileSync(new URL('../docs/fuentes-sustitutas.md', import.meta.url), 'utf8');
     expect(docs).toContain('Liberation');
+    expect(docs).toContain('https://mirrors.ctan.org/fonts/xits/');
+    expect(docs).toContain('1.302');
     expect(docs).toContain('NotoSansMath');
     expect(docs).toContain('NotoSansSymbols');
     expect(docs).toContain('OFL');

@@ -14,12 +14,14 @@ Los PDFs que usan Helvetica, Times o Courier sin incrustar el programa de fuente
 | Helvetica-Bold | `LiberationSans-Bold.ttf` |
 | Helvetica-Oblique | `LiberationSans-Italic.ttf` |
 | Helvetica-BoldOblique | `LiberationSans-BoldItalic.ttf` |
-| Times-Roman | `LiberationSerif-Regular.ttf` |
-| Times-Bold | `LiberationSerif-Bold.ttf` |
-| Times-Italic | `LiberationSerif-Italic.ttf` |
-| Times-BoldItalic | `LiberationSerif-BoldItalic.ttf` |
+| Times-Roman | `XITS-Regular.otf` |
+| Times-Bold | `XITS-Bold.otf` |
+| Times-Italic | `XITS-Italic.otf` |
+| Times-BoldItalic | `XITS-BoldItalic.otf` |
 | Symbol | `NotoSansMath-Regular.ttf`, `NotoSansSymbols.ttf`, `NotoSansSymbols2-Regular.ttf`, `LiberationSans-Regular.ttf` |
 | ZapfDingbats | `NotoSansSymbols2-Regular.ttf`, `NotoSansSymbols.ttf`, `NotoSansMath-Regular.ttf` |
+
+Los nombres que empiezan por `Times` o `NimbusRom`, salvo `TimesNewRoman`, se dibujan con XITS, cuyo diseño es el de Times; `TimesNewRoman` sigue con Liberation Serif. Sin `/Widths`, los avances son los de Liberation Serif, compatibles con los de Times, y el glifo de XITS que sea más ancho se estrecha. Lo que falte en XITS, como algunos símbolos matemáticos en sus cursivas, sale de Liberation Serif.
 
 Las doce Liberation tienen medidas compatibles con las estándar en ASCII al milésimo redondeado. Los recursos de Symbol y ZapfDingbats se usan en cadena: se elige el primer glifo disponible para el Unicode fiable de la codificación.
 
@@ -45,7 +47,7 @@ Wingdings, Webdings y Marlett tienen su propia tabla (véase [Símbolos de Windo
 
 ## Ajuste horizontal
 
-Los avances salen siempre de `/Widths`, `/W` y `/DW`. Si el avance del PDF es menor que el natural del glifo sustituto, el contorno se estrecha en esa proporción, como mucho a la mitad, para que las letras no se solapen. Nunca se ensancha, porque deformaría el texto. Las diferencias de hasta un 1 % no se ajustan y, en fuentes simples sin `/Widths`, no hay ajuste.
+Los avances salen siempre de `/Widths`, `/W` y `/DW`. Si el avance del PDF es menor que el natural del glifo sustituto, el contorno se estrecha en esa proporción, como mucho a la mitad, para que las letras no se solapen. Nunca se ensancha, porque deformaría el texto. Las diferencias de hasta un 1 % no se ajustan y, en fuentes simples sin `/Widths`, solo se ajusta XITS a los avances estándar.
 
 ## Símbolos de Windows
 
@@ -173,6 +175,8 @@ uv run --no-project --python 3.13 --with fonttools==4.69.1 python -I scripts/sub
 
 Los doce Liberation proceden de [`go-fonts/liberation`](https://github.com/go-fonts/liberation), commit `b6a58c42ef962e0201fb4b7f932d6d96bf523e54`, bajo SIL Open Font License 1.1. La licencia está copiada en [`src/fonts/fallback/LICENSE-SIL`](../src/fonts/fallback/LICENSE-SIL).
 
+Los cuatro XITS son la versión 1.302, sin modificar, de [`fonts/xits` en CTAN](https://mirrors.ctan.org/fonts/xits/), bajo SIL Open Font License 1.1, con «STIX Fonts» como nombre reservado. Junto a ellos están la licencia con sus avisos de copyright, [`XITS-OFL.txt`](../src/fonts/fallback/XITS-OFL.txt), y su registro de cambios, [`XITS-FONTLOG.txt`](../src/fonts/fallback/XITS-FONTLOG.txt).
+
 Los tres Noto proceden de [`google/fonts`](https://github.com/google/fonts), commit `d50d12f162efc7bde4ce60f64b03949c56c9f317`, bajo SIL Open Font License 1.1:
 
 - `NotoSansMath-Regular.ttf`: `ofl/notosansmath/NotoSansMath-Regular.ttf`
@@ -195,6 +199,10 @@ Cada OFL está copiada junto a su fuente como `NotoSansMath-OFL.txt`, `NotoSansS
 | `LiberationMono-Bold.ttf` | 307856 | `111f3f8a3369628b9b5a6176d0a96d90fabd90dbdcba940c1a6610f68b1a0b25` |
 | `LiberationMono-Italic.ttf` | 281400 | `7017561bf5c25b7a8d98b2f180ec34a83c4fc7f94aa46b408ce0ea633ec872f7` |
 | `LiberationMono-BoldItalic.ttf` | 283932 | `e3018454adf587f74e505d13d2a6efa0992a1a51f25c42c7c48d39a70b73034a` |
+| `XITS-Regular.otf` | 270632 | `9cd5e6b9bac7647cc714c17d7c9e2e5087f8551cf1bec48a8e753172dbc641b8` |
+| `XITS-Bold.otf` | 154292 | `6076d16614af00f81163b6a5886811bbb2db6dee8ee81827212c8029042693de` |
+| `XITS-Italic.otf` | 116744 | `c917a8c25a1ee196fff88e6e95fa82f1a18a758563b04dd68bc13acbbe98dc17` |
+| `XITS-BoldItalic.otf` | 112820 | `fde9c2628b3cd960fc3b068d4ee491801b64b54f4cdb31921e8b380ccea36018` |
 | `NotoSansMath-Regular.ttf` | 1015396 | `3f495fe933c06786e4d5f6d86b8ee70b6753a68ee3b9d87528726de0f6e2c47d` |
 | `NotoSansSymbols.ttf` | 372684 | `f7e7e04b4a24b6c78893d50cbfd2b2f6cae49617ab047bfef668d252adb128f7` |
 | `NotoSansSymbols2-Regular.ttf` | 1233128 | `7d5fb73b7ca67a6798101741f5d280a3d016a56a197afcd4199dbb57b4b82a21` |
@@ -203,7 +211,7 @@ Las tablas de codificación integrada de Symbol y ZapfDingbats y la corresponden
 
 ## Carga y uso
 
-`src/fonts/fallback-assets.ts` importa cada TTF y OTF con `with { type: 'file' }` y solo llama a `readFileSync` cuando hace falta un glifo o un avance. `src/fonts/standard-fonts.ts` guarda el `TrueTypeFont` ya analizado en una caché perezosa y compartida; `resolveStandardFallback` no lee ningún fichero. El binario compilado de Bun conserva los TTF incrustados igual que los CMaps.
+`src/fonts/fallback-assets.ts` importa cada TTF y OTF con `with { type: 'file' }` y solo llama a `readFileSync` cuando hace falta un glifo o un avance. `src/fonts/fallback-face.ts` analiza cada programa como cualquier otro, TrueType o CFF, y lo guarda en una caché perezosa y compartida; `resolveStandardFallback` no lee ningún fichero. El binario compilado de Bun conserva los TTF y OTF incrustados igual que los CMaps.
 
 Para una fuente simple no incrustada se aplica este orden:
 

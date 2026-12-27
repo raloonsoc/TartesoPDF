@@ -206,6 +206,17 @@ describe('Fuentes estándar sin incrustar: dibujo completo', () => {
     expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['X']);
   });
 
+  test('estrecha el glifo de Times que no cabe en su avance estándar', () => {
+    const { result } = renderSingleFontText(
+      'Times-Roman',
+      'BT /F1 100 Tf 10 50 Td (+) Tj ET',
+      {},
+      { mediaBox: '[0 0 200 200]', longSide: 200 },
+    );
+    expect(hasInkInColumns(result.surface, 10, 66.4)).toBe(true);
+    expect(hasInkInColumns(result.surface, 68, 200)).toBe(false);
+  });
+
   test('dibuja con todas las fuentes estándar en una misma página', () => {
     const lines = ['Helvetica', 'Times-Roman', 'Courier'].map(
       (_, index) =>
