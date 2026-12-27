@@ -1,9 +1,15 @@
-import type { Color, DrawTarget, SoftMaskHandle, SoftMaskOptions } from '../content/draw-target.ts';
+import type {
+  Color,
+  DrawTarget,
+  PaintSource,
+  SoftMaskHandle,
+  SoftMaskOptions,
+} from '../content/draw-target.ts';
 import { type Matrix, multiply } from '../content/matrix.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { ImageError } from '../images/image-error.ts';
 import { MAX_CLIP_OPERATIONS, intersectPathClip } from '../raster/clip.ts';
-import { clipCoverageAt, emptyClip, isEmptyClip } from '../raster/clip-region.ts';
+import { type Clip, clipCoverageAt, emptyClip, isEmptyClip } from '../raster/clip-region.ts';
 import { drawImage as drawRasterImage } from '../raster/draw-image.ts';
 import { fillPath as fillRasterPath } from '../raster/fill.ts';
 import { fillPathWithSource } from '../raster/fill-source.ts';
@@ -12,7 +18,9 @@ import { transformPath } from '../raster/path.ts';
 import { RasterError } from '../raster/raster-error.ts';
 import { createSurface, createTransparentSurface, type Surface } from '../raster/surface.ts';
 import { strokePath as strokeRasterPath } from '../raster/stroke.ts';
-import { createPixelSource } from './paint-source.ts';
+import type { PixelWindow } from '../raster/mesh.ts';
+import type { PixelSource } from '../raster/paint-source.ts';
+import { createPixelSource, createShadingFill } from './paint-source.ts';
 import {
   chargeTransparencyBudget,
   type TransparencyBudget,
@@ -69,13 +77,7 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
       );
       try {
         if (source !== undefined) {
-          const pixelSource = createPixelSource(
-            source,
-            frame.originX,
-            frame.originY,
-            state.paintSources,
-            tileTargetFactory(state),
-          );
+          const pixelSource = pixelSourceFor(state, source, frame.surface, frame);
           fillPathWithSource(
             frame.surface,
             transformPath(path, localMatrix),
@@ -111,15 +113,7 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
       );
       try {
         const pixelSource =
-          source === undefined
-            ? undefined
-            : createPixelSource(
-                source,
-                frame.originX,
-                frame.originY,
-                state.paintSources,
-                tileTargetFactory(state),
-              );
+          source === undefined ? undefined : pixelSourceFor(state, source, frame.surface, frame);
         strokeRasterPath(
           frame.surface,
           path,
@@ -165,23 +159,11 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
       const fillSource =
         run.fillSource === undefined
           ? undefined
-          : createPixelSource(
-              run.fillSource,
-              frame.originX,
-              frame.originY,
-              state.paintSources,
-              tileTargetFactory(state),
-            );
+          : pixelSourceFor(state, run.fillSource, frame.surface, frame);
       const strokeSource =
         run.strokeSource === undefined
           ? undefined
-          : createPixelSource(
-              run.strokeSource,
-              frame.originX,
-              frame.originY,
-              state.paintSources,
-              tileTargetFactory(state),
-            );
+          : pixelSourceFor(state, run.strokeSource, frame.surface, frame);
       const fillColor = run.fill ?? FALLBACK_COLOR;
       for (let index = 0; index < codes.length; index++) {
         const code = codes[index];
@@ -273,11 +255,8 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
       if (frame.surface === undefined || isEmptyClip(frame.clip)) return;
       const surface = frame.surface;
       const clip = frame.clip;
-      const left = Math.max(0, clip?.left ?? 0);
-      const top = Math.max(0, clip?.top ?? 0);
-      const right = Math.min(surface.width, clip?.right ?? surface.width);
-      const bottom = Math.min(surface.height, clip?.bottom ?? surface.height);
-      if (left >= right || top >= bottom) return;
+      const bounds = paintBounds(surface, clip);
+      if (bounds.left >= bounds.right || bounds.top >= bounds.bottom) return;
       const options = resolvePaintOptions(
         state,
         frame,
@@ -286,22 +265,22 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
         paint?.softMask,
       );
       try {
-        const pixelSource = createPixelSource(
+        const { pixels, area } = createShadingFill(
           source,
           frame.originX,
           frame.originY,
           state.paintSources,
-          tileTargetFactory(state),
+          bounds,
         );
         const sample = new Float64Array(4);
-        for (let row = top; row < bottom; row++) {
-          for (let column = left; column < right; column++) {
+        for (let row = area.top; row < area.bottom; row++) {
+          for (let column = area.left; column < area.right; column++) {
             let coverage = 1;
             if (clip?.mask !== undefined) {
               coverage = clipCoverageAt(clip, column, row);
               if (coverage <= 0) continue;
             }
-            pixelSource.sample(column + 0.5, row + 0.5, sample);
+            pixels.sample(column + 0.5, row + 0.5, sample);
             if (!((sample[3] ?? 0) > 0)) continue;
             compositePixel(
               surface,
@@ -373,6 +352,35 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
       return createSoftMask(frames, state, paintMask, options);
     },
   };
+}
+
+function paintBounds(surface: Surface, clip: Clip | undefined): PixelWindow {
+  return {
+    left: Math.max(0, clip?.left ?? 0),
+    top: Math.max(0, clip?.top ?? 0),
+    right: Math.min(surface.width, clip?.right ?? surface.width),
+    bottom: Math.min(surface.height, clip?.bottom ?? surface.height),
+  };
+}
+
+function pixelSourceFor(
+  state: SharedRenderState,
+  source: PaintSource,
+  surface: Surface,
+  frame: { readonly originX: number; readonly originY: number; readonly clip: Clip | undefined },
+): PixelSource {
+  try {
+    return createPixelSource(
+      source,
+      frame.originX,
+      frame.originY,
+      state.paintSources,
+      tileTargetFactory(state),
+      paintBounds(surface, frame.clip),
+    );
+  } catch (error) {
+    throw rasterFailure(error, 'No se pudo preparar la pintura');
+  }
 }
 
 function createSoftMask(
