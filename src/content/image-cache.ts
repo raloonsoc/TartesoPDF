@@ -53,7 +53,7 @@ export function loadPageImage(
   state.lastLarge = undefined;
   const source = buildImage(document, resources, stream, name, state.cachedBytes, state);
   if (source.kind === 'large') {
-    if (source.bytes > MAX_CACHED_IMAGE_BYTES) {
+    if (state.cachedBytes + source.bytes > MAX_CACHED_IMAGE_BYTES) {
       state.lastLarge = { resources, stream, image: source.image };
     }
     return source.image;

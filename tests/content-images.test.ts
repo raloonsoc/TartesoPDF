@@ -90,6 +90,24 @@ test('Do repetido de una imagen que no cabe en la caché no la vuelve a preparar
   expect(recording.images[2]?.image).toBe(recording.images[0]?.image);
 });
 
+test('Do repetido de una imagen que ya no cabe junto a otra no la vuelve a preparar', () => {
+  const grayImage = (side: number) => ({
+    dictionary: `/Type /XObject /Subtype /Image /Width ${side} /Height ${side} /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /FlateDecode`,
+    data: deflateSync(new Uint8Array(Math.ceil(side / 8) * side)),
+  });
+  const { recording, report } = interpretContent({
+    contents: '/A Do /A Do /B Do /B Do',
+    resources: '<< /XObject << /A 4 0 R /B 5 0 R >> >>',
+    extraObjects: [
+      [4, grayImage(6000)],
+      [5, grayImage(4000)],
+    ],
+  });
+  expect(report.problemCount).toBe(0);
+  expect(recording.images).toHaveLength(4);
+  expect(recording.images[3]?.image).toBe(recording.images[2]?.image);
+});
+
 test('decodificar una imagen grande se carga al presupuesto de trabajo de la página', () => {
   const bytes = bytesFromBase64(PROGRESSIVE_RGB_420).slice();
   let offset = 2;
