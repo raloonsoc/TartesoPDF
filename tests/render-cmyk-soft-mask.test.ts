@@ -120,3 +120,26 @@ test.each([
     expect(render(either, 30)).toEqual(WHITE);
   }
 });
+
+test.each([
+  { name: 'K=1', backdrop: '0 0 0 1', expected: 255 },
+  { name: 'K=0,5', backdrop: '0 0 0 0.5', expected: HALF_LEVEL },
+])('el /BC $name de un grupo ICCBased CMYK usa la fórmula directa', ({ backdrop, expected }) => {
+  const color = render({
+    content: MASKED_BLACK,
+    maskExtra: `/BC [${backdrop}]`,
+    objects: [
+      [
+        5,
+        {
+          dictionary:
+            '/Type /XObject /Subtype /Form /BBox [0 0 40 40] /Group << /S /Transparency /CS [/ICCBased 9 0 R] >>',
+          data: new Uint8Array(0),
+        },
+      ],
+      [9, { dictionary: '/N 4 /Alternate /DeviceCMYK', data: new Uint8Array(0) }],
+    ],
+  });
+
+  for (const channel of color) expect(Math.abs(channel - expected)).toBeLessThanOrEqual(1);
+});

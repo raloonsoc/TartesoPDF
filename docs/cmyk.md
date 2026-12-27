@@ -6,7 +6,7 @@ La fórmula directa de ISO 32000-1 (10.3.5) da colores más vivos y negros más 
 
 Dentro del grupo de una máscara suave `/Luminosity` con espacio de composición CMYK, y en su `/BC`, DeviceCMYK se convierte con la fórmula directa: ISO 32000-1 (11.5.3) calcula ahí la luminosidad con `(1 − C)(1 − K)`, así que K=1 oculta del todo. Vale también para las imágenes, sombreados, formularios y patrones pintados en el grupo; fuera de él, lo mismo se sigue viendo como tinta impresa. MuPDF y Poppler hacen lo mismo; PDFium y PDFKit dejan pasar cerca de un 10 %.
 
-El color que el grupo herede del estado gráfico, sin fijar ninguno propio, llega ya convertido como tinta impresa.
+El color que el grupo herede del estado gráfico, sin fijar ninguno propio, llega ya convertido como tinta impresa. Lo mismo pasa con un patrón seleccionado fuera de la máscara y heredado dentro.
 
 ## La aproximación
 

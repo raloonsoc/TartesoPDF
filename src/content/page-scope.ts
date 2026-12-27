@@ -7,6 +7,7 @@ type PageScope = {
 };
 
 const scopes = new WeakMap<CosDocument, PageScope>();
+const detached = new WeakMap<CosDocument, PageScope>();
 
 export function runInPageScope(
   document: CosDocument,
@@ -23,23 +24,34 @@ export function runInPageScope(
   }
 }
 
-export function runWithCmykConversion(
+export function runWithCmykConversion<Result>(
   document: CosDocument,
   directCmyk: boolean,
-  run: () => void,
-): void {
+  run: () => Result,
+): Result {
   const previous = scopes.get(document);
-  if (previous === undefined || previous.directCmyk === directCmyk) {
-    run();
-    return;
-  }
-  previous.twin ??= { report: previous.report, directCmyk, twin: previous };
-  scopes.set(document, previous.twin);
+  if ((previous?.directCmyk ?? false) === directCmyk) return run();
+  scopes.set(document, previous === undefined ? detachedDirectScope(document) : twinOf(previous));
   try {
-    run();
+    return run();
   } finally {
-    scopes.set(document, previous);
+    if (previous === undefined) scopes.delete(document);
+    else scopes.set(document, previous);
   }
+}
+
+function detachedDirectScope(document: CosDocument): PageScope {
+  let scope = detached.get(document);
+  if (scope === undefined) {
+    scope = { report: () => {}, directCmyk: true };
+    detached.set(document, scope);
+  }
+  return scope;
+}
+
+function twinOf(scope: PageScope): PageScope {
+  scope.twin ??= { report: scope.report, directCmyk: !scope.directCmyk, twin: scope };
+  return scope.twin;
 }
 
 export function usesDirectCmyk(document: CosDocument): boolean {

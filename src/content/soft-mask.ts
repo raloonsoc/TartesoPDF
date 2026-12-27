@@ -2,13 +2,7 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import { asDictionary } from '../cos/page-attributes.ts';
 import { PdfError } from '../cos/pdf-error.ts';
-import {
-  type ColorSpace,
-  colorFromComponents,
-  DEVICE_CMYK,
-  DEVICE_GRAY,
-  DIRECT_CMYK,
-} from './color-space.ts';
+import { type ColorSpace, colorFromComponents, DEVICE_GRAY } from './color-space.ts';
 import { resolveColorSpace } from './color-space-parse.ts';
 import type { Color, SoftMaskHandle } from './draw-target.ts';
 import { formDeviceBounds, type FormGeometry, readFormGeometry } from './form-geometry.ts';
@@ -171,16 +165,15 @@ function readMaskForm(
     }
     throw error;
   }
-  const groupColorSpace = readMaskGroupColorSpace(
-    document,
-    value,
-    geometry,
-    recorder,
-    maskName,
-    fallbackResources,
-  );
+  const readGroupSpace = () =>
+    readMaskGroupColorSpace(document, value, geometry, recorder, maskName, fallbackResources);
+  const declared = readGroupSpace();
+  if (declared === undefined) return undefined;
+  const directCmyk = declared.components === CMYK_COMPONENTS;
+  const groupColorSpace = directCmyk
+    ? runWithCmykConversion(document, true, readGroupSpace)
+    : declared;
   if (groupColorSpace === undefined) return undefined;
-  const directCmyk = groupColorSpace.components === CMYK_COMPONENTS;
   return { stream: value, name: maskName, geometry, groupColorSpace, directCmyk };
 }
 
@@ -243,7 +236,7 @@ function readBackdropColor(
     addProblem(recorder, `Valor inválido para /BC en la máscara suave de /${name}`);
     return undefined;
   }
-  const space = maskForm.groupColorSpace === DEVICE_CMYK ? DIRECT_CMYK : maskForm.groupColorSpace;
+  const space = maskForm.groupColorSpace;
   const count = space.components;
   if (value.items.length !== count) {
     addProblem(
