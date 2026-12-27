@@ -10,8 +10,8 @@ import type { BlendMode as RasterBlendMode } from '../raster/blend.ts';
 import { type ClipBudget, createClipBudget } from '../raster/clip.ts';
 import { type Clip, emptyClip } from '../raster/clip-region.ts';
 import type { KnockoutBackdrop, PaintOptions, RasterSoftMask } from '../raster/composite.ts';
-import { RasterError } from '../raster/raster-error.ts';
 import type { WorkCharge } from '../raster/coverage.ts';
+import { RasterError } from '../raster/raster-error.ts';
 import type { Surface } from '../raster/surface.ts';
 import {
   allocateShapeMask,
@@ -23,7 +23,7 @@ import {
   type TransparencyBudget,
   validateTransparencyLayer,
 } from '../raster/transparency.ts';
-import { type PaintSourceCache, createPaintSourceCache } from './paint-source.ts';
+import { createPaintSourceCache, type PaintSourceCache } from './paint-source.ts';
 
 export type ClipFrame = {
   readonly clip: Clip | undefined;

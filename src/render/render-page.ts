@@ -1,8 +1,8 @@
+import type { FontCache } from '../content/font-cache.ts';
+import { interpretPage, type PageCompletion } from '../content/interpreter.ts';
 import { PageBudget, type PageLimits } from '../cos/budget.ts';
 import type { CosDocument } from '../cos/document.ts';
 import type { Page } from '../cos/page-tree.ts';
-import type { FontCache } from '../content/font-cache.ts';
-import { interpretPage, type PageCompletion } from '../content/interpreter.ts';
 import { compositeOverPaper } from '../raster/composite.ts';
 import { type Color, createTransparentSurface, type Surface } from '../raster/surface.ts';
 import { computePageGeometry } from './page-geometry.ts';

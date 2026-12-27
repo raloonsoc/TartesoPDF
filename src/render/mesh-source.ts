@@ -4,15 +4,15 @@ import { type MeshTriangles, meshTriangles, writePatchValues } from '../content/
 import type { MeshShading } from '../content/shading.ts';
 import { backgroundSample, clearSample, outsideShadingBBox } from '../content/shading-sample.ts';
 import { PdfError } from '../cos/pdf-error.ts';
+import type { WorkCharge } from '../raster/coverage.ts';
 import {
   interpolateTriangle,
   type MeshCoverage,
   type PixelWindow,
   rasterizeTriangles,
 } from '../raster/mesh.ts';
-import type { PaintArea } from './paint-source.ts';
-import type { WorkCharge } from '../raster/coverage.ts';
 import type { PixelSource } from '../raster/paint-source.ts';
+import type { PaintArea } from './paint-source.ts';
 
 const TRIANGLE_WORK = 16;
 const MAX_MESH_CACHE_BYTES = 64 * 1024 * 1024;
