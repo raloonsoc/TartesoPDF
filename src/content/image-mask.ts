@@ -1,11 +1,11 @@
 import type { CosDocument } from '../cos/document.ts';
-import { type ColorSpace, DEVICE_GRAY, withoutIccIdentity } from './color-space.ts';
 import type { PdfDictionary, PdfObject, PdfStream } from '../cos/objects.ts';
-import { PdfError, PdfUnrecoverableError } from '../cos/pdf-error.ts';
+import { PdfError, PdfStreamLimitError, PdfUnrecoverableError } from '../cos/pdf-error.ts';
 import { ImageError } from '../images/image-error.ts';
 import type { JpxBudget } from '../images/jpx-budget.ts';
-import type { ImagePlane } from './draw-target.ts';
+import { type ColorSpace, DEVICE_GRAY, withoutIccIdentity } from './color-space.ts';
 import { resolveColorSpace } from './color-space-parse.ts';
+import type { ImagePlane } from './draw-target.ts';
 import { createComponentRows } from './image-component-rows.ts';
 import { readBitsPerComponent, readDecodeArray, readImageDimensions } from './image-fields.ts';
 import { isJpxStream, readJpxSource } from './image-jpx.ts';
@@ -61,7 +61,9 @@ export function readStencilSoftMask(
     return { mask, problem: undefined };
   } catch (error) {
     if (!(error instanceof PdfError) && !(error instanceof ImageError)) throw error;
-    if (error instanceof PdfUnrecoverableError) throw error;
+    if (error instanceof PdfUnrecoverableError && !(error instanceof PdfStreamLimitError)) {
+      throw error;
+    }
     const problem = `Se pinta la máscara de imagen sin su /SMask: ${error.message}`;
     return { mask: undefined, problem };
   }

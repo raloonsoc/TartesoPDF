@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { deflateSync } from 'node:zlib';
 import type { Surface } from '../src/raster/surface.ts';
 import { openDocument } from '../src/render/open-document.ts';
 import { buildClassicPdf, type PdfFixture } from './pdf-builder.ts';
@@ -705,5 +706,57 @@ describe('un /SMask roto cuesta la máscara y no la plantilla', () => {
       ],
     });
     expectColor(surface, 10, 20, BLUE);
+  });
+});
+
+describe('una /SMask que no cabe en memoria cuesta solo la máscara', () => {
+  const HUGE_SIDE = 16_384;
+  const deflated = (length: number) => ({
+    filter: '/Filter /FlateDecode',
+    data: new Uint8Array(deflateSync(new Uint8Array(length))),
+  });
+
+  test('cuando la plantilla y la máscara superan el búfer de dibujo', () => {
+    const { filter, data } = deflated((HUGE_SIDE / 8) * HUGE_SIDE);
+
+    const { surface, problems } = render({
+      image: `/Width ${HUGE_SIDE} /Height ${HUGE_SIDE} /ImageMask true /SMask 5 0 R ${filter}`,
+      data,
+      objects: [
+        [
+          5,
+          maskObject(
+            '/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8',
+            Uint8Array.of(255),
+          ),
+        ],
+      ],
+    });
+
+    expectColor(surface, 20, 20, RED);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('sin su /SMask');
+  });
+
+  test('cuando la máscara descomprimida supera el tope de un stream', () => {
+    const { filter, data } = deflated(HUGE_SIDE * (HUGE_SIDE + 1));
+
+    const { surface, problems } = render({
+      image: '/Width 2 /Height 1 /ImageMask true /SMask 5 0 R',
+      data: Uint8Array.of(0),
+      objects: [
+        [
+          5,
+          maskObject(
+            `/Width ${HUGE_SIDE} /Height ${HUGE_SIDE + 1} /ColorSpace /DeviceGray /BitsPerComponent 8 ${filter}`,
+            data,
+          ),
+        ],
+      ],
+    });
+
+    expectColor(surface, 20, 20, RED);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('sin su /SMask');
   });
 });

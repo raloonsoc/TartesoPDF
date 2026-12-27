@@ -64,6 +64,19 @@ export function drawFrameImage(
           );
     drawRasterImage(frame.surface, image, localMatrix, state.charge, frame.clip, options, ink);
   } catch (error) {
+    if (
+      error instanceof RasterError &&
+      image.format === 'stencil' &&
+      image.coverage !== undefined
+    ) {
+      const uncovered = { ...image, coverage: undefined };
+      drawFrameImage(state, frame, paintTile, uncovered, matrix, paint, stencil);
+      throw new PdfError(
+        `Se pinta la máscara de imagen sin su /SMask: ${error.message}`,
+        undefined,
+        { cause: error },
+      );
+    }
     if (error instanceof ImageError || error instanceof RasterError) {
       throw new PdfError(`No se pudo dibujar la imagen: ${error.message}`, undefined, {
         cause: error,
