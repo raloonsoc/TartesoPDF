@@ -5,12 +5,15 @@ import type { DrawTarget } from './draw-target.ts';
 import type { FontCache } from './font-cache.ts';
 import type { GraphicsState, GraphicsStateStack } from './graphics-state.ts';
 import type { PageImageState } from './image-cache.ts';
+import type { MarkedContent } from './marked-content.ts';
+import type { OptionalContent } from './optional-content.ts';
 import { lastNumbers, type OperatorBudget } from './operator-reader.ts';
 import type { Operand } from './operand-parser.ts';
 import type { PathState } from './path-builder.ts';
 import type { PatternState } from './pattern.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
 import type { TextObjectState } from './text-state.ts';
+import type { GlyphState } from './type3-glyphs.ts';
 
 export type OperatorHandler = (
   context: InterpreterContext,
@@ -37,6 +40,9 @@ export type InterpreterContext = {
   textObject: TextObjectState;
   readonly imageState: PageImageState;
   readonly drawImages: boolean;
+  marked: MarkedContent;
+  readonly optionalContent: OptionalContent;
+  readonly glyphs: GlyphState;
   readonly operatorBudget: OperatorBudget;
   readonly formState: FormState;
   readonly patternState: PatternState;
@@ -46,6 +52,7 @@ export type InterpreterContext = {
   colorLocked: boolean;
   lockedColorProblemReported: boolean;
   interpretContent: (bytes: Uint8Array) => void;
+  runOperator: (operator: string, operands: readonly Operand[]) => void;
 };
 
 export function readNumbers(

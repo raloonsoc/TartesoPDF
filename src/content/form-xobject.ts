@@ -9,12 +9,11 @@ import {
   formDeviceBounds,
   readFormGeometry,
 } from './form-geometry.ts';
-import { createGraphicsStateStack, type GraphicsState } from './graphics-state.ts';
+import type { GraphicsState } from './graphics-state.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
 import { multiply } from './matrix.ts';
-import { createPathState } from './path-builder.ts';
+import { runNestedContent } from './nested-content.ts';
 import { addProblem } from './problem-report.ts';
-import { createTextObjectState } from './text-state.ts';
 
 export const MAX_FORM_DEPTH = 64;
 export const MAX_FORM_BYTES = 64 * 1024 * 1024;
@@ -122,52 +121,25 @@ export function drawFormXObject(
     }
   }
 
-  const localStack = createGraphicsStateStack();
-  const localPath = createPathState(context.recorder);
-  const localText = createTextObjectState();
-  localText.glyphCount = context.textObject.glyphCount;
-  localText.glyphLimitReported = context.textObject.glyphLimitReported;
-  const parentStack = context.stack;
-  const parentPath = context.path;
-  const parentText = context.textObject;
-  const parentResources = context.resources;
-  const parentBxDepth = context.bxDepth;
-  const guardClips = targetGuardsClips(context.target);
-  if (guardClips) context.target.saveClip?.();
-  const state = context.formState;
-
   let failure: unknown;
   try {
-    context.graphics = localGraphics;
-    context.stack = localStack;
-    context.path = localPath;
-    context.textObject = localText;
-    context.resources = geometry.resources ?? parentResources;
-    context.bxDepth = 0;
-    state.active.add(stream);
-    context.target.clipPath?.(createBBoxPath(geometry.bbox), 'nonzero', localGraphics.ctm);
-    context.interpretContent(bytes);
+    runNestedContent(
+      context,
+      { graphics: localGraphics, resources: geometry.resources ?? context.resources },
+      () => {
+        runForm(context, stream, geometry, bytes);
+      },
+    );
   } catch (error) {
     failure = error;
-  } finally {
-    state.active.delete(stream);
-    parentText.glyphCount = localText.glyphCount;
-    parentText.glyphLimitReported = localText.glyphLimitReported;
-    context.graphics = parentGraphics;
-    context.stack = parentStack;
-    context.path = parentPath;
-    context.textObject = parentText;
-    context.resources = parentResources;
-    context.bxDepth = parentBxDepth;
-    if (guardClips) restoreGuards(context.target, localStack.saved.length);
-    if (groupStarted) {
-      try {
-        endGroup?.call(context.target);
-      } catch (error) {
-        if (failure === undefined) failure = error;
-        else if (error instanceof PdfError) addProblem(context.recorder, error.message);
-        else failure = error;
-      }
+  }
+  if (groupStarted) {
+    try {
+      endGroup?.call(context.target);
+    } catch (error) {
+      if (failure === undefined) failure = error;
+      else if (error instanceof PdfError) addProblem(context.recorder, error.message);
+      else failure = error;
     }
   }
   if (failure !== undefined) throw failure;
@@ -181,63 +153,45 @@ export function renderSoftMaskForm(
   maskTarget: DrawTarget,
 ): void {
   const prepared = prepareFormContent(context, stream, name, geometry);
-  const parentTarget = context.target;
   const parentGraphics = context.graphics;
-  const localGraphics: GraphicsState = {
+  const ctm = multiply(prepared.geometry.matrix, parentGraphics.ctm);
+  const graphics: GraphicsState = {
     ...parentGraphics,
-    ctm: multiply(prepared.geometry.matrix, parentGraphics.ctm),
-    defaultMatrix: multiply(prepared.geometry.matrix, parentGraphics.ctm),
+    ctm,
+    defaultMatrix: ctm,
     fillAlpha: 1,
     strokeAlpha: 1,
     blendMode: 'normal',
     softMask: undefined,
   };
-  const localStack = createGraphicsStateStack();
-  const localPath = createPathState(context.recorder);
-  const localText = createTextObjectState();
-  localText.glyphCount = context.textObject.glyphCount;
-  localText.glyphLimitReported = context.textObject.glyphLimitReported;
-  const parentStack = context.stack;
-  const parentPath = context.path;
-  const parentText = context.textObject;
-  const parentResources = context.resources;
-  const parentBxDepth = context.bxDepth;
-  const state = context.formState;
-  const guardClips = targetGuardsClips(maskTarget);
-  if (guardClips) maskTarget.saveClip?.();
+  runNestedContent(
+    context,
+    {
+      graphics,
+      resources: prepared.geometry.resources ?? context.resources,
+      target: maskTarget,
+      colorLocked: false,
+    },
+    () => {
+      runForm(context, stream, prepared.geometry, prepared.bytes);
+    },
+  );
+}
 
-  let failure: unknown;
+function runForm(
+  context: InterpreterContext,
+  stream: PdfStream,
+  geometry: FormGeometry,
+  bytes: Uint8Array,
+): void {
+  const { active } = context.formState;
+  active.add(stream);
   try {
-    context.target = maskTarget;
-    context.graphics = localGraphics;
-    context.stack = localStack;
-    context.path = localPath;
-    context.textObject = localText;
-    context.resources = prepared.geometry.resources ?? parentResources;
-    context.bxDepth = 0;
-    state.active.add(stream);
-    maskTarget.clipPath?.(createBBoxPath(prepared.geometry.bbox), 'nonzero', localGraphics.ctm);
-    context.interpretContent(prepared.bytes);
-  } catch (error) {
-    failure = error;
+    context.target.clipPath?.(createBBoxPath(geometry.bbox), 'nonzero', context.graphics.ctm);
+    context.interpretContent(bytes);
   } finally {
-    state.active.delete(stream);
-    parentText.glyphCount = localText.glyphCount;
-    parentText.glyphLimitReported = localText.glyphLimitReported;
-    context.target = parentTarget;
-    context.graphics = parentGraphics;
-    context.stack = parentStack;
-    context.path = parentPath;
-    context.textObject = parentText;
-    context.resources = parentResources;
-    context.bxDepth = parentBxDepth;
-    if (guardClips) {
-      for (let index = 0; index < localStack.saved.length; index += 1) {
-        maskTarget.restoreClip?.();
-      }
-    }
+    active.delete(stream);
   }
-  if (failure !== undefined) throw failure;
 }
 
 export function readFormGeometryForMask(
@@ -278,15 +232,4 @@ function prepareFormContent(
   state.bytes += bytes.length;
   state.streamBytes.set(stream, bytes);
   return { geometry, bytes };
-}
-
-function targetGuardsClips(target: DrawTarget): boolean {
-  return target.saveClip !== undefined && target.restoreClip !== undefined;
-}
-
-function restoreGuards(target: DrawTarget, localSavedCount: number): void {
-  for (let index = 0; index < localSavedCount; index += 1) {
-    target.restoreClip?.();
-  }
-  target.restoreClip?.();
 }

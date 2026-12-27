@@ -3,9 +3,12 @@ import { paintsNothing } from './color-space.ts';
 import type { DrawImage, PaintState } from './draw-target.ts';
 import { drawFormXObject, readXObjectSubtype } from './form-xobject.ts';
 import { fillPaintFromState } from './graphics-state.ts';
-import { loadInlineImage, loadPageImage } from './image-cache.ts';
-import type { PdfObject } from '../cos/objects.ts';
+import { loadInlineImage, loadPageImage, loadReplayedInlineImage } from './image-cache.ts';
+import type { PdfObject, PdfStream } from '../cos/objects.ts';
+import { asDictionary } from '../cos/page-attributes.ts';
 import { findImageXObjectStream } from './image-xobject.ts';
+import { isHidden } from './marked-content.ts';
+import { isContentVisible } from './optional-content.ts';
 import type { InterpreterContext, OperatorHandler } from './interpreter-context.ts';
 import { type Matrix, multiply } from './matrix.ts';
 import { lastNameOperand } from './operator-reader.ts';
@@ -35,7 +38,9 @@ function opDrawXObject(
     addProblem(context.recorder, `Operandos incorrectos para el operador ${operator}`);
     return;
   }
+  if (isHidden(context)) return;
   const stream = findImageXObjectStream(context.document, context.resources, name);
+  if (!isStreamVisible(context, stream)) return;
   if (readXObjectSubtype(context.document, stream) === 'Form') {
     drawFormXObject(context, stream, name);
     return;
@@ -46,15 +51,30 @@ function opDrawXObject(
 }
 
 function opDrawInlineImage(context: InterpreterContext, operands: readonly Operand[]): void {
-  if (!context.drawImages) return;
+  if (!context.drawImages || isHidden(context)) return;
   const [dictionary, data] = operands;
   if (dictionary === null || typeof dictionary !== 'object' || dictionary.kind !== 'dictionary') {
     return;
   }
   if (data === null || typeof data !== 'object' || data.kind !== 'string') return;
-  const stream = context.document.createInlineStream(dictionary, data.bytes);
-  const image = loadInlineImage(context.document, context.resources, stream, context.imageState);
+  const { document, resources, imageState } = context;
+  const image =
+    context.glyphs.active.size > 0
+      ? loadReplayedInlineImage(document, resources, data, dictionary, imageState)
+      : loadInlineImage(
+          document,
+          resources,
+          document.createInlineStream(dictionary, data.bytes),
+          imageState,
+        );
   paintImage(context, image, false);
+}
+
+function isStreamVisible(context: InterpreterContext, stream: PdfStream): boolean {
+  const entry = stream.dictionary.entries.get('OC');
+  if (entry === undefined) return true;
+  const content = asDictionary(context.document.resolve(entry));
+  return content === undefined || isContentVisible(context, content);
 }
 
 function paintImage(context: InterpreterContext, image: DrawImage, ownSoftMask: boolean): void {
@@ -72,6 +92,7 @@ function paintImage(context: InterpreterContext, image: DrawImage, ownSoftMask: 
     paintStencil(context, image, matrix, paint);
     return;
   }
+  if (context.colorLocked) return;
   context.target.drawImage(
     image,
     matrix,

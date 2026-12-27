@@ -14,6 +14,7 @@ import { substituteOutline } from './substitute-outline.ts';
 import type { ParsedWidths } from './font-widths.ts';
 import type { Path } from './path.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
+import type { Type3Program } from './type3-font.ts';
 
 export type DecodedCode = {
   code: number;
@@ -30,6 +31,7 @@ export type PdfFont = {
   readonly composite: boolean;
   readonly vertical: boolean;
   readonly usable: boolean;
+  readonly type3?: Type3Program | undefined;
   decode(bytes: Uint8Array, offset: number, end: number, out: DecodedCode): boolean;
   advance(code: number, length: number): number;
   verticalMetrics(code: number, length: number, out: VerticalMetrics): void;
@@ -72,6 +74,7 @@ export type SimpleFontOptions = {
   readonly toUnicode: PdfObject | undefined;
   readonly fallback: StandardFallbackFont | undefined;
   readonly reporter: FontProblemReporter;
+  readonly type3?: Type3Program | undefined;
 };
 
 const SIMPLE_CODE_COUNT = 256;
@@ -89,10 +92,12 @@ class SimpleFont implements PdfFont {
   private readonly unicodeCache = new Map<number, string | undefined>();
   private readonly glyphs = new Map<number, number>();
   private readonly embedded: EmbeddedProgram<Substitute> | undefined;
+  readonly type3: Type3Program | undefined;
   private toUnicodeChecked = false;
   private toUnicodeMap: ToUnicodeMap | undefined;
 
   constructor(private readonly options: SimpleFontOptions) {
+    this.type3 = options.type3;
     if (options.program === undefined) return;
     this.embedded = new EmbeddedProgram({
       document: options.document,
