@@ -17,7 +17,10 @@ test:
     bun test
 
 build:
-    bun build --compile --minify --outfile {{binary}} src/cli/main.ts
+    bun build --compile --minify --bytecode --format=esm --outfile {{binary}} src/cli/main.ts
+
+comprobar-binario: build
+    bun test ./tests/compiled/binary.check.ts
 
 arena ruta: build
     bun tests/arena/measure.ts {{ruta}}
@@ -28,4 +31,4 @@ conformidad ruta *opciones: build
 frio *opciones: build
     bun tests/cold/measure.ts {{opciones}}
 
-release-preflight: format-check lint test build
+release-preflight: format-check lint test build comprobar-binario

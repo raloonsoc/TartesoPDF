@@ -76,6 +76,8 @@ function buildProfilingBinary(directory: string): string {
       process.execPath,
       'build',
       '--compile',
+      '--bytecode',
+      '--format=esm',
       '--minify-syntax',
       '--minify-whitespace',
       '--sourcemap',
