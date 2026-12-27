@@ -353,7 +353,7 @@ test('una fuente cuya lectura se corta por el plazo se vuelve a leer en otra pá
       maxMilliseconds: 10,
       now: () => {
         readings += 1;
-        return readings === 5 ? 1000 : 0;
+        return readings === 9 ? 1000 : 0;
       },
     },
   });
