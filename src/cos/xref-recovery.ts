@@ -58,6 +58,7 @@ type ScanState = {
   failedCandidates: number;
   failedTrailerBytes: number;
   remainingObjectStreamBytes: number;
+  checkDeadline: () => void;
 };
 
 export function rebuildXref(
@@ -75,6 +76,7 @@ export function rebuildXref(
     failedCandidates: 0,
     failedTrailerBytes: bytes.length + MAX_FAILED_TRAILER_BYTES,
     remainingObjectStreamBytes: MAX_REBUILT_OBJECT_STREAM_BYTES,
+    checkDeadline,
   };
   let position = 0;
 
@@ -305,7 +307,9 @@ function scanObjectStream(
   const limit = Math.min(MAX_DECODED_STREAM_BYTES, state.remainingObjectStreamBytes);
   let decoded: Uint8Array;
   try {
-    decoded = decodeStream(encoded, dictionary, identity, limit);
+    decoded = decodeStream(encoded, dictionary, identity, limit, false, {
+      work: state.checkDeadline,
+    });
   } catch (error) {
     if (error instanceof PdfUnrecoverableError) throw error;
     if (error instanceof PdfError) return;

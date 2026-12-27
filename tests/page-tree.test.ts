@@ -86,30 +86,52 @@ test('lee las mismas páginas y atributos en un PDF clásico y en uno comprimido
   ]);
 });
 
+function mediaWidths(objects: ReadonlyMap<number, string>): number[] {
+  return readClassic(objects).map((page) => (page.kind === 'page' ? page.mediaBox.right : 0));
+}
+
+const leaf = (width: number) => `<< /Type /Page /MediaBox [0 0 ${width} 9] >>`;
+
 test.each([
-  { name: 'un nodo que se contiene a sí mismo', nodes: ['<< /Kids [2 0 R] >>'], repeated: 2 },
+  { name: 'a sí mismo', nodes: ['<< /Kids [4 0 R 2 0 R 5 0 R] >>', '<< /Kids [] >>'] },
+  { name: 'a un antecesor', nodes: ['<< /Kids [4 0 R 3 0 R 5 0 R] >>', '<< /Kids [2 0 R] >>'] },
   {
-    name: 'un ciclo de dos nodos',
-    nodes: ['<< /Kids [3 0 R] >>', '<< /Kids [2 0 R] >>'],
-    repeated: 2,
+    name: 'a un antecesor por otra referencia',
+    nodes: ['<< /Kids [4 0 R 3 0 R 5 0 R] >>', '2 0 R'],
   },
-  {
-    name: 'un ciclo por una referencia a otra referencia',
-    nodes: ['<< /Kids [3 0 R] >>', '2 0 R'],
-    repeated: 3,
-  },
-  {
-    name: 'una rama compartida',
-    nodes: ['<< /Kids [3 0 R 4 0 R] >>', '<< /Kids [] >>', '3 0 R'],
-    repeated: 4,
-  },
-])('rechaza el documento cuando hay $name', ({ nodes, repeated }) => {
+])('un /Kids que apunta $name se salta y conserva las demás páginas', ({ nodes }) => {
   const objects = new Map([
     [1, CATALOG],
-    ...nodes.map((node, index): [number, string] => [index + 2, node]),
+    [2, nodes[0] ?? ''],
+    [3, nodes[1] ?? ''],
+    [4, leaf(1)],
+    [5, leaf(2)],
   ]);
+
+  expect(mediaWidths(objects)).toEqual([1, 2]);
+});
+
+test('un nodo intermedio repetido sin ciclo se recorre cada vez', () => {
+  const objects = new Map([
+    [1, CATALOG],
+    [2, '<< /Kids [3 0 R 4 0 R 3 0 R] >>'],
+    [3, '<< /Kids [5 0 R] >>'],
+    [4, leaf(2)],
+    [5, leaf(1)],
+  ]);
+
+  expect(mediaWidths(objects)).toEqual([1, 2, 1]);
+});
+
+test('un árbol que solo tiene ciclos es un error', () => {
+  const objects = new Map([
+    [1, CATALOG],
+    [2, '<< /Kids [3 0 R] >>'],
+    [3, '<< /Kids [2 0 R] >>'],
+  ]);
+
   expect(() => readClassic(objects)).toThrow(PdfError);
-  expect(() => readClassic(objects)).toThrow(`objeto ${repeated}`);
+  expect(() => readClassic(objects)).toThrow('objeto 2');
 });
 
 test('recorre cien mil niveles sin agotar la pila', () => {
@@ -235,4 +257,20 @@ test('resuelve los atributos heredados solo si la hoja los necesita', () => {
   expect(pages.map((page) => page.kind)).toEqual(['page', 'broken']);
   expect(pages[0]).toMatchObject({ resources: undefined });
   expect(pages[1]).toMatchObject({ error: expect.any(PdfError) });
+});
+
+test('las hojas repetidas o ausentes no ocupan memoria cada una', () => {
+  const pages = readClassic(
+    new Map([
+      [1, CATALOG],
+      [2, '<< /Kids [3 0 R 3 0 R 9 0 R 9 0 R 4 0 R] /MediaBox [0 0 9 9] >>'],
+      [3, '<< /Type /Page >>'],
+      [4, '<< /Kids [3 0 R] /MediaBox [0 0 5 5] >>'],
+    ]),
+  );
+
+  expect(pages[1]).toBe(pages[0]);
+  expect(pages[3]).toBe(pages[2]);
+  expect(pages[4]).toMatchObject({ mediaBox: { right: 5, top: 5 } });
+  expect(pages[0]).toMatchObject({ mediaBox: { right: 9, top: 9 } });
 });

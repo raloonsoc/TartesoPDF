@@ -16,10 +16,15 @@ const BITS_PER_BYTE = 8;
 const BITS_PER_WORD = 16;
 const BYTES_PER_WORD = BITS_PER_WORD / BITS_PER_BYTE;
 const PNG_TAG_BYTES = 1;
+const LAST_PNG_TAG = 4;
 
-export function undoPredictor(data: Uint8Array, parameters: PredictorParameters): Uint8Array {
+export function undoPredictor(
+  input: Uint8Array,
+  parameters: PredictorParameters,
+  damaged = false,
+): Uint8Array {
   const { predictor, colors, bitsPerComponent, columns } = parameters;
-  if (predictor === NO_PREDICTOR) return data;
+  if (predictor === NO_PREDICTOR) return input;
 
   const isPng =
     Number.isInteger(predictor) &&
@@ -46,9 +51,11 @@ export function undoPredictor(data: Uint8Array, parameters: PredictorParameters)
     throw new FilterError('El tamaño de la fila del predictor supera el límite seguro');
   }
   const stride = isPng ? rowBytes + PNG_TAG_BYTES : rowBytes;
-  if (data.length % stride !== 0) {
+  if (input.length > 0 && input.length < stride) {
     throw new FilterError('Los datos del predictor contienen una fila incompleta');
   }
+  const whole = input.subarray(0, input.length - (input.length % stride));
+  const data = damaged && isPng ? rowsBeforeInvalidTag(whole, stride) : whole;
   if (data.length === 0) return data;
 
   if (isPng) {
@@ -56,6 +63,13 @@ export function undoPredictor(data: Uint8Array, parameters: PredictorParameters)
     return undoPng(data, rowBytes, pixelBytes, stride);
   }
   return undoTiff(data, rowBytes, columns, colors, bitsPerComponent);
+}
+
+function rowsBeforeInvalidTag(data: Uint8Array, stride: number): Uint8Array {
+  for (let row = 0; row < data.length; row += stride) {
+    if ((data[row] ?? 0) > LAST_PNG_TAG) return data.subarray(0, row);
+  }
+  return data;
 }
 
 function undoTiff(

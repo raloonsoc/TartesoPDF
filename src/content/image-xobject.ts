@@ -18,6 +18,7 @@ import {
 import { readBitsPerComponent, readDecodeArray, readImageDimensions } from './image-fields.ts';
 import { type ImageMaskSet, readImageMasks } from './image-mask.ts';
 import { isStencilImage, readStencil } from './image-stencil.ts';
+import { hideMissingRows } from './missing-rows.ts';
 
 const MAX_COMPONENT_VALUE = 255;
 const CHANNELS = 3;
@@ -110,7 +111,7 @@ export function createImageXObjectSource(
         ? undefined
         : readColorKey(document, colorKey, components, bitsPerComponent, samples.maxSample);
     const opaque = masks === undefined && bounds === undefined && space.kind !== 'none';
-    return {
+    return hideMissingRows(samples.validRows, {
       ...size,
       coverage,
       format: opaque ? 'rgb' : 'rgba-premultiplied',
@@ -125,25 +126,25 @@ export function createImageXObjectSource(
           samples.maxSample,
           bounds,
         ),
-    };
+    });
   }
   const baseRows =
     jpx?.components(decode) ?? createComponentRows(document, stream, { ...layout, decode });
   if (masks === undefined) {
-    return {
+    return hideMissingRows(baseRows.validRows, {
       ...size,
       coverage,
       format: 'rgb',
       problem: baseRows.problem ?? mask?.problem,
       rows: () => createRgbRows(size.width, components, device, baseRows.rows()),
-    };
+    });
   }
-  return {
+  return hideMissingRows(baseRows.validRows, {
     ...size,
     format: 'rgba-premultiplied',
     problem: baseRows.problem ?? mask?.problem,
     rows: () => createMaskedRows(size.width, components, device, baseRows, masks),
-  };
+  });
 }
 
 function declaredSpace(

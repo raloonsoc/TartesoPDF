@@ -121,8 +121,17 @@ export function readJpxSource(
     height,
     space,
     bitsPerComponent: depth,
-    samples: { maxSample: 2 ** depth - 1, problem, rows: () => image.rows(channels) },
-    components: (decode) => ({ problem, rows: () => jpxByteRows(image, channels, decode) }),
+    samples: {
+      maxSample: 2 ** depth - 1,
+      validRows: height,
+      problem,
+      rows: () => image.rows(channels),
+    },
+    components: (decode) => ({
+      validRows: height,
+      problem,
+      rows: () => jpxByteRows(image, channels, decode),
+    }),
     opacity: (matteComponents) => readOpacity(document, stream.dictionary, image, matteComponents),
   };
 }

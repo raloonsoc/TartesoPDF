@@ -51,7 +51,9 @@ export function readXrefStream(
 
   const encoded = readStreamData(bytes, value, trailer.entries.get('Length'));
   const limit = Math.min(MAX_DECODED_STREAM_BYTES, budget.remainingDecodedBytes);
-  const data = decodeStream(encoded, trailer, requireDirect, limit);
+  const data = decodeStream(encoded, trailer, requireDirect, limit, false, {
+    work: budget.checkDeadline,
+  });
   budget.chargeDecodedBytes(data.length);
   let rows = 0;
   for (let range = 0; range < ranges.length; range += 2) {

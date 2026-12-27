@@ -27,4 +27,9 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 
 ### Corregido
 
+- Un ciclo en el árbol de páginas ya no tumba el documento: se salta el `/Kids` que apunta a un antecesor, y una rama repetida sin ciclo cuenta sus páginas cada vez.
+- En una imagen truncada no se pinta ninguna fila que falte, tenga la máscara que tenga; las filas que faltan en una máscara suave son transparentes, y un predictor conserva las filas enteras aunque sobren bytes.
+- Los content streams, formularios, patrones e imágenes truncados o dañados ya no desaparecen: se usa lo que se pudo leer y se anota el problema. Un stream Flate que acaba en un vaciado sincronizado, sin bloque final, se lee entero.
+- Un stream Flate dañado hecho de millones de bloques vacíos ya no esquiva el plazo de la página, y el tope de bytes y su cobro son los mismos al leer un stream dañado en modo estricto. Los árboles de Huffman se validan como en zlib.
+- Un objeto roto se analiza una sola vez: una página que lo pide miles de veces ya no se cuelga, y los árboles de páginas con millones de referencias ausentes o repetidas dejan de gastar gigabytes.
 - Coloca el texto vertical en su sitio: el vector de origen de `/W2` y `/DW2` se aplicaba con el signo invertido.

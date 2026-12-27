@@ -220,7 +220,8 @@ function readProcedureBytes(context: InterpreterContext, stream: PdfStream): Uin
   if (known !== undefined) return known;
   if (state.failed.has(stream)) throw new PdfError('No se pudo leer un charproc Type 3');
   try {
-    const bytes = context.document.readStream(stream, MAX_GLYPH_PROCEDURE_BYTES - state.byteCount);
+    const limit = MAX_GLYPH_PROCEDURE_BYTES - state.byteCount;
+    const bytes = context.document.readStream(stream, limit, 'salvage');
     state.byteCount += bytes.length;
     state.bytes.set(stream, bytes);
     return bytes;

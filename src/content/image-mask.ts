@@ -9,6 +9,7 @@ import { createComponentRows } from './image-component-rows.ts';
 import { readBitsPerComponent, readDecodeArray, readImageDimensions } from './image-fields.ts';
 import { isJpxStream, readJpxSource } from './image-jpx.ts';
 import { isStencilImage, readStencil } from './image-stencil.ts';
+import { clearRowsFrom } from './missing-rows.ts';
 
 export type ImageMaskSet = ImagePlane & {
   readonly matte: readonly number[] | undefined;
@@ -79,7 +80,13 @@ function readSoftMask(
     decode,
   });
   const matte = readMatte(document, dictionary, baseComponents);
-  return { width, height, rows: () => rows.rows(), problem: rows.problem, matte };
+  return {
+    width,
+    height,
+    rows: () => clearRowsFrom(rows.rows(), rows.validRows, height),
+    problem: rows.problem,
+    matte,
+  };
 }
 
 function readStencilMask(

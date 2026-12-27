@@ -82,8 +82,40 @@ export function unpackWideSamples(
   };
 }
 
+export function completeTruncatedRows(
+  data: Uint8Array,
+  width: number,
+  height: number,
+  components: number,
+  bitsPerComponent: number,
+  maxBytes: number,
+): { readonly data: Uint8Array; readonly rows: number } {
+  const rowBytes = measureRowSize(width, height, components, bitsPerComponent);
+  const totalBytes = rowBytes * height;
+  if (data.length >= totalBytes || totalBytes > maxBytes) return { data, rows: height };
+  const complete = new Uint8Array(totalBytes);
+  complete.set(data);
+  return { data: complete, rows: Math.floor(data.length / rowBytes) };
+}
+
 function measureRow(
   data: Uint8Array,
+  width: number,
+  height: number,
+  components: number,
+  bitsPerComponent: number,
+): number {
+  const rowBytes = measureRowSize(width, height, components, bitsPerComponent);
+  const totalBytes = rowBytes * height;
+  if (!Number.isSafeInteger(totalBytes) || data.length < totalBytes) {
+    throw new ImageError(
+      `Los datos de imagen están truncados: se esperaban ${totalBytes} bytes y hay ${data.length}`,
+    );
+  }
+  return rowBytes;
+}
+
+function measureRowSize(
   width: number,
   height: number,
   components: number,
@@ -106,14 +138,7 @@ function measureRow(
   }
   const rowBits = width * components * bitsPerComponent;
   if (!Number.isSafeInteger(rowBits)) throw new ImageError('Ancho de fila de imagen desbordado');
-  const rowBytes = Math.ceil(rowBits / BITS_PER_BYTE);
-  const totalBytes = rowBytes * height;
-  if (!Number.isSafeInteger(totalBytes) || data.length < totalBytes) {
-    throw new ImageError(
-      `Los datos de imagen están truncados: se esperaban ${totalBytes} bytes y hay ${data.length}`,
-    );
-  }
-  return rowBytes;
+  return Math.ceil(rowBits / BITS_PER_BYTE);
 }
 
 function validateDimensions(width: number, height: number): void {

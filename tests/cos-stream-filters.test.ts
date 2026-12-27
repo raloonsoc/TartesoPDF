@@ -31,9 +31,9 @@ describe('cadenas de filtros', () => {
       Filter: array(name('ASCIIHexDecode'), name('ASCIIHexDecode')),
     });
 
-    expect(() =>
-      decodeStream(data, entries, identity, 1 << 20, false, () => original.length - 1),
-    ).toThrow(/tope/);
+    const charge = () => original.length - 1;
+
+    expect(() => decodeStream(data, entries, identity, 1 << 20, false, { charge })).toThrow(/tope/);
   });
 
   test.each([

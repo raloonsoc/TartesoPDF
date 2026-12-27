@@ -224,7 +224,7 @@ function prepareFormContent(
   if (known !== undefined) return { geometry, bytes: known };
   let bytes: Uint8Array;
   try {
-    bytes = context.document.readStream(stream, MAX_FORM_BYTES - state.bytes);
+    bytes = context.document.readStream(stream, MAX_FORM_BYTES - state.bytes, 'salvage');
   } catch (error) {
     if (error instanceof PdfError) state.failed.add(stream);
     throw error;

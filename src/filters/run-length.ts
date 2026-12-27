@@ -1,4 +1,4 @@
-import { FilterError } from './filter-error.ts';
+import { filterDamage } from './filter-error.ts';
 import { OutputBuffer } from './output-buffer.ts';
 
 const END_OF_DATA = 128;
@@ -11,7 +11,10 @@ export function decodeRunLength(data: Uint8Array, maxOutputBytes: number): Uint8
     const length = data[position] ?? END_OF_DATA;
     if (length === END_OF_DATA) break;
     const next = position + runBytes(length);
-    if (next > data.length) throw new FilterError('El stream RunLength está truncado');
+    if (next > data.length) {
+      if (length < END_OF_DATA) output.append(data.subarray(position + 1));
+      throw filterDamage('El stream RunLength está truncado', output.finish());
+    }
     if (length < END_OF_DATA) output.append(data.subarray(position + 1, next));
     else output.repeat(data[position + 1] ?? 0, REPEAT_BASE - length);
     position = next;

@@ -10,6 +10,10 @@ export class PdfOffsetError extends PdfError {
   override readonly name = 'PdfOffsetError';
 }
 
+export class PdfRecursionError extends PdfError {
+  override readonly name = 'PdfRecursionError';
+}
+
 export class PdfUnrecoverableError extends PdfError {
   override readonly name: string = 'PdfUnrecoverableError';
 }

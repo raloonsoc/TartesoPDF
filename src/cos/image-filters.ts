@@ -45,6 +45,8 @@ export type FilterInput = {
   readonly options: PdfDictionary | null;
   readonly resolve: Resolve;
   readonly maxBytes: number;
+  readonly salvage: boolean;
+  readonly work?: ((units: number) => void) | undefined;
 };
 
 type ImageFilter = {

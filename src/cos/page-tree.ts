@@ -22,9 +22,21 @@ export type BrokenPage = {
 
 const MAX_PAGE_TREE_NODES = 4_000_000;
 
+const MISSING_NODE: BrokenPage = {
+  kind: 'broken',
+  error: new PdfError('Se esperaba un nodo del árbol de páginas'),
+};
+
 type PendingNode = {
   readonly object: PdfObject;
   readonly parent: InheritableAttributes;
+};
+
+type PendingStep = PendingNode | { readonly object: undefined; readonly leaving: PdfDictionary };
+
+type ReadLeaf = {
+  readonly parent: InheritableAttributes;
+  readonly page: Page | BrokenPage;
 };
 
 type NodeRead =
@@ -39,26 +51,36 @@ type NodeRead =
 export function readPages(document: CosDocument): readonly (Page | BrokenPage)[] {
   const root = readRoot(document);
   const pages: (Page | BrokenPage)[] = [];
-  const visited = new Set<PdfDictionary>();
-  const pending: PendingNode[] = [{ object: root, parent: NO_ATTRIBUTES }];
+  const ancestors = new Set<PdfDictionary>();
+  const leaves = new Map<PdfDictionary, ReadLeaf>();
+  const pending: PendingStep[] = [{ object: root, parent: NO_ATTRIBUTES }];
   let nodeCount = 1;
+  let cycle: PdfError | undefined;
 
   while (pending.length > 0) {
     document.checkOpenDeadline();
     const node = pending.pop();
     if (node === undefined) break;
+    if (node.object === undefined) {
+      ancestors.delete(node.leaving);
+      continue;
+    }
     const read = readNode(document, node.object);
     if (read.kind === 'broken') {
       pages.push(read);
       continue;
     }
-    const attributes = inheritAttributes(read.dictionary, node.parent);
     if (read.kind === 'leaf') {
-      pages.push(readPage(document, read.dictionary, attributes));
+      pages.push(readLeaf(document, read.dictionary, node, leaves));
       continue;
     }
-    if (visited.has(read.dictionary)) throw repeatedNodeError(node.object);
-    visited.add(read.dictionary);
+    const attributes = inheritAttributes(read.dictionary, node.parent);
+    if (ancestors.has(read.dictionary)) {
+      cycle ??= cycleError(node.object);
+      continue;
+    }
+    ancestors.add(read.dictionary);
+    pending.push({ object: undefined, leaving: read.dictionary });
     nodeCount += read.kids.length;
     if (nodeCount > MAX_PAGE_TREE_NODES) {
       throw new PdfError('El árbol de páginas supera el máximo de nodos');
@@ -69,6 +91,8 @@ export function readPages(document: CosDocument): readonly (Page | BrokenPage)[]
     }
   }
 
+  if (pages.length === 0 && cycle !== undefined) throw cycle;
+  document.finishOpening();
   return pages;
 }
 
@@ -86,7 +110,7 @@ function readNode(document: CosDocument, object: PdfObject): NodeRead {
   try {
     const dictionary = asDictionary(document.resolve(object));
     if (dictionary === undefined) {
-      return { kind: 'broken', error: new PdfError('Se esperaba un nodo del árbol de páginas') };
+      return MISSING_NODE;
     }
     const type = readType(document, dictionary);
     if (type === 'Page') return { kind: 'leaf', dictionary };
@@ -124,6 +148,23 @@ function readKids(
   return value.items;
 }
 
+function readLeaf(
+  document: CosDocument,
+  dictionary: PdfDictionary,
+  node: PendingNode,
+  leaves: Map<PdfDictionary, ReadLeaf>,
+): Page | BrokenPage {
+  const known = leaves.get(dictionary);
+  if (known !== undefined && known.parent === node.parent) return known.page;
+  const page = readPage(document, dictionary, inheritAttributes(dictionary, node.parent));
+  if (isReference(node.object)) leaves.set(dictionary, { parent: node.parent, page });
+  return page;
+}
+
+function isReference(object: PdfObject): boolean {
+  return object !== null && typeof object === 'object' && object.kind === 'reference';
+}
+
 function readPage(
   document: CosDocument,
   dictionary: PdfDictionary,
@@ -146,7 +187,7 @@ function readPage(
   }
 }
 
-function repeatedNodeError(object: PdfObject): PdfError {
+function cycleError(object: PdfObject): PdfError {
   if (object !== null && typeof object === 'object' && object.kind === 'reference') {
     return new PdfError(`El árbol de páginas repite el objeto ${object.objectNumber}`);
   }

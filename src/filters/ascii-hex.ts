@@ -1,4 +1,4 @@
-import { FilterError } from './filter-error.ts';
+import { filterDamage } from './filter-error.ts';
 import { OutputBuffer } from './output-buffer.ts';
 import { isFilterWhitespace } from './whitespace.ts';
 
@@ -11,6 +11,9 @@ export function decodeAsciiHex(data: Uint8Array, maxOutputBytes: number): Uint8A
     if (byte === END_OF_DATA) break;
     if (isFilterWhitespace(byte)) continue;
     const digit = hexValue(byte);
+    if (digit === undefined) {
+      throw filterDamage(`El byte ${byte} no es un dígito de ASCIIHex`, output.finish());
+    }
     if (high < 0) {
       high = digit;
       continue;
@@ -27,9 +30,9 @@ export function asciiHexEnd(data: Uint8Array): number | undefined {
   return marker < 0 ? undefined : marker + 1;
 }
 
-function hexValue(byte: number): number {
+function hexValue(byte: number): number | undefined {
   if (byte >= 0x30 && byte <= 0x39) return byte - 0x30;
   const letter = byte | 0x20;
   if (letter >= 0x61 && letter <= 0x66) return letter - 0x61 + 10;
-  throw new FilterError(`El byte ${byte} no es un dígito de ASCIIHex`);
+  return undefined;
 }

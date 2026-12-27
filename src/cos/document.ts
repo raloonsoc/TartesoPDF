@@ -4,6 +4,7 @@ import {
   type OpenLimits,
   type PageBudget,
 } from './budget.ts';
+import { chargeDecodedStage, decodeForPage, paceForPage } from './page-decoding.ts';
 import {
   type DocumentEncryption,
   type OpenedEncryption,
@@ -17,16 +18,20 @@ import type { PdfDictionary, PdfObject, PdfStream } from './objects.ts';
 import {
   PdfError,
   PdfOffsetError,
+  PdfRecursionError,
   PdfStreamLimitError,
   PdfUnrecoverableError,
 } from './pdf-error.ts';
 import { MAX_DECODED_STREAM_BYTES, readStreamData } from './stream-data.ts';
 import { type DecodedImageStream, decodeStream, decodeStreamForImage } from './stream-decoder.ts';
+import { decryptObjectStrings } from './string-decryption.ts';
 import { readXref } from './xref.ts';
 import { rebuildXref } from './xref-recovery.ts';
 import type { XrefEntry } from './xref-section.ts';
 
 const MAX_RESOLUTION_DEPTH = 32;
+
+export type StreamDamage = 'reject' | 'salvage';
 
 type CachedObjectStream =
   { kind: 'decoded'; stream: ObjectStream } | { kind: 'error'; error: PdfError };
@@ -44,6 +49,7 @@ type StreamContext = {
 export class CosDocument {
   private readonly objects = new Map<number, PdfObject>();
   private readonly loading = new Set<number>();
+  private readonly failedObjects = new Map<number, PdfError>();
   private readonly streamBytes = new WeakMap<PdfStream, Uint8Array>();
   private readonly rawStreamBytes = new WeakMap<PdfStream, Uint8Array>();
   private readonly streamContexts = new WeakMap<PdfStream, StreamContext>();
@@ -52,6 +58,8 @@ export class CosDocument {
   private remainingRetainedBytes: number;
   private remainingDecryptedBytes: number;
   private pageBudget: PageBudget | undefined = undefined;
+  private reportDamage: ((message: string) => void) | undefined = undefined;
+  private opening = true;
   private readonly encryption: DocumentEncryption | undefined;
   private readonly encryptedObjectNumber: number | undefined;
 
@@ -60,7 +68,7 @@ export class CosDocument {
     private readonly entries: ReadonlyMap<number, XrefEntry>,
     readonly trailer: PdfDictionary,
     encryption: OpenedEncryption | undefined,
-    limits: DocumentLimits,
+    private readonly limits: DocumentLimits,
     readonly checkOpenDeadline: () => void,
   ) {
     this.remainingRetainedBytes = limits.maxRetainedBytes ?? MAX_DOCUMENT_RETAINED_BYTES;
@@ -109,42 +117,69 @@ export class CosDocument {
     return this.whileLoading(objectNumber, () => {
       let value = this.objects.get(objectNumber);
       if (value === undefined) {
-        value =
-          entry.kind === 'offset'
-            ? this.readIndirectObject(objectNumber, entry)
-            : readCompressedObject(this.loadObjectStream(entry.streamNumber), objectNumber);
+        value = this.loadObject(objectNumber, entry);
         this.objects.set(objectNumber, value);
       }
       return this.resolve(value);
     });
   }
 
-  withPageBudget<T>(budget: PageBudget, run: () => T): T {
-    const previous = this.pageBudget;
+  private loadObject(number: number, entry: Exclude<XrefEntry, { kind: 'free' }>): PdfObject {
+    const failed = this.failedObjects.get(number);
+    if (failed !== undefined) throw failed;
+    this.pageBudget?.checkDeadline();
+    try {
+      return entry.kind === 'offset'
+        ? this.readIndirectObject(number, entry)
+        : readCompressedObject(this.loadObjectStream(entry.streamNumber), number);
+    } catch (error) {
+      if (isLasting(error)) this.failedObjects.set(number, error);
+      throw error;
+    }
+  }
+
+  withPageBudget<T>(budget: PageBudget, run: () => T, reportDamage?: (message: string) => void): T {
+    const previousBudget = this.pageBudget;
+    const previousReport = this.reportDamage;
     this.pageBudget = budget;
+    this.reportDamage = reportDamage;
     try {
       return run();
     } finally {
-      this.pageBudget = previous;
+      this.pageBudget = previousBudget;
+      this.reportDamage = previousReport;
     }
+  }
+
+  finishOpening(): void {
+    this.opening = false;
   }
 
   chargeWork(units: number): void {
     this.pageBudget?.chargeWork(units);
   }
 
-  readStream(stream: PdfStream, maxBytes = MAX_DECODED_STREAM_BYTES): Uint8Array {
+  readStream(
+    stream: PdfStream,
+    maxBytes = MAX_DECODED_STREAM_BYTES,
+    damage: StreamDamage = 'reject',
+  ): Uint8Array {
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 0)
       throw new PdfError('Límite de stream inválido');
     const data = this.readEncodedStream(stream);
-    return this.decodeForPage(Math.min(maxBytes, MAX_DECODED_STREAM_BYTES), (limit) => {
+    const onDamage = damage === 'salvage' ? this.damageHandler() : undefined;
+    return decodeForPage(this.pageBudget, Math.min(maxBytes, MAX_DECODED_STREAM_BYTES), (limit) => {
       const decoded = decodeStream(
         data,
         stream.dictionary,
         (object) => this.resolve(object),
         limit,
         this.encryption !== undefined,
-        (bytes) => this.chargeDecodedStage(bytes),
+        {
+          charge: (bytes) => chargeDecodedStage(this.pageBudget, bytes),
+          onDamage,
+          work: (units) => paceForPage(this.pageBudget, units),
+        },
       );
       return decoded;
     });
@@ -171,9 +206,11 @@ export class CosDocument {
     return stream;
   }
 
-  readImageStream(stream: PdfStream): ImageStream {
+  readImageStream(stream: PdfStream): ImageStream & { readonly damaged: boolean } {
     const data = this.readEncodedStream(stream);
     this.pageBudget?.checkDeadline();
+    let damaged = false;
+    const report = this.damageHandler();
     let decoded: DecodedImageStream;
     try {
       decoded = decodeStreamForImage(
@@ -182,38 +219,32 @@ export class CosDocument {
         (object) => this.resolve(object),
         MAX_DECODED_STREAM_BYTES,
         this.encryption !== undefined,
-        (bytes) => {
-          this.chargeWork(bytes);
-          return MAX_DECODED_STREAM_BYTES;
+        {
+          charge: (bytes) => {
+            this.chargeWork(bytes);
+            return MAX_DECODED_STREAM_BYTES;
+          },
+          work: (units) => paceForPage(this.pageBudget, units),
+          onDamage:
+            report === undefined
+              ? undefined
+              : (message) => {
+                  damaged = true;
+                  report(message);
+                },
         },
       );
     } catch (error) {
       if (error instanceof PdfStreamLimitError) this.chargeWork(MAX_DECODED_STREAM_BYTES);
       throw error;
     }
-    return withGlobals(this, decoded);
+    return { ...withGlobals(this, decoded), damaged };
   }
 
-  private chargeDecodedStage(bytes: number): number {
-    const budget = this.pageBudget;
-    if (budget === undefined) return MAX_DECODED_STREAM_BYTES;
-    budget.chargeDecodedBytes(bytes);
-    return budget.remainingDecodedBytes;
-  }
-
-  private decodeForPage<T>(maxBytes: number, decode: (limit: number) => T): T {
-    const budget = this.pageBudget;
-    if (budget === undefined) return decode(maxBytes);
-    budget.checkDeadline();
-    const limit = Math.min(maxBytes, budget.remainingDecodedBytes);
-    try {
-      return decode(limit);
-    } catch (error) {
-      if (!(error instanceof PdfStreamLimitError)) throw error;
-      if (budget.remainingDecodedBytes < maxBytes) budget.exhaust('decoded-bytes');
-      budget.chargeDecodedBytes(limit);
-      throw error;
-    }
+  private damageHandler(): ((message: string) => void) | undefined {
+    const report = this.reportDamage;
+    if (report === undefined) return undefined;
+    return (message) => report(`${message}; se usa lo que se pudo leer`);
   }
 
   private readRawStream(stream: PdfStream): Uint8Array {
@@ -291,7 +322,7 @@ export class CosDocument {
         this.objectStreams.set(number, { kind: 'decoded', stream });
         return stream;
       } catch (error) {
-        if (error instanceof PdfError) this.objectStreams.set(number, { kind: 'error', error });
+        if (isLasting(error)) this.objectStreams.set(number, { kind: 'error', error });
         throw error;
       }
     });
@@ -315,12 +346,15 @@ export class CosDocument {
     const first = this.resolve(dictionary.entries.get('First') ?? null);
     const data = this.readEncodedStream(value);
     const limit = Math.min(MAX_DECODED_STREAM_BYTES, this.remainingRetainedBytes);
+    const budget = this.pageBudget;
+    const deadline = this.opening ? this.checkOpenDeadline : createOpenDeadline(this.limits);
     const bytes = decodeStream(
       data,
       dictionary,
       (object) => this.resolve(object),
       limit,
       this.encryption !== undefined,
+      { work: budget === undefined ? deadline : (units) => paceForPage(budget, units) },
     );
     const stream = readObjectStream(bytes, count, first);
     this.remainingRetainedBytes -= bytes.length;
@@ -365,9 +399,10 @@ export class CosDocument {
   }
 
   private whileLoading<T>(number: number, read: () => T): T {
-    if (this.loading.has(number)) throw new PdfError(`Ciclo al resolver el objeto ${number}`);
+    if (this.loading.has(number))
+      throw new PdfRecursionError(`Ciclo al resolver el objeto ${number}`);
     if (this.loading.size >= MAX_RESOLUTION_DEPTH) {
-      throw new PdfError('Profundidad máxima de resolución de objetos superada');
+      throw new PdfRecursionError('Profundidad máxima de resolución de objetos superada');
     }
     this.loading.add(number);
     try {
@@ -378,6 +413,10 @@ export class CosDocument {
   }
 }
 
+function isLasting(error: unknown): error is PdfError {
+  return error instanceof PdfError && !(error instanceof PdfRecursionError);
+}
+
 function isStreamObject(value: PdfObject): value is PdfStream {
   return typeof value === 'object' && value !== null && value.kind === 'stream';
 }
@@ -386,41 +425,4 @@ function isXrefStream(value: PdfObject): boolean {
   if (!isStreamObject(value)) return false;
   const type = value.dictionary.entries.get('Type');
   return typeof type === 'object' && type !== null && type.kind === 'name' && type.value === 'XRef';
-}
-
-function decryptObjectStrings(
-  value: PdfObject,
-  decrypt: (bytes: Uint8Array) => Uint8Array,
-): PdfObject {
-  if (value === null || typeof value !== 'object') return value;
-  switch (value.kind) {
-    case 'string':
-      return { kind: 'string', bytes: decrypt(value.bytes) };
-    case 'array': {
-      const items: PdfObject[] = [];
-      for (const item of value.items) items.push(decryptObjectStrings(item, decrypt));
-      return { kind: 'array', items };
-    }
-    case 'dictionary':
-      return decryptDictionary(value, decrypt);
-    case 'stream':
-      return {
-        kind: 'stream',
-        dictionary: decryptDictionary(value.dictionary, decrypt),
-        dataStart: value.dataStart,
-      };
-    default:
-      return value;
-  }
-}
-
-function decryptDictionary(
-  dictionary: PdfDictionary,
-  decrypt: (bytes: Uint8Array) => Uint8Array,
-): PdfDictionary {
-  const entries = new Map<string, PdfObject>();
-  for (const [key, item] of dictionary.entries) {
-    entries.set(key, decryptObjectStrings(item, decrypt));
-  }
-  return { kind: 'dictionary', entries };
 }

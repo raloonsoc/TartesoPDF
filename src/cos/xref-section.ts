@@ -21,7 +21,7 @@ export class XrefEntryBudget {
 
   constructor(
     private decodedBytes = MAX_XREF_DECODED_BYTES,
-    private readonly checkDeadline: () => void = () => {},
+    readonly checkDeadline: () => void = () => {},
   ) {}
 
   visit(position: number): void {
