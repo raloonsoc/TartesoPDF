@@ -207,3 +207,55 @@ function turned(): RasterMatrix {
   const scale = 32 / SIDE / Math.SQRT2;
   return { a: scale, b: scale, c: -scale, d: scale, e: -10, f: -40 };
 }
+
+describe('reducir una imagen girada', () => {
+  test('cobra el trabajo de cruzar una imagen ancha con una máscara alta', () => {
+    const width = 4096;
+    const height = 256;
+    const image = counted({ width, height, channels: 3, sample: () => 0 });
+    const mask = counted({ width: 1, height: width, channels: 1, sample: () => 255 });
+    let spent = 0;
+    const charge = (work: number): void => {
+      spent += work;
+    };
+    const matrix = { a: 1 / width, b: 0, c: 1e-6, d: 1 / height, e: 0, f: 0 };
+    drawImage(createSurface(4, 4, WHITE), { ...image.plane, coverage: mask.plane }, matrix, charge);
+    expect(spent).toBeGreaterThanOrEqual(width * width);
+  });
+
+  test('no mezcla las muestras que quedan fuera de la extensión visible', () => {
+    const shown = SIDE - 1;
+    const { plane } = counted({
+      width: shown,
+      height: SIDE,
+      channels: 3,
+      padding: 1,
+      sample: (x) => (x < shown ? 0 : 255),
+    });
+    const surface = createSurface(4, 4, BLACK);
+    drawImage(surface, plane, { a: 1 / 8, b: 0, c: 1e-6, d: 1 / 8, e: 1 - shown / 8, f: 0 });
+    expect(pixelAt(surface, 0, 1).slice(0, 3)).toEqual([0, 0, 0]);
+  });
+
+  test('cierra la lectura del color si la máscara no puede abrirse', () => {
+    let closed = 0;
+    const rows = (): Iterator<Uint8Array> => ({
+      next: () => ({ done: false, value: new Uint8Array(SIDE * 3) }),
+      return: () => {
+        closed += 1;
+        return { done: true, value: undefined };
+      },
+    });
+    const coverage: Plane = {
+      width: SIDE,
+      height: SIDE,
+      rows: () => {
+        throw new Error('máscara ilegible');
+      },
+    };
+    const image: RasterImage = { width: SIDE, height: SIDE, rows, coverage };
+    const surface = createSurface(SURFACE_SIDE, SURFACE_SIDE, WHITE);
+    expect(() => drawImage(surface, image, SKEWED)).toThrow('máscara ilegible');
+    expect(closed).toBe(1);
+  });
+});

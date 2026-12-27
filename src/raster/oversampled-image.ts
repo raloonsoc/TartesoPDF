@@ -17,6 +17,12 @@ import type { Surface } from './surface.ts';
 const MIN_OVERSAMPLED_PIXELS = 1 << 20;
 const SOURCE_SAMPLES_PER_DEVICE_PIXEL = 4;
 
+const OPAQUE: ImagePlane = {
+  width: 1,
+  height: 1,
+  rows: () => [Uint8Array.of(255)].values(),
+};
+
 type PlacedImage = {
   readonly image: RasterImage;
   readonly matrix: RasterMatrix;
@@ -44,8 +50,10 @@ export function reduceOversampled(
     isOversampled(image, device) || (coverage !== undefined && isOversampled(coverage, device));
   if (!oversampled) return { image, matrix };
   if (!showsSomePixel(surface, extent, matrix, clip)) return undefined;
-  if (coverage !== undefined) return reduceTogether(image, coverage, matrix, device, charge);
-  return reduceAlone(image, matrix, device, charge);
+  if (coverage === undefined && image.extent === undefined) {
+    return reduceAlone(image, matrix, device, charge);
+  }
+  return reduceTogether(image, coverage ?? OPAQUE, matrix, device, charge);
 }
 
 function isOversampled(plane: ImagePlane, device: DeviceSize): boolean {
@@ -65,17 +73,12 @@ function reduceAlone(
   device: DeviceSize,
   charge: WorkCharge | undefined,
 ): PlacedImage {
-  const extent = imageExtent(image);
-  const width = Math.ceil(image.width / 2 ** halvings(extent.width, device.width));
-  const height = Math.ceil(image.height / 2 ** halvings(extent.height, device.height));
+  const width = Math.ceil(image.width / 2 ** halvings(image.width, device.width));
+  const height = Math.ceil(image.height / 2 ** halvings(image.height, device.height));
   const reduction = reduceImage(image, width, height, charge);
   if (reduction.validRows < height) return { image, matrix };
-  const reduced = reduction.image;
   return {
-    image:
-      image.extent === undefined
-        ? reduced
-        : { ...reduced, extent: scaledExtent(extent, width / image.width, height / image.height) },
+    image: reduction.image,
     matrix: scaleMatrix(matrix, image.width / width, image.height / height),
   };
 }
@@ -156,12 +159,4 @@ function showsSomePixel(
     }
   }
   return false;
-}
-
-function scaledExtent(
-  { left, top, width, height }: ImageExtent,
-  x: number,
-  y: number,
-): ImageExtent {
-  return { left: left * x, top: top * y, width: width * x, height: height * y };
 }

@@ -31,6 +31,7 @@ type CellAxis = {
 type Cursor = {
   readonly rows: Iterator<Uint8Array>;
   readonly rowBytes: number;
+  bytesRead: number;
   index: number;
   row: Uint8Array;
 };
@@ -54,24 +55,26 @@ export function reduceCovered(
   const data = new Uint8Array(width * height * channels);
   const sums = new Float64Array(width * channels);
   const shown = new Float64Array(width);
-  const colors = openCursor(image, image.width * sourceChannels);
-  const masks = openCursor(coverage, coverage.width);
-  try {
-    for (let segment = 0; segment < down.count; segment++) {
-      const row = advance(colors, down.image[segment] ?? 0, charge);
-      const mask = advance(masks, down.coverage[segment] ?? 0, charge);
-      if (row === undefined || mask === undefined) return undefined;
-      addSegments(sums, shown, row, mask, across, down.weight[segment] ?? 0, sourceChannels);
-      const y = down.cell[segment] ?? 0;
-      if (segment + 1 < down.count && down.cell[segment + 1] === y) continue;
-      writeRow(data, y * width * channels, sums, shown, sourceChannels);
-      sums.fill(0);
-      shown.fill(0);
-    }
-  } finally {
-    colors.rows.return?.();
-    masks.rows.return?.();
-  }
+  const complete = withCursor(image, image.width * sourceChannels, (colors) =>
+    withCursor(coverage, coverage.width, (masks) => {
+      for (let segment = 0; segment < down.count; segment++) {
+        const readBefore = colors.bytesRead + masks.bytesRead;
+        const row = advance(colors, down.image[segment] ?? 0, charge);
+        const mask = advance(masks, down.coverage[segment] ?? 0, charge);
+        if (row === undefined || mask === undefined) return false;
+        const alreadyCharged = colors.bytesRead + masks.bytesRead - readBefore;
+        charge?.(Math.max(0, across.count - alreadyCharged));
+        addSegments(sums, shown, row, mask, across, down.weight[segment] ?? 0, sourceChannels);
+        const y = down.cell[segment] ?? 0;
+        if (segment + 1 < down.count && down.cell[segment + 1] === y) continue;
+        writeRow(data, y * width * channels, sums, shown, sourceChannels);
+        sums.fill(0);
+        shown.fill(0);
+      }
+      return true;
+    }),
+  );
+  if (!complete) return undefined;
   const reduced: RasterImage = {
     width,
     height,
@@ -110,8 +113,17 @@ function cellAxis(merged: MergedAxis, cells: number): CellAxis {
   return { count, image, coverage, cell, weight };
 }
 
-function openCursor(plane: ImagePlane, rowBytes: number): Cursor {
-  return { rows: plane.rows(), rowBytes, index: -1, row: new Uint8Array(0) };
+function withCursor(
+  plane: ImagePlane,
+  rowBytes: number,
+  use: (cursor: Cursor) => boolean,
+): boolean {
+  const rows = plane.rows();
+  try {
+    return use({ rows, rowBytes, bytesRead: 0, index: -1, row: new Uint8Array(0) });
+  } finally {
+    rows.return?.();
+  }
 }
 
 function advance(
@@ -128,6 +140,7 @@ function advance(
     }
     cursor.row = next.value;
     cursor.index += 1;
+    cursor.bytesRead += cursor.rowBytes;
   }
   return cursor.row;
 }
