@@ -13,6 +13,7 @@ import {
   type CodeBlock,
   HIGH_HORIZONTAL,
   HIGH_VERTICAL,
+  type Area,
   type Resolution,
   type TileComponent,
 } from './jpx-geometry.ts';
@@ -36,6 +37,7 @@ const BLOCK_WORK = 256;
 const PASS_SAMPLE_WORK = 2;
 const BYTE_WORK = 16;
 const SYNTHESIS_WORK = 4;
+const IRREVERSIBLE_COLUMN_PASSES = 3;
 
 export function createScratch(budget: JpxBudget): Scratch {
   return { decoder: new BlockDecoder(), budget, problem: undefined };
@@ -71,6 +73,14 @@ export function decodeComponent(
   }
 }
 
+export function synthesisWork({ x0, y0, x1, y1 }: Area, reversible: boolean): number {
+  const width = x1 - x0;
+  const height = y1 - y0;
+  const rows = width > 1 ? 1 : 0;
+  const columns = height > 1 ? (reversible ? 1 : IRREVERSIBLE_COLUMN_PASSES) : 0;
+  return width * height * (rows + columns) * SYNTHESIS_WORK;
+}
+
 function spread(previous: Level, target: Samples, grid: Grid): void {
   const { samples, grid: low } = previous;
   for (let row = 0; row < low.height; row++) {
@@ -104,23 +114,19 @@ function decodeBands(
   }
 }
 
-function decodeBlock(
-  scratch: Scratch,
-  component: TileComponent,
+type BlockCost = {
+  readonly planes: number;
+  readonly work: number;
+  readonly joined: number;
+};
+
+export function blockCost(
+  { quantization, shift }: TileComponent,
   band: Band,
   block: CodeBlock,
-  depth: number,
-  samples: Samples,
-  grid: Grid,
-): void {
-  const { quantization, shift, style } = component;
+): BlockCost {
   const planes = quantization.guardBits + band.exponent - 1 + shift - block.zeroPlanes;
-  if (planes <= 0) return;
-  const { decoder, budget } = scratch;
-  if (planes > MAX_PLANES) {
-    scratch.problem = 'JPX: un bloque de código usa más planos de bits de los admitidos';
-    return;
-  }
+  if (planes <= 0 || planes > MAX_PLANES) return { planes, work: 0, joined: 0 };
   const area = (block.x1 - block.x0) * (block.y1 - block.y0);
   let bytes = 0;
   let joined = 0;
@@ -130,10 +136,30 @@ function decodeBlock(
     bytes += length;
     if (chunks.length > 1) joined += length;
   }
-  spendWork(budget, BLOCK_WORK + area * block.passes * PASS_SAMPLE_WORK + bytes * BYTE_WORK);
+  const work = BLOCK_WORK + area * block.passes * PASS_SAMPLE_WORK + bytes * BYTE_WORK;
+  return { planes, work, joined };
+}
+
+function decodeBlock(
+  scratch: Scratch,
+  component: TileComponent,
+  band: Band,
+  block: CodeBlock,
+  depth: number,
+  samples: Samples,
+  grid: Grid,
+): void {
+  const { planes, work, joined } = blockCost(component, band, block);
+  if (planes <= 0) return;
+  const { decoder, budget } = scratch;
+  if (planes > MAX_PLANES) {
+    scratch.problem = 'JPX: un bloque de código usa más planos de bits de los admitidos';
+    return;
+  }
+  spendWork(budget, work);
   spendMemory(budget, joined);
   try {
-    decoder.decode(block, band.orientation, style.blockStyle, planes);
+    decoder.decode(block, band.orientation, component.style.blockStyle, planes);
   } catch (error) {
     if (!(error instanceof JpxDataError)) throw error;
     scratch.problem = error.message;

@@ -184,6 +184,22 @@ describe('reducción de las imágenes que no caben', () => {
     TIMEOUT_MILLISECONDS,
   );
 
+  test('aplica /Matte con la máscara reducida a una imagen que cabe entera', () => {
+    const data = deflateSync(new Uint8Array(SIDE * SIDE).fill(64));
+    const mask = softMask(SIDE, SIDE, `${JPX} /Matte [0]`, jpx);
+
+    const source = loadWithin(
+      SMALL_BUDGET / 4,
+      image(SIDE, SIDE, `${FLATE} /ColorSpace /DeviceGray /SMask 5 0 R`),
+      data,
+      [mask],
+    );
+    const row = source.rows().next().value;
+
+    expect([source.width, source.height, source.coverage]).toEqual([SIDE, SIDE, undefined]);
+    expect([...(row?.subarray(0, 4) ?? [])]).toEqual([64, 64, 64, 128]);
+  });
+
   test('decodifica completo un JPX con /SMaskInData 2 que cabe entero', () => {
     const data = buildFlatJpx({ width: SIDE, height: SIDE, components: 2, levels: 4 });
 

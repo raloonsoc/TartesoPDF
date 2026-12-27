@@ -6,6 +6,7 @@ import { buildFlatJpx } from './jpx-flat.ts';
 import {
   OFFSET_SUBSAMPLED,
   RAMP_COMPONENT_LEVELS,
+  RAMP_HALF_WIDTH_CHROMA,
   RAMP_IRREVERSIBLE,
   RAMP_LAYERS,
   RAMP_SUBSAMPLED,
@@ -168,6 +169,23 @@ describe('decodificación de JPEG 2000 a escala', () => {
     expect(image.extent?.left).toBeCloseTo((step - 1) / (2 * step), 10);
     expect(image.extent?.top).toBeCloseTo((step - 1) / (2 * step), 10);
   });
+
+  test.each([1, 2])(
+    'no reduce el eje ya submuestreado de un croma 4:2:2 al descartar %i niveles',
+    (halvings) => {
+      const step = 2 ** halvings;
+      const chroma =
+        (ramp: Ramp): Ramp =>
+        (x, y) =>
+          ramp((x * step) / 2, y * step);
+
+      expectRamps(scaled(RAMP_HALF_WIDTH_CHROMA, halvings), halvings, [
+        sampled(RED, step),
+        chroma((x, y) => 4 * x + y + 10),
+        chroma((x, y) => 2 * x + 2 * y + 20),
+      ]);
+    },
+  );
 
   test('conserva una muestra por componente con submuestreo y origen desplazado', () => {
     const image = reducedWithin(OFFSET_SUBSAMPLED, 1024);

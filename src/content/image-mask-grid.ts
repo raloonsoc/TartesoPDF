@@ -29,21 +29,23 @@ export function sharesGrid(mask: ImageMaskSet, base: ImageGrid): boolean {
 }
 
 export function alignMask(mask: ImageMaskSet, base: ImageGrid): ImageMaskSet {
-  const { extent, declared } = base;
-  if (extent === undefined || sharesGrid(mask, base)) return mask;
+  const { declared } = base;
+  if (sharesGrid(mask, base)) return mask;
   if (mask.declared.width !== declared.width || mask.declared.height !== declared.height) {
     return mask;
   }
+  const extent = base.extent ?? { left: 0, top: 0, width: base.width, height: base.height };
   const own = mask.extent ?? { left: 0, top: 0, width: mask.width, height: mask.height };
   const finest = 1 - STEP_TOLERANCE;
-  if (own.width < extent.width * finest || own.height < extent.height * finest) return mask;
+  const coarser = own.width < extent.width * finest || own.height < extent.height * finest;
+  if (mask.matte === undefined && (base.extent === undefined || coarser)) return mask;
   const columns = spansOf(base.width, extent.left, extent.width, mask.width, own.left, own.width);
   const rows = spansOf(base.height, extent.top, extent.height, mask.height, own.top, own.height);
   return {
     ...mask,
     width: base.width,
     height: base.height,
-    extent,
+    extent: base.extent,
     rows: () => averageRows(mask.rows(), columns, rows),
   };
 }

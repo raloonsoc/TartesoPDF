@@ -28,9 +28,12 @@ function keepsSamples(size: ImageSize, halvings: number): boolean {
 }
 
 function componentArea(size: ImageSize, xStep: number, yStep: number, halvings: number) {
-  const shared = Math.min(halvings, trailingZeros(xStep | yStep));
-  const own = halvings - shared;
-  return { shared, own, area: scaleArea(scaleArea(size, xStep, yStep), 2 ** own, 2 ** own) };
+  const sharedX = Math.min(halvings, trailingZeros(xStep));
+  const sharedY = Math.min(halvings, trailingZeros(yStep));
+  const halvingsX = halvings - sharedX;
+  const halvingsY = halvings - sharedY;
+  const area = scaleArea(scaleArea(size, xStep, yStep), 2 ** halvingsX, 2 ** halvingsY);
+  return { sharedX, sharedY, halvingsX, halvingsY, area };
 }
 
 export function reducedFrame(
@@ -63,13 +66,19 @@ function reducedAxis(start: number, end: number, step: number) {
 
 export function createPlanes({ size }: Codestream, halvings: number): Plane[] {
   return size.components.map(({ depth, xStep, yStep }) => {
-    const { shared, own, area } = componentArea(size, xStep, yStep, halvings);
+    const { sharedX, sharedY, halvingsX, halvingsY, area } = componentArea(
+      size,
+      xStep,
+      yStep,
+      halvings,
+    );
     return {
       ...area,
       depth,
-      xStep: xStep >> shared,
-      yStep: yStep >> shared,
-      halvings: own,
+      xStep: xStep >> sharedX,
+      yStep: yStep >> sharedY,
+      halvingsX,
+      halvingsY,
       gridScale: 2 ** halvings,
       grid: size,
       tiles: new Map(),
@@ -81,32 +90,41 @@ function trailingZeros(value: number): number {
   return 31 - Math.clz32(value & -value);
 }
 
+export function averageWork(area: Area, halvingsX: number, halvingsY: number): number {
+  if (halvingsX === 0 && halvingsY === 0) return 0;
+  return (area.x1 - area.x0) * (area.y1 - area.y0) * AVERAGE_WORK;
+}
+
 export function averageSamples(
   budget: JpxBudget,
   samples: Samples,
   area: Area,
-  halvings: number,
+  halvingsX: number,
+  halvingsY: number,
 ): Area {
-  if (halvings === 0) return area;
-  const factor = 2 ** halvings;
-  const half = factor / 2;
-  const reduced = scaleArea(area, factor, factor);
+  if (halvingsX === 0 && halvingsY === 0) return area;
+  const factorX = 2 ** halvingsX;
+  const factorY = 2 ** halvingsY;
+  const halfX = factorX >> 1;
+  const halfY = factorY >> 1;
+  const reduced = scaleArea(area, factorX, factorY);
   const sourceWidth = area.x1 - area.x0;
   const width = reduced.x1 - reduced.x0;
-  spendWork(budget, sourceWidth * (area.y1 - area.y0) * AVERAGE_WORK);
+  spendWork(budget, averageWork(area, halvingsX, halvingsY));
   for (let y = reduced.y0; y < reduced.y1; y++) {
-    const top = Math.max(area.y0, y * factor - half);
-    const bottom = Math.min(area.y1, y * factor + half + 1);
+    const top = Math.max(area.y0, y * factorY - halfY);
+    const bottom = Math.min(area.y1, y * factorY + halfY + 1);
     for (let x = reduced.x0; x < reduced.x1; x++) {
-      const left = Math.max(area.x0, x * factor - half);
-      const right = Math.min(area.x1, x * factor + half + 1);
+      const left = Math.max(area.x0, x * factorX - halfX);
+      const right = Math.min(area.x1, x * factorX + halfX + 1);
       let sum = 0;
       let total = 0;
       for (let row = top; row < bottom; row++) {
         const start = (row - area.y0) * sourceWidth - area.x0;
-        const rowWeight = Math.abs(row - y * factor) === half ? 1 : 2;
+        const rowWeight = halfY > 0 && Math.abs(row - y * factorY) === halfY ? 1 : 2;
         for (let column = left; column < right; column++) {
-          const weight = Math.abs(column - x * factor) === half ? rowWeight : 2 * rowWeight;
+          const edge = halfX > 0 && Math.abs(column - x * factorX) === halfX;
+          const weight = edge ? rowWeight : 2 * rowWeight;
           sum += (samples[start + column] ?? 0) * weight;
           total += weight;
         }

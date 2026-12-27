@@ -7,10 +7,12 @@ import {
   type JpxBudget,
   JpxDataError,
   JpxMemoryError,
+  JpxWorkError,
   spendMemory,
 } from './jpx-budget.ts';
 import { assembleChannels, type Channel, createRows } from './jpx-channels.ts';
 import { type Codestream, readCodestream } from './jpx-codestream.ts';
+import { estimateHalvings } from './jpx-estimate.ts';
 import type { Plane } from './jpx-plane.ts';
 import { createPlanes, maxHalvings, reducedFrame } from './jpx-reduction.ts';
 import { decodeTile } from './jpx-tile.ts';
@@ -50,16 +52,18 @@ export function decodeJpx(
   const reducible = options?.reducible === true && container.palette === undefined;
   const limit = reducible ? maxHalvings(codestream) : 0;
   const { retained, work } = budget;
-  for (let halvings = 0; ; halvings++) {
-    const reserved =
-      halvings > 0 && halvings < limit ? Math.max(0, retained - MAX_JPX_REDUCED_BYTES) : 0;
+  const available = (halvings: number) =>
+    halvings > 0 && halvings < limit ? Math.min(retained, MAX_JPX_REDUCED_BYTES) : retained;
+  for (let halvings = estimateHalvings(codestream, limit, budget, available); ; halvings++) {
+    const reserved = retained - available(halvings);
     budget.retained = retained - reserved;
     try {
       const image = decodeReduced(container, codestream, halvings, budget, chargeWork, options);
       budget.retained += reserved;
       return image;
     } catch (error) {
-      if (!(error instanceof JpxMemoryError) || halvings >= limit) throw error;
+      const exhausted = error instanceof JpxMemoryError || error instanceof JpxWorkError;
+      if (!exhausted || halvings >= limit) throw error;
       budget.work = work;
     }
   }

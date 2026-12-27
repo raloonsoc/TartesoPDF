@@ -6,6 +6,8 @@ export class JpxDataError extends ImageError {}
 
 export class JpxMemoryError extends ImageError {}
 
+export class JpxWorkError extends ImageError {}
+
 export type JpxBudget = {
   retained: number;
   work: number;
@@ -18,7 +20,7 @@ export function createJpxBudget(chargeWork?: ChargeWork): JpxBudget {
 
 export function spendWork(budget: JpxBudget, units: number): void {
   budget.work -= units;
-  if (!(budget.work >= 0)) throw new ImageError('JPX: se agotó el presupuesto de trabajo');
+  if (!(budget.work >= 0)) throw new JpxWorkError('JPX: se agotó el presupuesto de trabajo');
   budget.chargeWork?.(units);
 }
 
