@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { drawImage, type RasterImage } from '../src/raster/draw-image.ts';
 import { RasterError } from '../src/raster/raster-error.ts';
 import { createSurface, type Surface } from '../src/raster/surface.ts';
+import { workLimit } from './work-limit.ts';
 
 const WHITE = { red: 255, green: 255, blue: 255 };
 
@@ -10,7 +11,7 @@ test('cada dibujo de la misma imagen consume el presupuesto compartido incluso a
   const surface = createSurface(2, 2, WHITE);
   const aligned = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
   const rotated = { a: 1, b: 1, c: -1, d: 1, e: 1, f: 0 };
-  const budget = { remaining: 21 };
+  const budget = workLimit(21);
   drawImage(surface, image, aligned, budget);
   expect(() => drawImage(surface, image, rotated, budget)).toThrow(RasterError);
   expect(() => drawImage(surface, image, aligned, budget)).toThrow(RasterError);
@@ -319,7 +320,7 @@ test('una imagen con máscara fuera de la página no prepara sus rejillas', () =
   const hugePlane = { width: 2 ** 40, height: 1, rows: () => solidImage(1, 1, 0, 0, 0).rows() };
   const image = { ...solidImage(1, 1, 0, 0, 0), coverage: hugePlane };
   const outside = { a: 1, b: 0, c: 0, d: 1, e: 10, f: 10 };
-  drawImage(surface, image, outside, { remaining: 0 });
+  drawImage(surface, image, outside, workLimit(0));
   expect(pixel(surface, 0, 0)).toEqual([255, 255, 255]);
 });
 
@@ -328,7 +329,7 @@ test('las rejillas de una imagen con máscara se cobran antes de reservarlas', (
   const hugePlane = { width: 2 ** 40, height: 1, rows: () => solidImage(1, 1, 0, 0, 0).rows() };
   const image = { ...solidImage(1, 1, 0, 0, 0), coverage: hugePlane };
   const visible = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
-  expect(() => drawImage(surface, image, visible, { remaining: 100 })).toThrow(RasterError);
+  expect(() => drawImage(surface, image, visible, workLimit(100))).toThrow(RasterError);
 });
 
 test('una imagen inclinada con máscara cubre la superficie con ampliaciones enormes', () => {
@@ -343,5 +344,21 @@ test('una imagen inclinada con máscara cubre la superficie con ampliaciones eno
   drawImage(surface, image, { a: 1e9, b: 5e8, c: 0, d: 1e9, e: -5e8, f: -7.5e8 });
   for (let y = 0; y < 4; y++) {
     for (let x = 0; x < 4; x++) expect(pixel(surface, x, y)).toEqual([0, 0, 0]);
+  }
+});
+
+test('el dibujo de una imagen se cobra por filas', () => {
+  const surface = createSurface(100, 100, WHITE);
+  const image = solidImage(10, 1000, 0, 0, 0);
+
+  for (const matrix of [
+    { a: 10, b: 0, c: 0, d: 0.1, e: 0, f: 0 },
+    { a: 7, b: 7, c: -0.05, d: 0.05, e: 50, f: 0 },
+  ]) {
+    const charges: number[] = [];
+    drawImage(surface, image, matrix, (units) => charges.push(units));
+    const total = charges.reduce((sum, units) => sum + units, 0);
+
+    expect(Math.max(...charges)).toBeLessThan(total / 5);
   }
 });

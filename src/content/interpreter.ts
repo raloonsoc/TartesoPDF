@@ -1,3 +1,4 @@
+import { BudgetExhaustedError, type BudgetResource, PageBudget } from '../cos/budget.ts';
 import { DEVICE_RGB, MAX_COLOR_COMPONENTS } from './color-space.ts';
 import type { CosDocument } from '../cos/document.ts';
 import { PdfError } from '../cos/pdf-error.ts';
@@ -20,7 +21,6 @@ import { createPathState } from './path-builder.ts';
 import {
   createPatternState,
   MAX_PATTERN_DEPTH,
-  MAX_PATTERN_INVOCATIONS,
   MAX_PATTERN_STREAM_BYTES,
   MAX_PATTERN_TOTAL_BYTES,
   type TilingPattern,
@@ -31,14 +31,21 @@ import { STATE_HANDLERS } from './state-operators.ts';
 import { TEXT_HANDLERS } from './text-operators.ts';
 import { createTextObjectState } from './text-state.ts';
 
+export type PageCompletion =
+  { readonly kind: 'complete' } | { readonly kind: 'partial'; readonly exhausted: BudgetResource };
+
 export type ContentReport = {
   readonly problems: readonly string[];
   readonly problemCount: number;
+  readonly completion: PageCompletion;
 };
 
 export type InterpretOptions = {
   readonly drawImages?: boolean;
+  readonly budget?: PageBudget;
 };
+
+const PATTERN_WORK = 1024;
 
 const IGNORED_OPERATORS: readonly string[] = ['BMC', 'BDC', 'EMC', 'MP', 'DP', 'd0', 'd1'];
 
@@ -51,12 +58,12 @@ export function interpretPage(
   options?: InterpretOptions,
 ): ContentReport {
   const recorder = createProblemRecorder();
-  const bytes = readContentBytes(document, page, recorder);
-  const operatorBudget = createOperatorBudget();
+  const budget = options?.budget ?? new PageBudget();
+  const operatorBudget = createOperatorBudget(undefined, budget.chargeWork);
   const formState = {
     active: new Set<PdfStream>(),
     failed: new Set<PdfStream>(),
-    invocations: 0,
+    streamBytes: new Map<PdfStream, Uint8Array>(),
     bytes: 0,
   };
   const context: InterpreterContext = {
@@ -92,8 +99,17 @@ export function interpretPage(
       (colorSpace) => inlineColorComponents(context, colorSpace),
     );
   };
-  context.interpretContent(bytes);
-  return { problems: recorder.problems, problemCount: recorder.problemCount };
+  let completion: PageCompletion = { kind: 'complete' };
+  document.withPageBudget(budget, () => {
+    try {
+      context.interpretContent(readContentBytes(document, page, recorder));
+    } catch (error) {
+      if (!(error instanceof BudgetExhaustedError)) throw error;
+      addProblem(recorder, error.message);
+      completion = { kind: 'partial', exhausted: error.resource };
+    }
+  });
+  return { problems: recorder.problems, problemCount: recorder.problemCount, completion };
 }
 
 function dispatch(
@@ -156,13 +172,7 @@ export function interpretTilingPattern(
     addProblem(recorder, `La anidación de patrones supera el límite de ${MAX_PATTERN_DEPTH}`);
     return;
   }
-  if (state.invocations >= MAX_PATTERN_INVOCATIONS) {
-    addProblem(
-      recorder,
-      `Se superó el límite de ${MAX_PATTERN_INVOCATIONS} invocaciones de patrón`,
-    );
-    return;
-  }
+  runtime.document.chargeWork(PATTERN_WORK);
   let bytes = state.streamBytes.get(pattern.stream);
   if (bytes === undefined) {
     try {
@@ -185,7 +195,6 @@ export function interpretTilingPattern(
       throw error;
     }
   }
-  state.invocations += 1;
   const graphics = createGraphicsState(tileMatrix);
   if (pattern.paintType === 2 && baseColor !== undefined) {
     graphics.fillSpace = DEVICE_RGB;
@@ -227,6 +236,8 @@ export function interpretTilingPattern(
     );
   };
   state.active.add(pattern.object);
+  const guardsClips = target.saveClip !== undefined && target.restoreClip !== undefined;
+  if (guardsClips) target.saveClip?.();
   try {
     target.clipPath?.(createBBoxPath(pattern.bbox), 'nonzero', tileMatrix);
     context.interpretContent(bytes);
@@ -235,5 +246,8 @@ export function interpretTilingPattern(
     else throw error;
   } finally {
     state.active.delete(pattern.object);
+    if (guardsClips) {
+      for (let index = 0; index <= context.stack.saved.length; index += 1) target.restoreClip?.();
+    }
   }
 }

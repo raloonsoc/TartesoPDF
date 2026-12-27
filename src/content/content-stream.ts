@@ -1,11 +1,11 @@
 import type { CosDocument } from '../cos/document.ts';
 import type { PdfArray, PdfObject, PdfStream } from '../cos/objects.ts';
 import type { Page } from '../cos/page-tree.ts';
-import { PdfError } from '../cos/pdf-error.ts';
+import { PdfError, PdfStreamLimitError } from '../cos/pdf-error.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
 
 const MAX_CONTENT_BYTES = 64 * 1024 * 1024;
-export const MAX_CONTENT_STREAMS = 4096;
+const CONTENT_STREAM_WORK = 64;
 const STREAM_SEPARATOR = 0x20;
 const SEPARATOR_BYTES = Uint8Array.of(STREAM_SEPARATOR);
 const EMPTY_BYTES = new Uint8Array(0);
@@ -36,23 +36,22 @@ export function readContentBytes(
 
   const chunks: Uint8Array[] = [];
   let totalBytes = 0;
-  let streamCount = 0;
   for (const item of items) {
-    if (streamCount >= MAX_CONTENT_STREAMS) {
-      addProblem(recorder, `La página supera el tope de ${MAX_CONTENT_STREAMS} content streams`);
-      break;
-    }
-    streamCount += 1;
-    const bytes = readStreamItem(document, item, recorder);
-    if (bytes === undefined) continue;
+    document.chargeWork(CONTENT_STREAM_WORK);
     const separatorBytes = chunks.length > 0 ? SEPARATOR_BYTES.length : 0;
-    if (totalBytes + separatorBytes + bytes.length > MAX_CONTENT_BYTES) {
+    const available = Math.max(0, MAX_CONTENT_BYTES - totalBytes - separatorBytes);
+    let bytes: Uint8Array | undefined;
+    try {
+      bytes = readStreamItem(document, item, available, recorder);
+    } catch (error) {
+      if (!(error instanceof PdfStreamLimitError)) throw error;
       addProblem(
         recorder,
         `Los content streams de la página superan el tope de ${MAX_CONTENT_BYTES} bytes`,
       );
       break;
     }
+    if (bytes === undefined) continue;
     if (separatorBytes > 0) {
       chunks.push(SEPARATOR_BYTES);
       totalBytes += separatorBytes;
@@ -75,6 +74,7 @@ function contentStreamItems(contents: PdfObject): readonly PdfObject[] | undefin
 function readStreamItem(
   document: CosDocument,
   item: PdfObject,
+  maxBytes: number,
   recorder: ProblemRecorder,
 ): Uint8Array | undefined {
   let resolved: PdfObject;
@@ -90,9 +90,9 @@ function readStreamItem(
     return undefined;
   }
   try {
-    return document.readStream(resolved);
+    return document.readStream(resolved, maxBytes);
   } catch (error) {
-    if (!(error instanceof PdfError)) throw error;
+    if (!(error instanceof PdfError) || error instanceof PdfStreamLimitError) throw error;
     addProblem(recorder, `Content stream roto: ${error.message}`);
     return undefined;
   }

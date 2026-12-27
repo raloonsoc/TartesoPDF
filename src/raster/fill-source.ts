@@ -1,12 +1,14 @@
 import { clipCoverageAt, type Clip } from './clip-region.ts';
 import { compositePixel, type PaintOptions } from './composite.ts';
-import { rasterizeEdges, type CoverageSink } from './coverage.ts';
+import { rasterizeEdges, type CoverageSink, type WorkCharge } from './coverage.ts';
 import { buildPathEdges } from './edges.ts';
 import type { FillRule } from './fill.ts';
 import type { PixelSource } from './paint-source.ts';
 import type { Path } from './path.ts';
 import { RasterError } from './raster-error.ts';
 import type { Surface } from './surface.ts';
+
+const SOURCE_PIXEL_WORK = 8;
 
 export function fillPathWithSource(
   surface: Surface,
@@ -15,6 +17,7 @@ export function fillPathWithSource(
   source: PixelSource,
   clip?: Clip,
   paint?: PaintOptions,
+  charge?: WorkCharge,
 ): void {
   if (rule !== 'nonzero' && rule !== 'even-odd') {
     throw new RasterError(`Regla de relleno desconocida: ${String(rule)}`);
@@ -25,6 +28,7 @@ export function fillPathWithSource(
   const sink: CoverageSink = {
     writeRow(row, rowArea, rowCover, startColumn, endColumn) {
       if (clip !== undefined && (row < clip.top || row >= clip.bottom)) return;
+      charge?.((endColumn - startColumn) * SOURCE_PIXEL_WORK);
       let running = 0;
       for (let column = startColumn; column < endColumn; column++) {
         running += rowCover[column] ?? 0;
@@ -61,5 +65,6 @@ export function fillPathWithSource(
     sink,
     clip?.top ?? 0,
     clip?.bottom ?? surface.height,
+    charge,
   );
 }

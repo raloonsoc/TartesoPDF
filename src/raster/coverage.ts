@@ -14,6 +14,7 @@ import type { Color, Surface } from './surface.ts';
 const MINIMUM_SCRATCH_CAPACITY = 16;
 const MAX_ROW_WORK = 4096;
 const MAX_CHANNEL = 255;
+const ROW_EDGE_WORK = 16;
 
 type Bounds = {
   readonly minRow: number;
@@ -21,6 +22,16 @@ type Bounds = {
   readonly minColumn: number;
   readonly maxColumn: number;
 };
+
+type RowScratch = {
+  readonly rowArea: Float64Array;
+  readonly rowCover: Float64Array;
+  readonly splitYs: Float64Array;
+};
+
+let spareRowScratch: RowScratch | undefined;
+
+export type WorkCharge = (units: number) => void;
 
 export type CoverageSink = {
   writeRow(
@@ -39,6 +50,7 @@ export function fillEdges(
   color: Color,
   clip?: Clip,
   paint?: PaintOptions,
+  charge?: WorkCharge,
 ): void {
   if (edges.count === 0) return;
   const sink: CoverageSink = {
@@ -54,6 +66,7 @@ export function fillEdges(
     sink,
     clip?.top ?? 0,
     clip?.bottom ?? surface.height,
+    charge,
   );
 }
 
@@ -65,6 +78,7 @@ export function rasterizeEdges(
   sink: CoverageSink,
   rowStart = 0,
   rowEnd = height,
+  charge?: WorkCharge,
 ): void {
   if (edges.count === 0) return;
   const bounds = computeBounds(edges, width, height);
@@ -111,9 +125,8 @@ export function rasterizeEdges(
   let eventY = new Float64Array(capacity * 2);
   let eventEdge = new Int32Array(capacity * 2);
   let eventKind = new Int8Array(capacity * 2);
-  const splitYs = new Float64Array(MAX_CROSSING_PAIRS);
-  const rowArea = new Float64Array(width);
-  const rowCover = new Float64Array(width + 1);
+  const scratch = takeRowScratch(width);
+  const { rowArea, rowCover, splitYs } = scratch;
   const rowPos = new Int32Array(edges.count);
   const scanner: Scanner = {
     edges,
@@ -126,6 +139,7 @@ export function rasterizeEdges(
     xTop,
     xBottom,
     splitYs,
+    charge,
   };
 
   let activeCount = 0;
@@ -158,6 +172,7 @@ export function rasterizeEdges(
     }
 
     if (rowCount > 0) {
+      charge?.(rowCount * ROW_EDGE_WORK + maxColumn - minColumn);
       if (rowCount > capacity) {
         while (capacity < rowCount) capacity *= 2;
         sweepActive = new Int32Array(capacity);
@@ -261,6 +276,18 @@ export function rasterizeEdges(
     }
     activeCount = write;
   }
+  spareRowScratch = scratch;
+}
+
+function takeRowScratch(width: number): RowScratch {
+  const spare = spareRowScratch;
+  spareRowScratch = undefined;
+  if (spare !== undefined && spare.rowArea.length >= width) return spare;
+  return {
+    rowArea: new Float64Array(width),
+    rowCover: new Float64Array(width + 1),
+    splitYs: new Float64Array(MAX_CROSSING_PAIRS),
+  };
 }
 
 function computeBounds(edges: Edges, width: number, height: number): Bounds | undefined {

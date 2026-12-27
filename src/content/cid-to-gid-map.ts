@@ -68,7 +68,7 @@ class LazyCidToGidMap implements CidToGidMap {
         this.issue = `El /CIDToGIDMap de la fuente /${this.name} no es un stream ni /Identity`;
         return;
       }
-      const bytes = this.document.readStream(value);
+      const bytes = this.document.readRetainedStream(value);
       if (bytes.length > MAX_CID_TO_GID_BYTES) {
         this.state = 'invalid';
         this.issue = `El /CIDToGIDMap de la fuente /${this.name} supera el tope de ${MAX_CID_TO_GID_BYTES} bytes`;

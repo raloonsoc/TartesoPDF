@@ -20,6 +20,7 @@ export type Scanner = {
   xTop: Float64Array;
   xBottom: Float64Array;
   readonly splitYs: Float64Array;
+  readonly charge: ((units: number) => void) | undefined;
 };
 
 export const MAX_CROSSING_PAIRS = 2048;
@@ -137,6 +138,7 @@ export function sampleRow(
       }
     }
     if (count === 0) continue;
+    scanner.charge?.(count);
     sortEdgesByKey(bandEdges, keys, count);
     if (scanner.evenOdd) {
       let parity = 0;

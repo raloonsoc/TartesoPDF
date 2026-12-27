@@ -28,6 +28,8 @@ import { MAX_OBJECT_NUMBER, type XrefEntry } from './xref-section.ts';
 
 const MAX_REBUILT_OBJECTS = 1_000_000;
 const MAX_FAILED_CANDIDATES = 1024;
+const MAX_TRAILER_BYTES = 64 * 1024;
+const MAX_FAILED_TRAILER_BYTES = 8 * 1024 * 1024;
 const MAX_REBUILT_OBJECT_STREAM_BYTES = 512 * 1024 * 1024;
 
 type CatalogCandidate = {
@@ -54,10 +56,14 @@ type ScanState = {
   definitionOrder: number;
   scannedObjects: number;
   failedCandidates: number;
+  failedTrailerBytes: number;
   remainingObjectStreamBytes: number;
 };
 
-export function rebuildXref(bytes: Uint8Array): RebuiltXref | undefined {
+export function rebuildXref(
+  bytes: Uint8Array,
+  checkDeadline: () => void = () => {},
+): RebuiltXref | undefined {
   const state: ScanState = {
     entries: new Map(),
     catalogs: new Map(),
@@ -67,11 +73,13 @@ export function rebuildXref(bytes: Uint8Array): RebuiltXref | undefined {
     definitionOrder: 0,
     scannedObjects: 0,
     failedCandidates: 0,
+    failedTrailerBytes: bytes.length + MAX_FAILED_TRAILER_BYTES,
     remainingObjectStreamBytes: MAX_REBUILT_OBJECT_STREAM_BYTES,
   };
   let position = 0;
 
   while (position < bytes.length) {
+    checkDeadline();
     const candidate = findNextCandidate(bytes, position);
     if (candidate === undefined) break;
     if (candidate.kind === 'trailer') {
@@ -243,8 +251,10 @@ function scanTrailer(
 ): number {
   const next = findNextCandidate(bytes, candidate.keywordEnd);
   rejectEncryptedRange(bytes, candidate.keywordEnd, next?.start ?? bytes.length);
+  if (state.failedTrailerBytes <= 0) return candidate.keywordEnd;
+  const end = Math.min(bytes.length, candidate.keywordEnd + MAX_TRAILER_BYTES);
   try {
-    const lexer = new Lexer(bytes, candidate.keywordEnd);
+    const lexer = new Lexer(bytes.subarray(0, end), candidate.keywordEnd);
     const value = new ObjectParser(lexer).parseObject();
     if (isDictionary(value)) {
       inspectTrailerDictionary(value, state);
@@ -254,6 +264,7 @@ function scanTrailer(
     if (error instanceof PdfUnrecoverableError) throw error;
     if (!(error instanceof PdfError)) throw error;
   }
+  state.failedTrailerBytes -= end - candidate.keywordEnd;
   return candidate.keywordEnd;
 }
 

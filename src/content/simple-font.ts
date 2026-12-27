@@ -304,7 +304,7 @@ class SimpleFont implements PdfFont {
       if (value === null || typeof value !== 'object' || value.kind !== 'stream') {
         throw new FontError('El /ToUnicode no es un stream');
       }
-      const bytes = this.options.document.readStream(value);
+      const bytes = this.options.document.readRetainedStream(value);
       const result = parseToUnicodeMap(bytes);
       this.toUnicodeMap = result.map;
       if (result.error !== undefined) {
@@ -318,6 +318,7 @@ class SimpleFont implements PdfFont {
           `No se pudo leer /ToUnicode de la fuente /${this.options.name}: ${error.message}`,
         );
       } else {
+        this.toUnicodeChecked = false;
         throw error;
       }
     }

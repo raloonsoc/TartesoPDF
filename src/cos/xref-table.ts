@@ -10,6 +10,7 @@ export function readXrefTable(lexer: Lexer, budget: XrefEntryBudget): XrefSectio
     const count = readInteger(lexer);
     budget.reserve(start, count);
     for (let number = start; number < start + count; number += 1) {
+      budget.visit(number);
       const offset = readInteger(lexer);
       const generation = readInteger(lexer);
       if (lexer.consumeKeyword('n')) entries.set(number, { kind: 'offset', offset, generation });

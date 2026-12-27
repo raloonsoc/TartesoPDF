@@ -361,7 +361,7 @@ test('un patrón sin color en trazo y glifos pinta con el color seleccionado y c
   expectRgb(result.surface, 7, 60, WHITE);
   expectRgb(result.surface, 12, 20, RED);
   expectRgb(result.surface, 22, 20, RED);
-  expect(document.pageText(0).map((glyph) => glyph.text)).toEqual(['A']);
+  expect(document.pageText(0).glyphs.map((glyph) => glyph.text)).toEqual(['A']);
 });
 
 test('recortes y transparencia se aplican a sombreados y patrones', () => {
@@ -414,8 +414,9 @@ test('un patrón truncado o desmesurado avisa y no impide el resto de la página
     resources: '<< /Pattern << /P1 10 0 R >> >>',
     extraObjects: [[10, hugePattern]],
   });
-  expect(huge.problemCount).toBeGreaterThanOrEqual(1);
+  expect(huge.problemCount).toBe(0);
   expectRgb(huge.surface, 5, 5, GREEN);
+  expectRgb(huge.surface, 50, 50, WHITE);
 
   const truncatedFunction = render({
     content: '/Sh1 sh 0 1 0 rg 0 0 10 10 re f',

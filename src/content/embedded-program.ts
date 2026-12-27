@@ -40,8 +40,8 @@ export class EmbeddedProgram<Substitute> {
 
   load(): LoadedProgram<Substitute> {
     if (!this.checked) {
-      this.checked = true;
       this.loaded = this.read();
+      this.checked = true;
     }
     if (this.programIssue !== undefined) this.options.reporter.report(this.programIssue);
     return this.loaded;
@@ -91,7 +91,7 @@ export class EmbeddedProgram<Substitute> {
       if (stream === null || typeof stream !== 'object' || stream.kind !== 'stream') {
         throw new FontError('El programa de fuente incrustado no es un stream');
       }
-      const program = parseFontProgram(document.readStream(stream));
+      const program = parseFontProgram(document.readRetainedStream(stream));
       const damage = program.kind === 'outline' ? program.font.damage[0] : undefined;
       if (damage !== undefined) {
         this.programIssue = `El programa de la fuente /${name} está dañado: ${damage}`;

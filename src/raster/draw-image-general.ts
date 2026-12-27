@@ -1,11 +1,11 @@
+import type { WorkCharge } from './coverage.ts';
 import { clipCoverageAt, type Clip } from './clip-region.ts';
 import type { PaintOptions } from './composite.ts';
 import {
   MAX_BUFFERED_SOURCE_BYTES,
   MAX_IMAGE_DRAW_WORK,
-  type ImageDrawBudget,
   bufferRows,
-  chargeImageWork,
+  checkImageWork,
   deviceBounds,
   type RasterImage,
   type RasterMatrix,
@@ -24,7 +24,7 @@ export function drawGeneral(
   surface: Surface,
   image: RasterImage,
   matrix: RasterMatrix,
-  budget?: ImageDrawBudget,
+  charge?: WorkCharge,
   clip?: Clip,
   paint?: PaintOptions,
   ink?: StencilInk,
@@ -53,7 +53,8 @@ export function drawGeneral(
   const cellsV = Math.min(height, Math.ceil(Math.abs(inverse.b) + Math.abs(inverse.d)) + 1);
   const destinationPixels = (maximumX - minimumX) * (maximumY - minimumY);
   const estimatedWork = destinationPixels * cellsU * cellsV;
-  chargeImageWork(estimatedWork + width * height, budget);
+  checkImageWork(estimatedWork + width * height);
+  charge?.(width * height);
   const sourceBytes = width * height * channels;
   if (!Number.isSafeInteger(sourceBytes) || sourceBytes > MAX_BUFFERED_SOURCE_BYTES) {
     throw new RasterError('La imagen rotada o inclinada supera el tope de memoria intermedia');
@@ -61,7 +62,9 @@ export function drawGeneral(
   const source = bufferRows(image.rows(), width * channels, height);
   const absDeterminant = Math.abs(determinant);
   let work = 0;
+  const rowWork = (maximumX - minimumX) * cellsU * cellsV;
   for (let y = minimumY; y < maximumY; y++) {
+    charge?.(rowWork);
     for (let x = minimumX; x < maximumX; x++) {
       const u0 = inverse.a * x + inverse.c * y + inverse.e;
       const v0 = inverse.b * x + inverse.d * y + inverse.f;

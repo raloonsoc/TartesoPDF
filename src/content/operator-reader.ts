@@ -5,7 +5,10 @@ import { type Operand, readOperand } from './operand-parser.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
 
 export const MAX_OPERANDS = 64;
-export const MAX_OPERATORS = 8_000_000;
+export const MAX_OPERATORS = 1 << 24;
+
+const OPERATOR_WORK = 64;
+const CONTENT_BYTE_WORK = 4;
 
 export type OperatorConsumer = (operator: string, operands: readonly Operand[]) => void;
 
@@ -13,10 +16,14 @@ export type OperatorBudget = {
   readonly limit: number;
   remaining: number;
   reported: boolean;
+  readonly charge: ((units: number) => void) | undefined;
 };
 
-export function createOperatorBudget(limit = MAX_OPERATORS): OperatorBudget {
-  return { limit, remaining: limit, reported: false };
+export function createOperatorBudget(
+  limit = MAX_OPERATORS,
+  charge?: (units: number) => void,
+): OperatorBudget {
+  return { limit, remaining: limit, reported: false, charge };
 }
 
 type OperandRing = {
@@ -41,12 +48,20 @@ export function readContentOperators(
     overflowReported: false,
   };
   const operands: Operand[] = [];
-  const inlineImages = createInlineImageReader(inlineComponents);
+  const inlineImages = createInlineImageReader(inlineComponents, budget.charge);
+
+  let chargedBytes = 0;
+  const chargeContent = (operatorWork: number): void => {
+    const { position } = tokenizer.lexer;
+    budget.charge?.(operatorWork + (position - chargedBytes) * CONTENT_BYTE_WORK);
+    chargedBytes = position;
+  };
 
   for (;;) {
     const kind = nextContentToken(tokenizer);
     switch (kind) {
       case 'end':
+        chargeContent(0);
         return;
       case 'operator': {
         if (budget.remaining <= 0) {
@@ -60,6 +75,7 @@ export function readContentOperators(
           return;
         }
         budget.remaining -= 1;
+        chargeContent(OPERATOR_WORK);
         const operator = tokenizer.token.text;
         if (operator === 'BI') {
           clearRing(ring);

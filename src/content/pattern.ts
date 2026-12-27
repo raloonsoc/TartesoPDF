@@ -14,19 +14,17 @@ import { addProblem, type ProblemRecorder } from './problem-report.ts';
 import { type Shading, resolveShading } from './shading.ts';
 
 export const MAX_PATTERN_DEPTH = 16;
-export const MAX_PATTERN_INVOCATIONS = 4096;
 export const MAX_PATTERN_STREAM_BYTES = 16 * 1024 * 1024;
 export const MAX_PATTERN_TOTAL_BYTES = 64 * 1024 * 1024;
 
 export type PatternState = {
   readonly active: Set<object>;
-  invocations: number;
   bytes: number;
   readonly streamBytes: Map<PdfStream, Uint8Array>;
 };
 
 export function createPatternState(): PatternState {
-  return { active: new Set(), invocations: 0, bytes: 0, streamBytes: new Map() };
+  return { active: new Set(), bytes: 0, streamBytes: new Map() };
 }
 
 export type PatternRuntime = {
@@ -153,8 +151,8 @@ function resolveTilingPattern(
   const paintKind: 1 | 2 = paintType === 1 ? 1 : 2;
   const tilingKind: 1 | 2 | 3 = tilingType === 1 ? 1 : tilingType === 2 ? 2 : 3;
   const bbox = readBBox(document, dictionary, `patrón /${name}`);
-  const xStep = requirePositive(document, dictionary, 'XStep', `patrón /${name}`);
-  const yStep = requirePositive(document, dictionary, 'YStep', `patrón /${name}`);
+  const xStep = requireStep(document, dictionary, 'XStep', `patrón /${name}`);
+  const yStep = requireStep(document, dictionary, 'YStep', `patrón /${name}`);
   const matrix = readMatrix(document, dictionary, `patrón /${name}`);
   const resourcesEntry = dictionary.entries.get('Resources');
   let resources: PdfDictionary | undefined;
@@ -246,15 +244,15 @@ function readFixedNumbers(
   return numbers;
 }
 
-function requirePositive(
+function requireStep(
   document: CosDocument,
   dictionary: PdfDictionary,
   key: string,
   what: string,
 ): number {
   const value = requireNumber(document, dictionary, key, what);
-  if (!(value > 0)) throw new PdfError(`/${key} del ${what} debe ser positivo`);
-  return value;
+  if (value === 0) throw new PdfError(`/${key} del ${what} no puede ser cero`);
+  return Math.abs(value);
 }
 
 function requireNumber(

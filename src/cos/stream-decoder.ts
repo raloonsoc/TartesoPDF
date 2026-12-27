@@ -7,7 +7,7 @@ import { decodeLzw, type EarlyChange, lzwEnd } from '../filters/lzw.ts';
 import { undoPredictor } from '../filters/predictor.ts';
 import { decodeRunLength, runLengthEnd } from '../filters/run-length.ts';
 import type { PdfDictionary, PdfObject } from './objects.ts';
-import { PdfError, PdfUnrecoverableError } from './pdf-error.ts';
+import { PdfError, PdfStreamLimitError, PdfUnrecoverableError } from './pdf-error.ts';
 
 export const MAX_FILTERS = 8;
 const DEFAULT_PREDICTOR = 1;
@@ -97,14 +97,25 @@ const IMAGE_FILTERS: ReadonlyMap<string, ImageFilter> = new Map<string, ImageFil
   ['DCTDecode', { decode: readDct, end: ({ data }) => jpegEnd(data) }],
 ]);
 
+type ByteCharge = (bytes: number) => number;
+
 export function decodeStream(
   data: Uint8Array,
   dictionary: PdfDictionary,
   resolve: Resolve,
   maxBytes: number,
   allowCrypt = false,
+  charge?: ByteCharge,
 ): Uint8Array {
-  const result = decodeStreamInternal(data, dictionary, resolve, maxBytes, allowCrypt, false);
+  const result = decodeStreamInternal(
+    data,
+    dictionary,
+    resolve,
+    maxBytes,
+    allowCrypt,
+    false,
+    charge,
+  );
   return result.data;
 }
 
@@ -114,8 +125,17 @@ export function decodeStreamForImage(
   resolve: Resolve,
   maxBytes: number,
   allowCrypt = false,
+  charge?: ByteCharge,
 ): DecodedImageStream {
-  const result = decodeStreamInternal(data, dictionary, resolve, maxBytes, allowCrypt, true);
+  const result = decodeStreamInternal(
+    data,
+    dictionary,
+    resolve,
+    maxBytes,
+    allowCrypt,
+    true,
+    charge,
+  );
   if (result.kind === 'dct') return result;
   return { kind: 'decoded', data: result.data };
 }
@@ -127,6 +147,7 @@ function decodeStreamInternal(
   maxBytes: number,
   allowCrypt: boolean,
   stopAtDct: boolean,
+  charge: ByteCharge | undefined,
 ): { readonly kind: 'data'; readonly data: Uint8Array } | DctStream {
   const filter = resolve(dictionary.entries.get('Filter') ?? null);
   const filters =
@@ -149,6 +170,8 @@ function decodeStreamInternal(
   }
 
   let output = data;
+  let charged = false;
+  let stageLimit = maxBytes;
   for (const [index, item] of filters.entries()) {
     const nameObject = resolve(item);
     if (typeof nameObject !== 'object' || nameObject?.kind !== 'name') {
@@ -169,16 +192,20 @@ function decodeStreamInternal(
     if (options !== null && (typeof options !== 'object' || options.kind !== 'dictionary')) {
       throw new PdfError('Se esperaba un diccionario o null en /DecodeParms');
     }
-    const input = { data: output, options, resolve, maxBytes };
+    const input = { data: output, options, resolve, maxBytes: stageLimit };
     if (imageFilter !== undefined) {
-      checkSize(output.length, maxBytes);
+      checkSize(output.length, stageLimit);
+      if (!charged) charge?.(output.length);
       return imageFilter.decode(input);
     }
     if (byteFilter === undefined) continue;
-    checkSize(1, maxBytes);
+    checkSize(1, stageLimit);
     output = runFilter(byteFilter, input);
+    if (charge !== undefined) stageLimit = Math.min(maxBytes, charge(output.length));
+    charged = true;
   }
   checkSize(output.length, maxBytes);
+  if (!charged) charge?.(output.length);
   return { kind: 'data', data: output };
 }
 
@@ -218,7 +245,7 @@ function runFilter(filter: ByteFilter, input: FilterInput): Uint8Array {
   } catch (cause) {
     if (!(cause instanceof FilterError)) throw cause;
     if (cause instanceof FilterLimitError) {
-      throw new PdfUnrecoverableError(cause.message, undefined, { cause });
+      throw new PdfStreamLimitError(cause.message, undefined, { cause });
     }
     throw new PdfError(cause.message, undefined, { cause });
   }
@@ -268,6 +295,6 @@ function readParameter(
 
 function checkSize(length: number, maxBytes: number): void {
   if (length > maxBytes) {
-    throw new PdfUnrecoverableError(`El stream supera el tope de ${maxBytes} bytes`);
+    throw new PdfStreamLimitError(`El stream supera el tope de ${maxBytes} bytes`);
   }
 }
