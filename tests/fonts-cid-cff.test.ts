@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { parseFontProgram } from '../src/fonts/font-program.ts';
 import { parseCff } from '../src/fonts/cff.ts';
 import { FontError } from '../src/fonts/font-error.ts';
 import { type Outline, PathVerb } from '../src/fonts/outline.ts';
@@ -68,16 +69,23 @@ describe('CFF CID-keyed con ROS, FDArray, FDSelect y Subrs locales', () => {
   });
 
   test('lee una CFF CID-keyed envuelta en un contenedor OpenType OTTO', () => {
-    const font = parseCff(wrapOtto(cidCff()));
+    const program = parseFontProgram(wrapOtto(cidCff()));
+    if (program.kind !== 'outline') throw new Error('Se esperaba una CFF');
+    const { font } = program;
     expect(font.isCidKeyed).toBe(true);
     expect(font.glyphForCid(9)).toBe(2);
     expect(values(font.outline(2)).points).toEqual([0, 0, 500, 0, 250, 500]);
   });
 
-  test('cada prefijo truncado de la CFF CID lanza FontError', () => {
+  test('cada prefijo truncado de la CFF CID solo lanza FontError', () => {
     const bytes = cidCff({ fdSelectFormat: 3 });
     for (let length = 0; length < bytes.length; length++) {
-      expect(() => parseCff(bytes.subarray(0, length))).toThrow(FontError);
+      try {
+        const font = parseCff(bytes.subarray(0, length));
+        for (let glyph = 0; glyph < font.glyphCount; glyph++) font.outline(glyph);
+      } catch (error) {
+        expect(error).toBeInstanceOf(FontError);
+      }
     }
     expect(parseCff(bytes).glyphForCid(9)).toBe(2);
   });

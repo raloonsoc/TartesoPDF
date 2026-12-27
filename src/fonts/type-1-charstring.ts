@@ -1,4 +1,4 @@
-import { FontError } from './font-error.ts';
+import { BrokenCharstringError, FontError } from './font-error.ts';
 import type { Outline } from './outline.ts';
 import { OutlineBuilder } from './outline-builder.ts';
 import { flexPoint, handleOtherSubr } from './type-1-flex.ts';
@@ -154,6 +154,7 @@ function handleAxisMove(state: State, dx: number | undefined, dy: number | undef
 function handleHSBW(state: State, values: readonly number[]): void {
   if (values.length !== 2) throw new FontError('hsbw necesita dos operandos');
   state.width = values[1] ?? 0;
+  state.widthSeen = true;
   state.x = finite(values[0] ?? 0, 'x');
   state.y = 0;
 }
@@ -161,6 +162,7 @@ function handleHSBW(state: State, values: readonly number[]): void {
 function handleSBW(state: State, values: readonly number[]): void {
   if (values.length !== 4) throw new FontError('sbw necesita cuatro operandos');
   state.width = values[2] ?? 0;
+  state.widthSeen = true;
   state.x = finite(values[0] ?? 0, 'x');
   state.y = finite(values[1] ?? 0, 'y');
 }
@@ -368,13 +370,19 @@ export function runType1Charstring(bytes: Uint8Array, context: Type1Context): Ty
     builder: new OutlineBuilder(),
     stack: [],
     width: 0,
+    widthSeen: false,
     ended: false,
     operations: 0,
     activeSubrs: new Set(),
     otherResults: [],
     flex: createFlexState(),
   };
-  execute(bytes, 0, false, state, context);
-  if (!state.ended) throw new FontError('La charstring Type 1 terminó sin endchar');
+  try {
+    execute(bytes, 0, false, state, context);
+    if (!state.ended) throw new FontError('La charstring Type 1 terminó sin endchar');
+  } catch (error) {
+    if (!(error instanceof FontError && state.widthSeen)) throw error;
+    throw new BrokenCharstringError(error.message, state.width);
+  }
   return { outline: state.builder.finish(), advanceWidth: state.width };
 }

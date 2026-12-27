@@ -1,17 +1,15 @@
 import type { CosDocument } from '../cos/document.ts';
 import type { PdfObject } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
-import { parseCff } from '../fonts/cff.ts';
 import { baseEncoding } from '../fonts/encodings.ts';
 import { FontError } from '../fonts/font-error.ts';
+import type { FontProgram } from '../fonts/font-program.ts';
 import { unicodeForGlyphName } from '../fonts/glyph-names.ts';
-import type { OutlineFont } from '../fonts/outline-font.ts';
-import { glyphForOutlineCode } from '../fonts/simple-outline.ts';
-import { glyphForCode, type SimpleEncoding } from '../fonts/simple-truetype.ts';
+import { cmapSource, glyphForOutlineCode } from '../fonts/simple-outline.ts';
+import { glyphForCode, type SimpleEncoding, unicodeThroughCmap } from '../fonts/simple-truetype.ts';
 import type { StandardFallbackFont } from '../fonts/standard-fonts.ts';
 import { type ToUnicodeMap, parseToUnicodeMap } from '../fonts/to-unicode-map.ts';
-import { type TrueTypeFont, parseTrueType } from '../fonts/truetype.ts';
-import { parseType1 } from '../fonts/type1.ts';
+import { EmbeddedProgram, scaleOutline } from './embedded-program.ts';
 import type { ParsedWidths } from './font-widths.ts';
 import type { Path } from './path.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
@@ -55,6 +53,11 @@ export class FontProblemReporter {
   }
 }
 
+export type Substitute = {
+  readonly font: StandardFallbackFont;
+  readonly encodingNames: readonly (string | undefined)[] | undefined;
+};
+
 export type SimpleFontOptions = {
   readonly document: CosDocument;
   readonly name: string;
@@ -63,17 +66,12 @@ export type SimpleFontOptions = {
   readonly hasEncoding: boolean;
   readonly symbolic: boolean;
   readonly widths: ParsedWidths;
-  readonly fontFile2: PdfObject | undefined;
-  readonly fontFile3?: PdfObject | undefined;
-  readonly fontFile?: PdfObject | undefined;
+  readonly program: PdfObject | undefined;
+  readonly substitute: () => Substitute | undefined;
   readonly toUnicode: PdfObject | undefined;
   readonly fallback: StandardFallbackFont | undefined;
   readonly reporter: FontProblemReporter;
 };
-
-type LoadedProgram =
-  | { readonly kind: 'truetype'; readonly font: TrueTypeFont }
-  | { readonly kind: 'outline'; readonly font: OutlineFont };
 
 const SIMPLE_CODE_COUNT = 256;
 
@@ -88,13 +86,20 @@ class SimpleFont implements PdfFont {
   private readonly outlines = new Map<number, Path | undefined>();
   private readonly unicodeCache = new Map<number, string | undefined>();
   private readonly glyphs = new Map<number, number>();
-  private programChecked = false;
-  private program: LoadedProgram | undefined;
-  private programIssue: string | undefined;
+  private readonly embedded: EmbeddedProgram<Substitute> | undefined;
   private toUnicodeChecked = false;
   private toUnicodeMap: ToUnicodeMap | undefined;
 
-  constructor(private readonly options: SimpleFontOptions) {}
+  constructor(private readonly options: SimpleFontOptions) {
+    if (options.program === undefined) return;
+    this.embedded = new EmbeddedProgram({
+      document: options.document,
+      object: options.program,
+      name: options.name,
+      reporter: options.reporter,
+      substitute: options.substitute,
+    });
+  }
 
   decode(bytes: Uint8Array, offset: number, end: number, out: DecodedCode): boolean {
     if (!Number.isInteger(offset) || !Number.isInteger(end)) return false;
@@ -117,44 +122,30 @@ class SimpleFont implements PdfFont {
       if (code < SIMPLE_CODE_COUNT) return widths.widths[code] ?? widths.missingWidth;
       return widths.missingWidth;
     }
-    const fallback = this.options.fallback;
-    if (fallback !== undefined) {
-      if (code >= SIMPLE_CODE_COUNT) return widths.missingWidth;
-      if (widths.missingWidth > 0) return widths.missingWidth;
-      try {
-        return fallback.advanceForCode(code, this.options.encodingNames) ?? widths.missingWidth;
-      } catch (error) {
-        if (error instanceof FontError) {
-          this.reportGlyphError(code, error);
-          return widths.missingWidth;
-        }
-        throw error;
-      }
+    if (this.embedded === undefined) {
+      const fallback = this.options.fallback;
+      if (fallback === undefined) return 0;
+      return this.fallbackAdvance(code, {
+        font: fallback,
+        encodingNames: this.options.encodingNames,
+      });
     }
     if (code >= SIMPLE_CODE_COUNT) return 0;
-    const program = this.ensureProgram();
-    if (program === undefined) return 0;
+    const program = this.embedded.load();
+    const missingWidth = this.options.widths.missingWidth;
+    if (program === undefined) return missingWidth;
+    if (program.kind === 'substitute') return this.fallbackAdvance(code, program.substitute);
     const glyph = this.glyphFor(program, code);
     if (glyph === 0) return 0;
-    try {
-      const advance = program.font.advanceWidth(glyph);
-      return advance / program.font.unitsPerEm;
-    } catch (error) {
-      if (error instanceof FontError) {
-        this.reportGlyphError(code, error);
-        return 0;
-      }
-      throw error;
-    }
+    if (program.kind === 'truetype' && !program.font.hasMetrics) return missingWidth;
+    return this.embedded.advance(program, glyph) ?? missingWidth;
   }
 
   outline(code: number, _length: number): Path | undefined {
     if (!Number.isInteger(code) || code < 0 || code >= SIMPLE_CODE_COUNT) return undefined;
     if (this.outlines.has(code)) {
       const cached = this.outlines.get(code);
-      if (cached === undefined && this.programIssue !== undefined) {
-        this.options.reporter.report(this.programIssue);
-      }
+      if (cached === undefined) this.embedded?.reportProblems();
       return cached;
     }
     const value = this.computeOutline(code);
@@ -170,38 +161,42 @@ class SimpleFont implements PdfFont {
     return value;
   }
 
-  private hasProgram(): boolean {
-    return (
-      this.options.fontFile2 !== undefined ||
-      this.options.fontFile !== undefined ||
-      this.options.fontFile3 !== undefined
-    );
+  private fallbackAdvance(code: number, substitute: Substitute): number {
+    const missingWidth = this.options.widths.missingWidth;
+    if (code >= SIMPLE_CODE_COUNT || missingWidth > 0) return missingWidth;
+    try {
+      return substitute.font.advanceForCode(code, substitute.encodingNames) ?? missingWidth;
+    } catch (error) {
+      if (error instanceof FontError) {
+        this.reportGlyphError(code, error);
+        return missingWidth;
+      }
+      throw error;
+    }
   }
 
   private computeOutline(code: number): Path | undefined {
-    if (!this.hasProgram()) return this.computeFallbackOutline(code);
-    const program = this.ensureProgram();
+    if (this.embedded === undefined) {
+      const fallback = this.options.fallback;
+      if (fallback === undefined) return undefined;
+      return this.fallbackOutline(code, {
+        font: fallback,
+        encodingNames: this.options.encodingNames,
+      });
+    }
+    const program = this.embedded.load();
     if (program === undefined) return undefined;
+    if (program.kind === 'substitute') return this.fallbackOutline(code, program.substitute);
     const glyph = this.glyphFor(program, code);
     if (glyph === 0) return undefined;
-    try {
-      return this.scaleOutline(program.font.unitsPerEm, program.font.outline(glyph));
-    } catch (error) {
-      if (error instanceof FontError) {
-        this.reportGlyphError(code, error);
-        return undefined;
-      }
-      throw error;
-    }
+    return this.embedded.outline(program, glyph);
   }
 
-  private computeFallbackOutline(code: number): Path | undefined {
-    const fallback = this.options.fallback;
-    if (fallback === undefined) return undefined;
+  private fallbackOutline(code: number, substitute: Substitute): Path | undefined {
     try {
-      const found = fallback.glyphForCode(code, this.options.encodingNames);
+      const found = substitute.font.glyphForCode(code, substitute.encodingNames);
       if (found === undefined) return undefined;
-      return this.scaleOutline(found.font.unitsPerEm, found.font.outline(found.glyph));
+      return scaleOutline(found.font.unitsPerEm, found.font.outline(found.glyph));
     } catch (error) {
       if (error instanceof FontError) {
         this.reportGlyphError(code, error);
@@ -209,19 +204,6 @@ class SimpleFont implements PdfFont {
       }
       throw error;
     }
-  }
-
-  private scaleOutline(
-    unitsPerEm: number,
-    outline: { readonly verbs: Uint8Array; readonly points: Float64Array },
-  ): Path | undefined {
-    if (outline.verbs.length === 0) return undefined;
-    const scale = 1 / unitsPerEm;
-    const points = new Float64Array(outline.points.length);
-    for (let index = 0; index < outline.points.length; index++) {
-      points[index] = (outline.points[index] ?? 0) * scale;
-    }
-    return { verbs: outline.verbs, points };
   }
 
   private reportGlyphError(code: number, error: FontError): void {
@@ -230,7 +212,7 @@ class SimpleFont implements PdfFont {
     );
   }
 
-  private glyphFor(program: LoadedProgram, code: number): number {
+  private glyphFor(program: FontProgram, code: number): number {
     const cached = this.glyphs.get(code);
     if (cached !== undefined) return cached;
     let glyph: number;
@@ -239,6 +221,7 @@ class SimpleFont implements PdfFont {
     } else {
       glyph = glyphForOutlineCode(
         program.font,
+        program.cmaps,
         this.options.encoding,
         this.options.hasEncoding,
         code,
@@ -246,40 +229,6 @@ class SimpleFont implements PdfFont {
     }
     this.glyphs.set(code, glyph);
     return glyph;
-  }
-
-  private ensureProgram(): LoadedProgram | undefined {
-    if (!this.programChecked) {
-      this.programChecked = true;
-      try {
-        if (this.options.fontFile2 !== undefined) {
-          const bytes = this.readProgram(this.options.fontFile2);
-          this.program = { kind: 'truetype', font: parseTrueType(bytes) };
-        } else if (this.options.fontFile !== undefined) {
-          const bytes = this.readProgram(this.options.fontFile);
-          this.program = { kind: 'outline', font: parseType1(bytes) };
-        } else if (this.options.fontFile3 !== undefined) {
-          const bytes = this.readProgram(this.options.fontFile3);
-          this.program = { kind: 'outline', font: parseCff(bytes) };
-        }
-      } catch (error) {
-        if (error instanceof FontError || error instanceof PdfError) {
-          this.programIssue = `No se pudo leer el programa de la fuente /${this.options.name}: ${error.message}`;
-        } else {
-          throw error;
-        }
-      }
-    }
-    if (this.programIssue !== undefined) this.options.reporter.report(this.programIssue);
-    return this.program;
-  }
-
-  private readProgram(object: PdfObject): Uint8Array {
-    const stream = this.options.document.resolve(object);
-    if (stream === null || typeof stream !== 'object' || stream.kind !== 'stream') {
-      throw new FontError('El programa de fuente incrustado no es un stream');
-    }
-    return this.options.document.readStream(stream);
   }
 
   private computeUnicode(code: number): string | undefined {
@@ -290,21 +239,29 @@ class SimpleFont implements PdfFont {
     if (fallback !== undefined) return fallback.unicodeForCode(code, this.options.encodingNames);
     const names = this.options.encodingNames;
     let name = names?.[code];
-    if (name === undefined) {
-      const outlineProgram =
-        this.options.fontFile !== undefined || this.options.fontFile3 !== undefined;
-      if (!this.options.hasEncoding && outlineProgram) {
-        const program = this.ensureProgram();
-        if (program?.kind === 'outline') name = program.font.encodingNameForCode(code);
-        else if (program === undefined && !this.options.symbolic) {
-          name = baseEncoding('StandardEncoding')[code];
-        }
-      } else if (names === undefined && !this.options.hasEncoding && !this.options.symbolic) {
-        name = baseEncoding('StandardEncoding')[code];
+    if (name === undefined && !this.options.hasEncoding) {
+      const program = this.embedded?.load();
+      if (program?.kind === 'substitute') {
+        return program.substitute.font.unicodeForCode(code, program.substitute.encodingNames);
+      }
+      if (program?.kind === 'outline') name = program.font.encodingNameForCode(code);
+      else if (names === undefined && !this.options.symbolic) {
+        const standard = baseEncoding('StandardEncoding')[code];
+        const fallbackText = standard === undefined ? undefined : unicodeForGlyphName(standard);
+        return this.unicodeFromCmap(code) ?? fallbackText;
       }
     }
-    if (name === undefined || name.length === 0) return undefined;
-    return unicodeForGlyphName(name);
+    const named = name === undefined || name.length === 0 ? undefined : unicodeForGlyphName(name);
+    return named ?? this.unicodeFromCmap(code);
+  }
+
+  private unicodeFromCmap(code: number): string | undefined {
+    const program = this.embedded?.load();
+    if (program === undefined || program.kind === 'substitute') return undefined;
+    const source =
+      program.kind === 'truetype' ? program.font : cmapSource(program.font, program.cmaps);
+    const glyph = this.glyphFor(program, code);
+    return unicodeThroughCmap(source, this.options.encoding, code, glyph);
   }
 
   private ensureToUnicode(): void {

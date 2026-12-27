@@ -190,7 +190,7 @@ describe('Dibujo con fuentes CFF Type1C incrustadas', () => {
     const cff = cffBytes();
     const font = cffFont({
       programBytes: wrapOtto(cff, {
-        data: cff.subarray(0, cff.length - 8),
+        data: cff.subarray(0, 20),
         declaredLength: cff.length,
       }),
     });
@@ -423,7 +423,7 @@ describe('Dibujo con fuentes Type 1 incrustadas', () => {
     expect(document.pageText(0).map((item) => item.text)).toEqual(['A']);
   });
 
-  test('sin /Widths un avance roto se aísla y no rompe el texto', () => {
+  test('sin /Widths un glifo roto avanza el ancho que su charstring declaró', () => {
     const broken = type1Program([0, 500, type1Op(13), 0, 0, type1Op(21), 2]);
     const font = type1Font({
       omitWidths: true,
@@ -441,7 +441,7 @@ describe('Dibujo con fuentes Type 1 incrustadas', () => {
     );
     const items = document.pageText(0);
     expect(items).toHaveLength(2);
-    expect(items[0]).toMatchObject({ text: 'A', x: 10, width: 0 });
-    expect(items[1]).toMatchObject({ text: 'B', x: 10, width: 6 });
+    expect(items[0]).toMatchObject({ text: 'A', x: 10, width: 5 });
+    expect(items[1]).toMatchObject({ text: 'B', x: 15, width: 6 });
   });
 });
