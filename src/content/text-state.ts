@@ -1,4 +1,3 @@
-import type { DrawTarget } from './draw-target.ts';
 import type { LoadedFont } from './font-cache.ts';
 import { IDENTITY, type Matrix } from './matrix.ts';
 import { type TextClipAccumulator, createTextClipAccumulator } from './text-clip.ts';
@@ -39,6 +38,7 @@ export type TextObjectState = {
   glyphLimitReported: boolean;
   clip: TextClipAccumulator;
   knockout: boolean;
+  knockoutLikely: boolean;
   knockoutStarted: boolean;
 };
 
@@ -50,14 +50,9 @@ export function createTextObjectState(): TextObjectState {
     glyphLimitReported: false,
     clip: createTextClipAccumulator(),
     knockout: false,
+    knockoutLikely: false,
     knockoutStarted: false,
   };
-}
-
-export function endTextKnockout(textObject: TextObjectState, target: DrawTarget): void {
-  if (!textObject.knockoutStarted) return;
-  textObject.knockoutStarted = false;
-  target.endObject?.();
 }
 
 export function translationMatrix(x: number, y: number): Matrix {

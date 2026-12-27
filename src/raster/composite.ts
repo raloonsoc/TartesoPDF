@@ -47,6 +47,7 @@ export function compositePixel(
   coverage: number,
   paint?: PaintOptions,
   geometryCoverage = coverage,
+  unclippedCoverage = geometryCoverage,
 ): void {
   if (!(coverage > 0) || !(sourceAlpha > 0)) return;
   const object = paint?.object;
@@ -56,11 +57,12 @@ export function compositePixel(
   const mask = paint?.softMask;
   const maskValue = mask === undefined ? FULL_ALPHA : softMaskValue(mask, x, y);
   const effectiveAlpha = clampUnit(coverage * sourceAlpha * opacity * maskValue);
-  if (tile === undefined && !(effectiveAlpha > 0)) return;
-  const shapeCoverage = clampUnit(
-    tile === undefined ? geometryCoverage * maskValue : geometryCoverage,
-  );
+  const knockout = paint?.knockout;
+  const knocksOut = knockout !== undefined || tile !== undefined;
   const coverageMask = paint?.coverageMask;
+  if (!knocksOut && coverageMask === undefined && !(effectiveAlpha > 0)) return;
+  const shapeCoverage = clampUnit(tile === undefined ? geometryCoverage : unclippedCoverage);
+  const clippedAway = tile === undefined ? 0 : clampUnit(unclippedCoverage - coverage);
   if (coverageMask !== undefined) {
     const coverageIndex = y * surface.width + x;
     const previousCoverage = (coverageMask[coverageIndex] ?? 0) / MAX_CHANNEL;
@@ -68,8 +70,6 @@ export function compositePixel(
       (shapeCoverage + previousCoverage * (1 - shapeCoverage)) * MAX_CHANNEL,
     );
   }
-  const knockout = paint?.knockout;
-  const knocksOut = knockout !== undefined || tile !== undefined;
   const retained = knocksOut ? 1 - shapeCoverage : 1 - effectiveAlpha;
   const shape = paint?.shape;
   if (shape !== undefined) {
@@ -77,10 +77,12 @@ export function compositePixel(
     const previousShape = (shape[shapeIndex] ?? 0) / MAX_CHANNEL;
     const initialShape =
       tile === undefined ? 0 : (tile.shape[backdropIndex(x, y)] ?? 0) / MAX_CHANNEL;
-    const added = effectiveAlpha + initialShape * (shapeCoverage - effectiveAlpha);
+    const restored = knockout === undefined ? shapeCoverage - effectiveAlpha : clippedAway;
+    const added = effectiveAlpha + initialShape * restored;
     shape[shapeIndex] = Math.round((added + previousShape * retained) * MAX_CHANNEL);
   }
   const blendMode = paint?.blendMode ?? 'normal';
+  if (!knocksOut && !(effectiveAlpha > 0)) return;
   if (knocksOut) {
     compositeKnockoutPixel(
       surface,
@@ -91,8 +93,11 @@ export function compositePixel(
       effectiveAlpha,
       retained,
       blendMode,
-      backdropPixels(tile, knockout),
-      (tile === undefined ? y * surface.width + x : backdropIndex(x, y)) * CHANNELS,
+      knockout === undefined ? tile?.pixels : knockout.surface?.pixels,
+      (knockout === undefined ? backdropIndex(x, y) : y * surface.width + x) * CHANNELS,
+      tile,
+      backdropIndex(x, y) * CHANNELS,
+      clippedAway,
     );
     return;
   }
@@ -249,13 +254,6 @@ function compositeNormalFast(
   return false;
 }
 
-function backdropPixels(
-  tile: BackdropTile | undefined,
-  knockout: KnockoutBackdrop | undefined,
-): Uint8ClampedArray | undefined {
-  return tile === undefined ? knockout?.surface?.pixels : tile.pixels;
-}
-
 function compositeKnockoutPixel(
   surface: Surface,
   offset: number,
@@ -267,6 +265,9 @@ function compositeKnockoutPixel(
   blendMode: BlendMode,
   initial: Uint8ClampedArray | undefined,
   initialOffset: number,
+  saved: BackdropTile | undefined,
+  savedOffset: number,
+  clippedAway: number,
 ): void {
   const pixels = surface.pixels;
   let backdropAlpha = 0;
@@ -301,10 +302,20 @@ function compositeKnockoutPixel(
   const backdropPremultipliedRed = backdropRed * backdropAlpha;
   const backdropPremultipliedGreen = backdropGreen * backdropAlpha;
   const backdropPremultipliedBlue = backdropBlue * backdropAlpha;
-  const finalAlpha = resultAlpha + retained * (previousAlpha - backdropAlpha);
-  const finalRed = resultRed + retained * (previousRed - backdropPremultipliedRed);
-  const finalGreen = resultGreen + retained * (previousGreen - backdropPremultipliedGreen);
-  const finalBlue = resultBlue + retained * (previousBlue - backdropPremultipliedBlue);
+  let finalAlpha = resultAlpha + retained * (previousAlpha - backdropAlpha);
+  let finalRed = resultRed + retained * (previousRed - backdropPremultipliedRed);
+  let finalGreen = resultGreen + retained * (previousGreen - backdropPremultipliedGreen);
+  let finalBlue = resultBlue + retained * (previousBlue - backdropPremultipliedBlue);
+  if (saved !== undefined && clippedAway > 0) {
+    const savedAlpha = (saved.pixels[savedOffset + 3] ?? 0) / MAX_CHANNEL;
+    const weight = (clippedAway * savedAlpha) / MAX_CHANNEL;
+    finalAlpha += clippedAway * (savedAlpha - backdropAlpha);
+    finalRed += weight * (saved.pixels[savedOffset] ?? 0) - clippedAway * backdropPremultipliedRed;
+    finalGreen +=
+      weight * (saved.pixels[savedOffset + 1] ?? 0) - clippedAway * backdropPremultipliedGreen;
+    finalBlue +=
+      weight * (saved.pixels[savedOffset + 2] ?? 0) - clippedAway * backdropPremultipliedBlue;
+  }
   writePremultiplied(pixels, offset, finalRed, finalGreen, finalBlue, finalAlpha);
 }
 

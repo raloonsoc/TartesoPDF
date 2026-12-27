@@ -8,6 +8,7 @@ import {
   type TransparencyBudget,
   validateTransparencyLayer,
 } from '../raster/transparency.ts';
+import { releaseObjectScope } from './object-scope.ts';
 import {
   chargeLayerWork,
   clampUnit,
@@ -67,6 +68,10 @@ export function createSoftMask(
     paintMask(maskTargetState.target);
   } catch (error) {
     throw rasterFailure(error, 'No se pudo dibujar la máscara suave');
+  } finally {
+    for (const painted of maskTargetState.frames) {
+      releaseObjectScope(painted.object, state.backdropBudget);
+    }
   }
   const clip = maskTargetState.frames[0]?.clip;
   const values = new Float32Array(width * height);

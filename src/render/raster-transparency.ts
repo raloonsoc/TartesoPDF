@@ -8,14 +8,10 @@ import type { Matrix } from '../content/matrix.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import type { BlendMode as RasterBlendMode } from '../raster/blend.ts';
 import { type ClipBudget, createClipBudget } from '../raster/clip.ts';
-import { type Clip, emptyClip } from '../raster/clip-region.ts';
+import type { Clip } from '../raster/clip-region.ts';
 import type { KnockoutBackdrop, PaintOptions, RasterSoftMask } from '../raster/composite.ts';
 import type { WorkCharge } from '../raster/coverage.ts';
-import {
-  type BackdropBudget,
-  createBackdropBudget,
-  type ObjectBackdrop,
-} from '../raster/object-backdrop.ts';
+import type { BackdropBudget, ObjectBackdrop } from '../raster/object-backdrop.ts';
 import { RasterError } from '../raster/raster-error.ts';
 import type { Surface } from '../raster/surface.ts';
 import {
@@ -28,7 +24,13 @@ import {
   type TransparencyBudget,
   validateTransparencyLayer,
 } from '../raster/transparency.ts';
-import { createObjectScope, objectBackdrop, type ObjectScope } from './object-scope.ts';
+import { translateClip } from './group-clip.ts';
+import {
+  createObjectScope,
+  objectBackdrop,
+  type ObjectScope,
+  releaseObjectScope,
+} from './object-scope.ts';
 import { createPaintSourceCache, type PaintSourceCache } from './paint-source.ts';
 
 export type ClipFrame = {
@@ -61,6 +63,7 @@ export type SharedRenderState = {
   readonly clipBudget: ClipBudget;
   readonly transparencyBudget: TransparencyBudget;
   readonly backdropBudget: BackdropBudget;
+  readonly reportDegradation: () => void;
   readonly masks: WeakMap<SoftMaskHandle, RasterSoftMask>;
   readonly paintSources: PaintSourceCache;
   readonly charge: WorkCharge;
@@ -73,11 +76,24 @@ export type TargetState = {
 
 const LAYER_PIXEL_WORK = 4;
 
-export function createSharedRenderState(charge: WorkCharge): SharedRenderState {
+const DEGRADATION_MESSAGE =
+  'Sin memoria para componer objetos con transparencia como uno solo: se pintan por separado';
+
+export function createSharedRenderState(
+  charge: WorkCharge,
+  backdropBudget: BackdropBudget,
+  report: (message: string) => void,
+): SharedRenderState {
+  let reported = false;
   return {
     clipBudget: createClipBudget(charge),
     transparencyBudget: createTransparencyBudget(),
-    backdropBudget: createBackdropBudget(),
+    backdropBudget,
+    reportDegradation() {
+      if (reported) return;
+      reported = true;
+      report(DEGRADATION_MESSAGE);
+    },
     masks: new WeakMap(),
     paintSources: createPaintSourceCache(),
     charge,
@@ -192,11 +208,14 @@ export function beginTransparencyGroup(
   let coverage: Uint8ClampedArray | undefined;
   let knockoutBackdrop: Surface | undefined;
   let knockoutEnabled = false;
-  const needsCoverage = parent.knockout !== undefined || parent.coverage !== undefined;
+  const insideObject = parent.object.depth > 0;
+  const isolated = request.isolated || (insideObject && parent.knockout === undefined);
+  const needsCoverage =
+    insideObject || parent.knockout !== undefined || parent.coverage !== undefined;
   chargeLayerWork(state, width, height);
   try {
     validateTransparencyLayer(width, height);
-    if (request.isolated) {
+    if (isolated) {
       layer = allocateTransparencyLayer(width, height, state.transparencyBudget);
     } else {
       layer =
@@ -217,7 +236,7 @@ export function beginTransparencyGroup(
     }
     if (request.knockout) {
       knockoutEnabled = true;
-      if (!request.isolated && parentBackdrop !== undefined) {
+      if (!isolated && parentBackdrop !== undefined) {
         knockoutBackdrop = copyTransparencyRegion(
           parentBackdrop,
           left - parent.originX,
@@ -231,7 +250,12 @@ export function beginTransparencyGroup(
   } catch (error) {
     throw rasterFailure(error, 'No se pudo crear el grupo de transparencia');
   }
-  const clip = translateClip(parent, left, top, width, height);
+  const clip = translateClip(parent.clip, {
+    offsetX: left - parent.originX,
+    offsetY: top - parent.originY,
+    width,
+    height,
+  });
   frames.push({
     surface: layer,
     originX: left,
@@ -243,7 +267,7 @@ export function beginTransparencyGroup(
     coverage,
     object: createObjectScope(),
     group: {
-      isolated: request.isolated,
+      isolated,
       opacity,
       blendMode,
       softMask: request.softMask,
@@ -257,6 +281,7 @@ export function endTransparencyGroup(frames: Frame[], state: SharedRenderState):
   const child = frames.pop();
   const parent = frames[frames.length - 1];
   if (child === undefined || parent === undefined) return;
+  releaseObjectScope(child.object, state.backdropBudget);
   if (child.surface === undefined || parent.surface === undefined || child.group === undefined) {
     return;
   }
@@ -280,6 +305,7 @@ export function endTransparencyGroup(frames: Frame[], state: SharedRenderState):
         destinationShape: parent.shape,
         sourceCoverage: child.coverage,
         destinationCoverage: parent.coverage,
+        destinationObject: frameBackdrop(state, parent),
       },
       state.transparencyBudget,
     );
@@ -343,8 +369,17 @@ function createEmptyGroupFrame(
 }
 
 function frameBackdrop(state: SharedRenderState, frame: Frame): ObjectBackdrop | undefined {
-  if (frame.knockout !== undefined || frame.surface === undefined) return undefined;
-  return objectBackdrop(frame.object, frame.surface.width, state.backdropBudget);
+  const surface = frame.surface;
+  if (surface === undefined) return undefined;
+  const backdrop = objectBackdrop(
+    frame.object,
+    surface.width,
+    surface.height,
+    state.backdropBudget,
+  );
+  if (backdrop !== 'unavailable') return backdrop;
+  state.reportDegradation();
+  return undefined;
 }
 
 const ZERO_MASK: RasterSoftMask = {
@@ -364,39 +399,4 @@ function resolveSoftMask(
   const mask = state.masks.get(handle) ?? ZERO_MASK;
   if (frame.originX === 0 && frame.originY === 0) return mask;
   return { ...mask, left: mask.left - frame.originX, top: mask.top - frame.originY };
-}
-
-function translateClip(
-  parent: Frame,
-  left: number,
-  top: number,
-  width: number,
-  height: number,
-): Clip | undefined {
-  const clip = parent.clip;
-  if (clip === undefined) return undefined;
-  const localLeft = Math.max(0, clip.left + parent.originX - left);
-  const localTop = Math.max(0, clip.top + parent.originY - top);
-  const localRight = Math.min(width, clip.right + parent.originX - left);
-  const localBottom = Math.min(height, clip.bottom + parent.originY - top);
-  if (localLeft >= localRight || localTop >= localBottom) return emptyClip();
-  if (
-    clip.mask === undefined &&
-    localLeft === 0 &&
-    localTop === 0 &&
-    localRight === width &&
-    localBottom === height
-  ) {
-    return undefined;
-  }
-  return {
-    left: localLeft,
-    top: localTop,
-    right: localRight,
-    bottom: localBottom,
-    maskLeft: clip.maskLeft + parent.originX - left,
-    maskTop: clip.maskTop + parent.originY - top,
-    maskWidth: clip.maskWidth,
-    mask: clip.mask,
-  };
 }

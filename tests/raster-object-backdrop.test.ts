@@ -1,22 +1,27 @@
 import { expect, test } from 'bun:test';
 import {
+  createBackdropBudget,
   createObjectBackdrop,
   MAX_OBJECT_BACKDROP_BYTES,
-  recallBackdrop,
+  releaseObjectBackdrop,
 } from '../src/raster/object-backdrop.ts';
-import { RasterError } from '../src/raster/raster-error.ts';
-import { createTransparentSurface } from '../src/raster/surface.ts';
 
-test('el fondo de los objetos compuestos solo gasta memoria donde se pinta', () => {
-  const budget = { remainingBytes: MAX_OBJECT_BACKDROP_BYTES };
-  const surface = createTransparentSurface(1000, 1000);
-  const backdrop = createObjectBackdrop(surface.width, budget);
-  recallBackdrop(backdrop, surface, 500, 500, undefined);
-  expect(MAX_OBJECT_BACKDROP_BYTES - budget.remainingBytes).toBeLessThan(16 * 1024);
+test('el presupuesto del fondo crece con la superficie y tiene un tope', () => {
+  const small = createBackdropBudget(100, 100).remainingBytes;
+  const page = createBackdropBudget(4240, 6000).remainingBytes;
+  expect(page).toBeGreaterThan(small);
+  expect(createBackdropBudget(8192, 8192).remainingBytes).toBe(MAX_OBJECT_BACKDROP_BYTES);
 });
 
-test('agotar el presupuesto del fondo es un error', () => {
-  const surface = createTransparentSurface(64, 64);
-  const backdrop = createObjectBackdrop(surface.width, { remainingBytes: 0 });
-  expect(() => recallBackdrop(backdrop, surface, 0, 0, undefined)).toThrow(RasterError);
+test('el fondo reserva la superficie entera y la devuelve al cerrarse', () => {
+  const budget = createBackdropBudget(100, 100);
+  const initial = budget.remainingBytes;
+  const backdrop = createObjectBackdrop(100, 100, budget);
+  expect(budget.remainingBytes).toBeLessThan(initial);
+  if (backdrop !== undefined) releaseObjectBackdrop(backdrop, budget);
+  expect(budget.remainingBytes).toBe(initial);
+});
+
+test('si no cabe la superficie entera no hay fondo', () => {
+  expect(createObjectBackdrop(64, 64, { remainingBytes: 0 })).toBeUndefined();
 });

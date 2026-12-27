@@ -7,12 +7,8 @@ import {
 } from './interpreter-context.ts';
 import { IDENTITY, type Matrix, multiply } from './matrix.ts';
 import type { Operand } from './operand-parser.ts';
-import {
-  endTextKnockout,
-  HORIZONTAL_SCALE_PERCENT,
-  isTextRenderMode,
-  translationMatrix,
-} from './text-state.ts';
+import { HORIZONTAL_SCALE_PERCENT, isTextRenderMode, translationMatrix } from './text-state.ts';
+import { beginTextKnockout, endTextKnockout } from './text-knockout.ts';
 import { resetTextClipAccumulator, takeTextClipPath } from './text-clip.ts';
 import { isStringOperand, showItems } from './text-show.ts';
 
@@ -42,8 +38,7 @@ export const TEXT_HANDLERS: readonly (readonly [string, OperatorHandler])[] = [
 
 function opBeginText(context: InterpreterContext): void {
   resetTextClipAccumulator(context.textObject.clip);
-  endTextKnockout(context.textObject, context.target);
-  context.textObject.knockout = context.graphics.textKnockout;
+  beginTextKnockout(context);
   context.textObject.matrix = IDENTITY;
   context.textObject.lineMatrix = IDENTITY;
 }

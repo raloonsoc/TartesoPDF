@@ -16,6 +16,7 @@ import type { StencilInk } from '../raster/image-draw-pixels.ts';
 import type { PixelWindow } from '../raster/mesh.ts';
 import type { PixelSource } from '../raster/paint-source.ts';
 import { createTransparentSurface, type Surface } from '../raster/surface.ts';
+import type { TilePainter } from './frame-paint.ts';
 import { createMeshCache, createMeshPixelSource, type MeshCache } from './mesh-source.ts';
 
 const MAX_PATTERN_TILE_DIMENSION = 2048;
@@ -57,7 +58,7 @@ export function createPixelSource(
   originX: number,
   originY: number,
   cache: PaintSourceCache,
-  createTileTarget: (surface: Surface) => DrawTarget,
+  paintTile: TilePainter,
   area: PaintArea,
 ): PixelSource {
   const localMatrix = translateSourceMatrix(source.matrix, originX, originY);
@@ -68,7 +69,7 @@ export function createPixelSource(
     }
     return createShadingPixelSource(shading, allowBackground, localMatrix);
   }
-  return createTilingPixelSource(source, localMatrix, cache, createTileTarget, area);
+  return createTilingPixelSource(source, localMatrix, cache, paintTile, area);
 }
 
 export function createStencilInk(
@@ -76,11 +77,11 @@ export function createStencilInk(
   originX: number,
   originY: number,
   cache: PaintSourceCache,
-  createTileTarget: (surface: Surface) => DrawTarget,
+  paintTile: TilePainter,
   area: PaintArea,
 ): StencilInk {
   if (stencil.source === undefined) return { kind: 'color', color: stencil.color };
-  const source = createPixelSource(stencil.source, originX, originY, cache, createTileTarget, area);
+  const source = createPixelSource(stencil.source, originX, originY, cache, paintTile, area);
   return { kind: 'source', source };
 }
 
@@ -123,7 +124,7 @@ function createTilingPixelSource(
   source: TilingPaintSource,
   localMatrix: Matrix,
   cache: PaintSourceCache,
-  createTileTarget: (surface: Surface) => DrawTarget,
+  paintTile: TilePainter,
   area: PaintArea,
 ): PixelSource {
   const pattern = source.pattern;
@@ -157,7 +158,7 @@ function createTilingPixelSource(
       localMatrix,
       inverse,
       area.painted(),
-      createTileTarget,
+      paintTile,
       area.charge,
     );
   }
@@ -176,7 +177,9 @@ function createTilingPixelSource(
       e: -originU * stepScaleX,
       f: (originV + pattern.yStep) * stepScaleY,
     };
-    interpretTilingPattern(pattern, createTileTarget(surface), tileMatrix, source.baseColor);
+    paintTile(surface, (target) => {
+      interpretTilingPattern(pattern, target, tileMatrix, source.baseColor);
+    });
     if (tiles === undefined) {
       tiles = new Map();
       cache.tiles.set(pattern.object, tiles);
@@ -219,7 +222,7 @@ function createWindowPixelSource(
   localMatrix: Matrix,
   inverse: Matrix,
   window: PixelWindow,
-  createTileTarget: (surface: Surface) => DrawTarget,
+  paintTile: TilePainter,
   charge: WorkCharge,
 ): PixelSource {
   const width = window.right - window.left;
@@ -233,7 +236,9 @@ function createWindowPixelSource(
   }
   charge(width * height * WINDOW_PIXEL_WORK);
   const surface = createTransparentSurface(width, height);
-  paintPatternCells(source, localMatrix, inverse, window, createTileTarget(surface), charge);
+  paintTile(surface, (target) => {
+    paintPatternCells(source, localMatrix, inverse, window, target, charge);
+  });
   const pixels = surface.pixels;
   return {
     sample(x, y, out) {

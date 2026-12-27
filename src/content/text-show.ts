@@ -13,6 +13,7 @@ import { fillPatternSource, strokePatternSource } from './paint-selection.ts';
 import { addProblem } from './problem-report.ts';
 import type { DecodedCode, PdfFont, VerticalMetrics } from './simple-font.ts';
 import { appendRunToTextClip } from './text-clip.ts';
+import { startTextKnockout } from './text-knockout.ts';
 import {
   renderModeClips,
   renderModePaintsFill,
@@ -117,7 +118,7 @@ function emitRun(
   const translucent =
     (renderModePaintsFill(graphics.renderMode) && fillPaintFromState(graphics) !== undefined) ||
     (renderModePaintsStroke(graphics.renderMode) && strokePaintFromState(graphics) !== undefined);
-  if (translucent && !hidden) startTextKnockout(context);
+  if (!hidden) startTextKnockout(context, translucent);
   const run: GlyphRun = {
     font,
     codes,
@@ -144,13 +145,6 @@ function emitRun(
   if (hidden) return;
   context.target.showGlyphs(run);
   if (type3 !== undefined && paintsType3(context)) paintType3Run(context, type3, run);
-}
-
-function startTextKnockout(context: InterpreterContext): void {
-  const textObject = context.textObject;
-  if (!textObject.knockout || textObject.knockoutStarted) return;
-  textObject.knockoutStarted = true;
-  context.target.beginObject?.();
 }
 
 function paintsType3(context: InterpreterContext): boolean {

@@ -162,7 +162,7 @@ function readBlendMode(
   return 'normal';
 }
 
-function blendModeFromName(name: string): BlendMode | undefined {
+export function blendModeFromName(name: string): BlendMode | undefined {
   switch (name) {
     case 'Normal':
     case 'Compatible':

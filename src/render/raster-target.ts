@@ -2,6 +2,7 @@ import type { DrawTarget } from '../content/draw-target.ts';
 import type { Matrix } from '../content/matrix.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { intersectPathClip } from '../raster/clip.ts';
+import { createBackdropBudget } from '../raster/object-backdrop.ts';
 import { emptyClip, isEmptyClip } from '../raster/clip-region.ts';
 import type { WorkCharge } from '../raster/coverage.ts';
 import { fillPath as fillRasterPath } from '../raster/fill.ts';
@@ -10,8 +11,8 @@ import { transformPath } from '../raster/path.ts';
 import { RasterError } from '../raster/raster-error.ts';
 import { strokePath as strokeRasterPath } from '../raster/stroke.ts';
 import type { Surface } from '../raster/surface.ts';
-import { pixelSourceFor } from './frame-paint.ts';
-import { beginObject, endObject } from './object-scope.ts';
+import { pixelSourceFor, type TilePainter } from './frame-paint.ts';
+import { beginObject, endObject, releaseObjectScope } from './object-scope.ts';
 import { paintBounds, pathRegion } from './paint-region.ts';
 import { PATH_VERB_WORK, showGlyphRun } from './raster-glyphs.ts';
 import { drawFrameImage } from './raster-images.ts';
@@ -32,9 +33,20 @@ import { createSoftMask } from './soft-mask-layer.ts';
 
 const CLIP_WORK = 256;
 const NO_CHARGE: WorkCharge = () => {};
+const NO_REPORT: (message: string) => void = () => {};
 
-export function createRasterTarget(surface: Surface, charge = NO_CHARGE): DrawTarget {
-  return createTargetState(surface, 0, 0, createSharedRenderState(charge)).target;
+export function createRasterTarget(
+  surface: Surface,
+  charge = NO_CHARGE,
+  report = NO_REPORT,
+  backdropBytes?: number,
+): DrawTarget {
+  const budget =
+    backdropBytes === undefined
+      ? createBackdropBudget(surface.width, surface.height)
+      : { remainingBytes: backdropBytes };
+  const state = createSharedRenderState(charge, budget, report);
+  return createTargetState(surface, 0, 0, state).target;
 }
 
 function createTargetState(
@@ -49,7 +61,14 @@ function createTargetState(
 }
 
 function createTarget(frames: TargetState['frames'], state: SharedRenderState): DrawTarget {
-  const createTileTarget = (tile: Surface) => createTargetState(tile, 0, 0, state).target;
+  const paintTile: TilePainter = (tile, paint) => {
+    const tileState = createTargetState(tile, 0, 0, state);
+    try {
+      paint(tileState.target);
+    } finally {
+      releaseTarget(tileState, state);
+    }
+  };
   const createMaskState = (mask: Surface, originX: number, originY: number) =>
     createTargetState(mask, originX, originY, state);
   return {
@@ -68,7 +87,7 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
       try {
         const devicePath = transformPath(path, localMatrix);
         if (source !== undefined) {
-          const pixelSource = pixelSourceFor(state, source, frame, createTileTarget, () =>
+          const pixelSource = pixelSourceFor(state, source, frame, paintTile, () =>
             pathRegion(paintBounds(frame.surface, frame.clip), devicePath.points),
           );
           fillPathWithSource(
@@ -101,7 +120,7 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
       );
       try {
         const pixelSource =
-          source === undefined ? undefined : pixelSourceFor(state, source, frame, createTileTarget);
+          source === undefined ? undefined : pixelSourceFor(state, source, frame, paintTile);
         strokeRasterPath(
           frame.surface,
           path,
@@ -118,10 +137,10 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
       }
     },
     showGlyphs(run) {
-      showGlyphRun(state, currentFrame(frames), createTileTarget, run);
+      showGlyphRun(state, currentFrame(frames), paintTile, run);
     },
     drawImage(image, matrix, paint, stencil) {
-      drawFrameImage(state, currentFrame(frames), createTileTarget, image, matrix, paint, stencil);
+      drawFrameImage(state, currentFrame(frames), paintTile, image, matrix, paint, stencil);
     },
     paintShading(source, paint) {
       paintFrameShading(state, currentFrame(frames), source, paint);
@@ -181,6 +200,10 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
       return createSoftMask(frames, state, createMaskState, paintMask, options);
     },
   };
+}
+
+function releaseTarget({ frames }: TargetState, state: SharedRenderState): void {
+  for (const frame of frames) releaseObjectScope(frame.object, state.backdropBudget);
 }
 
 function isIdentityMatrix(matrix: Matrix): boolean {

@@ -128,11 +128,11 @@ describe('text knockout', () => {
   });
 });
 
-function countTextObjects(content: string): number {
+function countTextObjects(content: string, state: string = HALF): number {
   const bytes = buildTextPdf({
     fonts: [FONT],
     content,
-    resourcesExtra: `/ExtGState << /GS << ${HALF} >> >>`,
+    resourcesExtra: `/ExtGState << /GS << ${state} >> >>`,
   });
   let begun = 0;
   let open = 0;
@@ -155,7 +155,12 @@ function countTextObjects(content: string): number {
 
 describe('coste del text knockout', () => {
   test('un texto opaco no crea ningún objeto compuesto', () => {
-    expect(countTextObjects(`BT ${OVERLAPPING} 2 Tr (A) Tj ET`)).toBe(0);
+    const opaque = '/ca 1 /CA 1 /BM /Normal /SMask /None';
+    expect(countTextObjects(`/GS gs BT ${OVERLAPPING} 2 Tr (A) Tj ET`, opaque)).toBe(0);
+  });
+
+  test('con transparencia declarada en los recursos, el texto opaco abre uno por si acaso', () => {
+    expect(countTextObjects(`BT ${OVERLAPPING} ET`)).toBe(1);
   });
 
   test('un texto translúcido abre uno solo por objeto de texto', () => {

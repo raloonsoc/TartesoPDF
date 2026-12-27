@@ -4,7 +4,8 @@ import { createGraphicsStateStack, type GraphicsState } from './graphics-state.t
 import type { InterpreterContext } from './interpreter-context.ts';
 import { createMarkedContent } from './marked-content.ts';
 import { createPathState } from './path-builder.ts';
-import { createTextObjectState, endTextKnockout } from './text-state.ts';
+import { endTextKnockout } from './text-knockout.ts';
+import { createTextObjectState } from './text-state.ts';
 
 export type NestedScope = {
   readonly graphics: GraphicsState;
