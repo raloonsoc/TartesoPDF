@@ -137,19 +137,28 @@ test.each([
   expect(report.problems.join()).not.toContain('Operandos incorrectos');
 });
 
-test('muchos operadores dentro de un array se descartan sin acumular avisos ni elementos', () => {
+test('muchos operadores dentro de un array se descartan sin perder sus elementos buenos', () => {
   const operators = 'Tc '.repeat(HOSTILE_REPETITIONS * 4);
 
-  const { report } = interpretContent({ contents: [`[${operators}] 0 d 0 0 1 1 re S`] });
+  const { recording, report } = interpretContent({
+    contents: [`BT /F1 10 Tf [(a) ${operators} (b)] TJ ET`],
+    resources: HELVETICA_RESOURCES,
+  });
 
+  expect(recording.runs.flatMap((run) => [...run.codes])).toEqual([0x61, 0x62]);
   expect(report.problems.length).toBeLessThanOrEqual(100);
 }, 2000);
 
-function pdfWithOffsets(objects: readonly string[], gap: string, shift: number): Uint8Array {
+function pdfWithOffsets(
+  objects: readonly string[],
+  gap: string,
+  shift: number,
+  shifted = 0,
+): Uint8Array {
   const header = `%PDF-1.7\n${gap}`;
   const body = objects.join('');
   const rows = offsetsOf(objects, header)
-    .map((offset, index) => xrefRow(index === 0 ? offset + shift : offset))
+    .map((offset, index) => xrefRow(index === shifted ? offset + shift : offset))
     .join('');
   const table = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${rows}`;
   const trailer = `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\n`;
@@ -167,6 +176,10 @@ test('un objeto pegado a la marca binaria de la cabecera sin su % se lee', () =>
 
 test('un desplazamiento que apunta al salto de línea anterior al objeto se admite', () => {
   expectOnePage(pdfWithOffsets([CATALOG, PAGES, PAGE], '%\r\n\r\n', -2));
+});
+
+test('un desplazamiento que apunta al salto de línea que sigue a un endobj se admite', () => {
+  expectOnePage(pdfWithOffsets([CATALOG, PAGES, PAGE], '%\n', -1, 1));
 });
 
 test.each([
@@ -204,6 +217,8 @@ test.each([
   ['el espacio anterior al objeto', ' ', ' 3 0 obj'],
   ['una palabra tras un % que no abre la línea', '50% x', '3 0 obj'],
   ['bytes altos dentro de una cadena', '\n\xee\xd6', '3 0 obj'],
+  ['un salto de línea dentro de una cadena', '\n', '\n3 0 obj'],
+  ['un comentario aparente dentro de una cadena', '\n%x', '3 0 obj'],
 ])('un desplazamiento erróneo que cae en %s reconstruye la xref', (_, holder, fakeStart) => {
   const document = openDocument(pdfWithFakeCatalog(holder, fakeStart));
 
@@ -269,4 +284,52 @@ test('otros restos en un objeto comprimido siguen siendo un error', () => {
   const document = CosDocument.open(compressedCatalogPdf('<< /Pages 2 0 R >>\nendobj sobra'));
 
   expect(() => document.resolve(reference(1))).toThrow(PdfError);
+});
+
+function numberedObject(number: number): string {
+  return `${number} 0 obj\n${number * 11}\nendobj\n`;
+}
+
+const FREE_HEAD = '0000000000 65535 f \n';
+
+function tablePdf(table: (first: string, second: string) => string): Uint8Array {
+  const header = '%PDF-1.7\n';
+  const objects = [numberedObject(1), numberedObject(2), numberedObject(3)];
+  const [first = 0, second = 0] = offsetsOf(objects, header);
+  const body = objects.join('');
+  const xref = `xref\n${table(xrefRow(first), xrefRow(second))}trailer\n<< /Size 4 >>\n`;
+  return latin1(`${header}${body}${xref}startxref\n${header.length + body.length}\n%%EOF\n`);
+}
+
+function resolved(bytes: Uint8Array, numbers: readonly number[]): unknown[] {
+  const document = CosDocument.open(bytes);
+  return numbers.map((number) => document.resolve(reference(number)));
+}
+
+test.each([
+  ['otra subsección detrás', '3 1\n'],
+  ['una subsección del objeto 0 detrás', `0 1\n${FREE_HEAD}3 1\n`],
+])('una subsección desde 1 bien numerada no se desplaza con %s', (_, next) => {
+  const bytes = tablePdf((_first, second) => {
+    const third = xrefRow(9 + numberedObject(1).length + numberedObject(2).length);
+    return `1 2\n${FREE_HEAD}${second}${next}${third}`;
+  });
+
+  expect(resolved(bytes, [2, 3])).toEqual([22, 33]);
+});
+
+test('una subsección desplazada no pisa la que la sigue', () => {
+  const bytes = tablePdf((first, second) => `1 2\n${FREE_HEAD}${first}2 1\n${second}`);
+
+  expect(resolved(bytes, [1, 2])).toEqual([11, 22]);
+});
+
+test.each([
+  ['apunta fuera del fichero', xrefRow(9_999_999)],
+  ['no apunta a un objeto', xrefRow(0)],
+  ['no existe', FREE_HEAD],
+])('una subsección desde 1 no se desplaza si su primera fila en uso %s', (_, row) => {
+  const bytes = tablePdf((_first, second) => `1 2\n${FREE_HEAD}${row}2 1\n${second}`);
+
+  expect(resolved(bytes, [0, 2])).toEqual([null, 22]);
 });

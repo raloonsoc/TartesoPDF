@@ -15,9 +15,10 @@ const CHUNK_SIZE = 4096;
 const NUMBER_PATTERN = /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/;
 const END_OF_OBJECT = 'endobj';
 const MAX_LINE_ENDING_BYTES_BEFORE_OBJECT = 4;
-const MAX_COMMENT_LINE_BYTES = 128;
+const MAX_WHITESPACE_BEFORE_OBJECT = 64;
+const MAX_HEADER_BYTES = 1024;
+const MAX_BINARY_MARKER_END = 160;
 const PERCENT = 0x25;
-const MAX_HEADER_LINE_BYTES = 32;
 const FIRST_NON_ASCII_BYTE = 0x80;
 const PLUS = 0x2b;
 const MINUS = 0x2d;
@@ -149,33 +150,43 @@ export class Lexer {
   }
 
   seekUnsignedIntegerStart(): boolean {
-    const limit = this.position + MAX_LINE_ENDING_BYTES_BEFORE_OBJECT;
+    const origin = this.position;
+    const limit = origin + MAX_LINE_ENDING_BYTES_BEFORE_OBJECT;
     while (this.position < limit && isLineEnding(this.bytes[this.position])) this.position += 1;
     if (!isDigit(this.bytes[this.position])) return false;
+    if (this.position > origin) return this.followsEndOfObject() || this.followsFileHeader();
     const previous = this.bytes[this.position - 1];
-    return isTokenBoundary(previous) || (!isNumberByte(previous) && this.isInHeaderOrCommentLine());
+    return isTokenBoundary(previous) || (!isNumberByte(previous) && this.isOnBinaryMarkerLine());
   }
 
-  private isInHeaderOrCommentLine(): boolean {
-    const limit = this.position - MAX_COMMENT_LINE_BYTES;
-    for (let start = this.position; start > limit; start -= 1) {
-      const previous = this.bytes[start - 1];
-      if (previous === undefined || isLineEnding(previous)) {
-        return this.bytes[start] === PERCENT || this.isBinaryMarkerWithoutPercent(start);
-      }
-    }
-    return false;
+  private followsEndOfObject(): boolean {
+    const limit = Math.max(0, this.position - MAX_WHITESPACE_BEFORE_OBJECT);
+    let end = this.position;
+    while (end > limit && isWhitespace(this.bytes[end - 1] ?? 0)) end -= 1;
+    const start = end - END_OF_OBJECT.length;
+    return start >= 0 && latin1(this.bytes, start, end) === END_OF_OBJECT;
   }
 
-  private isBinaryMarkerWithoutPercent(start: number): boolean {
-    if (start > MAX_HEADER_LINE_BYTES || this.bytes[0] !== PERCENT) return false;
-    const header = this.bytes.subarray(0, start);
+  private followsFileHeader(): boolean {
+    if (this.position > MAX_HEADER_BYTES || this.bytes[0] !== PERCENT) return false;
+    return this.bytes
+      .subarray(0, this.position)
+      .every(
+        (byte, index, header) =>
+          (index > 0 && !isLineEnding(header[index - 1])) || byte === PERCENT || isLineEnding(byte),
+      );
+  }
+
+  private isOnBinaryMarkerLine(): boolean {
+    if (this.position > MAX_BINARY_MARKER_END || this.bytes[0] !== PERCENT) return false;
+    const header = this.bytes.subarray(0, this.position);
     const headerEnd = header.findIndex(isLineEnding);
-    return (
-      headerEnd >= 0 &&
-      header.subarray(headerEnd).every(isLineEnding) &&
-      this.bytes.subarray(start, this.position).every((byte) => byte >= FIRST_NON_ASCII_BYTE)
-    );
+    if (headerEnd < 0) return false;
+    let start = headerEnd;
+    while (isLineEnding(header[start])) start += 1;
+    const line = header.subarray(start);
+    if (line.some(isLineEnding)) return false;
+    return line[0] === PERCENT || line.every((byte) => byte >= FIRST_NON_ASCII_BYTE);
   }
 
   tryReadUnsignedInteger(): number | undefined {

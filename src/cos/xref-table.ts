@@ -1,27 +1,31 @@
-import type { Lexer } from './lexer.ts';
+import { Lexer } from './lexer.ts';
 import { ObjectParser } from './object-parser.ts';
 import type { PdfDictionary } from './objects.ts';
 import { PdfError } from './pdf-error.ts';
 import { XrefEntries } from './xref-entries.ts';
 import type { XrefEntryBudget } from './xref-section.ts';
 
-const HEAD_GENERATION = 65_535;
+const MAX_OBJECT_HEADER_BYTES = 64;
 
 export type XrefSection = {
   entries: XrefEntries;
   trailer: PdfDictionary;
 };
 
-export function readXrefTable(lexer: Lexer, budget: XrefEntryBudget): XrefSection {
+export function readXrefTable(
+  bytes: Uint8Array,
+  lexer: Lexer,
+  budget: XrefEntryBudget,
+): XrefSection {
   const entries = new XrefEntries();
   let isFirst = true;
-  let shiftedRows = 0;
   while (!lexer.consumeKeyword('trailer')) {
-    const start = readInteger(lexer);
+    const declared = readInteger(lexer);
     const count = readInteger(lexer);
-    if (isFirst && start === 1 && startsWithHeadOfFreeList(lexer)) shiftedRows = count;
+    budget.reserve(declared, count);
+    const misnumbered = isFirst && declared === 1 && isOneTooHigh(bytes, lexer, declared, count);
+    const start = misnumbered ? declared - 1 : declared;
     isFirst = false;
-    budget.reserve(start, count);
     for (let number = start; number < start + count; number += 1) {
       budget.visit(number);
       const offset = readInteger(lexer);
@@ -36,31 +40,30 @@ export function readXrefTable(lexer: Lexer, budget: XrefEntryBudget): XrefSectio
   if (typeof trailer !== 'object' || trailer === null || trailer.kind !== 'dictionary') {
     throw new PdfError('Se esperaba el diccionario del tráiler', lexer.position);
   }
-  const isUpdate = trailer.entries.has('Prev') || trailer.entries.has('XRefStm');
-  if (shiftedRows === 0 || isUpdate) return { entries, trailer };
-  return { entries: renumberFromZero(entries, shiftedRows, budget), trailer };
+  return { entries, trailer };
 }
 
-function renumberFromZero(
-  entries: XrefEntries,
-  rows: number,
-  budget: XrefEntryBudget,
-): XrefEntries {
-  const renumbered = new XrefEntries();
-  for (const [number, entry] of entries.entries()) {
-    budget.visit(number);
-    renumbered.set(number <= rows ? number - 1 : number, entry);
-  }
-  return renumbered;
-}
-
-function startsWithHeadOfFreeList(lexer: Lexer): boolean {
+function isOneTooHigh(bytes: Uint8Array, lexer: Lexer, declared: number, count: number): boolean {
   const { position } = lexer;
-  const offset = lexer.tryReadUnsignedInteger();
-  const generation = lexer.tryReadUnsignedInteger();
-  const found = offset === 0 && generation === HEAD_GENERATION && lexer.consumeKeyword('f');
+  let found = false;
+  for (let row = 0; row < count; row += 1) {
+    const offset = lexer.tryReadUnsignedInteger();
+    const generation = lexer.tryReadUnsignedInteger();
+    if (offset === undefined || generation === undefined) break;
+    if (lexer.consumeKeyword('f')) continue;
+    if (lexer.consumeKeyword('n')) found = writtenNumber(bytes, offset) === declared + row - 1;
+    break;
+  }
   lexer.position = position;
   return found;
+}
+
+function writtenNumber(bytes: Uint8Array, offset: number): number | undefined {
+  if (offset >= bytes.length) return undefined;
+  const header = new Lexer(bytes.subarray(offset, offset + MAX_OBJECT_HEADER_BYTES));
+  const number = header.tryReadUnsignedInteger();
+  const generation = header.tryReadUnsignedInteger();
+  return generation !== undefined && header.consumeKeyword('obj') ? number : undefined;
 }
 
 function readInteger(lexer: Lexer): number {
