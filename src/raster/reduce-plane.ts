@@ -59,7 +59,7 @@ export type Reduction = {
   readonly validRows: number;
 };
 
-const imageReductions = new WeakMap<RasterImage, Map<string, Reduction>>();
+const imageReductions: ReductionCache = new WeakMap();
 
 export function reduceImage(
   image: RasterImage,
@@ -68,9 +68,7 @@ export function reduceImage(
   charge?: WorkCharge,
   channels = imageChannels(image),
 ): Reduction {
-  const bySize = imageReductions.get(image) ?? new Map<string, Reduction>();
-  const key = `${width}x${height}`;
-  const known = bySize.get(key);
+  const known = knownReduction(imageReductions, image, width, height);
   if (known !== undefined) return known;
   const { data, sourceRows } = averageRows(image, width, height, channels, charge);
   const rowBytes = width * channels;
@@ -83,23 +81,34 @@ export function reduceImage(
     },
     validRows: (sourceRows * height) / image.height,
   };
-  remember(bySize, key, reduction, data.length);
-  imageReductions.set(image, bySize);
+  rememberReduction(imageReductions, image, reduction);
   return reduction;
 }
 
-function remember(
-  bySize: Map<string, Reduction>,
-  key: string,
+export type ReductionCache = WeakMap<RasterImage, Map<string, Reduction>>;
+
+export function knownReduction(
+  cache: ReductionCache,
+  source: RasterImage,
+  width: number,
+  height: number,
+): Reduction | undefined {
+  return cache.get(source)?.get(`${width}x${height}`);
+}
+
+export function rememberReduction(
+  cache: ReductionCache,
+  source: RasterImage,
   reduction: Reduction,
-  bytes: number,
 ): void {
-  let kept = bytes;
-  for (const { image } of bySize.values()) {
+  const bySize = cache.get(source) ?? new Map<string, Reduction>();
+  let kept = 0;
+  for (const { image } of [reduction, ...bySize.values()]) {
     kept += image.width * image.height * imageChannels(image);
   }
   if (kept > MAX_BUFFERED_SOURCE_BYTES) bySize.clear();
-  bySize.set(key, reduction);
+  bySize.set(`${reduction.image.width}x${reduction.image.height}`, reduction);
+  cache.set(source, bySize);
 }
 
 function averageRows(
@@ -197,6 +206,10 @@ function addRow(
   }
 }
 
-function* planeRows(data: Uint8Array, rowBytes: number, height: number): Generator<Uint8Array> {
+export function* planeRows(
+  data: Uint8Array,
+  rowBytes: number,
+  height: number,
+): Generator<Uint8Array> {
   for (let y = 0; y < height; y++) yield data.subarray(y * rowBytes, (y + 1) * rowBytes);
 }

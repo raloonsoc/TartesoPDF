@@ -50,9 +50,20 @@ export function drawImage(
   const determinant = matrix.a * matrix.d - matrix.b * matrix.c;
   if (!Number.isFinite(determinant)) throw new RasterError('Determinante de imagen no finito');
   if (determinant === 0) throw new RasterError('La matriz de imagen es singular');
+  const { coverage } = image;
+  if (
+    coverage !== undefined &&
+    (!Number.isInteger(coverage.width) ||
+      !Number.isInteger(coverage.height) ||
+      coverage.width < 1 ||
+      coverage.height < 1)
+  ) {
+    throw new RasterError('La máscara de la imagen tiene dimensiones no válidas');
+  }
   const orientation = matrixOrientation(matrix);
   if (orientation === 'oblique') {
-    const fitted = reduceOversampled(image, matrix, charge);
+    const fitted = reduceOversampled(surface, image, matrix, charge, clip);
+    if (fitted === undefined) return;
     drawOriented(surface, fitted.image, fitted.matrix, orientation, charge, clip, paint, ink);
     return;
   }
@@ -71,14 +82,6 @@ function drawOriented(
 ): void {
   const { coverage } = image;
   if (coverage !== undefined) {
-    if (
-      !Number.isInteger(coverage.width) ||
-      !Number.isInteger(coverage.height) ||
-      coverage.width < 1 ||
-      coverage.height < 1
-    ) {
-      throw new RasterError('La máscara de la imagen tiene dimensiones no válidas');
-    }
     drawCovered(surface, image, coverage, matrix, orientation, charge, clip, paint, ink);
     return;
   }
