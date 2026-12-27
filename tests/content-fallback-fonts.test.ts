@@ -179,6 +179,44 @@ describe('Fuentes estándar sin incrustar: dibujo completo', () => {
     }
   });
 
+  test('separa las palabras cuando /Differences deja el espacio en /.notdef', () => {
+    const items = pageText(
+      [
+        standardFont('Times-Roman', {
+          encoding: '<< /Type /Encoding /Differences [32 /.notdef] >>',
+        }),
+      ],
+      'BT /F1 10 Tf 10 20 Td (a b) Tj ET',
+    );
+    const last = items.at(-1);
+    expect(last?.x).toBeCloseTo(10 + 4.44 + 2.5, 5);
+  });
+
+  test('no dibuja un /.notdef explícito aunque /ToUnicode le asigne texto', () => {
+    const overrides = {
+      encoding: '<< /Type /Encoding /Differences [65 /.notdef] >>',
+      toUnicode: '1 beginbfchar <41> <0058> endbfchar',
+    };
+    const { document, result } = renderSingleFontText(
+      'Helvetica',
+      'BT /F1 40 Tf 10 25 Td (A) Tj ET',
+      overrides,
+    );
+    expect(countInk(result.surface)).toBe(0);
+    expect(document.pageText(0).glyphs.map((item) => item.text)).toEqual(['X']);
+  });
+
+  test('estrecha el glifo de Times que no cabe en su avance estándar', () => {
+    const { result } = renderSingleFontText(
+      'Times-Roman',
+      'BT /F1 100 Tf 10 50 Td (+) Tj ET',
+      {},
+      { mediaBox: '[0 0 200 200]', longSide: 200 },
+    );
+    expect(hasInkInColumns(result.surface, 10, 66.4)).toBe(true);
+    expect(hasInkInColumns(result.surface, 68, 200)).toBe(false);
+  });
+
   test('dibuja con todas las fuentes estándar en una misma página', () => {
     const lines = ['Helvetica', 'Times-Roman', 'Courier'].map(
       (_, index) =>

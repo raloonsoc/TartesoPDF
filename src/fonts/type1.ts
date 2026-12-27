@@ -4,7 +4,7 @@ import type { Outline } from './outline.ts';
 import type { OutlineFont } from './outline-font.ts';
 import { runType1Charstring } from './type-1-charstring.ts';
 import type { SeacOutlines } from './type-2-charstring.ts';
-import { readType1Program } from './type1-program.ts';
+import { type FontTransform, readType1Program } from './type1-program.ts';
 
 const MAX_SEAC_DEPTH = 8;
 const BYTE_COUNT = 256;
@@ -15,10 +15,23 @@ type GlyphResult = {
   readonly advanceWidth: number;
 };
 
+function transformOutline(outline: Outline, transform: FontTransform): Outline {
+  const [a, b, c, d, e, f] = transform;
+  const points = outline.points.slice();
+  for (let index = 0; index < points.length; index += 2) {
+    const x = points[index] ?? 0;
+    const y = points[index + 1] ?? 0;
+    points[index] = a * x + c * y + e;
+    points[index + 1] = b * x + d * y + f;
+  }
+  return { verbs: outline.verbs, points };
+}
+
 export function parseType1(input: Uint8Array): OutlineFont {
   const program = readType1Program(input);
   const { subrs, glyphNames, glyphByName, charStrings, encodingNames, codeToGlyph, unitsPerEm } =
     program;
+  const { transform } = program;
   const standard = baseEncoding('StandardEncoding');
   const cache = new Map<number, GlyphResult>();
   const activeGlyphs = new Set<number>();
@@ -102,7 +115,8 @@ export function parseType1(input: Uint8Array): OutlineFont {
     },
     outline(glyph: number): Outline {
       if (!glyphIsValid(glyph)) return EMPTY_OUTLINE;
-      return runGlyph(glyph, 0).outline;
+      const { outline } = runGlyph(glyph, 0);
+      return transform === undefined ? outline : transformOutline(outline, transform);
     },
   };
 }

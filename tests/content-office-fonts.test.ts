@@ -59,7 +59,7 @@ const SAME_AS_STANDARD: Readonly<Record<string, readonly string[]>> = {
   ],
   'Helvetica-Bold': ['ABCDEF+Tahoma,Bold', 'Verdana-Bold', 'Calibri,Bold'],
   'Helvetica-BoldOblique': ['Calibri-BoldItalic', 'Verdana,BoldItalic'],
-  'Times-Roman': [
+  TimesNewRoman: [
     'Cambria',
     'Georgia',
     'Garamond',
@@ -72,7 +72,7 @@ const SAME_AS_STANDARD: Readonly<Record<string, readonly string[]>> = {
     'MS-Mincho',
     'SimSun',
   ],
-  'Times-Italic': ['Georgia-Italic', 'Cambria,Italic'],
+  'TimesNewRoman,Italic': ['Georgia-Italic', 'Cambria,Italic'],
   Courier: ['Consolas', 'LucidaConsole', 'LucidaSansTypewriter', 'Monaco', 'DejaVuSansMono'],
 };
 
@@ -101,8 +101,10 @@ describe('Familias de oficina sin programa incrustado', () => {
 
   test('el descriptor decide el estilo cuando el nombre no dice nada', () => {
     expect(pixelsOf('Tahoma', { fontWeight: 700 }).equals(pixelsOf('Helvetica-Bold'))).toBe(true);
-    expect(pixelsOf('Cambria', { italicAngle: -12 }).equals(pixelsOf('Times-Italic'))).toBe(true);
-    expect(pixelsOf('FuenteRara', { flags: 2 }).equals(pixelsOf('Times-Roman'))).toBe(true);
+    expect(pixelsOf('Cambria', { italicAngle: -12 }).equals(pixelsOf('TimesNewRoman,Italic'))).toBe(
+      true,
+    );
+    expect(pixelsOf('FuenteRara', { flags: 2 }).equals(pixelsOf('TimesNewRoman'))).toBe(true);
     expect(pixelsOf('FuenteRara', { flags: 1 }).equals(pixelsOf('Courier'))).toBe(true);
   });
 });

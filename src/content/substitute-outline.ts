@@ -22,7 +22,10 @@ export function substituteOutline(
 ): Path | undefined {
   const path = scaleOutline(found.font.unitsPerEm, found.font.outline(found.glyph));
   if (path === undefined) return undefined;
-  const stretched = stretchOutline(path, stretchFor(found, pdfAdvance));
+  const stretched = stretchOutline(
+    path,
+    stretchFor(found, pdfAdvance ?? found.standardAdvance?.()),
+  );
   return found.emboldening === undefined
     ? stretched
     : emboldenOutline(stretched, found.emboldening, DENSE_PERIMETER_EM);

@@ -1,9 +1,15 @@
 import { baseEncoding } from './encodings.ts';
-import { type FallbackAssetId, readFallbackAsset } from './fallback-assets.ts';
-import { type Family, familyFromName, styleFromName, type TextFamily } from './font-family.ts';
+import type { FallbackAssetId } from './fallback-assets.ts';
+import { glyphFromChain, glyphFromNames } from './fallback-face.ts';
+import {
+  compactFontName,
+  type Family,
+  familyFromName,
+  styleFromName,
+  type TextFamily,
+} from './font-family.ts';
 import { unicodeForGlyphName } from './glyph-names.ts';
 import type { Outline } from './outline.ts';
-import { glyphForUnicodeCodePoint } from './simple-truetype.ts';
 import {
   builtInEncodingName,
   builtInEncodingUnicode,
@@ -12,7 +18,6 @@ import {
   type StandardBuiltInEncoding,
   symbolOrDingbatUnicodeForName,
 } from './standard-encodings.ts';
-import { type TrueTypeFont, parseTrueType } from './truetype.ts';
 
 export type UnicodeFallbackFont = {
   glyphForUnicode(text: string): FallbackGlyph | undefined;
@@ -47,6 +52,7 @@ export type FallbackGlyph = {
   readonly font: FallbackFontProgram;
   readonly glyph: number;
   readonly emboldening?: number;
+  readonly standardAdvance?: () => number | undefined;
 };
 
 export type StandardFallbackRequest = {
@@ -55,6 +61,7 @@ export type StandardFallbackRequest = {
   readonly flags: number | undefined;
   readonly fontWeight: number | undefined;
   readonly italicAngle: number | undefined;
+  readonly stemV: number | undefined;
   readonly readable: boolean;
 };
 
@@ -67,11 +74,9 @@ const FLAG_NONSYMBOLIC = 32;
 const FLAG_ITALIC = 64;
 const FLAG_FORCE_BOLD = 1 << 18;
 const BOLD_WEIGHT_THRESHOLD = 600;
+const BOLD_STEM_THRESHOLD = 120;
 const CODE_LIMIT = 256;
 const WIDTH_UNITS = 1000;
-const MAX_UNICODE = 0x10ffff;
-const SURROGATE_START = 0xd800;
-const SURROGATE_END = 0xdfff;
 const MAX_FONT_NAME_LENGTH = 256;
 
 const SYMBOL_DRAWING_ALIAS_NAMES: ReadonlyMap<string, number> = new Map([
@@ -127,6 +132,15 @@ const FAMILY_ASSETS: Readonly<Record<TextFamily, Readonly<Record<TextStyle, Fall
   },
 };
 
+const TIMES_NAME = /^(?:times(?!newroman)|nimbusrom)/;
+
+const TIMES_ASSETS: Readonly<Record<TextStyle, FallbackAssetId>> = {
+  regular: 'XITS-Regular',
+  bold: 'XITS-Bold',
+  italic: 'XITS-Italic',
+  boldItalic: 'XITS-BoldItalic',
+};
+
 const SYMBOL_CHAIN: readonly FallbackAssetId[] = [
   'NotoSansMath-Regular',
   'NotoSansSymbols',
@@ -147,28 +161,8 @@ const PICTOGRAPH_CHAIN: readonly FallbackAssetId[] = [
   'LiberationSans-Regular',
 ];
 
-const parsedFonts = new Map<FallbackAssetId, TrueTypeFont>();
-
-function loadTrueTypeAsset(asset: FallbackAssetId): TrueTypeFont {
-  const cached = parsedFonts.get(asset);
-  if (cached !== undefined) return cached;
-  const font = parseTrueType(readFallbackAsset(asset));
-  parsedFonts.set(asset, font);
-  return font;
-}
-
 function isFiniteNumber(value: number | undefined): value is number {
   return value !== undefined && Number.isFinite(value);
-}
-
-function singleCodePoint(text: string): number | undefined {
-  const first = text.codePointAt(0);
-  if (first === undefined) return undefined;
-  const expectedLength = first > 0xffff ? 2 : 1;
-  if (text.length !== expectedLength) return undefined;
-  if (first >= SURROGATE_START && first <= SURROGATE_END) return undefined;
-  if (first < 0 || first > MAX_UNICODE) return undefined;
-  return first;
 }
 
 function unicodeForFallbackName(
@@ -195,20 +189,6 @@ function builtInCodeUnicode(
   return builtInEncodingUnicode(kind, code);
 }
 
-function glyphFromChain(
-  chain: readonly FallbackAssetId[],
-  text: string,
-): FallbackGlyph | undefined {
-  const codePoint = singleCodePoint(text);
-  if (codePoint === undefined) return undefined;
-  for (const asset of chain) {
-    const font = loadTrueTypeAsset(asset);
-    const glyph = glyphForUnicodeCodePoint(font, codePoint);
-    if (glyph !== 0) return { font, glyph };
-  }
-  return undefined;
-}
-
 export function symbolGlyphForUnicode(text: string): FallbackGlyph | undefined {
   return glyphFromChain(PICTOGRAPH_CHAIN, text);
 }
@@ -217,6 +197,7 @@ function createStandardFallback(
   chain: readonly FallbackAssetId[],
   builtInEncoding: StandardBuiltInEncoding | undefined,
   knownFamily: boolean,
+  metrics?: FallbackAssetId,
 ): StandardFallbackFont {
   const glyphCache = new Map<number, FallbackGlyph | undefined>();
   const advanceCache = new Map<number, number | undefined>();
@@ -232,7 +213,7 @@ function createStandardFallback(
   }
 
   function glyphForUnicodeUncached(text: string): FallbackGlyph | undefined {
-    return glyphFromChain(chain, text);
+    return glyphFromChain(chain, text, metrics);
   }
 
   function unicodeForCode(
@@ -274,12 +255,7 @@ function createStandardFallback(
         provided !== undefined && provided.length > 0
           ? provided
           : baseEncoding('StandardEncoding')[code];
-      const asset = chain[0];
-      if (name !== undefined && asset !== undefined) {
-        const font = loadTrueTypeAsset(asset);
-        const fromPost = font.glyphForName(name);
-        if (fromPost !== undefined && fromPost !== 0) glyph = { font, glyph: fromPost };
-      }
+      if (name !== undefined) glyph = glyphFromNames(chain, name, metrics);
     }
     glyphCache.set(code, glyph);
     return glyph;
@@ -300,11 +276,14 @@ function createStandardFallback(
         return advance;
       }
     }
-    const glyph = glyphForCode(code, names);
+    let glyph = glyphForCode(code, names);
+    if (glyph === undefined && builtInEncoding === undefined && names?.[code] === '.notdef') {
+      glyph = glyphForUnicodeUncached(' ');
+    }
     let width: number | undefined;
     if (glyph !== undefined) {
-      const rounded = (glyph.font.advanceWidth(glyph.glyph) * WIDTH_UNITS) / glyph.font.unitsPerEm;
-      width = Math.round(rounded) / WIDTH_UNITS;
+      const natural = glyph.font.advanceWidth(glyph.glyph) / glyph.font.unitsPerEm;
+      width = Math.round((glyph.standardAdvance?.() ?? natural) * WIDTH_UNITS) / WIDTH_UNITS;
     }
     advanceCache.set(code, width);
     return width;
@@ -338,10 +317,12 @@ export function resolveStandardFallback(
     }
   }
   let family: Family | undefined;
+  let familyName = '';
   for (const name of candidateNames) {
     const detected = familyFromName(name);
     if (detected !== undefined) {
       family = detected;
+      familyName = name;
       break;
     }
   }
@@ -363,6 +344,7 @@ export function resolveStandardFallback(
   }
   const descriptorBold =
     (isFiniteNumber(request.fontWeight) && request.fontWeight >= BOLD_WEIGHT_THRESHOLD) ||
+    (!knownFamily && isFiniteNumber(request.stemV) && request.stemV >= BOLD_STEM_THRESHOLD) ||
     (flags !== undefined && (flags & FLAG_FORCE_BOLD) !== 0);
   const descriptorItalic =
     (isFiniteNumber(request.italicAngle) && Math.abs(request.italicAngle) > 0) ||
@@ -371,5 +353,8 @@ export function resolveStandardFallback(
   const italic = nameItalic || descriptorItalic;
   const style: TextStyle = bold ? (italic ? 'boldItalic' : 'bold') : italic ? 'italic' : 'regular';
   const asset = FAMILY_ASSETS[family][style];
-  return createStandardFallback([asset], undefined, knownFamily);
+  if (family !== 'serif' || !TIMES_NAME.test(compactFontName(familyName))) {
+    return createStandardFallback([asset], undefined, knownFamily);
+  }
+  return createStandardFallback([TIMES_ASSETS[style], asset], undefined, knownFamily, asset);
 }

@@ -254,6 +254,7 @@ class SimpleFont implements PdfFont {
   }
 
   private fallbackOutline(code: number, substitute: Substitute): Path | undefined {
+    if (substitute.encodingNames?.[code] === '.notdef') return undefined;
     try {
       const found = this.fallbackGlyph(code, substitute);
       if (found === undefined) return undefined;

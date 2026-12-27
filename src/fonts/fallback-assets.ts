@@ -28,6 +28,10 @@ import liberationSerifRegular from './fallback/LiberationSerif-Regular.ttf' with
 import notoSansMathRegular from './fallback/NotoSansMath-Regular.ttf' with { type: 'file' };
 import notoSansSymbols from './fallback/NotoSansSymbols.ttf' with { type: 'file' };
 import notoSansSymbols2Regular from './fallback/NotoSansSymbols2-Regular.ttf' with { type: 'file' };
+import xitsRegular from './fallback/XITS-Regular.otf' with { type: 'file' };
+import xitsBold from './fallback/XITS-Bold.otf' with { type: 'file' };
+import xitsItalic from './fallback/XITS-Italic.otf' with { type: 'file' };
+import xitsBoldItalic from './fallback/XITS-BoldItalic.otf' with { type: 'file' };
 import { FontError } from './font-error.ts';
 
 const ASSET_PATHS = {
@@ -43,6 +47,10 @@ const ASSET_PATHS = {
   'LiberationMono-Bold': liberationMonoBold,
   'LiberationMono-Italic': liberationMonoItalic,
   'LiberationMono-BoldItalic': liberationMonoBoldItalic,
+  'XITS-Regular': xitsRegular,
+  'XITS-Bold': xitsBold,
+  'XITS-Italic': xitsItalic,
+  'XITS-BoldItalic': xitsBoldItalic,
   'NotoSansMath-Regular': notoSansMathRegular,
   NotoSansSymbols: notoSansSymbols,
   'NotoSansSymbols2-Regular': notoSansSymbols2Regular,

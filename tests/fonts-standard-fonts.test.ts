@@ -5,6 +5,9 @@ import {
   builtInEncodingUnicode,
   builtInEncodingUnicodeForName,
 } from '../src/fonts/standard-encodings.ts';
+import { parseFontProgram } from '../src/fonts/font-program.ts';
+import { cmapSource } from '../src/fonts/simple-outline.ts';
+import { glyphForUnicodeCodePoint } from '../src/fonts/simple-truetype.ts';
 import {
   resolveStandardFallback,
   type StandardFallbackFont,
@@ -20,6 +23,7 @@ function request(
     descriptorName: undefined,
     flags: undefined,
     fontWeight: undefined,
+    stemV: undefined,
     italicAngle: undefined,
     readable: false,
     ...overrides,
@@ -154,6 +158,28 @@ describe('Selección de fuentes de repuesto estándar', () => {
     ).toBeDefined();
   });
 
+  test('un /StemV grueso hace negrita una fuente de familia desconocida', () => {
+    const heavy = requireFallback(request(['Impact'], { flags: 32, fontWeight: 400, stemV: 204 }));
+    expect(heavy.advanceForCode(105, undefined)).toBe(0.278);
+    const regular = requireFallback(request(['Impact'], { flags: 32, stemV: 88 }));
+    expect(regular.advanceForCode(105, undefined)).toBe(0.222);
+    const known = requireFallback(request(['Helvetica'], { stemV: 204 }));
+    expect(known.advanceForCode(105, undefined)).toBe(0.222);
+  });
+
+  test('un /.notdef avanza lo que el espacio de la fuente', () => {
+    for (const [name, width] of [
+      ['Times-Roman', 0.25],
+      ['Helvetica', 0.278],
+      ['Courier', 0.6],
+    ] as const) {
+      const names = Array.from({ length: 256 }, (_, code) => (code === 32 ? '.notdef' : undefined));
+      const font = requireFallback(request([name]));
+      expect(font.advanceForCode(32, names)).toBe(width);
+      expect(font.glyphForCode(32, names)).toBeUndefined();
+    }
+  });
+
   test('respeta /Encoding y /Differences al resolver Unicode y glifos', () => {
     const text = requireFallback(request(['Helvetica']));
     expect(text.unicodeForCode(65, undefined)).toBe('A');
@@ -220,10 +246,107 @@ describe('Selección de fuentes de repuesto estándar', () => {
   });
 });
 
+function glyphCountOf(file: string): number {
+  const bytes = readFileSync(new URL(`../src/fonts/fallback/${file}`, import.meta.url));
+  return parseFontProgram(new Uint8Array(bytes)).font.glyphCount;
+}
+
+function exitCodeOfCheck(check: string): number {
+  return Bun.spawnSync({ cmd: [process.execPath, 'test', check], cwd: `${import.meta.dir}/..` })
+    .exitCode;
+}
+
+function faceGlyphCount(name: string, text = 'A'): number | undefined {
+  return requireFallback(request([name])).glyphForUnicode(text)?.font.glyphCount;
+}
+
+function outlineOfFile(file: string): number[] {
+  const bytes = readFileSync(new URL(`../src/fonts/fallback/${file}`, import.meta.url));
+  const program = parseFontProgram(new Uint8Array(bytes));
+  const source =
+    program.kind === 'truetype' ? program.font : cmapSource(program.font, program.cmaps);
+  return [...program.font.outline(glyphForUnicodeCodePoint(source, 0x52)).points];
+}
+
+function faceOutline(name: string): number[] {
+  const found = requireFallback(request([name])).glyphForUnicode('R');
+  return found === undefined ? [] : [...found.font.outline(found.glyph).points];
+}
+
+describe('Estilos abreviados de las Nimbus', () => {
+  test('cada abreviatura elige su estilo', () => {
+    const cases = [
+      ['NimbusRomNo9L-Regu', 'XITS-Regular.otf'],
+      ['NimbusRomNo9L-ReguItal', 'XITS-Italic.otf'],
+      ['NimbusRomNo9L-Medi', 'XITS-Bold.otf'],
+      ['ABCDEF+NimbusRomNo9L-MediItal', 'XITS-BoldItalic.otf'],
+      ['NimbusSanL-Regu', 'LiberationSans-Regular.ttf'],
+      ['NimbusSanL-ReguItal', 'LiberationSans-Italic.ttf'],
+      ['NimbusSanL-Bold', 'LiberationSans-Bold.ttf'],
+      ['NimbusSanL-BoldItal', 'LiberationSans-BoldItalic.ttf'],
+      ['NimbusMonL-ReguObli', 'LiberationMono-Italic.ttf'],
+      ['NimbusMonL-Bold', 'LiberationMono-Bold.ttf'],
+      ['NimbusMonL-BoldObli', 'LiberationMono-BoldItalic.ttf'],
+    ] as const;
+    for (const [name, file] of cases) {
+      expect({ name, outline: faceOutline(name) }).toEqual({ name, outline: outlineOfFile(file) });
+    }
+  });
+
+  test('Medium no es negrita y la abreviatura Medi solo vale en las Nimbus', () => {
+    expect(faceOutline('NimbusRoman-Medium')).toEqual(outlineOfFile('XITS-Regular.otf'));
+    for (const name of ['Univers-Medium', 'Roboto-MediumItalic', 'Helvetica-Medi']) {
+      const file = name.endsWith('Italic') ? 'Italic' : 'Regular';
+      expect(faceOutline(name)).toEqual(outlineOfFile(`LiberationSans-${file}.ttf`));
+    }
+  });
+});
+
+describe('Sustituta de Times', () => {
+  test('los cuatro estilos de Times y NimbusRom se dibujan con XITS', () => {
+    const cases = [
+      ['Times-Roman', 'XITS-Regular.otf'],
+      ['Times-Bold', 'XITS-Bold.otf'],
+      ['Times-Italic', 'XITS-Italic.otf'],
+      ['Times-BoldItalic', 'XITS-BoldItalic.otf'],
+      ['ABCDEF+Times,Bold', 'XITS-Bold.otf'],
+      ['NimbusRomNo9L-Regu', 'XITS-Regular.otf'],
+      ['NimbusRoman-BoldItalic', 'XITS-BoldItalic.otf'],
+    ] as const;
+    for (const [name, file] of cases) expect(faceGlyphCount(name)).toBe(glyphCountOf(file));
+  });
+
+  test('TimesNewRoman y las demás serif siguen con Liberation Serif', () => {
+    const regular = glyphCountOf('LiberationSerif-Regular.ttf');
+    for (const name of ['TimesNewRoman', 'TimesNewRomanPSMT', 'Times New Roman', 'Georgia']) {
+      expect(faceGlyphCount(name)).toBe(regular);
+    }
+    expect(faceGlyphCount('TimesNewRoman,Italic')).toBe(glyphCountOf('LiberationSerif-Italic.ttf'));
+  });
+
+  test('un glifo que falta en XITS sale de Liberation Serif', () => {
+    expect(faceGlyphCount('Times-Italic', '\u2260')).toBe(
+      glyphCountOf('LiberationSerif-Italic.ttf'),
+    );
+    expect(faceGlyphCount('Times-Roman', '\u2260')).toBe(glyphCountOf('XITS-Regular.otf'));
+  });
+
+  test('con /Widths no analiza las medidas de Liberation Serif', () => {
+    expect(exitCodeOfCheck('./tests/fallback-reads.check.ts')).toBe(0);
+  });
+
+  test('conserva los avances estándar donde XITS mide otra cosa', () => {
+    const times = requireFallback(request(['Times-Roman']));
+    expect(times.advanceForCode(0x2b, undefined)).toBe(0.564);
+    expect(times.advanceForCode(0x41, undefined)).toBe(0.722);
+    expect(requireFallback(request(['Times-Bold'])).advanceForCode(0x3d, undefined)).toBe(0.57);
+  });
+});
+
 describe('Recursos y licencias de las fuentes de repuesto', () => {
   const directory = new URL('../src/fonts/fallback/', import.meta.url);
 
-  test('incluye solo los quince TTF y las licencias necesarias', () => {
+  test('incluye solo las diecinueve fuentes y las licencias necesarias', () => {
     const files = readdirSync(directory).sort();
     expect(files).toEqual([
       'LICENSE-SIL',
@@ -245,8 +368,14 @@ describe('Recursos y licencias de las fuentes de repuesto', () => {
       'NotoSansSymbols.ttf',
       'NotoSansSymbols2-OFL.txt',
       'NotoSansSymbols2-Regular.ttf',
+      'XITS-Bold.otf',
+      'XITS-BoldItalic.otf',
+      'XITS-FONTLOG.txt',
+      'XITS-Italic.otf',
+      'XITS-OFL.txt',
+      'XITS-Regular.otf',
     ]);
-    for (const name of files.filter((file) => file.endsWith('.ttf'))) {
+    for (const name of files.filter((file) => /\.(?:ttf|otf)$/.test(file))) {
       expect(readFileSync(new URL(name, directory)).length).toBeGreaterThan(100_000);
     }
   });
@@ -262,9 +391,18 @@ describe('Recursos y licencias de las fuentes de repuesto', () => {
     }
   });
 
+  test('conserva la licencia OFL y el registro de cambios de XITS', () => {
+    const license = readFileSync(new URL('XITS-OFL.txt', directory), 'utf8');
+    expect(license).toContain('SIL OPEN FONT LICENSE');
+    expect(license).toContain('Reserved Font Name STIX Fonts');
+    expect(readFileSync(new URL('XITS-FONTLOG.txt', directory), 'utf8')).toContain('XITS');
+  });
+
   test('la documentación declara procedencia, licencias y límites', () => {
     const docs = readFileSync(new URL('../docs/fuentes-sustitutas.md', import.meta.url), 'utf8');
     expect(docs).toContain('Liberation');
+    expect(docs).toContain('https://mirrors.ctan.org/fonts/xits/');
+    expect(docs).toContain('1.302');
     expect(docs).toContain('NotoSansMath');
     expect(docs).toContain('NotoSansSymbols');
     expect(docs).toContain('OFL');

@@ -5,6 +5,7 @@ const SUBSET_PREFIX = /^[A-Z]{6}\+/;
 const NON_ALPHANUMERIC = /[^a-z0-9]/g;
 const NAME_WORD = /[A-Z]+(?![a-z])|[A-Z]?[a-z]+/g;
 const MAX_WORD_SPLIT_LENGTH = 128;
+const NIMBUS_MEDI = /^nimbus.*medi(?!um)/;
 
 const SYMBOL_NAMES: ReadonlySet<string> = new Set([
   'symbol',
@@ -154,7 +155,8 @@ export function styleFromName(name: string): { readonly bold: boolean; readonly 
       lower.includes('bold') ||
       lower.includes('black') ||
       lower.includes('heavy') ||
-      lower.includes('demi'),
+      lower.includes('demi') ||
+      NIMBUS_MEDI.test(compactFontName(name)),
     italic: lower.includes('ital') || lower.includes('obl'),
   };
 }

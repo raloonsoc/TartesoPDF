@@ -10,9 +10,9 @@ import { baseEncoding } from './encodings.ts';
 import { FontError } from './font-error.ts';
 
 export type CffCharsetData = {
-  readonly names: readonly (string | undefined)[];
-  readonly nameToGlyph: ReadonlyMap<string, number>;
-  readonly sidToGlyph: ReadonlyMap<number, number>;
+  nameOf(glyph: number): string | undefined;
+  glyphForName(name: string): number | undefined;
+  glyphForSid(sid: number): number | undefined;
 };
 
 const STANDARD_ENCODING_ID = 0;
@@ -37,8 +37,11 @@ function decodeString(bytes: Uint8Array): string {
   return text;
 }
 
+let standardStringList: readonly string[] | undefined;
+
 function standardStrings(): readonly string[] {
-  return CFF_STANDARD_STRINGS_DATA.trim().split(/\s+/);
+  standardStringList ??= CFF_STANDARD_STRINGS_DATA.trim().split(/\s+/);
+  return standardStringList;
 }
 
 let expertEncodingNames: ReadonlyMap<number, string> | undefined;
@@ -137,23 +140,10 @@ export function readCffCidCharset(
   return readCustomCharsetValues(bytes, offset, glyphCount);
 }
 
-function buildCharsetNames(
-  sids: readonly number[],
-  strings: readonly string[],
-): readonly (string | undefined)[] {
-  const names = new Array<string | undefined>(sids.length);
-  for (let glyph = 0; glyph < sids.length; glyph++) {
-    const sid = sids[glyph] ?? -1;
-    if (sid >= 0 && sid < strings.length) names[glyph] = strings[sid];
-  }
-  if (names[0] === undefined) names[0] = '.notdef';
-  return names;
-}
-
-function buildNameMap(names: readonly (string | undefined)[]): ReadonlyMap<string, number> {
+function buildNameMap(charset: CffCharsetData, glyphCount: number): ReadonlyMap<string, number> {
   const map = new Map<string, number>();
-  for (let glyph = 0; glyph < names.length; glyph++) {
-    const name = names[glyph];
+  for (let glyph = 0; glyph < glyphCount; glyph++) {
+    const name = charset.nameOf(glyph);
     if (name !== undefined && name.length > 0 && !map.has(name)) map.set(name, glyph);
   }
   return map;
@@ -168,32 +158,26 @@ function buildSidMap(sids: readonly number[]): ReadonlyMap<number, number> {
   return map;
 }
 
-function readEncoding(
-  bytes: Uint8Array,
-  offset: number,
-  names: readonly (string | undefined)[],
-  nameToGlyph: ReadonlyMap<string, number>,
-  sidToGlyph: ReadonlyMap<number, number>,
+function readPredefinedEncoding(
+  entries: Iterable<readonly [number, string | undefined]>,
+  charset: CffCharsetData,
 ): Int32Array {
   const codeToGlyph = new Int32Array(BYTE_LIMIT);
-  const glyphCount = names.length;
-  if (offset === STANDARD_ENCODING_ID) {
-    const standard = baseEncoding('StandardEncoding');
-    for (let code = 0; code < BYTE_LIMIT; code++) {
-      const name = standard[code];
-      if (name === undefined) continue;
-      const glyph = nameToGlyph.get(name);
-      if (glyph !== undefined) codeToGlyph[code] = glyph;
-    }
-    return codeToGlyph;
+  for (const [code, name] of entries) {
+    if (name === undefined) continue;
+    const glyph = charset.glyphForName(name);
+    if (glyph !== undefined) codeToGlyph[code] = glyph;
   }
-  if (offset === EXPERT_ENCODING_ID) {
-    for (const [code, name] of loadExpertEncoding()) {
-      const glyph = nameToGlyph.get(name);
-      if (glyph !== undefined) codeToGlyph[code] = glyph;
-    }
-    return codeToGlyph;
-  }
+  return codeToGlyph;
+}
+
+function readCustomEncoding(
+  bytes: Uint8Array,
+  offset: number,
+  glyphCount: number,
+  charset: CffCharsetData,
+): Int32Array {
+  const codeToGlyph = new Int32Array(BYTE_LIMIT);
   if (!Number.isInteger(offset) || offset < 0 || offset >= bytes.length) {
     throw new FontError('La codificación CFF apunta fuera del fichero');
   }
@@ -242,7 +226,7 @@ function readEncoding(
       const code = bytes[cursor] ?? 0;
       const sid = readU16(bytes, cursor + 1);
       cursor += 3;
-      const glyph = sidToGlyph.get(sid);
+      const glyph = charset.glyphForSid(sid);
       if (glyph !== undefined) codeToGlyph[code] = glyph;
     }
   }
@@ -253,9 +237,36 @@ function describeCharset(
   sids: readonly number[],
   stringEntries: readonly Uint8Array[],
 ): CffCharsetData {
-  const strings: string[] = [...standardStrings(), ...stringEntries.map(decodeString)];
-  const names = buildCharsetNames(sids, strings);
-  return { names, nameToGlyph: buildNameMap(names), sidToGlyph: buildSidMap(sids) };
+  let nameToGlyph: ReadonlyMap<string, number> | undefined;
+  let sidToGlyph: ReadonlyMap<number, number> | undefined;
+  const decodedNames = new Map<number, string>();
+  function nameForSid(sid: number): string | undefined {
+    const standard = standardStrings();
+    if (sid < standard.length) return standard[sid];
+    const known = decodedNames.get(sid);
+    if (known !== undefined) return known;
+    const entry = stringEntries[sid - standard.length];
+    if (entry === undefined) return undefined;
+    const name = decodeString(entry);
+    decodedNames.set(sid, name);
+    return name;
+  }
+  const charset: CffCharsetData = {
+    nameOf(glyph) {
+      const sid = sids[glyph];
+      if (sid === undefined) return undefined;
+      return nameForSid(sid) ?? (glyph === 0 ? '.notdef' : undefined);
+    },
+    glyphForName(name) {
+      nameToGlyph ??= buildNameMap(charset, sids.length);
+      return nameToGlyph.get(name);
+    },
+    glyphForSid(sid) {
+      sidToGlyph ??= buildSidMap(sids);
+      return sidToGlyph.get(sid);
+    },
+  };
+  return charset;
 }
 
 export function readCffCharset(
@@ -281,7 +292,21 @@ export function identitySids(glyphCount: number): number[] {
 export function readCffEncoding(
   bytes: Uint8Array,
   offset: number,
+  glyphCount: number,
   charset: CffCharsetData,
-): Int32Array {
-  return readEncoding(bytes, offset, charset.names, charset.nameToGlyph, charset.sidToGlyph);
+): () => Int32Array {
+  if (offset !== STANDARD_ENCODING_ID && offset !== EXPERT_ENCODING_ID) {
+    const custom = readCustomEncoding(bytes, offset, glyphCount, charset);
+    return () => custom;
+  }
+  let predefined: Int32Array | undefined;
+  return () => {
+    predefined ??= readPredefinedEncoding(
+      offset === STANDARD_ENCODING_ID
+        ? baseEncoding('StandardEncoding').entries()
+        : loadExpertEncoding(),
+      charset,
+    );
+    return predefined;
+  };
 }

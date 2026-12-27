@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { buildCorpus } from '../cold/corpus.ts';
 import { bandedRows, compressed, imagePdf } from '../huge-image-fixtures.ts';
+import { buildTextPdf } from '../text-fixtures.ts';
 
 const ROOT = resolve(import.meta.dir, '../..');
 const SOURCE = [process.execPath, join(ROOT, 'src/cli/main.ts')];
@@ -64,6 +65,25 @@ describe('binario compilado', () => {
     'dibuja «%s» igual que el código fuente',
     (name, bytes) => {
       drawBoth(name, bytes);
+    },
+    TEST_LIMIT_MILLISECONDS,
+  );
+
+  test(
+    'lleva dentro las sustitutas de Times',
+    () => {
+      const styles = ['Roman', 'Bold', 'Italic', 'BoldItalic'];
+      const fonts = styles.map((style) => ({
+        name: `Times-${style}`,
+        programEntry: 'none' as const,
+        encoding: null,
+        omitWidths: true,
+      }));
+      const content = styles
+        .map((_, index) => `BT /F${index + 1} 30 Tf 10 ${160 - index * 40} Td (Times) Tj ET`)
+        .join(' ');
+
+      drawBoth('times', buildTextPdf({ fonts, content, mediaBox: '[0 0 200 200]' }));
     },
     TEST_LIMIT_MILLISECONDS,
   );

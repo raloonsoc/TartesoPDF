@@ -147,6 +147,7 @@ export class FontCache {
           flags,
           fontWeight: readNumber(this.document, descriptor, 'FontWeight'),
           italicAngle: readNumber(this.document, descriptor, 'ItalicAngle'),
+          stemV: readNumber(this.document, descriptor, 'StemV'),
         });
       const substitute = (): Substitute | undefined => {
         const font = resolveFallback();

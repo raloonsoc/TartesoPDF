@@ -1,4 +1,5 @@
 import {
+  type CffCharsetData,
   identityCffCharset,
   identitySids,
   readCffCharset,
@@ -51,9 +52,8 @@ type CffData = {
   readonly fonts: readonly CffFontDict[];
   readonly fdSelect: Uint16Array | undefined;
   readonly globalSubrs: readonly Uint8Array[];
-  readonly charsetNames: readonly (string | undefined)[];
-  readonly nameToGlyph: ReadonlyMap<string, number>;
-  readonly codeToGlyph: Int32Array;
+  readonly charset: CffCharsetData | undefined;
+  readonly codeToGlyph: () => Int32Array;
   readonly cidToGlyph: ReadonlyMap<number, number> | undefined;
   readonly unitsPerEm: number;
   readonly damage: readonly string[];
@@ -145,14 +145,14 @@ function parseCffData(bytes: Uint8Array): CffData {
       const cid = cids[glyph] ?? 0;
       if (!cidToGlyph.has(cid)) cidToGlyph.set(cid, glyph);
     }
+    const unencoded = new Int32Array(BYTE_LIMIT);
     return {
       charStrings,
       fonts,
       fdSelect,
       globalSubrs,
-      charsetNames: [],
-      nameToGlyph: new Map(),
-      codeToGlyph: new Int32Array(BYTE_LIMIT),
+      charset: undefined,
+      codeToGlyph: () => unencoded,
       cidToGlyph,
       unitsPerEm,
       damage,
@@ -177,11 +177,12 @@ function parseCffData(bytes: Uint8Array): CffData {
     damage,
     () => {
       requireReadable(top, TOP_ENCODING, 'Encoding');
-      return readCffEncoding(bytes, dictNumber(top, TOP_ENCODING) ?? 0, charset);
+      const offset = dictNumber(top, TOP_ENCODING) ?? 0;
+      return readCffEncoding(bytes, offset, charStrings.length, charset);
     },
     () => {
       reliableEncoding = false;
-      return readCffEncoding(bytes, 0, charset);
+      return readCffEncoding(bytes, 0, charStrings.length, charset);
     },
   );
   return {
@@ -189,8 +190,7 @@ function parseCffData(bytes: Uint8Array): CffData {
     fonts: [readPrivate(top)],
     fdSelect: undefined,
     globalSubrs,
-    charsetNames: charset.names,
-    nameToGlyph: charset.nameToGlyph,
+    charset,
     codeToGlyph,
     cidToGlyph: undefined,
     unitsPerEm,
@@ -210,7 +210,7 @@ export function parseCff(bytes: Uint8Array): OutlineFont {
     if (!data.reliableNames) throw new FontError('El seac CFF necesita un charset legible');
     const name = standard[code];
     if (name === undefined) return undefined;
-    return data.nameToGlyph.get(name);
+    return data.charset?.glyphForName(name);
   }
 
   function runGlyph(glyph: number, depth: number): GlyphResult {
@@ -268,11 +268,11 @@ export function parseCff(bytes: Uint8Array): OutlineFont {
     reliableNames: data.reliableNames,
     reliableEncoding: data.reliableEncoding,
     glyphForName(name: string): number | undefined {
-      return data.nameToGlyph.get(name);
+      return data.charset?.glyphForName(name);
     },
     glyphForEncodingCode(code: number): number {
       if (!Number.isInteger(code) || code < 0 || code >= BYTE_LIMIT) return 0;
-      return data.codeToGlyph[code] ?? 0;
+      return data.codeToGlyph()[code] ?? 0;
     },
     glyphForCid(cid: number): number | undefined {
       if (!Number.isInteger(cid) || cid < 0) return undefined;
@@ -281,13 +281,13 @@ export function parseCff(bytes: Uint8Array): OutlineFont {
     encodingNameForCode(code: number): string | undefined {
       if (!data.reliableNames) return undefined;
       if (!Number.isInteger(code) || code < 0 || code >= BYTE_LIMIT) return undefined;
-      const glyph = data.codeToGlyph[code] ?? 0;
+      const glyph = data.codeToGlyph()[code] ?? 0;
       if (glyph <= 0) return undefined;
-      return data.charsetNames[glyph];
+      return data.charset?.nameOf(glyph);
     },
     glyphName(glyph: number): string | undefined {
       if (!data.reliableNames || !glyphIsValid(glyph)) return undefined;
-      return data.charsetNames[glyph];
+      return data.charset?.nameOf(glyph);
     },
     advanceWidth(glyph: number): number {
       if (!glyphIsValid(glyph)) return 0;

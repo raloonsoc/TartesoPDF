@@ -25,7 +25,10 @@ export type Type1Program = {
   readonly encodingNames: readonly (string | undefined)[];
   readonly codeToGlyph: Int32Array;
   readonly unitsPerEm: number;
+  readonly transform: FontTransform | undefined;
 };
+
+export type FontTransform = readonly [number, number, number, number, number, number];
 
 const MAX_GLYPHS = 65_535;
 
@@ -42,6 +45,10 @@ const MIN_UNITS_PER_EM = 16;
 const MAX_UNITS_PER_EM = 16_384;
 
 const BYTE_COUNT = 256;
+
+const MAX_LINEAR_TERM = 4;
+
+const IDENTITY_TOLERANCE = 1e-3;
 
 const EMPTY_BYTES = new Uint8Array(0);
 
@@ -196,13 +203,28 @@ function parsePostScript(bytes: Uint8Array, limit: number, state: ParseState): v
   }
 }
 
-function parseUnitsPerEm(matrix: readonly number[]): number {
-  if (matrix.length < 6) return DEFAULT_UNITS_PER_EM;
+function declaredUnitsPerEm(matrix: readonly number[]): number | undefined {
+  if (matrix.length < 6) return undefined;
   const scale = matrix[0] ?? 0;
-  if (!Number.isFinite(scale) || scale === 0) return DEFAULT_UNITS_PER_EM;
+  if (!Number.isFinite(scale) || scale === 0) return undefined;
   const units = Math.round(1 / Math.abs(scale));
-  if (units < MIN_UNITS_PER_EM || units > MAX_UNITS_PER_EM) return DEFAULT_UNITS_PER_EM;
+  if (units < MIN_UNITS_PER_EM || units > MAX_UNITS_PER_EM) return undefined;
   return units;
+}
+
+function parseTransform(matrix: readonly number[], unitsPerEm: number): FontTransform | undefined {
+  const [a, b, c, d, e, f] = matrix.map((value) => value * unitsPerEm);
+  if (a === undefined || b === undefined || c === undefined) return undefined;
+  if (d === undefined || e === undefined || f === undefined) return undefined;
+  const linear = [a, b, c, d];
+  if (!linear.every((value) => Math.abs(value) <= MAX_LINEAR_TERM)) return undefined;
+  if (!(Math.abs(e) <= unitsPerEm && Math.abs(f) <= unitsPerEm)) return undefined;
+  if (!(Math.abs(a * d - b * c) > IDENTITY_TOLERANCE)) return undefined;
+  const identity = [1, 0, 0, 1, 0, 0];
+  const unchanged = [a, b, c, d, e, f].every(
+    (value, index) => Math.abs(value - (identity[index] ?? 0)) <= IDENTITY_TOLERANCE,
+  );
+  return unchanged ? undefined : [a, b, c, d, e, f];
 }
 
 export function readType1Program(input: Uint8Array): Type1Program {
@@ -281,7 +303,8 @@ export function readType1Program(input: Uint8Array): Type1Program {
     const glyph = glyphByName.get(name);
     if (glyph !== undefined) codeToGlyph[code] = glyph;
   }
-  const unitsPerEm = parseUnitsPerEm(state.matrix);
+  const declared = declaredUnitsPerEm(state.matrix);
+  const unitsPerEm = declared ?? DEFAULT_UNITS_PER_EM;
 
   return {
     subrs,
@@ -291,5 +314,6 @@ export function readType1Program(input: Uint8Array): Type1Program {
     encodingNames,
     codeToGlyph,
     unitsPerEm,
+    transform: declared === undefined ? undefined : parseTransform(state.matrix, declared),
   };
 }
