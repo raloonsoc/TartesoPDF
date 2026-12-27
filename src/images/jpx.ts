@@ -1,6 +1,7 @@
 import type { ChargeWork } from './charge-work.ts';
 import { type JpxColorSpace, readContainer } from './jpx-boxes.ts';
 import { createJpxBudget, type JpxBudget, JpxDataError, spendMemory } from './jpx-budget.ts';
+import { type CielabEncoding, cielabEncoding } from './jpx-cielab.ts';
 import { assembleChannels, type Channel, createRows } from './jpx-channels.ts';
 import { type Codestream, readCodestream } from './jpx-codestream.ts';
 import { scaleArea } from './jpx-geometry.ts';
@@ -11,6 +12,7 @@ export type JpxImage = {
   readonly width: number;
   readonly height: number;
   readonly colorSpace: JpxColorSpace | undefined;
+  readonly cielab: CielabEncoding | undefined;
   readonly colors: readonly number[];
   readonly declaredColors: boolean;
   readonly opacity: { readonly channel: number; readonly premultiplied: boolean } | undefined;
@@ -26,6 +28,7 @@ export type JpxOptions = {
 };
 
 const ROW_BYTES_PER_COLUMN = 16;
+const CIELAB_COMPONENTS = 3;
 
 export function decodeJpx(
   data: Uint8Array,
@@ -44,10 +47,18 @@ export function decodeJpx(
   const frame = { x0: size.x0, y0: size.y0, width: size.x1 - size.x0, height: size.y1 - size.y0 };
   spendMemory(budget, channels.length * frame.width * ROW_BYTES_PER_COLUMN);
   const { colors, declaredColors, opacity, colorSpace } = describeChannels(container, channels);
+  const cielab =
+    colorSpace === 'cielab' && colors.length >= CIELAB_COMPONENTS
+      ? cielabEncoding(
+          container.cielab,
+          colors.slice(0, CIELAB_COMPONENTS).map((index) => channels[index]?.depth ?? 1),
+        )
+      : undefined;
   return {
     width: frame.width,
     height: frame.height,
     colorSpace,
+    cielab,
     colors,
     declaredColors,
     opacity,

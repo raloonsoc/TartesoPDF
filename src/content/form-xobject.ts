@@ -14,6 +14,7 @@ import type { InterpreterContext } from './interpreter-context.ts';
 import { multiply } from './matrix.ts';
 import { runNestedContent } from './nested-content.ts';
 import { addProblem } from './problem-report.ts';
+import { markTranslucentCell } from './transfer.ts';
 
 export const MAX_FORM_DEPTH = 64;
 export const MAX_FORM_BYTES = 64 * 1024 * 1024;
@@ -93,6 +94,12 @@ export function drawFormXObject(
   const { geometry, bytes } = prepared;
   const group = readFormTransparencyGroup(context.document, stream, context.recorder, name);
   const parentGraphics = context.graphics;
+  const translucentGroup =
+    group !== undefined &&
+    (parentGraphics.fillAlpha !== 1 ||
+      parentGraphics.blendMode !== 'normal' ||
+      parentGraphics.softMask !== undefined);
+  if (translucentGroup) markTranslucentCell(parentGraphics);
   const localGraphics: GraphicsState = {
     ...parentGraphics,
     ctm: multiply(geometry.matrix, parentGraphics.ctm),
@@ -100,6 +107,7 @@ export function drawFormXObject(
     ...(group === undefined
       ? {}
       : { fillAlpha: 1, strokeAlpha: 1, blendMode: 'normal', softMask: undefined }),
+    transferBlocked: parentGraphics.transferBlocked || translucentGroup,
   };
   const beginGroup = context.target.beginTransparencyGroup;
   const endGroup = context.target.endTransparencyGroup;
@@ -163,6 +171,9 @@ export function renderSoftMaskForm(
     strokeAlpha: 1,
     blendMode: 'normal',
     softMask: undefined,
+    transfer: undefined,
+    transferBlocked: true,
+    cell: undefined,
   };
   runNestedContent(
     context,

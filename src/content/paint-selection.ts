@@ -1,9 +1,10 @@
-import type { PaintSource } from './draw-target.ts';
+import type { CellOpacity, PaintSource, TransferTable } from './draw-target.ts';
 import type { GraphicsState } from './graphics-state.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
 import { type Matrix, multiply } from './matrix.ts';
 import type { SelectedPattern } from './pattern.ts';
 import { addProblem } from './problem-report.ts';
+import { fillTransfer, strokeTransfer } from './transfer.ts';
 
 export function fillPatternSource(context: InterpreterContext): PaintSource | undefined {
   return patternSource(context, false);
@@ -23,10 +24,16 @@ function patternSource(context: InterpreterContext, stroke: boolean): PaintSourc
     );
     return undefined;
   }
-  return buildPatternSource(selection, graphics.defaultMatrix);
+  const transfer = stroke ? strokeTransfer(graphics) : fillTransfer(graphics);
+  return buildPatternSource(selection, graphics.defaultMatrix, transfer, graphics.cell);
 }
 
-function buildPatternSource(selection: SelectedPattern, baseMatrix: Matrix): PaintSource {
+function buildPatternSource(
+  selection: SelectedPattern,
+  baseMatrix: Matrix,
+  transfer: TransferTable | undefined,
+  enclosing: CellOpacity | undefined,
+): PaintSource {
   const pattern = selection.pattern;
   if (pattern.kind === 'shading-pattern') {
     return {
@@ -34,6 +41,7 @@ function buildPatternSource(selection: SelectedPattern, baseMatrix: Matrix): Pai
       shading: pattern.shading,
       matrix: multiply(pattern.matrix, baseMatrix),
       allowBackground: true,
+      transfer,
     };
   }
   return {
@@ -41,5 +49,7 @@ function buildPatternSource(selection: SelectedPattern, baseMatrix: Matrix): Pai
     pattern,
     matrix: multiply(pattern.matrix, baseMatrix),
     baseColor: selection.baseColor,
+    transfer,
+    enclosing,
   };
 }

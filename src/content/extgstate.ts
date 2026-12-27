@@ -8,6 +8,7 @@ import type { GraphicsState, LineCap, LineJoin } from './graphics-state.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
 import { applyExtGStateSoftMask } from './soft-mask.ts';
+import { readStateTransfer } from './transfer-function.ts';
 
 const DASH_PATTERN_ITEMS = 2;
 const FONT_ENTRY_ITEMS = 2;
@@ -76,6 +77,8 @@ export function applyExtGState(
     softMask = applyExtGStateSoftMask(context, extGState, name, softMask);
   }
 
+  const transfer = readStateTransfer(document, extGState, name, recorder);
+
   state.lineWidth = lineWidth;
   state.lineCap = lineCap;
   state.lineJoin = lineJoin;
@@ -87,6 +90,7 @@ export function applyExtGState(
   state.blendMode = blendMode;
   state.softMask = softMask;
   if (textKnockout !== undefined) state.textKnockout = textKnockout;
+  if (transfer !== undefined) state.transfer = transfer.table;
   applyExtGStateFont(document, extGState, name, state, recorder, fonts);
 }
 

@@ -14,12 +14,25 @@ import {
   readRequiredRange,
   requireNumber,
 } from './function-values.ts';
+import { pageScope, reportPageProblem } from './page-scope.ts';
 import type { CompiledFunction } from './pdf-function.ts';
+import {
+  CUBIC_TAPS,
+  createSampleTaps,
+  LINEAR_TAPS,
+  setCubicTaps,
+  setLinearTaps,
+} from './sample-taps.ts';
 
 const MAX_SAMPLED_INPUTS = 8;
 const MAX_SAMPLED_FUNCTION_SAMPLES = 1 << 20;
 const MAX_SAMPLED_FUNCTION_BYTES = 16 * 1024 * 1024;
+const MAX_SAMPLES_PER_EVALUATION = 1 << MAX_SAMPLED_INPUTS;
+const LINEAR_ORDER = 1;
+const CUBIC_ORDER = 3;
 const VALID_SAMPLE_BITS = new Set([1, 2, 4, 8, 12, 16, 24, 32]);
+
+const reportedPages = new WeakSet<object>();
 
 export function compileSampledFunction(
   document: CosDocument,
@@ -36,8 +49,9 @@ export function compileSampledFunction(
   if (!VALID_SAMPLE_BITS.has(bits)) {
     throw new PdfError(`BitsPerSample inválido en la función muestreada: ${bits}`);
   }
-  const order = readOptionalNumber(document, dictionary, 'Order', 'función muestreada') ?? 1;
-  if (order !== 1) {
+  const order =
+    readOptionalNumber(document, dictionary, 'Order', 'función muestreada') ?? LINEAR_ORDER;
+  if (order !== LINEAR_ORDER && order !== CUBIC_ORDER) {
     throw new PdfError(`Orden ${order} no admitido en una función muestreada`);
   }
   const domain = readRequiredDomain(document, dictionary, inputCount, 'función muestreada');
@@ -78,9 +92,14 @@ export function compileSampledFunction(
     strides[index] = stride;
     stride *= sizes[index] ?? 1;
   }
-  const lows = new Int32Array(inputCount);
-  const highs = new Int32Array(inputCount);
-  const fractions = new Float64Array(inputCount);
+  const tapCounts = readTapCounts(document, order, sizes);
+  const tapShifts = new Int32Array(inputCount);
+  let combinationBits = 0;
+  for (let dimension = 0; dimension < inputCount; dimension++) {
+    tapShifts[dimension] = combinationBits;
+    combinationBits += Math.log2(tapCounts[dimension] ?? LINEAR_TAPS);
+  }
+  const taps = createSampleTaps(inputCount);
   const maxRaw = 2 ** bits - 1;
   return {
     inputCount,
@@ -95,23 +114,20 @@ export function compileSampledFunction(
         const x = clamp(inputs[dimension] ?? 0, lowDomain, highDomain);
         const ratio = highDomain > lowDomain ? (x - lowDomain) / (highDomain - lowDomain) : 0;
         const coordinate = clamp(e0 + ratio * (e1 - e0), 0, size - 1);
-        const low = Math.floor(coordinate);
-        const high = low < size - 1 ? low + 1 : low;
-        lows[dimension] = low;
-        highs[dimension] = high;
-        fractions[dimension] = high === low ? 0 : coordinate - low;
+        if (tapCounts[dimension] === CUBIC_TAPS) setCubicTaps(taps, dimension, coordinate, size);
+        else setLinearTaps(taps, dimension, coordinate, size);
       }
       for (let channel = 0; channel < outputCount; channel++) outputs[outputOffset + channel] = 0;
-      const cornerCount = 1 << inputCount;
-      for (let corner = 0; corner < cornerCount; corner++) {
+      const combinationCount = 1 << combinationBits;
+      for (let combination = 0; combination < combinationCount; combination++) {
         let weight = 1;
         let sampleIndex = 0;
         for (let dimension = 0; dimension < inputCount; dimension++) {
-          const upper = ((corner >> dimension) & 1) !== 0;
-          const index = upper ? (highs[dimension] ?? 0) : (lows[dimension] ?? 0);
-          const fraction = fractions[dimension] ?? 0;
-          weight *= upper ? fraction : 1 - fraction;
-          sampleIndex += index * (strides[dimension] ?? 1);
+          const mask = (tapCounts[dimension] ?? LINEAR_TAPS) - 1;
+          const tap =
+            dimension * CUBIC_TAPS + ((combination >> (tapShifts[dimension] ?? 0)) & mask);
+          weight *= taps.weights[tap] ?? 0;
+          sampleIndex += (taps.indices[tap] ?? 0) * (strides[dimension] ?? 1);
         }
         if (weight === 0) continue;
         for (let channel = 0; channel < outputCount; channel++) {
@@ -126,6 +142,30 @@ export function compileSampledFunction(
       clampRange(outputs, outputOffset, outputCount, range);
     },
   };
+}
+
+function readTapCounts(
+  document: CosDocument,
+  order: number,
+  sizes: readonly number[],
+): readonly number[] {
+  const linear = sizes.map(() => LINEAR_TAPS);
+  if (order !== CUBIC_ORDER) return linear;
+  const cubic = sizes.map((size) => (size < CUBIC_TAPS ? LINEAR_TAPS : CUBIC_TAPS));
+  const samples = cubic.reduce((total, taps) => total * taps, 1);
+  if (samples <= MAX_SAMPLES_PER_EVALUATION) return cubic;
+  reportLinearFallback(document);
+  return linear;
+}
+
+function reportLinearFallback(document: CosDocument): void {
+  const page = pageScope(document);
+  if (reportedPages.has(page)) return;
+  reportedPages.add(page);
+  reportPageProblem(
+    document,
+    `La función muestreada de orden 3 supera el tope de ${MAX_SAMPLES_PER_EVALUATION} muestras por evaluación: se interpola linealmente`,
+  );
 }
 
 function readSize(document: CosDocument, dictionary: PdfDictionary): number[] {

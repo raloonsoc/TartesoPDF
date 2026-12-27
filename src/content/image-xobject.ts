@@ -16,7 +16,7 @@ import {
   createSampleRows,
 } from './image-component-rows.ts';
 import { readBitsPerComponent, readDecodeArray, readImageDimensions } from './image-fields.ts';
-import { type ImageMaskSet, readImageMasks } from './image-mask.ts';
+import { type ImageMaskSet, readImageMasks, readStencilSoftMask } from './image-mask.ts';
 import { isStencilImage, readStencil } from './image-stencil.ts';
 import { hideMissingRows } from './missing-rows.ts';
 
@@ -80,8 +80,15 @@ export function createImageXObjectSource(
   const base = readImageHeader(document, stream, name);
   if (isStencilImage(document, dictionary)) {
     const stencil = readStencil(document, stream, base, `La máscara de imagen /${name}`, budget);
-    const { width, height, problem } = stencil;
-    return { width, height, format: 'stencil', problem, rows: () => stencil.rows() };
+    const { width, height } = stencil;
+    const { mask: coverage, problem: maskProblem } = readStencilSoftMask(
+      document,
+      stream,
+      resources,
+      budget,
+    );
+    const problem = stencil.problem ?? maskProblem;
+    return { width, height, coverage, format: 'stencil', problem, rows: () => stencil.rows() };
   }
   const isJpx = isJpxStream(document, dictionary);
   const declared = isJpx ? declaredSpace(document, dictionary, resources) : undefined;
@@ -92,7 +99,9 @@ export function createImageXObjectSource(
   const bitsPerComponent = jpx?.bitsPerComponent ?? readBitsPerComponent(document, dictionary);
   const standard = defaultDecode(space, bitsPerComponent);
   const decode =
-    isJpx && declared === undefined ? standard : readDecodeArray(document, dictionary, standard);
+    isJpx && declared === undefined
+      ? (jpx?.decode ?? standard)
+      : readDecodeArray(document, dictionary, standard);
   const matteComponents = space.kind === 'indexed' ? space.base.components : components;
   const softMask = document.resolve(dictionary.entries.get('SMask') ?? null);
   const inBand = softMask === null ? jpx?.opacity(matteComponents) : undefined;

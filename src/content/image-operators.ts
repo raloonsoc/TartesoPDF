@@ -4,8 +4,9 @@ import type { DrawImage, PaintState } from './draw-target.ts';
 import { drawFormXObject, readXObjectSubtype } from './form-xobject.ts';
 import { fillPaintFromState } from './graphics-state.ts';
 import { loadInlineImage, loadPageImage, loadReplayedInlineImage } from './image-cache.ts';
-import type { PdfObject } from '../cos/objects.ts';
+import type { PdfDictionary, PdfObject } from '../cos/objects.ts';
 import { findImageXObjectStream } from './image-xobject.ts';
+import { softMaskEntry } from './image-mask.ts';
 import { isHidden } from './marked-content.ts';
 import { isStreamVisible } from './optional-content.ts';
 import type { InterpreterContext, OperatorHandler } from './interpreter-context.ts';
@@ -14,6 +15,13 @@ import { lastNameOperand } from './operator-reader.ts';
 import type { Operand } from './operand-parser.ts';
 import { fillPatternSource } from './paint-selection.ts';
 import { addProblem } from './problem-report.ts';
+import {
+  carriesSoftMaskInData,
+  fillTransfer,
+  markTranslucentCell,
+  transferColor,
+  transferImage,
+} from './transfer.ts';
 
 export const IMAGE_HANDLERS: readonly (readonly [string, OperatorHandler])[] = [
   ['Do', opDrawXObject],
@@ -46,7 +54,7 @@ function opDrawXObject(
   }
   if (!context.drawImages) return;
   const image = loadPageImage(context.document, context.resources, name, context.imageState);
-  paintImage(context, image, stream.dictionary.entries.has('SMask'));
+  paintImage(context, image, stream.dictionary);
 }
 
 function opDrawInlineImage(context: InterpreterContext, operands: readonly Operand[]): void {
@@ -65,10 +73,14 @@ function opDrawInlineImage(context: InterpreterContext, operands: readonly Opera
         document.createInlineStream(dictionary, data.bytes),
         imageState,
       );
-  paintImage(context, image, false);
+  paintImage(context, image, dictionary);
 }
 
-function paintImage(context: InterpreterContext, image: DrawImage, ownSoftMask: boolean): void {
+function paintImage(
+  context: InterpreterContext,
+  image: DrawImage,
+  dictionary: PdfDictionary,
+): void {
   const unitMatrix: Matrix = {
     a: 1 / image.width,
     b: 0,
@@ -79,17 +91,27 @@ function paintImage(context: InterpreterContext, image: DrawImage, ownSoftMask: 
   };
   if (image.problem !== undefined) addProblem(context.recorder, image.problem);
   const matrix = multiply(unitMatrix, context.graphics.ctm);
-  const paint = fillPaintFromState(context.graphics);
+  const ownSoftMask =
+    image.format === 'stencil'
+      ? image.coverage !== undefined
+      : softMaskEntry(context.document, dictionary) !== undefined;
+  const softened = ownSoftMask || carriesSoftMaskInData(context.document, dictionary);
+  if (softened) markTranslucentCell(context.graphics);
+  const state = fillPaintFromState(context.graphics);
+  const paint =
+    ownSoftMask && state?.softMask !== undefined ? { ...state, softMask: undefined } : state;
   if (image.format === 'stencil') {
-    paintStencil(context, image, matrix, paint);
+    paintStencil(context, image, matrix, paint, softened);
     return;
   }
   if (context.colorLocked) return;
-  context.target.drawImage(
-    image,
-    matrix,
-    ownSoftMask && paint?.softMask !== undefined ? { ...paint, softMask: undefined } : paint,
-  );
+  context.target.drawImage(withTransfer(context, image, softened), matrix, paint);
+}
+
+function withTransfer(context: InterpreterContext, image: DrawImage, softened: boolean): DrawImage {
+  const table = fillTransfer(context.graphics);
+  if (table === undefined || softened) return image;
+  return transferImage(table, image);
 }
 
 function paintStencil(
@@ -97,14 +119,20 @@ function paintStencil(
   image: DrawImage,
   matrix: Matrix,
   paint: PaintState | undefined,
+  softened: boolean,
 ): void {
-  const { fillSpace, fillColor } = context.graphics;
+  const { fillSpace } = context.graphics;
   if (paintsNothing(fillSpace)) return;
+  const table = fillTransfer(context.graphics);
+  const fillColor = transferColor(softened ? undefined : table, context.graphics.fillColor);
   if (fillSpace.kind !== 'pattern') {
     context.target.drawImage(image, matrix, paint, { color: fillColor });
     return;
   }
   const source = fillPatternSource(context);
   if (source === undefined) return;
-  context.target.drawImage(image, matrix, paint, { color: fillColor, source });
+  context.target.drawImage(image, matrix, paint, {
+    color: fillColor,
+    source: softened ? { ...source, transfer: undefined } : source,
+  });
 }

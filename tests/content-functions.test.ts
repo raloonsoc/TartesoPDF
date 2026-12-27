@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test } from 'bun:test';
 import { compileFunction } from '../src/content/pdf-function.ts';
 import { CosDocument } from '../src/cos/document.ts';
 import { buildContentPage } from './content-fixtures.ts';
+import { renderSpec } from './page-fixtures.ts';
 import type { PdfFixture } from './pdf-builder.ts';
 
 const encoder = new TextEncoder();
@@ -262,4 +263,87 @@ describe('funciones compartidas', () => {
       compileShared([[10, stitching(references)], [11, calculatorObject('{ }')], ...objects], 10),
     ).toThrow(/anidación/);
   });
+});
+
+describe('función muestreada de orden 3', () => {
+  function cubic(sizes: readonly number[], samples: readonly number[], inputs: readonly number[]) {
+    const domain = sizes.map(() => '0 1').join(' ');
+    const { document, page } = buildContentPage({
+      resources: '<< /F 10 0 R >>',
+      extraObjects: [
+        [
+          10,
+          {
+            dictionary: `/FunctionType 0 /Order 3 /Domain [${domain}] /Range [0 1] /Size [${sizes.join(' ')}] /BitsPerSample 8`,
+            data: Uint8Array.from(samples, (sample) => sample * 255),
+          },
+        ],
+      ],
+    });
+    const entry = page.resources?.entries.get('F');
+    if (entry === undefined) throw new Error('Falta la función de la prueba');
+    const outputs = new Float64Array(1);
+    compileFunction(document, entry).evaluate(Float64Array.from(inputs), outputs, 0);
+    return outputs[0];
+  }
+
+  const PEAK = [0, 1, 0, 0];
+
+  test.each([
+    ['en el tramo central', 1 / 2, 0.5625],
+    ['en el primer tramo sigue la parábola de las tres primeras muestras', 1 / 6, 0.75],
+    ['pasa por una muestra', 1 / 3, 1],
+    ['pasa por la última muestra', 1, 0],
+  ])('%s', (_, input, expected) => {
+    expect(cubic([4], PEAK, [input])).toBeCloseTo(expected, 12);
+  });
+
+  test('en el último tramo, con la muestra distinta al principio de él', () => {
+    expect(cubic([4], [0, 0, 1, 0], [5 / 6])).toBeCloseTo(0.75, 12);
+  });
+
+  test.each([
+    [2, [0, 1], 0.25, 0.25],
+    [3, [0, 1, 0], 0.25, 0.5],
+  ])('con %d muestras interpola linealmente', (size, samples, input, expected) => {
+    expect(cubic([size], samples, [input])).toBeCloseTo(expected, 12);
+  });
+
+  test('recorta a /Range lo que el spline sobrepasa', () => {
+    expect(cubic([4], [0, 1, 1, 0], [1 / 2])).toBe(1);
+  });
+
+  test('con dos entradas es cúbica en las dos', () => {
+    const samples = PEAK.flatMap((second) => PEAK.map((first) => first * second));
+    expect(cubic([4, 4], samples, [1 / 2, 1 / 2])).toBeCloseTo(0.5625 ** 2, 12);
+  });
+
+  test('es lineal solo en la dimensión con menos de cuatro muestras', () => {
+    const samples = [0, 1, 0].flatMap((second) => PEAK.map((first) => first * second));
+    expect(cubic([4, 3], samples, [1 / 2, 1 / 4])).toBeCloseTo(0.5625 / 2, 12);
+  });
+
+  test('con demasiadas entradas cúbicas para el tope de muestras interpola linealmente', () => {
+    const sizes = [4, 4, 4, 4, 4];
+    const samples = Array.from({ length: 4 ** 5 }, (_, index) => (index % 4 === 1 ? 1 : 0));
+    expect(cubic(sizes, samples, [1 / 2, 0, 0, 0, 0])).toBeCloseTo(0.5, 12);
+  });
+});
+
+test('avisa una sola vez cuando una función de orden 3 pasa a lineal por el tope de muestras', () => {
+  const inputs = [0, 1, 2, 3, 4];
+  const fn = {
+    dictionary: `/FunctionType 0 /Order 3 /Domain [${inputs.map(() => '0 1').join(' ')}] /Range [0 1] /Size [${inputs.map(() => 4).join(' ')}] /BitsPerSample 8`,
+    data: new Uint8Array(4 ** inputs.length),
+  };
+  const space = '[/DeviceN [/a /b /c /d /e] /DeviceGray 10 0 R]';
+  const paint = '/A cs 0 0 0 0 0 scn 0 0 10 10 re f /B cs 0 0 0 0 0 scn 0 0 10 10 re f';
+  const { problems } = renderSpec({
+    content: paint,
+    resources: `<< /ColorSpace << /A ${space} /B ${space} >> >>`,
+    objects: [[10, fn]],
+  });
+  expect(problems).toEqual([
+    'La función muestreada de orden 3 supera el tope de 256 muestras por evaluación: se interpola linealmente',
+  ]);
 });

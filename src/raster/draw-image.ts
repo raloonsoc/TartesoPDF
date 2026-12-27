@@ -71,7 +71,7 @@ export function drawImage(
       throw new RasterError('La máscara de la imagen tiene dimensiones no válidas');
     }
     const orientation = noSwap ? 'straight' : swapped ? 'swapped' : 'oblique';
-    drawCovered(surface, image, coverage, matrix, orientation, charge, clip, paint);
+    drawCovered(surface, image, coverage, matrix, orientation, charge, clip, paint, ink);
     return;
   }
   if (noSwap) {
