@@ -26,6 +26,7 @@ const WAIT_SLICE_MILLISECONDS = 50;
 const MAX_RESIDENT_BYTES = 1536 * 1024 * 1024;
 const WORKER_BASE_BYTES = 64 * 1024 * 1024;
 const MAX_SHARED_DOCUMENT_BYTES = 256 * 1024 * 1024;
+const MAX_REDECODED_BYTES = 32 * 1024 * 1024;
 const CHANNELS = 4;
 const COMPILED_ROOTS = ['/$bunfs/', '/~BUN/'];
 const COMPILED_WORKER = './render/page-worker.ts';
@@ -48,6 +49,7 @@ export type SharedPage = {
   readonly documentLimits: DocumentLimits;
   readonly pageLimits: PageLimits;
   readonly remainingMilliseconds: () => number;
+  readonly decodedBytes: () => number;
 };
 
 export type SharedResult = PageReport & {
@@ -93,6 +95,7 @@ function drawWithWorkers(page: SharedPage, options: ParallelOptions): SharedResu
   const maxResidentBytes = options.maxResidentBytes ?? MAX_RESIDENT_BYTES;
   const remaining = page.remainingMilliseconds();
   if (remaining < 2 * DELIVERY_MARGIN_MILLISECONDS) return undefined;
+  if (page.decodedBytes() > MAX_REDECODED_BYTES) return undefined;
   const count = workerCount(page, options, maxResidentBytes);
   if (count === 0) return undefined;
   const team = startTeam(page, options, count, remaining - DELIVERY_MARGIN_MILLISECONDS);

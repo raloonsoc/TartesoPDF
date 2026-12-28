@@ -25,7 +25,9 @@ Dibujar una página tiene dos partes. La interpretación (content streams, fuent
 
 - Como mucho 3 workers, y nunca más que los núcleos disponibles menos uno. Con menos de 2 no se reparte.
 - Antes de arrancar se reserva la cuenta: 64 MiB por worker más su superficie, hasta 1,5 GiB de memoria residente del proceso. Si se supera esa cifra durante la espera, se terminan los workers.
-- Los ficheros de más de 256 MiB no se reparten.
+- Los ficheros de más de 256 MiB no se reparten, ni las páginas que a la hora de arrancar ya han descomprimido más de 32 MiB: cada worker volvería a hacerlo.
+- Si ya ha fallado una operación de pintura en el hilo principal, tampoco se reparte: los workers podrían no fallar y el dibujo cambiaría.
+- Tampoco si quien abre el documento fija su propio reloj, presupuesto de trabajo o de bytes descomprimidos. Los workers cargan menos trabajo que un solo núcleo, porque no calculan las filas ajenas, así que con el presupuesto de trabajo por defecto una página que lo agotara con un núcleo podría salir completa.
 - El plazo de la página es del conjunto: cada worker recibe lo que le queda al hilo principal menos 500 ms para entregar. Con menos de 1 s por delante no se reparte. Si el plazo se agota en los workers, la página se entrega a medias con lo que dibujaron todos.
 - El presupuesto de trabajo y el de bytes descomprimidos son los de la página, por hilo.
 - Al acabar la espera se terminan todos, también los que aún arrancan.

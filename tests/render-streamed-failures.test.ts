@@ -32,7 +32,7 @@ function grayImage(): Uint8Array {
 }
 
 function expectOnlyTheImageLost(problem: string): void {
-  const result = openDocument(grayImage()).renderPage(0, 100);
+  const result = openDocument(grayImage(), { parallel: false }).renderPage(0, 100);
 
   expect(result.problems.join(' ')).toContain(problem);
   expect(result.completion.kind).toBe('complete');

@@ -139,8 +139,7 @@ function renderIndexedPage(
         completion: partial ? { kind: 'partial', exhausted: 'time' } : { kind: 'complete' },
       };
     };
-    const usesInjectedClock = options.now !== undefined || options.page?.now !== undefined;
-    if (options.parallel !== false && !usesInjectedClock) {
+    if (options.parallel !== false && canShare(options)) {
       shared = shareDrawing(
         {
           bytes,
@@ -151,11 +150,13 @@ function renderIndexedPage(
           documentLimits: documentLimitsOf(options),
           pageLimits: options.page ?? {},
           remainingMilliseconds: () => budget.remainingMilliseconds,
+          decodedBytes: () => budget.consumedDecodedBytes,
         },
         options.parallel ?? {},
       );
     }
     let superseded = false;
+    let paintFailed = false;
     if (shared !== undefined) {
       const helpers = shared;
       if (helpers.takeOver()) {
@@ -163,11 +164,15 @@ function renderIndexedPage(
         if (drawn !== undefined) return { result: drawn, abandoned: false };
       }
       budget.watch(() => {
-        superseded = helpers.takeOver();
+        superseded = !paintFailed && helpers.takeOver();
         return superseded;
       });
     }
-    const result = renderPage(document, page, longSidePixels, fonts, budget);
+    const result = renderPage(document, page, longSidePixels, fonts, budget, {
+      onPaintFailure() {
+        paintFailed = true;
+      },
+    });
     if (!superseded) return { result, abandoned: false };
     return { result: fromWorkers() ?? result, abandoned: true };
   } catch (error) {
@@ -178,6 +183,15 @@ function renderIndexedPage(
   } finally {
     shared?.dispose();
   }
+}
+
+function canShare({ now, page }: OpenOptions): boolean {
+  return (
+    now === undefined &&
+    page?.now === undefined &&
+    page?.maxWork === undefined &&
+    page?.maxDecodedBytes === undefined
+  );
 }
 
 function documentLimitsOf(options: OpenOptions): DocumentLimits {

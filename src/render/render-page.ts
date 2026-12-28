@@ -24,7 +24,7 @@ export type RenderPageResult = {
 };
 
 export type PageShare = {
-  readonly stripes: Stripes;
+  readonly stripes?: Stripes;
   readonly onPaintFailure: () => void;
 };
 
@@ -40,7 +40,7 @@ export function renderPage(
 ): RenderPageResult {
   const geometry = computePageGeometry(page.cropBox, page.rotation, page.userUnit, longSidePixels);
   const whole = createTransparentSurface(geometry.widthPixels, geometry.heightPixels);
-  const surface = share === undefined ? whole : { ...whole, stripes: share.stripes };
+  const surface = share?.stripes === undefined ? whole : { ...whole, stripes: share.stripes };
   const degradations: string[] = [];
   const target = createRasterTarget(
     surface,
