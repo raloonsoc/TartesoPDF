@@ -1,7 +1,13 @@
 import { expect, test } from 'bun:test';
 import { deflateSync } from 'node:zlib';
 import { MAX_OPERAND_DEPTH } from '../src/content/operand-parser.ts';
-import { MAX_OPERANDS, MAX_OPERATORS } from '../src/content/operator-reader.ts';
+import {
+  createOperatorBudget,
+  MAX_OPERANDS,
+  MAX_OPERATORS,
+  readContentOperators,
+} from '../src/content/operator-reader.ts';
+import { createProblemRecorder } from '../src/content/problem-report.ts';
 import { MAX_REPORTED_PROBLEMS } from '../src/content/problem-report.ts';
 import {
   concatenateBytes,
@@ -262,11 +268,21 @@ test('limita los operandos acumulados y conserva los últimos', () => {
 });
 
 test('limita el número de operadores interpretados', () => {
-  const contents = 'n '.repeat(MAX_OPERATORS + 1);
-  const { report } = interpretContent({ contents });
+  const recorder = createProblemRecorder();
+  let consumed = 0;
+  readContentOperators(
+    new TextEncoder().encode('n '.repeat(11)),
+    recorder,
+    () => {
+      consumed += 1;
+    },
+    createOperatorBudget(10),
+  );
 
-  expect(report.problemCount).toBe(1);
-}, 30_000);
+  expect(createOperatorBudget().limit).toBe(MAX_OPERATORS);
+  expect(consumed).toBe(10);
+  expect(recorder.problemCount).toBe(1);
+});
 
 test('limita la cantidad de problemas guardados pero cuenta todos', () => {
   const contents = 'zz '.repeat(MAX_REPORTED_PROBLEMS + 5);

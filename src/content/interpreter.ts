@@ -6,7 +6,13 @@ import type { PdfStream } from '../cos/objects.ts';
 import type { Page } from '../cos/page-tree.ts';
 import { drawAnnotations, readAnnotations } from './annotations.ts';
 import { COLOR_HANDLERS } from './color-operators.ts';
-import { readContentBytes } from './content-stream.ts';
+import {
+  type PageContent,
+  readPageContent,
+  limitContent,
+  MAX_STREAMED_CONTENT_BYTES,
+  type StreamedBytes,
+} from './content-stream.ts';
 import { applyInitialColorSpace } from './default-color-spaces.ts';
 import type { DrawTarget, Color } from './draw-target.ts';
 import { type FontCache, createFontCache } from './font-cache.ts';
@@ -18,7 +24,11 @@ import type { InterpreterContext, OperatorHandler } from './interpreter-context.
 import { createMarkedContent, MARKED_CONTENT_HANDLERS } from './marked-content.ts';
 import type { Matrix } from './matrix.ts';
 import { runNestedContent } from './nested-content.ts';
-import { createOperatorBudget, readContentOperators } from './operator-reader.ts';
+import {
+  createOperatorBudget,
+  readChunkedOperators,
+  readContentOperators,
+} from './operator-reader.ts';
 import type { Operand } from './operand-parser.ts';
 import { createOptionalContent } from './optional-content.ts';
 import { PATH_HANDLERS } from './path-operators.ts';
@@ -35,6 +45,7 @@ import { addProblem, createProblemRecorder } from './problem-report.ts';
 import { SHADING_HANDLERS } from './shading-operators.ts';
 import { STATE_HANDLERS } from './state-operators.ts';
 import { TEXT_HANDLERS } from './text-operators.ts';
+import { MAX_GLYPHS_PER_PAGE } from './text-show.ts';
 import { endTextKnockout } from './text-knockout.ts';
 import { createTextObjectState } from './text-state.ts';
 import { createGlyphState, GLYPH_HANDLERS } from './type3-glyphs.ts';
@@ -51,9 +62,12 @@ export type ContentReport = {
 export type InterpretOptions = {
   readonly drawImages?: boolean;
   readonly budget?: PageBudget;
+  readonly maxGlyphs?: number;
+  readonly maxStreamedBytes?: number;
 };
 
 const PATTERN_WORK = 1024;
+const NO_OPERANDS: readonly Operand[] = [];
 
 const IGNORED_OPERATORS: readonly string[] = ['MP', 'DP'];
 
@@ -72,6 +86,7 @@ export function interpretPage(
     active: new Set<PdfStream>(),
     failed: new Set<PdfStream>(),
     streamBytes: new Map<PdfStream, Uint8Array>(),
+    chunked: new Set<PdfStream>(),
     bytes: 0,
   };
   const context: InterpreterContext = {
@@ -97,8 +112,11 @@ export function interpretPage(
     bxDepth: 0,
     colorLocked: false,
     retainsInlineImages: false,
+    maxGlyphs: options?.maxGlyphs ?? MAX_GLYPHS_PER_PAGE,
+    streamed: streamedBytes(options?.maxStreamedBytes),
     lockedColorProblemReported: false,
     interpretContent: () => {},
+    interpretChunked: () => {},
     runOperator: () => {},
   };
   attachExecutors(context);
@@ -118,21 +136,37 @@ export function interpretPage(
 }
 
 function interpretPageContent(context: InterpreterContext, pageMatrix: Matrix): void {
-  const bytes = readContentBytes(context.document, context.page, context.recorder);
+  const content = readPageContent(context.document, context.page, context.recorder);
   applyInitialColorSpace(context.document, context.resources, context.graphics);
   const annotations = readAnnotations(context);
   if (annotations.length === 0) {
     try {
-      context.interpretContent(bytes);
+      runPageContent(context, content);
     } finally {
       endTextKnockout(context.textObject, context.target);
     }
     return;
   }
   runNestedContent(context, { graphics: context.graphics, resources: context.resources }, () => {
-    context.interpretContent(bytes);
+    runPageContent(context, content);
   });
   drawAnnotations(context, annotations, pageMatrix);
+}
+
+function runPageContent(context: InterpreterContext, content: PageContent): void {
+  if (content.kind === 'bytes') {
+    context.interpretContent(content.bytes);
+    return;
+  }
+  try {
+    context.interpretChunked(content.source);
+  } finally {
+    content.source.close();
+  }
+}
+
+function streamedBytes(limit = MAX_STREAMED_CONTENT_BYTES): StreamedBytes {
+  return { limit, remaining: limit };
 }
 
 function attachExecutors(context: InterpreterContext): void {
@@ -147,6 +181,19 @@ function attachExecutors(context: InterpreterContext): void {
       context.operatorBudget,
       (colorSpace) => inlineColorComponents(context, colorSpace),
     );
+  };
+  context.interpretChunked = (source) => {
+    readChunkedOperators({
+      source: limitContent(source, context.streamed, context.recorder),
+      recorder: context.recorder,
+      consume: context.runOperator,
+      budget: context.operatorBudget,
+      inlineComponents: (colorSpace) => inlineColorComponents(context, colorSpace),
+      sink: {
+        path: context.path,
+        paint: (operator) => context.runOperator(operator, NO_OPERANDS),
+      },
+    });
   };
 }
 
@@ -268,8 +315,11 @@ export function interpretTilingPattern(
     bxDepth: 0,
     colorLocked: pattern.paintType === 2,
     retainsInlineImages: false,
+    maxGlyphs: runtime.maxGlyphs,
+    streamed: runtime.streamed,
     lockedColorProblemReported: false,
     interpretContent: () => {},
+    interpretChunked: () => {},
     runOperator: () => {},
   };
   attachExecutors(context);

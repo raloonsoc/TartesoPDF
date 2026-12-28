@@ -1,7 +1,8 @@
+import { openContentSource } from '../cos/content-source.ts';
 import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import { asDictionary } from '../cos/page-attributes.ts';
-import { PdfError } from '../cos/pdf-error.ts';
+import { PdfError, PdfStreamLimitError } from '../cos/pdf-error.ts';
 import type { DeviceBounds, DrawTarget } from './draw-target.ts';
 import {
   createBBoxPath,
@@ -28,7 +29,7 @@ export type FormTransparencyGroup = {
 
 type PreparedForm = {
   readonly geometry: FormGeometry;
-  readonly bytes: Uint8Array;
+  readonly bytes: Uint8Array | undefined;
 };
 
 export function readXObjectSubtype(document: CosDocument, stream: PdfStream): string | undefined {
@@ -193,15 +194,25 @@ function runForm(
   context: InterpreterContext,
   stream: PdfStream,
   geometry: FormGeometry,
-  bytes: Uint8Array,
+  bytes: Uint8Array | undefined,
 ): void {
   const { active } = context.formState;
   active.add(stream);
   try {
     context.target.clipPath?.(createBBoxPath(geometry.bbox), 'nonzero', context.graphics.ctm);
-    context.interpretContent(bytes);
+    if (bytes === undefined) interpretByParts(context, stream);
+    else context.interpretContent(bytes);
   } finally {
     active.delete(stream);
+  }
+}
+
+function interpretByParts(context: InterpreterContext, stream: PdfStream): void {
+  const source = openContentSource(context.document, stream);
+  try {
+    context.interpretChunked(source);
+  } finally {
+    source.close();
   }
 }
 
@@ -232,11 +243,15 @@ function prepareFormContent(
   if (state.failed.has(stream)) throw new PdfError(`No se pudo leer el Form XObject /${name}`);
   const geometry = knownGeometry ?? readFormGeometry(context.document, stream, name);
   const known = state.streamBytes.get(stream);
-  if (known !== undefined) return { geometry, bytes: known };
+  if (known !== undefined || state.chunked.has(stream)) return { geometry, bytes: known };
   let bytes: Uint8Array;
   try {
     bytes = context.document.readStream(stream, MAX_FORM_BYTES - state.bytes, 'salvage');
   } catch (error) {
+    if (error instanceof PdfStreamLimitError) {
+      state.chunked.add(stream);
+      return { geometry, bytes: undefined };
+    }
     if (error instanceof PdfError) state.failed.add(stream);
     throw error;
   }

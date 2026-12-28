@@ -47,7 +47,11 @@ class SlidingWindow {
   }
 }
 
-export function createInflateChunks(data: Uint8Array, pace: () => void): ByteSource {
+export type InflateChunks = ByteSource & {
+  damaged(): boolean;
+};
+
+export function createInflateChunks(data: Uint8Array, pace: () => void): InflateChunks {
   const window = new SlidingWindow();
   const meter = new Meter(() => pace());
   let reader: BitReader | undefined;
@@ -55,6 +59,7 @@ export function createInflateChunks(data: Uint8Array, pace: () => void): ByteSou
   let final = false;
   let ended = false;
   let taken = 0;
+  let broken = false;
 
   const readBlock = (input: BitReader) => {
     if (tables === undefined) {
@@ -84,10 +89,12 @@ export function createInflateChunks(data: Uint8Array, pace: () => void): ByteSou
     } catch (error) {
       if (!(error instanceof BrokenDeflate)) throw error;
       ended = true;
+      broken = true;
     }
   };
 
   return {
+    damaged: () => broken,
     read(target: Uint8Array): number {
       let written = 0;
       while (written < target.length) {

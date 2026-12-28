@@ -20,6 +20,7 @@ export type PathBuilder = {
 
 const INITIAL_VERB_CAPACITY = 16;
 const INITIAL_POINT_CAPACITY = 32;
+const SMALL_PATH_VERBS = 16;
 
 export function createPathBuilder(): PathBuilder {
   return {
@@ -36,10 +37,18 @@ export function resetPathBuilder(builder: PathBuilder): void {
 }
 
 export function buildPath(builder: PathBuilder): Path {
-  return {
-    verbs: builder.verbs.slice(0, builder.verbCount),
-    points: builder.points.slice(0, builder.pointCount),
-  };
+  const { verbCount, pointCount } = builder;
+  if (verbCount > SMALL_PATH_VERBS) {
+    return {
+      verbs: builder.verbs.slice(0, verbCount),
+      points: builder.points.slice(0, pointCount),
+    };
+  }
+  const verbs = new Uint8Array(verbCount);
+  const points = new Float64Array(pointCount);
+  for (let index = 0; index < verbCount; index++) verbs[index] = builder.verbs[index] ?? 0;
+  for (let index = 0; index < pointCount; index++) points[index] = builder.points[index] ?? 0;
+  return { verbs, points };
 }
 
 export function lastPathVerb(builder: PathBuilder): number | undefined {

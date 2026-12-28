@@ -24,7 +24,8 @@ import { fillTransfer, strokeTransfer, transferColor } from './transfer.ts';
 import type { Type3Program } from './type3-font.ts';
 import { paintType3Glyphs } from './type3-glyphs.ts';
 
-export const MAX_GLYPHS_PER_PAGE = 1_000_000;
+export const MAX_GLYPHS_PER_PAGE = 1 << 25;
+export const MAX_GLYPHS_PER_SHOW = 1_000_000;
 
 const SPACE_CODE = 32;
 const TJ_NUMBER_SCALE = 1000;
@@ -44,7 +45,7 @@ function reportGlyphLimit(context: InterpreterContext): void {
   context.textObject.glyphLimitReported = true;
   addProblem(
     context.recorder,
-    `La página supera el tope de ${MAX_GLYPHS_PER_PAGE} glifos mostrados`,
+    `La página supera el tope de ${context.maxGlyphs} glifos mostrados o de ${MAX_GLYPHS_PER_SHOW} por cadena`,
   );
 }
 
@@ -237,7 +238,8 @@ export function showItems(context: InterpreterContext, items: readonly PdfObject
   for (const item of items) {
     if (isStringOperand(item)) totalLength += item.bytes.length;
   }
-  const remaining = Math.max(0, MAX_GLYPHS_PER_PAGE - textObject.glyphCount);
+  const left = Math.max(0, context.maxGlyphs - textObject.glyphCount);
+  const remaining = Math.min(left, MAX_GLYPHS_PER_SHOW);
   if (totalLength > 0 && remaining === 0) {
     reportGlyphLimit(context);
     return;

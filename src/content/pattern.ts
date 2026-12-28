@@ -1,3 +1,4 @@
+import type { StreamedBytes } from './content-stream.ts';
 import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfObject, PdfStream } from '../cos/objects.ts';
 import { asDictionary } from '../cos/page-attributes.ts';
@@ -42,6 +43,8 @@ export type PatternRuntime = {
   readonly optionalContent: OptionalContent;
   readonly glyphs: GlyphState;
   readonly fallbackResources: PdfDictionary | undefined;
+  readonly maxGlyphs: number;
+  readonly streamed: StreamedBytes;
 };
 
 export type TilingPattern = {
@@ -85,6 +88,8 @@ export type PatternResolutionContext = {
   readonly imageState: PageImageState;
   readonly optionalContent: OptionalContent;
   readonly glyphs: GlyphState;
+  readonly maxGlyphs: number;
+  readonly streamed: StreamedBytes;
 };
 
 export function resolveNamedPattern(
@@ -182,6 +187,8 @@ function resolveTilingPattern(
     optionalContent: context.optionalContent,
     glyphs: context.glyphs,
     fallbackResources: context.resources,
+    maxGlyphs: context.maxGlyphs,
+    streamed: context.streamed,
   };
   return {
     kind: 'tiling',

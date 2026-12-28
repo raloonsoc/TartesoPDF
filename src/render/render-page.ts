@@ -1,4 +1,5 @@
 import type { FontCache } from '../content/font-cache.ts';
+import { takeCurveDegradation } from '../raster/flatten.ts';
 import { interpretPage, type PageCompletion } from '../content/interpreter.ts';
 import type { PageBudget } from '../cos/budget.ts';
 import type { CosDocument } from '../cos/document.ts';
@@ -29,6 +30,8 @@ export type PageShare = {
 };
 
 const WHITE: Color = { red: 255, green: 255, blue: 255 };
+const CHORDED_CURVES =
+  'El trazado aplanado supera su tope de segmentos; parte de las curvas se dibuja con cuerdas';
 
 export function renderPage(
   document: CosDocument,
@@ -51,7 +54,9 @@ export function renderPage(
     undefined,
     share?.onPaintFailure,
   );
+  takeCurveDegradation();
   const report = interpretPage(document, page, geometry.matrix, target, fonts, { budget });
+  if (takeCurveDegradation()) degradations.push(CHORDED_CURVES);
   compositeOverPaper(surface, WHITE);
   return {
     surface,

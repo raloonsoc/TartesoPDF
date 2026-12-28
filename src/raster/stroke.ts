@@ -6,7 +6,7 @@ import { fillPath } from './fill.ts';
 import { fillPathWithSource, sourceSink } from './fill-source.ts';
 import { fillInked } from './inked-fill.ts';
 import type { PixelSource } from './paint-source.ts';
-import { FLATTEN_TOLERANCE_PX, flattenPath, type Subpath } from './flatten.ts';
+import { chargeFlattening, FLATTEN_TOLERANCE_PX, flattenPath, type Subpath } from './flatten.ts';
 import { buildOutline, transformJoins, transformSubpaths } from './outline.ts';
 import { type Matrix, type Path, transformPath } from './path.ts';
 import { RasterError } from './raster-error.ts';
@@ -52,7 +52,7 @@ export function strokePath(
   const scale = matrixMaxScale(matrix);
   const safeScale = scale > 0 ? scale : 1;
   const tolerance = FLATTEN_TOLERANCE_PX / safeScale;
-  const flattened = flattenPath(path, tolerance);
+  const flattened = flattenPath(path, tolerance, chargeFlattening(charge));
   const simplifyTolerance = SIMPLIFY_TOLERANCE_PX / safeScale;
   const { lengths, phase } = style.dash;
   const hairline = style.width === 0;

@@ -2,6 +2,8 @@ import { PathVerb, type Path, validatePath } from './path.ts';
 
 export const FLATTEN_TOLERANCE_PX = 0.1;
 const MAX_CURVE_SEGMENTS = 512;
+const MAX_EXPANDED_SEGMENTS = 1 << 23;
+const EXPANDED_SEGMENT_WORK = 16;
 
 const QUADRATIC_CHORD_DIVISOR = 4;
 const CUBIC_CHORD_ERROR_FACTOR = 6 / 8;
@@ -23,6 +25,12 @@ type MutableSubpath = {
   hasSegment: boolean;
 };
 
+export function chargeFlattening(
+  charge: ((units: number) => void) | undefined,
+): ((extra: number) => void) | undefined {
+  return charge && ((extra) => charge(extra * EXPANDED_SEGMENT_WORK));
+}
+
 export function flattenPath(
   path: Path,
   tolerance: number,
@@ -39,6 +47,7 @@ export function flattenPath(
   let startX = 0;
   let startY = 0;
   let pointIndex = 0;
+  const expansion: Expansion = { left: MAX_EXPANDED_SEGMENTS, charge: chargeExpansion };
 
   const finish = (subpath: MutableSubpath): void => {
     subpaths.push({
@@ -135,7 +144,7 @@ export function flattenPath(
         endX,
         endY,
         safeTolerance,
-        chargeExpansion,
+        expansion,
       );
       subpath.hasSegment = true;
       currentX = endX;
@@ -173,7 +182,7 @@ export function flattenPath(
       endX,
       endY,
       safeTolerance,
-      chargeExpansion,
+      expansion,
     );
     subpath.hasSegment = true;
     currentX = endX;
@@ -182,6 +191,27 @@ export function flattenPath(
 
   if (current !== undefined) finish(current);
   return subpaths;
+}
+
+let chordedCurves = false;
+
+export function takeCurveDegradation(): boolean {
+  const degraded = chordedCurves;
+  chordedCurves = false;
+  return degraded;
+}
+
+type Expansion = {
+  left: number;
+  readonly charge: ((extra: number) => void) | undefined;
+};
+
+function expand(expansion: Expansion, wanted: number): number {
+  const count = Math.max(1, Math.min(wanted, expansion.left));
+  if (count < wanted) chordedCurves = true;
+  expansion.left -= count;
+  expansion.charge?.(count - 1);
+  return count;
 }
 
 function curveSegmentCount(deviation: number, tolerance: number): number {
@@ -201,11 +231,10 @@ function flattenQuadratic(
   x2: number,
   y2: number,
   tolerance: number,
-  chargeExpansion?: (extra: number) => void,
+  expansion: Expansion,
 ): void {
   const deviation = Math.hypot(x0 - 2 * x1 + x2, y0 - 2 * y1 + y2) / QUADRATIC_CHORD_DIVISOR;
-  const count = curveSegmentCount(deviation, tolerance);
-  chargeExpansion?.(count - 1);
+  const count = expand(expansion, curveSegmentCount(deviation, tolerance));
   for (let step = 1; step <= count; step++) {
     const t = step / count;
     const inverse = 1 - t;
@@ -227,13 +256,12 @@ function flattenCubic(
   x3: number,
   y3: number,
   tolerance: number,
-  chargeExpansion?: (extra: number) => void,
+  expansion: Expansion,
 ): void {
   const first = Math.hypot(x0 - 2 * x1 + x2, y0 - 2 * y1 + y2);
   const second = Math.hypot(x1 - 2 * x2 + x3, y1 - 2 * y2 + y3);
   const deviation = Math.max(first, second) * CUBIC_CHORD_ERROR_FACTOR;
-  const count = curveSegmentCount(deviation, tolerance);
-  chargeExpansion?.(count - 1);
+  const count = expand(expansion, curveSegmentCount(deviation, tolerance));
   for (let step = 1; step <= count; step++) {
     const t = step / count;
     const inverse = 1 - t;

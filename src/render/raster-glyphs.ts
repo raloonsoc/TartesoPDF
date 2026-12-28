@@ -4,7 +4,9 @@ import { isEmptyClip } from '../raster/clip-region.ts';
 import { fillPath as fillRasterPath } from '../raster/fill.ts';
 import { fillPathWithSource } from '../raster/fill-source.ts';
 import { transformPath } from '../raster/path.ts';
+import { fillSpeck } from '../raster/speck.ts';
 import { strokePath as strokeRasterPath } from '../raster/stroke.ts';
+import { countPaint } from './dense-page.ts';
 import { beginObject, endObject, separateObject } from './object-scope.ts';
 import { pixelSourceFor, type TilePainter } from './frame-paint.ts';
 import {
@@ -17,6 +19,7 @@ import {
 
 const FALLBACK_COLOR: Color = { red: 0, green: 0, blue: 0 };
 export const PATH_VERB_WORK = 16;
+const SPECK_WORK = 64;
 
 export function showGlyphRun(
   state: SharedRenderState,
@@ -51,6 +54,9 @@ export function showGlyphRun(
   if (separate) beginObject(frame.object);
   const fillPaint = resolvePaint(run.fillAlpha ?? 1);
   const strokePaint = resolvePaint(run.strokeAlpha ?? 1);
+  const onlyFills =
+    run.fill !== undefined && run.fillSource === undefined && run.stroke === undefined;
+  let speck: Record<keyof Matrix, number> | undefined;
   try {
     for (let index = 0; index < codes.length; index++) {
       const code = codes[index];
@@ -60,6 +66,26 @@ export function showGlyphRun(
       const yOffset = yOffsets[index] ?? 0;
       const outline = font.outline(code, length);
       if (outline === undefined || outline.verbs.length === 0) continue;
+      if (separate) separateObject(frame.object);
+      if (countPaint(state) && onlyFills) {
+        const x = offset;
+        const y = rise + yOffset;
+        speck ??= {
+          ...multiply(
+            { a: fontSize * horizontalScale, b: 0, c: 0, d: fontSize, e: 0, f: 0 },
+            multiply(textMatrix, matrix),
+          ),
+        };
+        speck.e = x * textMatrix.a + y * textMatrix.c + textMatrix.e;
+        speck.f = x * textMatrix.b + y * textMatrix.d + textMatrix.f;
+        const deviceX = speck.e * matrix.a + speck.f * matrix.c + matrix.e;
+        speck.f = speck.e * matrix.b + speck.f * matrix.d + matrix.f;
+        speck.e = deviceX;
+        if (fillSpeck(frame.surface, outline, speck, fillColor, frame.clip, fillPaint)) {
+          state.charge(SPECK_WORK);
+          continue;
+        }
+      }
       state.charge(outline.verbs.length * PATH_VERB_WORK);
       const local: Matrix = {
         a: fontSize * horizontalScale,
@@ -70,7 +96,6 @@ export function showGlyphRun(
         f: rise + yOffset,
       };
       const glyphMatrix = multiply(local, textMatrix);
-      if (separate) separateObject(frame.object);
       if (run.fill !== undefined || run.fillSource !== undefined) {
         const pixelMatrix = multiply(glyphMatrix, matrix);
         try {

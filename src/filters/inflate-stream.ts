@@ -1,5 +1,5 @@
 import { FilterError } from './filter-error.ts';
-import { createInflateChunks } from './inflate-chunks.ts';
+import { createInflateChunks, type InflateChunks } from './inflate-chunks.ts';
 import type { ByteSource } from './predictor-rows.ts';
 
 const INPUT_BYTES = 256 * 1024;
@@ -17,7 +17,8 @@ const INPUT_LENGTH = 4;
 const FINISHED = 5;
 const STOPPED = 6;
 const FAILED = 7;
-const FIRST_SLOT_LENGTH = 8;
+const DAMAGED = 8;
+const FIRST_SLOT_LENGTH = 9;
 const CONTROL_BYTES = (FIRST_SLOT_LENGTH + SLOTS) * Int32Array.BYTES_PER_ELEMENT;
 
 const PROTOCOL = {
@@ -34,6 +35,7 @@ const PROTOCOL = {
   finished: FINISHED,
   stopped: STOPPED,
   failed: FAILED,
+  damaged: DAMAGED,
   firstSlotLength: FIRST_SLOT_LENGTH,
 };
 
@@ -101,7 +103,10 @@ function inflateWorker(protocol: typeof PROTOCOL): void {
         }),
       );
       inflate.on('end', finish);
-      inflate.on('error', finish);
+      inflate.on('error', () => {
+        Atomics.store(control, protocol.damaged, 1);
+        finish();
+      });
       feed();
     });
     start();
@@ -109,6 +114,7 @@ function inflateWorker(protocol: typeof PROTOCOL): void {
 }
 
 export type InflateStream = ByteSource & {
+  damaged(): boolean;
   close(): void;
 };
 
@@ -170,7 +176,7 @@ export function openInflateStream(
   let closed = false;
   let silent = false;
   let delivered = 0;
-  let fallback: ByteSource | undefined;
+  let fallback: InflateChunks | undefined;
 
   const serveInput = () => {
     if (Atomics.load(control, INPUT_WANTED) === 0) return;
@@ -197,7 +203,7 @@ export function openInflateStream(
     worker.terminate();
   };
 
-  const takeOver = (): ByteSource => {
+  const takeOver = (): InflateChunks => {
     stop();
     const source = createInflateChunks(compressed.whole(), pace);
     const repeated = new Uint8Array(Math.min(SLOT_BYTES, delivered));
@@ -264,6 +270,7 @@ export function openInflateStream(
       fallback = takeOver();
       return written + fallback.read(target.subarray(written));
     },
+    damaged: () => fallback?.damaged() ?? Atomics.load(control, DAMAGED) === 1,
     close: stop,
   };
 }

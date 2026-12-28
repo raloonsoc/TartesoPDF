@@ -1,5 +1,5 @@
 import { afterAll, expect, spyOn, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
@@ -95,10 +95,24 @@ function runFirstPage(name: string, bytes: Uint8Array) {
   });
 }
 
-test('una bomba Flate acaba en un error dentro del tiempo y la memoria fijados', () => {
+const LAST_SQUARE = new TextEncoder().encode(' 1 0 0 rg 0 0 10 10 re f');
+
+function withLastSquare(content: Uint8Array): Uint8Array {
+  content.set(LAST_SQUARE, content.length - LAST_SQUARE.length);
+  return content;
+}
+
+function lastSquarePixel(name: string): number[] {
+  const ppm = readFileSync(join(directory, `${name}_p1.ppm`));
+  const header = `P6\n${LONG_SIDE} ${LONG_SIDE}\n255\n`.length;
+  const offset = header + ((LONG_SIDE - 5) * LONG_SIDE + 5) * 3;
+  return [...ppm.subarray(offset, offset + 3)];
+}
+
+test('una bomba Flate en /Contents se recorre dentro del tiempo y la memoria fijados', () => {
   const bomb: PdfFixture = {
     dictionary: '/Filter /FlateDecode',
-    data: deflateSync(new Uint8Array(BOMB_BYTES)),
+    data: deflateSync(withLastSquare(new Uint8Array(BOMB_BYTES))),
   };
   const bytes = buildClassicPdf(
     new Map<number, PdfFixture>([
@@ -112,9 +126,10 @@ test('una bomba Flate acaba en un error dentro del tiempo y la memoria fijados',
 
   const run = runFirstPage('bomba', bytes);
 
-  expect(run.stderr).toContain('tope');
+  expect(run.stderr).toBe('');
   expect(run.exitCode).toBe(0);
   expect(run.residentBytes).toBeLessThan(MAX_RESIDENT_BYTES);
+  expect(lastSquarePixel('bomba')).toEqual([255, 0, 0]);
 }, 30_000);
 
 const HUGE_IMAGE =
@@ -448,7 +463,7 @@ test('decenas de miles de trazos nulos con remate redondo se dibujan', () => {
 test('muchos content streams comprimidos que se inflan mucho no se acumulan en memoria', () => {
   const inflated: PdfFixture = {
     dictionary: '/Filter /FlateDecode',
-    data: deflateSync(new Uint8Array(30 * 1024 * 1024).fill(0x20)),
+    data: deflateSync(withLastSquare(new Uint8Array(30 * 1024 * 1024).fill(0x20))),
   };
   const references = '4 0 R '.repeat(40);
   const bytes = buildClassicPdf(
@@ -463,9 +478,10 @@ test('muchos content streams comprimidos que se inflan mucho no se acumulan en m
 
   const run = runFirstPage('acumulado', bytes);
 
-  expect(run.stderr).toContain('tope');
+  expect(run.stderr).toBe('');
   expect(run.exitCode).toBe(0);
   expect(run.residentBytes).toBeLessThan(MAX_ACCUMULATED_BYTES);
+  expect(lastSquarePixel('acumulado')).toEqual([255, 0, 0]);
 }, 30_000);
 
 test('un fichero sin xref con cientos de miles de trailer sin cerrar falla pronto', () => {
