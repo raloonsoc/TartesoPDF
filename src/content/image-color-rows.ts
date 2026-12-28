@@ -11,6 +11,8 @@ const BYTE_MASK = 0xff;
 const SAMPLE_MASK = 0xffff;
 const CACHE_BITS = 12;
 const CACHE_SIZE = 1 << CACHE_BITS;
+const PALETTE_SIZE = 256;
+const UNKNOWN_COLOR = -1;
 const HASH_FACTOR = 0x9e3779b1;
 const UNKNOWN_COST = { pixelCount: Number.POSITIVE_INFINITY, chargeWork: () => {} };
 
@@ -51,6 +53,7 @@ export function createConvertedRows(
   const alphaRows = masks?.rows();
   const matted = masks?.matte !== undefined;
   const opaque = masks === undefined && colorKey === undefined && space.kind !== 'none';
+  const palette = new Int32Array(PALETTE_SIZE).fill(UNKNOWN_COLOR);
   const channels = opaque ? RGB_CHANNELS : RGBA_CHANNELS;
   return {
     next(): IteratorResult<Uint8Array> {
@@ -67,11 +70,38 @@ export function createConvertedRows(
         profile.convert(row, output, width);
         return { done: false, value: output };
       }
-      if (opaque) writeOpaqueRow(row, output, width, space.components, colors);
+      if (opaque && space.components === 1 && row instanceof Uint8Array) {
+        writePaletteRow(row, output, width, palette, colors);
+      } else if (opaque) writeOpaqueRow(row, output, width, space.components, colors);
       else writeMaskedRow(row, output, width, space.components, colors, alphaRow, matted, colorKey);
       return { done: false, value: output };
     },
   };
+}
+
+function writePaletteRow(
+  row: Uint8Array,
+  output: Uint8Array,
+  width: number,
+  palette: Int32Array,
+  colors: ColorCache,
+): void {
+  let destination = 0;
+  for (let x = 0; x < width; x++) {
+    const sample = row[x] ?? 0;
+    let color = palette[sample] ?? UNKNOWN_COLOR;
+    if (color === UNKNOWN_COLOR) {
+      const { table } = colors;
+      const entry = colors.find(row, x, CHANNEL_MAX);
+      color =
+        ((table[entry] ?? 0) << 16) | ((table[entry + 1] ?? 0) << 8) | (table[entry + 2] ?? 0);
+      palette[sample] = color;
+    }
+    output[destination] = color >> 16;
+    output[destination + 1] = color >> 8;
+    output[destination + 2] = color;
+    destination += RGB_CHANNELS;
+  }
 }
 
 function writeOpaqueRow(
