@@ -84,7 +84,16 @@ describe('guiones más finos que un píxel', () => {
     cap: DashStroke['cap'] = 'butt',
     width = 1,
   ): DashResult {
-    const stroke = { lengths, phase: 0, cap, width, scale: matrix.a, dashVerbs: 5, vertexVerbs: 5 };
+    const stroke = {
+      lengths,
+      phase: 0,
+      cap,
+      width,
+      scale: matrix.a,
+      dashVerbs: 5,
+      dotVerbs: 5,
+      vertexVerbs: () => 5,
+    };
     return dashSubpaths([line], stroke, matrix);
   }
 
@@ -108,7 +117,13 @@ describe('guiones más finos que un píxel', () => {
   test('un remate que tapa los huecos deja la línea entera', () => {
     const line = subpath([0, 0, 100, 0]);
     const result = dashes(line, [0.0007, 0.0007], identity, 'square', 20);
-    expect(result).toMatchObject({ kind: 'inked', ink: 1, dense: [line] });
+    expect(result).toEqual({ kind: 'plain', subpaths: [line] });
+  });
+
+  test('una tinta que redondea a continua se dibuja como un trazo continuo', () => {
+    const line = subpath([0, 0, 100, 0]);
+    const result = dashes(line, [0.01, 0.01], identity, 'round', 200);
+    expect(result).toEqual({ kind: 'plain', subpaths: [line] });
   });
 
   test('un remate que tapa los huecos no une guiones que se distinguen', () => {

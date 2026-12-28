@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { PaintOptions } from '../src/raster/composite.ts';
+import { preparePattern, skipLength } from '../src/raster/dash-pattern.ts';
 import type { PixelSource } from '../src/raster/paint-source.ts';
 import { type Matrix, type Path, PathVerb } from '../src/raster/path.ts';
 import { type StrokeStyle, strokePath } from '../src/raster/stroke.ts';
@@ -133,24 +134,59 @@ describe('un trazo que mezcla tramos densos y visibles', () => {
     },
   };
 
-  function darkest(surface: Surface): number {
-    let most = 0;
-    for (let y = 0; y < surface.height; y++) {
-      for (let x = 0; x < surface.width; x++) most = Math.max(most, ink(surface, x, y));
+  const overlapping = polyline([0, 120], [1100, 120], [1100, 250]);
+  const expectedInk = [
+    ['un guion visible', 10, 228, 0.5],
+    ['un hueco visible', 10, 232, 0],
+    ['el tramo denso', 5, 120, 0.25],
+    ['un guion visible sobre el denso', 10, 204, 0.5],
+    ['un hueco visible sobre el denso', 10, 208, 0.25],
+  ] as const;
+
+  function expectComposedOnce(surface: Surface): void {
+    for (const [name, x, y, expected] of expectedInk) {
+      expect(Math.abs(ink(surface, x, y) - expected), name).toBeLessThanOrEqual(LEVEL);
     }
-    return most;
   }
 
   test('se compone una sola vez con la opacidad del pintado', () => {
-    const surface = stroke(corner, style([4, 4], 'butt', 200), squeezedX, 40, 260, half);
-    expect(darkest(surface)).toBeLessThanOrEqual(0.5 + LEVEL);
+    expectComposedOnce(stroke(overlapping, style([4, 4], 'butt', 200), squeezedX, 40, 260, half));
   });
 
   test('se compone una sola vez con un patrón de píxeles', () => {
     const surface = createSurface(40, 260, WHITE);
     const dashed = style([4, 4], 'butt', 200);
-    strokePath(surface, corner, dashed, squeezedX, BLACK, undefined, undefined, source);
-    expect(darkest(surface)).toBeLessThanOrEqual(0.5 + LEVEL);
+    strokePath(surface, overlapping, dashed, squeezedX, BLACK, undefined, undefined, source);
+    expectComposedOnce(surface);
+  });
+
+  test('conserva la unión si un hueco nulo cae justo en el vértice', () => {
+    const upwards = polyline([1000, 250], [1000, 130], [0, 130]);
+    const surface = stroke(upwards, style([8, 0], 'butt', 200), squeezedX, 40, 260);
+    expect(ink(surface, 10, 80)).toBeGreaterThan(1 - LEVEL);
+  });
+
+  test('no inventa una unión si el hueco termina justo en el vértice', () => {
+    const gapEnding = polyline([0, 120], [1000, 120], [1000, 250]);
+    const surface = stroke(gapEnding, style([4, 4], 'butt', 200), squeezedX, 40, 260);
+    expect(ink(surface, 10, 110)).toBe(0);
+  });
+
+  test('no inventa una unión si el hueco empieza justo en el vértice', () => {
+    const squeezedY: Matrix = { ...IDENTITY, d: 0.01 };
+    const turned = polyline([120, 0], [120, 1100], [250, 1100]);
+    const surface = stroke(turned, style([4, 4], 'butt', 200), squeezedY, 260, 40);
+    expect(ink(surface, 110, 11)).toBe(0);
+  });
+
+  test('no inventa la unión del cierre si el trazo empieza en un hueco', () => {
+    const rectangle: Path = {
+      verbs: Uint8Array.of(0, 1, 1, 1, PathVerb.close),
+      points: Float64Array.of(0, 120, 1004, 120, 1004, 420, 0, 420),
+    };
+    const gapFirst = { ...style([4, 4], 'butt', 200), dash: { lengths: [4, 4], phase: 4 } };
+    const surface = stroke(rectangle, gapFirst, { ...squeezedX, e: 5 }, 40, 540);
+    expect(ink(surface, 4, 30)).toBe(0);
   });
 
   test('conserva la unión cuando el guion atraviesa el vértice', () => {
@@ -224,5 +260,61 @@ describe('topes de los guiones', () => {
     const lengths = new Array<number>(100_000).fill(0.000001);
     const surface = stroke(polyline(...vertices), style(lengths, 'butt', 2));
     expect(ink(surface, 0, 20)).toBeGreaterThan(0);
+  });
+});
+
+describe('el presupuesto de un trazo con guiones', () => {
+  test.each([
+    ['densos', [0.01, 0.01], 1],
+    ['pintados a proporción al agotar el tope', [1, 1], 300],
+  ])('cobra pieza a pieza el contorno de los tramos %s', (_name, lengths, length) => {
+    const verbs: number[] = [];
+    const points: number[] = [];
+    for (let copy = 0; copy < 2000; copy++) {
+      verbs.push(PathVerb.move, PathVerb.line);
+      points.push(0, 20, length, 20);
+    }
+    const limit = 200_000;
+    let charged = 0;
+    const paint = () =>
+      strokePath(
+        createSurface(10, 40, WHITE),
+        { verbs: Uint8Array.from(verbs), points: Float64Array.from(points) },
+        style(lengths, 'round', 200),
+        IDENTITY,
+        BLACK,
+        undefined,
+        undefined,
+        undefined,
+        (units) => {
+          charged += units;
+          if (charged > limit) throw new Error('presupuesto');
+        },
+      );
+    expect(paint).toThrow('presupuesto');
+    expect(charged).toBeLessThan(limit + 5000);
+  });
+
+  test('una página con muchas líneas de puntos sigue siendo de puntos', () => {
+    const verbs: number[] = [];
+    const points: number[] = [];
+    for (let row = 0; row < 320; row++) {
+      verbs.push(PathVerb.move, PathVerb.line);
+      points.push(0, 4 * row + 0.5, 2400, 4 * row + 0.5);
+    }
+    const path = { verbs: Uint8Array.from(verbs), points: Float64Array.from(points) };
+    const dotted = style([0, 4], 'round', 1);
+    const single = stroke(polyline([0, 0.5], [2400, 0.5]), dotted, IDENTITY, 8, 4);
+    const page = stroke(path, dotted, IDENTITY, 8, 1280);
+    for (let x = 0; x < 8; x++) expect(ink(page, x, 640)).toBeCloseTo(ink(single, x, 0), 5);
+  });
+});
+
+describe('avanzar la fase por un tramo denso', () => {
+  test('no se salta un guion de longitud cero situado en el límite', () => {
+    const pattern = preparePattern([4, 4, 0, 8], 0);
+    if (pattern === undefined) throw new Error('patrón inválido');
+    expect(skipLength(pattern, 0, 4, 8)).toEqual({ index: 2, remaining: 0 });
+    expect(skipLength(pattern, 2, 0, 16)).toEqual({ index: 2, remaining: 0 });
   });
 });

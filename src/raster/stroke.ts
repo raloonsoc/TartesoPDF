@@ -10,7 +10,7 @@ import { FLATTEN_TOLERANCE_PX, flattenPath, type Subpath } from './flatten.ts';
 import { buildOutline, transformJoins, transformSubpaths } from './outline.ts';
 import { type Matrix, type Path, transformPath } from './path.ts';
 import { RasterError } from './raster-error.ts';
-import { circleSides, type Join } from './shape.ts';
+import { circleSides, dashVerbs, dotVerbs, type Join, type Turn, vertexVerbs } from './shape.ts';
 import { simplifySubpath } from './simplify.ts';
 import { type Color, type Surface, validateColor } from './surface.ts';
 
@@ -28,8 +28,6 @@ export type StrokeStyle = {
 const HAIRLINE_HALF_WIDTH = 0.5;
 const SIMPLIFY_TOLERANCE_PX = 0.025;
 const OUTLINE_VERB_WORK = 16;
-const SEGMENT_VERBS = 5;
-const JOIN_EXTRA_VERBS = 3;
 
 export function strokePath(
   surface: Surface,
@@ -60,34 +58,35 @@ export function strokePath(
   const hairline = style.width === 0;
   const halfWidth = hairline ? HAIRLINE_HALF_WIDTH : style.width / 2;
   const radiusPx = hairline ? HAIRLINE_HALF_WIDTH : halfWidth * scale;
-  const vertexVerbs = SEGMENT_VERBS + circleSides(radiusPx) + JOIN_EXTRA_VERBS;
-  const capVerbs = { butt: 0, square: 2 * SEGMENT_VERBS, round: 2 * vertexVerbs }[style.cap];
+  const sides = circleSides(radiusPx);
   const dashStroke = {
     lengths,
     phase,
     cap: style.cap,
     width: style.width,
     scale: safeScale,
-    dashVerbs: SEGMENT_VERBS + capVerbs,
-    vertexVerbs,
+    dashVerbs: dashVerbs(style.cap, sides),
+    dotVerbs: dotVerbs(style.cap, sides),
+    vertexVerbs: (turn: Turn) => vertexVerbs(turn, style.join, sides),
   };
+  const chargeVerbs = (verbs: number): void => charge?.(verbs * OUTLINE_VERB_WORK);
 
   const outlinePath = (
     source: readonly Subpath[],
     joins: readonly Join[] = [],
   ): Path | undefined => {
     const simplified = source.map((subpath) => simplifySubpath(subpath, simplifyTolerance));
-    const prepaid = lengths.length === 0 ? 0 : minimumVerbs(simplified) * OUTLINE_VERB_WORK;
-    charge?.(prepaid);
+    const dashed = lengths.length > 0;
     const outline = buildOutline(
       hairline ? transformSubpaths(simplified, matrix) : simplified,
       halfWidth,
       style,
       radiusPx,
       hairline ? transformJoins(joins, matrix) : joins,
+      dashed ? chargeVerbs : undefined,
     );
     if (outline.verbs.length === 0) return undefined;
-    charge?.(Math.max(0, outline.verbs.length * OUTLINE_VERB_WORK - prepaid));
+    if (!dashed) chargeVerbs(outline.verbs.length);
     const built: Path = {
       verbs: Uint8Array.from(outline.verbs),
       points: Float64Array.from(outline.points),
@@ -120,12 +119,6 @@ export function strokePath(
       ? fillSink(surface, color, clip, paint)
       : sourceSink(surface, paintSource, clip, paint, charge);
   fillInked(surface, faded, full, dashed.ink, sink, clip, charge);
-}
-
-function minimumVerbs(subpaths: readonly Subpath[]): number {
-  let segments = 0;
-  for (const { points } of subpaths) segments += Math.max(0, points.length / 2 - 1);
-  return segments * SEGMENT_VERBS;
 }
 
 function matrixMaxScale(matrix: Matrix): number {

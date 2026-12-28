@@ -1,20 +1,23 @@
 import {
   countDashes,
   type DashPattern,
+  inkAfter,
+  inkBefore,
   inkFraction,
   preparePattern,
   skipLength,
 } from './dash-pattern.ts';
-import { closeRuns, joinClosure, openSubpath, type Run, toRun } from './dash-runs.ts';
+import { closeRuns, mergeDenseClosure, openSubpath, type Run, toRun } from './dash-runs.ts';
 import { normalizeVertices, type Subpath } from './flatten.ts';
 import type { Matrix } from './path.ts';
-import type { Join } from './shape.ts';
+import type { Join, Turn } from './shape.ts';
 import type { StrokeStyle } from './stroke.ts';
 
 const MAX_DASHES = 200_000;
 const MAX_DASHES_PER_STROKE = 1 << 19;
 const MAX_DASH_VERBS = 1 << 23;
 const DENSE_PERIOD_PX = 0.125;
+const SOLID_INK = 1 - 0.5 / 255;
 
 export type DashResult =
   | { readonly kind: 'plain'; readonly subpaths: readonly Subpath[] }
@@ -33,7 +36,8 @@ export type DashStroke = {
   readonly width: number;
   readonly scale: number;
   readonly dashVerbs: number;
-  readonly vertexVerbs: number;
+  readonly dotVerbs: number;
+  readonly vertexVerbs: (turn: Turn) => number;
 };
 
 type Dashing = {
@@ -81,12 +85,16 @@ export function dashSubpaths(
   if (dense.length === 0) return { kind: 'plain', subpaths: visible };
   const hairlineCaps = stroke.width === 0 && stroke.cap !== 'butt';
   const ink = hairlineCaps ? 1 : inkFraction(pattern, stroke.cap, stroke.width);
+  if (ink >= SOLID_INK && joins.length === 0) {
+    return { kind: 'plain', subpaths: [...visible, ...dense] };
+  }
   return { kind: 'inked', ink, visible, dense, joins };
 }
 
 function proportional(subpaths: readonly Subpath[], { pattern, stroke }: Dashing): DashResult {
   const width = stroke.width === 0 ? 1 / stroke.scale : stroke.width;
   const ink = inkFraction(pattern, stroke.cap, width);
+  if (ink >= SOLID_INK) return { kind: 'plain', subpaths };
   return { kind: 'inked', ink, visible: [], dense: subpaths, joins: [] };
 }
 
@@ -95,9 +103,9 @@ function isDense(dx: number, dy: number, length: number, { pattern, matrix }: Da
   return (pattern.total * Math.hypot(a * dx + c * dy, b * dx + d * dy)) / length < DENSE_PERIOD_PX;
 }
 
-function spendDash(dashing: Dashing): boolean {
+function spendDash(dashing: Dashing, verbs: number): boolean {
   dashing.dashesLeft--;
-  dashing.verbsLeft -= dashing.stroke.dashVerbs;
+  dashing.verbsLeft -= verbs;
   return dashing.dashesLeft >= 0 && dashing.verbsLeft >= 0;
 }
 
@@ -185,18 +193,24 @@ function dashOneSubpath(subpath: Subpath, dashing: Dashing): 'done' | 'invalid' 
   const denseRuns: Run[] = [];
   let denseRun: Run | undefined;
 
-  const joinAt = (segment: number): void => {
+  const turnAt = (segment: number): Turn => {
     const previous = (segment + segmentCount - 1) % segmentCount;
-    dashing.joins.push({
-      x: segX0[segment] ?? 0,
-      y: segY0[segment] ?? 0,
+    return {
       inX: segDirX[previous] ?? 1,
       inY: segDirY[previous] ?? 0,
       outX: segDirX[segment] ?? 1,
       outY: segDirY[segment] ?? 0,
       smooth: (segEndSmooth[previous] ?? 0) !== 0,
-    });
+    };
   };
+
+  const joinAt = (segment: number): void => {
+    dashing.joins.push({ x: segX0[segment] ?? 0, y: segY0[segment] ?? 0, ...turnAt(segment) });
+  };
+
+  const crossesBoundary = (): boolean =>
+    inkBefore(prepared, stateIndex, stateRemaining) &&
+    inkAfter(prepared, stateIndex, stateRemaining);
 
   for (let segment = 0; segment < segmentCount; segment++) {
     const x0 = segX0[segment] ?? 0;
@@ -210,9 +224,9 @@ function dashOneSubpath(subpath: Subpath, dashing: Dashing): 'done' | 'invalid' 
     let segmentLeft = length;
 
     if (segDense[segment] === true) {
+      if (segment > 0 && segDense[segment - 1] !== true && crossesBoundary()) joinAt(segment);
       if (runActive) {
         runs.push(toRun(runPoints, runSmooth, runStartS, baseS));
-        joinAt(segment);
         runActive = false;
         runPoints = [];
         runSmooth = [];
@@ -231,7 +245,7 @@ function dashOneSubpath(subpath: Subpath, dashing: Dashing): 'done' | 'invalid' 
       continue;
     }
     if (denseRun !== undefined) {
-      if (stateIndex % 2 === 0) joinAt(segment);
+      if (crossesBoundary()) joinAt(segment);
       denseRun = undefined;
     }
 
@@ -239,7 +253,9 @@ function dashOneSubpath(subpath: Subpath, dashing: Dashing): 'done' | 'invalid' 
       if (stateRemaining === 0) {
         if (stateIndex % 2 === 0) {
           dashCount++;
-          if (dashCount > MAX_DASHES || !spendDash(dashing)) return 'exhausted';
+          if (dashCount > MAX_DASHES || !spendDash(dashing, dashing.stroke.dotVerbs)) {
+            return 'exhausted';
+          }
           const ratio = segmentPosition / length;
           runs.push({
             points: [x0 + (x1 - x0) * ratio, y0 + (y1 - y0) * ratio],
@@ -275,14 +291,16 @@ function dashOneSubpath(subpath: Subpath, dashing: Dashing): 'done' | 'invalid' 
 
       if (!runActive) {
         dashCount++;
-        if (dashCount > MAX_DASHES || !spendDash(dashing)) return 'exhausted';
+        if (dashCount > MAX_DASHES || !spendDash(dashing, dashing.stroke.dashVerbs)) {
+          return 'exhausted';
+        }
         runPoints = [x0 + (x1 - x0) * startRatio, y0 + (y1 - y0) * startRatio];
         runSmooth = [0];
         runStartS = baseS + segmentPosition - step;
         runActive = true;
       }
 
-      if (runPoints.length > 2) dashing.verbsLeft -= dashing.stroke.vertexVerbs;
+      if (runPoints.length > 2) dashing.verbsLeft -= dashing.stroke.vertexVerbs(turnAt(segment));
       if (dashing.verbsLeft < 0) return 'exhausted';
 
       if (segmentLeft === 0) {
@@ -317,7 +335,13 @@ function dashOneSubpath(subpath: Subpath, dashing: Dashing): 'done' | 'invalid' 
   }
 
   if (runActive) runs.push(toRun(runPoints, runSmooth, runStartS, baseS));
-  if (closed) joinClosure(runs, denseRuns, pathLength, () => joinAt(0));
+  const endsDense = segDense[segmentCount - 1] === true;
+  if (closed) {
+    mergeDenseClosure(denseRuns, pathLength);
+    const mixed = (segDense[0] === true) !== endsDense;
+    const inkAtStart = inkAfter(prepared, prepared.startIndex, prepared.startRemaining);
+    if (mixed && inkAtStart && inkBefore(prepared, stateIndex, stateRemaining)) joinAt(0);
+  }
   for (const run of denseRuns) dashing.dense.push(openSubpath(run));
   for (const item of closeRuns(runs, closed, pathLength)) dashing.visible.push(item);
   return 'done';

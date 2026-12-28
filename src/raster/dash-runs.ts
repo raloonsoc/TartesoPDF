@@ -10,30 +10,18 @@ export type Run = {
   readonly directionY: number;
 };
 
-export function joinClosure(
-  runs: readonly Run[],
-  denseRuns: Run[],
-  pathLength: number,
-  join: () => void,
-): void {
-  const firstDense = denseRuns[0];
-  const lastDense = denseRuns[denseRuns.length - 1];
-  const denseStart = firstDense?.sStart === 0;
-  const denseEnd = lastDense?.sEnd === pathLength;
-  if (denseStart && denseEnd && firstDense !== undefined && lastDense !== undefined) {
-    denseRuns[denseRuns.length - 1] = toRun(
-      [...lastDense.points, ...firstDense.points.slice(2)],
-      [...lastDense.smooth, ...firstDense.smooth.slice(1)],
-      lastDense.sStart,
-      lastDense.sEnd,
-    );
-    denseRuns.shift();
-    return;
-  }
-  const first = runs[0];
-  const last = runs[runs.length - 1];
-  if (denseStart && last?.sEnd === pathLength) join();
-  if (denseEnd && first?.sStart === 0) join();
+export function mergeDenseClosure(denseRuns: Run[], pathLength: number): void {
+  const first = denseRuns[0];
+  const last = denseRuns[denseRuns.length - 1];
+  if (first === undefined || last === undefined) return;
+  if (first.sStart !== 0 || last.sEnd !== pathLength) return;
+  denseRuns[denseRuns.length - 1] = toRun(
+    [...last.points, ...first.points.slice(2)],
+    [...last.smooth, ...first.smooth.slice(1)],
+    last.sStart,
+    last.sEnd,
+  );
+  denseRuns.shift();
 }
 
 export function closeRuns(runs: readonly Run[], closed: boolean, pathLength: number): Subpath[] {

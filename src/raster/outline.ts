@@ -73,15 +73,24 @@ export function buildOutline(
   style: StrokeStyle,
   radiusPx: number,
   joins: readonly Join[] = [],
+  charge?: (verbs: number) => void,
 ): Outline {
   const outline: Outline = { verbs: [], points: [] };
   const buffer = new Float64Array(MAX_POLYGON_VERTICES * 2);
   const sides = circleSides(radiusPx);
+  let charged = 0;
+  const settle = (): void => {
+    if (charge === undefined) return;
+    charge(outline.verbs.length - charged);
+    charged = outline.verbs.length;
+  };
   for (const subpath of subpaths) {
-    buildSubpathOutline(outline, subpath, halfWidth, style, sides, buffer);
+    buildSubpathOutline(outline, subpath, halfWidth, style, sides, buffer, settle);
+    settle();
   }
   for (const { x, y, inX, inY, outX, outY, smooth } of joins) {
     addJoin(outline, x, y, inX, inY, outX, outY, smooth, style, halfWidth, sides, buffer);
+    settle();
   }
   return outline;
 }
@@ -93,6 +102,7 @@ function buildSubpathOutline(
   style: StrokeStyle,
   sides: number,
   buffer: Float64Array,
+  settle: () => void,
 ): void {
   if (subpath.zeroLengthDash) {
     const vertices = normalizeVertices(subpath.points, subpath.smooth, false);
@@ -166,6 +176,7 @@ function buildSubpathOutline(
       halfWidth,
       buffer,
     );
+    settle();
   }
 
   if (closed) {
@@ -185,6 +196,7 @@ function buildSubpathOutline(
         sides,
         buffer,
       );
+      settle();
     }
     return;
   }
@@ -204,6 +216,7 @@ function buildSubpathOutline(
       sides,
       buffer,
     );
+    settle();
   }
   const last = segmentCount - 1;
   addCaps(

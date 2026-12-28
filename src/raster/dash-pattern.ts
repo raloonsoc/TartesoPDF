@@ -65,20 +65,41 @@ export function countDashes(length: number, pattern: DashPattern): number {
 }
 
 export function skipLength(
-  { ends, total }: DashPattern,
+  { lengths, ends, total }: DashPattern,
   index: number,
   remaining: number,
   length: number,
 ): DashState {
   const position = ((ends[index] ?? 0) - remaining + (length % total)) % total;
+  const found = firstEnding(ends, position || total, true);
+  const end = ends[found] ?? 0;
+  if (end === (position || total) && (lengths[found] ?? 0) > 0) {
+    const next = (found + 1) % lengths.length;
+    return { index: next, remaining: lengths[next] ?? 0 };
+  }
+  return { index: found, remaining: (lengths[found] ?? 0) === 0 ? 0 : end - position };
+}
+
+export function inkBefore({ ends, total }: DashPattern, index: number, remaining: number): boolean {
+  const position = ((ends[index] ?? 0) - remaining) % total;
+  return firstEnding(ends, position || total, true) % 2 === 0;
+}
+
+export function inkAfter({ ends, total }: DashPattern, index: number, remaining: number): boolean {
+  const position = ((ends[index] ?? 0) - remaining) % total;
+  return firstEnding(ends, position, false) % 2 === 0;
+}
+
+function firstEnding(ends: Float64Array, position: number, inclusive: boolean): number {
   let low = 0;
   let high = ends.length - 1;
   while (low < high) {
     const middle = (low + high) >> 1;
-    if ((ends[middle] ?? 0) > position) high = middle;
+    const end = ends[middle] ?? 0;
+    if (end > position || (inclusive && end === position)) high = middle;
     else low = middle + 1;
   }
-  return { index: low, remaining: (ends[low] ?? 0) - position };
+  return low;
 }
 
 export function inkFraction(
