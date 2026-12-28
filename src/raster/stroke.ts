@@ -1,14 +1,16 @@
 import type { Clip } from './clip-region.ts';
 import type { PaintOptions } from './composite.ts';
-import type { WorkCharge } from './coverage.ts';
+import { fillSink, type WorkCharge } from './coverage.ts';
 import { dashSubpaths } from './dash.ts';
 import { fillPath } from './fill.ts';
-import { fillPathWithSource } from './fill-source.ts';
+import { fillPathWithSource, sourceSink } from './fill-source.ts';
+import { fillInked } from './inked-fill.ts';
 import type { PixelSource } from './paint-source.ts';
-import { FLATTEN_TOLERANCE_PX, flattenPath } from './flatten.ts';
-import { buildOutline, transformSubpaths } from './outline.ts';
+import { FLATTEN_TOLERANCE_PX, flattenPath, type Subpath } from './flatten.ts';
+import { buildOutline, transformJoins, transformSubpaths } from './outline.ts';
 import { type Matrix, type Path, transformPath } from './path.ts';
 import { RasterError } from './raster-error.ts';
+import { circleSides, dashVerbs, dotVerbs, type Join, type Turn, vertexVerbs } from './shape.ts';
 import { simplifySubpath } from './simplify.ts';
 import { type Color, type Surface, validateColor } from './surface.ts';
 
@@ -53,28 +55,70 @@ export function strokePath(
   const flattened = flattenPath(path, tolerance);
   const simplifyTolerance = SIMPLIFY_TOLERANCE_PX / safeScale;
   const { lengths, phase } = style.dash;
-  const capReach = style.cap === 'butt' ? 0 : style.width;
-  const subpaths = dashSubpaths(flattened, lengths, phase, safeScale, capReach).map((subpath) =>
-    simplifySubpath(subpath, simplifyTolerance),
-  );
   const hairline = style.width === 0;
   const halfWidth = hairline ? HAIRLINE_HALF_WIDTH : style.width / 2;
   const radiusPx = hairline ? HAIRLINE_HALF_WIDTH : halfWidth * scale;
-  const source = hairline ? transformSubpaths(subpaths, matrix) : subpaths;
-  const outline = buildOutline(source, halfWidth, style, radiusPx);
-  if (outline.verbs.length === 0) return;
-  charge?.(outline.verbs.length * OUTLINE_VERB_WORK);
-
-  const outlinePath: Path = {
-    verbs: Uint8Array.from(outline.verbs),
-    points: Float64Array.from(outline.points),
+  const sides = circleSides(radiusPx);
+  const dashStroke = {
+    lengths,
+    phase,
+    cap: style.cap,
+    width: style.width,
+    scale: safeScale,
+    dashVerbs: dashVerbs(style.cap, sides),
+    dotVerbs: dotVerbs(style.cap, sides),
+    vertexVerbs: (turn: Turn) => vertexVerbs(turn, style.join, sides),
   };
-  const devicePath = hairline ? outlinePath : transformPath(outlinePath, matrix);
-  if (paintSource !== undefined) {
-    fillPathWithSource(surface, devicePath, 'nonzero', paintSource, clip, paint, charge);
+  const chargeVerbs = (verbs: number): void => charge?.(verbs * OUTLINE_VERB_WORK);
+
+  const outlinePath = (
+    source: readonly Subpath[],
+    joins: readonly Join[] = [],
+  ): Path | undefined => {
+    const simplified = source.map((subpath) => simplifySubpath(subpath, simplifyTolerance));
+    const dashed = lengths.length > 0;
+    const outline = buildOutline(
+      hairline ? transformSubpaths(simplified, matrix) : simplified,
+      halfWidth,
+      style,
+      radiusPx,
+      hairline ? transformJoins(joins, matrix) : joins,
+      dashed ? chargeVerbs : undefined,
+    );
+    if (outline.verbs.length === 0) return undefined;
+    if (!dashed) chargeVerbs(outline.verbs.length);
+    const built: Path = {
+      verbs: Uint8Array.from(outline.verbs),
+      points: Float64Array.from(outline.points),
+    };
+    return hairline ? built : transformPath(built, matrix);
+  };
+
+  const fill = (devicePath: Path): void => {
+    if (paintSource !== undefined) {
+      fillPathWithSource(surface, devicePath, 'nonzero', paintSource, clip, paint, charge);
+      return;
+    }
+    fillPath(surface, devicePath, 'nonzero', color, clip, paint, charge);
+  };
+
+  const dashed = dashSubpaths(flattened, dashStroke, matrix, charge);
+  if (dashed.kind === 'plain') {
+    const devicePath = outlinePath(dashed.subpaths);
+    if (devicePath !== undefined) fill(devicePath);
     return;
   }
-  fillPath(surface, devicePath, 'nonzero', color, clip, paint, charge);
+  const full = outlinePath(dashed.visible, dashed.joins);
+  const faded = dashed.ink > 0 ? outlinePath(dashed.dense) : undefined;
+  if (faded === undefined) {
+    if (full !== undefined) fill(full);
+    return;
+  }
+  const sink =
+    paintSource === undefined
+      ? fillSink(surface, color, clip, paint)
+      : sourceSink(surface, paintSource, clip, paint, charge);
+  fillInked(surface, faded, full, dashed.ink, sink, clip, charge);
 }
 
 function matrixMaxScale(matrix: Matrix): number {

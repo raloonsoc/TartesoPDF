@@ -327,7 +327,7 @@ describe('guiones', () => {
     expect(redAt(surface, 19, 4)).toBe(0);
   });
 
-  test('guiones diminutos en una línea larguísima caen a trazo continuo', () => {
+  test('guiones diminutos en una línea larguísima se pintan a su proporción de tinta', () => {
     const longLine = polyline([0, 5], [1e9, 5]);
     const surface = stroke(
       longLine,
@@ -336,8 +336,8 @@ describe('guiones', () => {
       10,
       10,
     );
-    expectNear(surfaceArea(surface), 20, areaTolerance(surface));
-    expect(redAt(surface, 0, 4)).toBe(0);
+    expectNear(surfaceArea(surface), 10, areaTolerance(surface));
+    expect(redAt(surface, 0, 4)).toBe(128);
   });
 
   test('en un subpath cerrado, el primer y el último guion se unen en el cierre', () => {

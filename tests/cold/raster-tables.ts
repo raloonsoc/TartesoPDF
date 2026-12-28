@@ -19,9 +19,9 @@ const AREAS = {
     'kernel-sweep',
   ],
   'ordenación de aristas': ['edges', 'kernel-sort'],
-  'composición y relleno': ['composite', 'blend', 'fill', 'fill-source', 'surface'],
+  'composición y relleno': ['composite', 'blend', 'fill', 'fill-source', 'inked-fill', 'surface'],
   aplanado: ['flatten', 'path', 'simplify'],
-  'trazos y guiones': ['stroke', 'dash', 'outline', 'shape'],
+  'trazos y guiones': ['stroke', 'dash', 'dash-pattern', 'dash-runs', 'outline', 'shape'],
   recorte: ['clip', 'clip-region'],
   imágenes: [
     'draw-image',

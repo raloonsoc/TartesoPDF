@@ -1,6 +1,19 @@
 import { PathVerb } from './path.ts';
 import type { StrokeStyle } from './stroke.ts';
 
+export type Turn = {
+  readonly inX: number;
+  readonly inY: number;
+  readonly outX: number;
+  readonly outY: number;
+  readonly smooth: boolean;
+};
+
+export type Join = Turn & {
+  readonly x: number;
+  readonly y: number;
+};
+
 export type Outline = {
   readonly verbs: number[];
   readonly points: number[];
@@ -11,6 +24,8 @@ const MAX_ROUND_SIDES = 128;
 export const MAX_POLYGON_VERTICES = MAX_ROUND_SIDES;
 const ROUND_TOLERANCE_PX = 0.02;
 const FULL_TURN = Math.PI * 2;
+const SQUARE_VERBS = 5;
+const SECTOR_EXTRA_VERBS = 3;
 
 export function circleSides(radiusPx: number): number {
   if (!(radiusPx > ROUND_TOLERANCE_PX)) return MIN_ROUND_SIDES;
@@ -18,6 +33,27 @@ export function circleSides(radiusPx: number): number {
   if (!(angle > 0)) return MAX_ROUND_SIDES;
   const sides = Math.ceil(FULL_TURN / angle);
   return Math.min(MAX_ROUND_SIDES, Math.max(MIN_ROUND_SIDES, sides));
+}
+
+export function dotVerbs(cap: StrokeStyle['cap'], sides: number): number {
+  if (cap === 'butt') return 0;
+  return cap === 'square' ? SQUARE_VERBS : sides + 1;
+}
+
+export function dashVerbs(cap: StrokeStyle['cap'], sides: number): number {
+  if (cap === 'butt') return SQUARE_VERBS;
+  if (cap === 'square') return 3 * SQUARE_VERBS;
+  return SQUARE_VERBS + 2 * (Math.ceil(sides / 2) + SECTOR_EXTRA_VERBS);
+}
+
+export function vertexVerbs(turn: Turn, join: StrokeStyle['join'], sides: number): number {
+  const { inX, inY, outX, outY, smooth } = turn;
+  const cross = inX * outY - inY * outX;
+  const dot = Math.max(-1, Math.min(1, inX * outX + inY * outY));
+  if (!smooth && join !== 'round') return cross === 0 ? SQUARE_VERBS : 2 * SQUARE_VERBS;
+  if (cross === 0 && dot > 0) return SQUARE_VERBS;
+  const segments = Math.max(1, Math.ceil((Math.acos(dot) * sides) / FULL_TURN));
+  return SQUARE_VERBS + segments + SECTOR_EXTRA_VERBS;
 }
 
 export function addSegmentRectangle(

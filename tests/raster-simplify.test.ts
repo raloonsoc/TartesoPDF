@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { dashSubpaths } from '../src/raster/dash.ts';
+import { type DashResult, type DashStroke, dashSubpaths } from '../src/raster/dash.ts';
 import type { Subpath } from '../src/raster/flatten.ts';
+import type { Matrix } from '../src/raster/path.ts';
 import { simplifySubpath } from '../src/raster/simplify.ts';
 
 const TOLERANCE = 0.025;
@@ -74,26 +75,60 @@ describe('simplificar polilíneas', () => {
 });
 
 describe('guiones más finos que un píxel', () => {
-  test('se agrupan conservando la proporción de tinta', () => {
-    const dashes = dashSubpaths([subpath([0, 0, 100, 0])], [0.0003, 0.0009], 0, 1, 0);
-    expect(dashes.length).toBeLessThan(1000);
-    let ink = 0;
-    for (const { points } of dashes) ink += (points[points.length - 2] ?? 0) - (points[0] ?? 0);
-    expect(Math.abs(ink - 25)).toBeLessThan(0.2);
+  const identity: Matrix = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+
+  function dashes(
+    line: Subpath,
+    lengths: readonly number[],
+    matrix: Matrix = identity,
+    cap: DashStroke['cap'] = 'butt',
+    width = 1,
+  ): DashResult {
+    const stroke = {
+      lengths,
+      phase: 0,
+      cap,
+      width,
+      scale: matrix.a,
+      dashVerbs: 5,
+      dotVerbs: 5,
+      vertexVerbs: () => 5,
+    };
+    return dashSubpaths([line], stroke, matrix);
+  }
+
+  test('no se generan: la línea se conserva con su proporción de tinta', () => {
+    const line = subpath([0, 0, 100, 0]);
+    expect(dashes(line, [0.0003, 0.0009])).toEqual({
+      kind: 'inked',
+      ink: expect.closeTo(0.25, 10),
+      visible: [],
+      dense: [line],
+      joins: [],
+    });
   });
 
   test('la escala decide: el mismo patrón ampliado se dibuja guion a guion', () => {
-    const dashes = dashSubpaths([subpath([0, 0, 1, 0])], [0.01, 0.01], 0, 1000, 0);
-    expect(dashes.length).toBe(50);
+    const line = subpath([0, 0, 1, 0]);
+    const result = dashes(line, [0.01, 0.01], { ...identity, a: 1000, d: 1000 });
+    expect(result.kind === 'plain' ? result.subpaths.length : 0).toBe(50);
   });
 
   test('un remate que tapa los huecos deja la línea entera', () => {
     const line = subpath([0, 0, 100, 0]);
-    expect(dashSubpaths([line], [0.0007, 0.0007], 0, 1, 20)).toEqual([line]);
+    const result = dashes(line, [0.0007, 0.0007], identity, 'square', 20);
+    expect(result).toEqual({ kind: 'plain', subpaths: [line] });
+  });
+
+  test('una tinta que redondea a continua se dibuja como un trazo continuo', () => {
+    const line = subpath([0, 0, 100, 0]);
+    const result = dashes(line, [0.01, 0.01], identity, 'round', 200);
+    expect(result).toEqual({ kind: 'plain', subpaths: [line] });
   });
 
   test('un remate que tapa los huecos no une guiones que se distinguen', () => {
     const line = subpath([0, 0, 100, 0]);
-    expect(dashSubpaths([line], [5, 5], 0, 1, 20).length).toBe(10);
+    const result = dashes(line, [5, 5], identity, 'square', 20);
+    expect(result.kind === 'plain' ? result.subpaths.length : 0).toBe(10);
   });
 });

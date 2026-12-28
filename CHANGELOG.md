@@ -12,7 +12,7 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 - Dibuja texto con fuentes TrueType incrustadas y permite recuperar su texto y posición.
 - Dibuja las fuentes estándar no incrustadas con sustitutos libres incluidos en el ejecutable.
 - Cada página y cada documento tienen un presupuesto de tiempo, trabajo y memoria: un fichero hostil o desmesurado ya no bloquea el proceso, y lo dibujado hasta agotarlo se conserva. Dejan de cortarse las páginas con miles de recortes, de formularios o de content streams, y los patrones con celdas enormes.
-- Las imágenes cuentan como trabajo y no como memoria acumulada, los filtros en cadena y las funciones de tipo 4 cargan lo que descomprimen y ejecutan, y los trazos con cientos de miles de guiones ya no reservan gigabytes: a partir de 524.288 guiones en un trazo, se dibuja continuo.
+- Las imágenes cuentan como trabajo y no como memoria acumulada, los filtros en cadena y las funciones de tipo 4 cargan lo que descomprimen y ejecutan, y los trazos con cientos de miles de guiones ya no reservan gigabytes: a partir de 524.288 guiones en un trazo, se pinta con su proporción de tinta.
 - Cierran cuelgues y rutas que se saltaban el presupuesto: patrones con pasos ínfimos, métricas CID fuera de rango, content streams releídos, xref enormes, cadenas de filtros y dibujo de imágenes. Los patrones grandes ya no dejan costuras, `/XStep` y `/YStep` negativos se admiten y la extracción de texto indica si está completa.
 - Las imágenes con una máscara mucho mayor que su tamaño en la página se dibujan sin repetir el trabajo cada vez que aparecen.
 - Dibuja con su color los espacios ICCBased, CalGray, CalRGB, Lab, Indexed, Separation y DeviceN, evalúa las funciones PostScript de tipo 4, aplica `/TR` en las máscaras suaves y corrige los JPEG YCCK.
@@ -68,3 +68,4 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 - Abre y dibuja ficheros con errores corrientes: una tabla xref numerada desde 1, una subsección mayor que `/Size`, objetos sin `endobj`, con el número pegado a él o con un desplazamiento algo desviado, y operadores o números mal escritos dentro de un array de `TJ`.
 - Dibuja las imágenes grandes aunque su hilo de descompresión no responda: a los 2 s sigue sin él.
 - Dibuja glifos que faltaban: CFF con operandos de más o escaladas por Font DICT, Type 1 con `/Subrs` repetidas, el glifo 0 cuando el fichero lo elige, fuentes con la suma de comprobación dañada, OpenType CFF direccionadas por Unicode y el cirílico y el latín de una Arial compuesta sin incrustar.
+- Las líneas con guiones mucho más finos que un píxel se pintan con su proporción de tinta, contando los remates, sin generar guion a guion y sin agotar el plazo de la página.
