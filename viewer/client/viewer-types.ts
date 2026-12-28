@@ -18,6 +18,8 @@ export type PagePoint = {
   readonly yPoints: number;
 };
 
+export type ScrollAlignment = 'center' | 'top-left';
+
 export type Viewer = {
   request(path: string, signal?: AbortSignal): Promise<Response>;
   getDocument(): DocumentSummary | undefined;
@@ -26,13 +28,20 @@ export type Viewer = {
   getVisiblePages(): readonly number[];
   getPageMetrics(page: number): PageMetrics | undefined;
   getPageGeometry(page: number): PageGeometry;
+  hasPageGeometry(page: number): boolean;
   getPageElement(page: number): PageElementInfo | undefined;
   getStage(): ViewerElement;
   setZoom(zoom: number, anchor?: { readonly clientX: number; readonly clientY: number }): void;
   zoomBy(factor: number, anchor?: { readonly clientX: number; readonly clientY: number }): void;
-  fitWidth(): void;
+  fitWidth(page?: number): void;
+  fitPage(page: number): void;
   scrollToPage(page: number): void;
-  scrollToPagePoint(page: number, xPoints: number, yPoints: number): void;
+  scrollToPagePoint(
+    page: number,
+    xPoints: number,
+    yPoints: number,
+    alignment?: ScrollAlignment,
+  ): void;
   toPageCss(
     page: number,
     xPoints: number,

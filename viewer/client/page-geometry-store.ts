@@ -19,6 +19,10 @@ export class PageGeometryStore {
     return this.knownSizes.get(page) ?? this.fallbackSize;
   }
 
+  hasGeometry(page: number): boolean {
+    return this.knownGeometry.has(page);
+  }
+
   geometryFor(page: number): PageGeometry {
     const known = this.knownGeometry.get(page);
     if (known !== undefined) return known;
@@ -33,6 +37,7 @@ export class PageGeometryStore {
   }
 
   apply(page: number, rendered: RenderedPage): boolean {
+    const wasKnown = this.knownGeometry.has(page);
     const previous = this.sizeFor(page);
     const previousGeometry = this.geometryFor(page);
     const actual: PageSize = {
@@ -42,6 +47,7 @@ export class PageGeometryStore {
     this.knownSizes.set(page, actual);
     this.knownGeometry.set(page, rendered.geometry);
     let changed =
+      !wasKnown ||
       Math.abs(previous.widthPoints - actual.widthPoints) > 0.01 ||
       Math.abs(previous.heightPoints - actual.heightPoints) > 0.01 ||
       !samePageGeometry(previousGeometry, rendered.geometry);

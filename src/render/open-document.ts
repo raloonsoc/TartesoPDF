@@ -1,5 +1,7 @@
 import { compiledKernels } from '../content/calculator-kernel-cache.ts';
 import { createFontCache, type FontCache } from '../content/font-cache.ts';
+import type { OutlineEntry } from '../content/outline.ts';
+import type { PageLink, PageLinksResult } from '../content/page-links.ts';
 import { type PageText, readPageText } from '../content/page-text.ts';
 import { BudgetExhaustedError, PageBudget, type PageLimits } from '../cos/budget.ts';
 import { CosDocument, type DocumentLimits } from '../cos/document.ts';
@@ -7,10 +9,14 @@ import { type Page, type PageTree, readPageTree } from '../cos/page-tree.ts';
 import { PdfError, PdfOffsetError } from '../cos/pdf-error.ts';
 import { RasterError } from '../raster/raster-error.ts';
 import { computePageGeometry } from './page-geometry.ts';
+import { createDocumentNavigation, type DocumentNavigation } from './document-navigation.ts';
 import { type RenderPageResult, renderPage } from './render-page.ts';
 import { type ParallelOptions, shareDrawing, type SharedDrawing } from './shared-drawing.ts';
 
 export type OpenedDocument = {
+  pageLinks(index: number): readonly PageLink[];
+  pageLinksWithStatus(index: number): PageLinksResult;
+  outline(): readonly OutlineEntry[];
   readonly pageCount: number;
   renderPage(index: number, longSidePixels: number, limits?: PageLimits): RenderPageResult;
   pageText(index: number, maxGlyphs?: number): PageText;
@@ -53,6 +59,7 @@ export function openDocument(bytes: Uint8Array, options: OpenOptions = {}): Open
   const { document, pages } = readDocument(bytes, options);
   const source: Source = { bytes, document, pages, options };
   let fonts = createFontCache(document);
+  const navigation = createDocumentNavigation(document, pages);
   return {
     pageCount: pages.pageCount,
     renderPage(index: number, longSidePixels: number, limits?: PageLimits): RenderPageResult {
@@ -64,6 +71,15 @@ export function openDocument(bytes: Uint8Array, options: OpenOptions = {}): Open
     },
     pageText(index: number, maxGlyphs?: number): PageText {
       return readIndexedPageText(document, pages, index, fonts, options.page, maxGlyphs);
+    },
+    pageLinks(index: number): readonly PageLink[] {
+      return readIndexedPageLinks(document, pages, index, navigation, options.page).links;
+    },
+    pageLinksWithStatus(index: number): PageLinksResult {
+      return readIndexedPageLinks(document, pages, index, navigation, options.page);
+    },
+    outline(): readonly OutlineEntry[] {
+      return readDocumentOutline(document, navigation, options.page);
     },
   };
 }
@@ -224,6 +240,49 @@ function readIndexedPageText(
       : readPageText(document, page, fonts, budget, maxGlyphs);
   } catch (error) {
     if (error instanceof PdfError || error instanceof RasterError) {
+      throw new PageError(error.message, { cause: error });
+    }
+    throw error;
+  }
+}
+
+function readIndexedPageLinks(
+  document: CosDocument,
+  pages: PageTree,
+  index: number,
+  navigation: DocumentNavigation,
+  limits: PageLimits | undefined,
+): PageLinksResult {
+  const budget = new PageBudget(limits);
+  const page = pageForIndex(document, pages, index, budget);
+  try {
+    return document.withPageBudget(budget, () => navigation.pageLinksWithStatus(page));
+  } catch (error) {
+    if (
+      error instanceof PdfError ||
+      error instanceof RasterError ||
+      error instanceof BudgetExhaustedError
+    ) {
+      throw new PageError(error.message, { cause: error });
+    }
+    throw error;
+  }
+}
+
+function readDocumentOutline(
+  document: CosDocument,
+  navigation: DocumentNavigation,
+  limits: PageLimits | undefined,
+): readonly OutlineEntry[] {
+  const budget = new PageBudget(limits);
+  try {
+    return document.withPageBudget(budget, () => navigation.outline());
+  } catch (error) {
+    if (
+      error instanceof PdfError ||
+      error instanceof RasterError ||
+      error instanceof BudgetExhaustedError
+    ) {
       throw new PageError(error.message, { cause: error });
     }
     throw error;

@@ -3,7 +3,9 @@ import type { RenderedPage } from '../viewer/client/api.ts';
 import {
   buildStripLayout,
   clampZoom,
+  CSS_PX_PER_POINT,
   currentPageForScroll,
+  fitPageZoom,
   fitWidthZoom,
   MAX_ZOOM,
   MIN_ZOOM,
@@ -180,6 +182,16 @@ describe('tira continua de páginas', () => {
     if (page === undefined) throw new Error('Falta página');
     expect(page.width).toBeLessThanOrEqual(900);
     expect(fitWidthZoom(900, A4.widthPoints)).toBeLessThan(MAX_ZOOM);
+  });
+
+  test('ajusta la página completa al ancho y al alto disponibles', () => {
+    const zoom = fitPageZoom(900, 700, A4);
+    const width = A4.widthPoints * CSS_PX_PER_POINT * zoom;
+    const height = A4.heightPoints * CSS_PX_PER_POINT * zoom;
+    expect(width).toBeLessThanOrEqual(900 - STAGE_PADDING * 2 + 0.01);
+    expect(height).toBeLessThanOrEqual(700 - STAGE_PADDING * 2 + 0.01);
+    expect(height).toBeCloseTo(700 - STAGE_PADDING * 2, 5);
+    expect(fitPageZoom(900, 700, { widthPoints: 100_000, heightPoints: 100_000 })).toBe(MIN_ZOOM);
   });
 });
 

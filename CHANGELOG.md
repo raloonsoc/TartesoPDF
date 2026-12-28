@@ -6,6 +6,7 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 
 ### Añadido
 
+- Navegar por el índice y seguir enlaces internos y enlaces web con confirmación.
 - Abrir y dibujar PDF locales en el visor web con trabajadores y límites de recursos.
 - Navegar por el documento con desplazamiento continuo, zoom y ajuste al ancho.
 - Buscar texto en todo el documento y resaltar coincidencias.

@@ -5,6 +5,7 @@ import {
   buildStripLayout,
   currentPageForScroll,
   DEFAULT_ZOOM,
+  fitPageZoom,
   fitWidthZoom,
   PAGE_TOP_MARGIN,
   type StripLayout,
@@ -24,7 +25,7 @@ import {
   pagePointToCss,
   restoreAnchor,
 } from './viewer-geometry.ts';
-import type { LayoutState, PageMetrics, PagePoint } from './viewer-types.ts';
+import type { LayoutState, PageMetrics, PagePoint, ScrollAlignment } from './viewer-types.ts';
 
 const CACHE_BYTES = 128 * 1024 * 1024;
 const PREVIEW_SIDE = 420;
@@ -147,6 +148,10 @@ export class DocumentView {
 
   getPageGeometry(page: number): PageGeometry {
     return this.geometry.geometryFor(page);
+  }
+
+  hasPageGeometry(page: number): boolean {
+    return this.geometry.hasGeometry(page);
   }
 
   getPageElement(page: number): PageElementInfo | undefined {
@@ -273,13 +278,26 @@ export class DocumentView {
     this.rebuildLayout(anchor ?? centerPoint(this.stage));
   }
 
-  fitWidth(): void {
+  fitWidth(page = this.currentPage): void {
     if (this.documentInfo === undefined || this.currentLayout === undefined) return;
+    const target = this.clampPage(page);
     const pageWidth =
-      this.currentLayout.pages[this.currentPage]?.widthPoints ??
-      this.geometry.sizeFor(this.currentPage).widthPoints;
+      this.currentLayout.pages[target]?.widthPoints ?? this.geometry.sizeFor(target).widthPoints;
     this.zoom = fitWidthZoom(Math.max(320, this.stage.clientWidth), pageWidth);
     this.fitWidthMode = true;
+    this.rebuildLayout(centerPoint(this.stage));
+  }
+
+  fitPage(page: number): void {
+    if (this.documentInfo === undefined || this.currentLayout === undefined) return;
+    const target = this.clampPage(page);
+    const size = this.geometry.sizeFor(target);
+    this.zoom = fitPageZoom(
+      Math.max(320, this.stage.clientWidth),
+      Math.max(1, this.stage.clientHeight),
+      size,
+    );
+    this.fitWidthMode = false;
     this.rebuildLayout(centerPoint(this.stage));
   }
 
@@ -296,14 +314,24 @@ export class DocumentView {
     this.refreshVisible();
   }
 
-  scrollToPagePoint(page: number, xPoints: number, yPoints: number): void {
+  scrollToPagePoint(
+    page: number,
+    xPoints: number,
+    yPoints: number,
+    alignment: ScrollAlignment = 'center',
+  ): void {
     if (this.documentInfo === undefined || this.currentLayout === undefined) return;
     const layoutPage = this.currentLayout.pages[page];
     if (layoutPage === undefined) return;
     const mapped = this.toPageCss(page, xPoints, yPoints);
     if (mapped === undefined) return;
-    this.stage.scrollLeft = Math.max(0, layoutPage.left + mapped.x - this.stage.clientWidth / 2);
-    this.stage.scrollTop = Math.max(0, layoutPage.top + mapped.y - this.stage.clientHeight / 3);
+    if (alignment === 'top-left') {
+      this.stage.scrollLeft = Math.max(0, layoutPage.left + mapped.x - PAGE_TOP_MARGIN);
+      this.stage.scrollTop = Math.max(0, layoutPage.top + mapped.y - PAGE_TOP_MARGIN);
+    } else {
+      this.stage.scrollLeft = Math.max(0, layoutPage.left + mapped.x - this.stage.clientWidth / 2);
+      this.stage.scrollTop = Math.max(0, layoutPage.top + mapped.y - this.stage.clientHeight / 3);
+    }
     this.refreshVisible();
   }
 
@@ -367,6 +395,11 @@ export class DocumentView {
       this.zoom = fitWidthZoom(Math.max(320, this.stage.clientWidth), pageWidth);
     }
     this.rebuildLayout(centerPoint(this.stage));
+  }
+
+  private clampPage(page: number): number {
+    const count = this.documentInfo?.pageCount ?? 1;
+    return Math.min(count - 1, Math.max(0, Math.round(page)));
   }
 
   private emitDocument(value: DocumentSummary | undefined): void {

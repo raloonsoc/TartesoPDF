@@ -190,6 +190,7 @@ interface ViewerWindow {
   requestAnimationFrame(callback: (time: number) => void): number;
   cancelAnimationFrame(handle: number): void;
   matchMedia(query: string): { readonly matches: boolean };
+  open(url: string, target?: string, features?: string): ViewerWindow | null;
 }
 
 interface ViewerLocation {

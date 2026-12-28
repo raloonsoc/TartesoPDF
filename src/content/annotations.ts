@@ -2,6 +2,13 @@ import type { PdfDictionary, PdfObject } from '../cos/objects.ts';
 import { asDictionary } from '../cos/page-attributes.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { counterRotation, fitToRectangle, readRectangle } from './annotation-placement.ts';
+import {
+  hasAnnotationFlag,
+  HIDDEN_FLAG,
+  INVISIBLE_FLAG,
+  NO_ROTATE_FLAG,
+  NO_VIEW_FLAG,
+} from './annotation-flags.ts';
 import { nameEntry } from './annotation-values.ts';
 import { type AppearancePass, selectAppearance } from './appearance-selection.ts';
 import { readFormSettings } from './field-attributes.ts';
@@ -18,10 +25,6 @@ import { addProblem } from './problem-report.ts';
 
 const MAX_ANNOTATIONS_PER_PAGE = 10_000;
 const ANNOTATION_WORK = 1024;
-const INVISIBLE_FLAG = 1;
-const HIDDEN_FLAG = 2;
-const NO_ROTATE_FLAG = 16;
-const NO_VIEW_FLAG = 32;
 const STANDARD_SUBTYPES: ReadonlySet<string> = new Set(
   (
     'Text Link FreeText Line Square Circle Polygon PolyLine Highlight Underline Squiggly StrikeOut ' +
@@ -95,7 +98,7 @@ function drawAnnotation(
   if (fitted === undefined) return;
   const upright =
     nameEntry(document, annotation, 'Subtype') === 'Text' ||
-    hasFlag(context, annotation, NO_ROTATE_FLAG);
+    hasAnnotationFlag(document, annotation, NO_ROTATE_FLAG);
   const placement = upright
     ? multiply(fitted, counterRotation(context.page.rotation, rectangle))
     : fitted;
@@ -114,15 +117,12 @@ function isShown(context: InterpreterContext, annotation: PdfDictionary): boolea
   const { document } = context;
   const subtype = nameEntry(document, annotation, 'Subtype') ?? '';
   if (subtype === 'Popup') return false;
-  if (!STANDARD_SUBTYPES.has(subtype) && hasFlag(context, annotation, INVISIBLE_FLAG)) return false;
-  if (hasFlag(context, annotation, HIDDEN_FLAG | NO_VIEW_FLAG)) return false;
+  if (!STANDARD_SUBTYPES.has(subtype) && hasAnnotationFlag(document, annotation, INVISIBLE_FLAG)) {
+    return false;
+  }
+  if (hasAnnotationFlag(document, annotation, HIDDEN_FLAG | NO_VIEW_FLAG)) return false;
   const membership = annotation.entries.get('OC');
   if (membership === undefined) return true;
   const content = asDictionary(document.resolve(membership));
   return content === undefined || isContentVisible(context, content);
-}
-
-function hasFlag(context: InterpreterContext, annotation: PdfDictionary, mask: number): boolean {
-  const flags = context.document.resolve(annotation.entries.get('F') ?? null);
-  return typeof flags === 'number' && (flags & mask) !== 0;
 }
