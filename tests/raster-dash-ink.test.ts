@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { PaintOptions } from '../src/raster/composite.ts';
+import type { PixelSource } from '../src/raster/paint-source.ts';
 import { type Matrix, type Path, PathVerb } from '../src/raster/path.ts';
 import { type StrokeStyle, strokePath } from '../src/raster/stroke.ts';
 import { type Color, createSurface, type Surface } from '../src/raster/surface.ts';
@@ -114,5 +115,114 @@ describe('guiones mucho más finos que un píxel', () => {
     for (let y = 221; y < 245; y++) {
       expect(ink(surface, 10, y)).toBe((y + 883) % 8 < 4 ? 1 : 0);
     }
+  });
+});
+
+describe('un trazo que mezcla tramos densos y visibles', () => {
+  const squeezedX: Matrix = { ...IDENTITY, a: 0.01 };
+  const corner = polyline([0, 120], [1003, 120], [1003, 250]);
+  const half: PaintOptions = {
+    opacity: 0.5,
+    blendMode: 'normal',
+    softMask: undefined,
+    knockout: undefined,
+  };
+  const source: PixelSource = {
+    sample(_x, _y, out) {
+      out.set([0, 0, 0, 0.5]);
+    },
+  };
+
+  function darkest(surface: Surface): number {
+    let most = 0;
+    for (let y = 0; y < surface.height; y++) {
+      for (let x = 0; x < surface.width; x++) most = Math.max(most, ink(surface, x, y));
+    }
+    return most;
+  }
+
+  test('se compone una sola vez con la opacidad del pintado', () => {
+    const surface = stroke(corner, style([4, 4], 'butt', 200), squeezedX, 40, 260, half);
+    expect(darkest(surface)).toBeLessThanOrEqual(0.5 + LEVEL);
+  });
+
+  test('se compone una sola vez con un patrón de píxeles', () => {
+    const surface = createSurface(40, 260, WHITE);
+    const dashed = style([4, 4], 'butt', 200);
+    strokePath(surface, corner, dashed, squeezedX, BLACK, undefined, undefined, source);
+    expect(darkest(surface)).toBeLessThanOrEqual(0.5 + LEVEL);
+  });
+
+  test('conserva la unión cuando el guion atraviesa el vértice', () => {
+    const surface = stroke(corner, style([8, 0], 'butt', 200), squeezedX, 40, 260);
+    expect(ink(surface, 10, 110)).toBeGreaterThan(1 - LEVEL);
+  });
+
+  test('conserva la unión del cierre entre un tramo visible y uno denso', () => {
+    const rectangle: Path = {
+      verbs: Uint8Array.of(0, 1, 1, 1, PathVerb.close),
+      points: Float64Array.of(0, 120, 1003, 120, 1003, 420, 0, 420),
+    };
+    const moved = { ...squeezedX, e: 5 };
+    const surface = stroke(rectangle, style([8, 0], 'butt', 200), moved, 40, 540);
+    expect(ink(surface, 4, 30)).toBeGreaterThan(1 - LEVEL);
+  });
+});
+
+describe('la proporción de tinta es cobertura', () => {
+  test('en un grupo knockout no borra lo pintado en los huecos', () => {
+    const surface = createSurface(40, 40, { red: 255, green: 0, blue: 0 });
+    const paint: PaintOptions = {
+      opacity: 1,
+      blendMode: 'normal',
+      softMask: undefined,
+      knockout: { surface: createSurface(40, 40, WHITE) },
+    };
+    strokePath(surface, line, style([0.01, 0.01]), IDENTITY, BLACK, undefined, paint);
+    const offset = (20 * 40 + 20) * 4;
+    expect([...surface.pixels.subarray(offset, offset + 3)]).toEqual([128, 0, 0]);
+  });
+});
+
+describe('topes de los guiones', () => {
+  test.each([0.124, 0.125, 0.5])(
+    'al agotarse con un periodo de %p px conserva la proporción',
+    (period) => {
+      const longLine = polyline([0, 20], [300_000 * period, 20]);
+      expectRowInk(stroke(longLine, style([period / 2, period / 2])), 20, 0.5);
+    },
+  );
+
+  test('cuentan los guiones emitidos aunque un tramo denso haya movido la fase', () => {
+    const verbs: number[] = [];
+    const points: number[] = [];
+    for (let copy = 0; copy < 5300; copy++) {
+      verbs.push(PathVerb.move, PathVerb.line, PathVerb.line);
+      points.push(0, 0, 6, 0, 6, 2);
+    }
+    const lengths = [...new Array<number>(199).fill(0), 8];
+    let charged = 0;
+    strokePath(
+      createSurface(10, 10, WHITE),
+      { verbs: Uint8Array.from(verbs), points: Float64Array.from(points) },
+      { ...style(lengths, 'square', 1), dash: { lengths, phase: 1 } },
+      { ...IDENTITY, a: 0.01 },
+      BLACK,
+      undefined,
+      undefined,
+      undefined,
+      (units) => {
+        charged += units;
+      },
+    );
+    expect(charged).toBeLessThan(5_000_000);
+  });
+
+  test('un patrón larguísimo sobre muchos vértices no cuesta su producto', () => {
+    const vertices: [number, number][] = [];
+    for (let index = 0; index < 60_000; index++) vertices.push([index % 2, 20]);
+    const lengths = new Array<number>(100_000).fill(0.000001);
+    const surface = stroke(polyline(...vertices), style(lengths, 'butt', 2));
+    expect(ink(surface, 0, 20)).toBeGreaterThan(0);
   });
 });

@@ -8,6 +8,7 @@ import {
   addSegmentRectangle,
   circleSides,
   MAX_POLYGON_VERTICES,
+  type Join,
   type Outline,
 } from './shape.ts';
 import type { StrokeStyle } from './stroke.ts';
@@ -49,17 +50,38 @@ export function transformSubpaths(subpaths: readonly Subpath[], matrix: Matrix):
   return output;
 }
 
+export function transformJoins(joins: readonly Join[], matrix: Matrix): Join[] {
+  const { a, b, c, d, e, f } = matrix;
+  return joins.map(({ x, y, inX, inY, outX, outY, smooth }) => {
+    const incoming = Math.hypot(a * inX + c * inY, b * inX + d * inY) || 1;
+    const outgoing = Math.hypot(a * outX + c * outY, b * outX + d * outY) || 1;
+    return {
+      x: a * x + c * y + e,
+      y: b * x + d * y + f,
+      inX: (a * inX + c * inY) / incoming,
+      inY: (b * inX + d * inY) / incoming,
+      outX: (a * outX + c * outY) / outgoing,
+      outY: (b * outX + d * outY) / outgoing,
+      smooth,
+    };
+  });
+}
+
 export function buildOutline(
   subpaths: readonly Subpath[],
   halfWidth: number,
   style: StrokeStyle,
   radiusPx: number,
+  joins: readonly Join[] = [],
 ): Outline {
   const outline: Outline = { verbs: [], points: [] };
   const buffer = new Float64Array(MAX_POLYGON_VERTICES * 2);
   const sides = circleSides(radiusPx);
   for (const subpath of subpaths) {
     buildSubpathOutline(outline, subpath, halfWidth, style, sides, buffer);
+  }
+  for (const { x, y, inX, inY, outX, outY, smooth } of joins) {
+    addJoin(outline, x, y, inX, inY, outX, outY, smooth, style, halfWidth, sides, buffer);
   }
   return outline;
 }

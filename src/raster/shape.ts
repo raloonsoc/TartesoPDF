@@ -1,6 +1,16 @@
 import { PathVerb } from './path.ts';
 import type { StrokeStyle } from './stroke.ts';
 
+export type Join = {
+  readonly x: number;
+  readonly y: number;
+  readonly inX: number;
+  readonly inY: number;
+  readonly outX: number;
+  readonly outY: number;
+  readonly smooth: boolean;
+};
+
 export type Outline = {
   readonly verbs: number[];
   readonly points: number[];

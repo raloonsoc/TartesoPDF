@@ -1,9 +1,8 @@
 import type { StrokeStyle } from './stroke.ts';
 
-export const FULL_INK = 255;
-
 export type DashPattern = {
   readonly lengths: readonly number[];
+  readonly ends: Float64Array;
   readonly total: number;
   readonly startIndex: number;
   readonly startRemaining: number;
@@ -19,8 +18,12 @@ export function preparePattern(lengths: readonly number[], phase: number): DashP
   if (lengths.length === 0 || !Number.isFinite(phase)) return undefined;
   if (lengths.some((length) => !Number.isFinite(length) || length < 0)) return undefined;
   const repeated = lengths.length % 2 === 1 ? [...lengths, ...lengths] : [...lengths];
+  const ends = new Float64Array(repeated.length);
   let total = 0;
-  for (const length of repeated) total += length;
+  for (let index = 0; index < repeated.length; index++) {
+    total += repeated[index] ?? 0;
+    ends[index] = total;
+  }
   if (!Number.isFinite(total) || !(total > 0)) return undefined;
 
   let offset = phase % total;
@@ -38,6 +41,7 @@ export function preparePattern(lengths: readonly number[], phase: number): DashP
   }
   return {
     lengths: repeated,
+    ends,
     total,
     startIndex,
     startRemaining,
@@ -61,23 +65,23 @@ export function countDashes(length: number, pattern: DashPattern): number {
 }
 
 export function skipLength(
-  { lengths, total }: DashPattern,
-  startIndex: number,
-  startRemaining: number,
+  { ends, total }: DashPattern,
+  index: number,
+  remaining: number,
   length: number,
 ): DashState {
-  let left = length % total;
-  let index = startIndex;
-  let remaining = startRemaining;
-  for (let step = 0; step <= lengths.length && left >= remaining; step++) {
-    left -= remaining;
-    index = (index + 1) % lengths.length;
-    remaining = lengths[index] ?? 0;
+  const position = ((ends[index] ?? 0) - remaining + (length % total)) % total;
+  let low = 0;
+  let high = ends.length - 1;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if ((ends[middle] ?? 0) > position) high = middle;
+    else low = middle + 1;
   }
-  return { index, remaining: remaining - left };
+  return { index: low, remaining: (ends[low] ?? 0) - position };
 }
 
-export function inkLevel(
+export function inkFraction(
   { lengths, total }: DashPattern,
   cap: StrokeStyle['cap'],
   width: number,
@@ -86,7 +90,7 @@ export function inkLevel(
   for (let index = 0; index + 1 < lengths.length; index += 2) {
     ink += (lengths[index] ?? 0) + capInk(lengths[index + 1] ?? 0, cap, width);
   }
-  return Math.round(Math.min(1, ink / total) * FULL_INK);
+  return Math.min(1, ink / total);
 }
 
 function capInk(gap: number, cap: StrokeStyle['cap'], width: number): number {

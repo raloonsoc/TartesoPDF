@@ -1,72 +1,93 @@
 import {
   countDashes,
-  FULL_INK,
   type DashPattern,
-  inkLevel,
+  inkFraction,
   preparePattern,
   skipLength,
 } from './dash-pattern.ts';
+import { closeRuns, joinClosure, openSubpath, type Run, toRun } from './dash-runs.ts';
 import { normalizeVertices, type Subpath } from './flatten.ts';
 import type { Matrix } from './path.ts';
+import type { Join } from './shape.ts';
 import type { StrokeStyle } from './stroke.ts';
 
 const MAX_DASHES = 200_000;
 const MAX_DASHES_PER_STROKE = 1 << 19;
+const MAX_DASH_VERBS = 1 << 23;
 const DENSE_PERIOD_PX = 0.125;
 
-export type DashLayers = ReadonlyMap<number, readonly Subpath[]>;
+export type DashResult =
+  | { readonly kind: 'plain'; readonly subpaths: readonly Subpath[] }
+  | {
+      readonly kind: 'inked';
+      readonly ink: number;
+      readonly visible: readonly Subpath[];
+      readonly dense: readonly Subpath[];
+      readonly joins: readonly Join[];
+    };
 
 export type DashStroke = {
   readonly lengths: readonly number[];
   readonly phase: number;
   readonly cap: StrokeStyle['cap'];
   readonly width: number;
+  readonly scale: number;
+  readonly dashVerbs: number;
+  readonly vertexVerbs: number;
 };
 
 type Dashing = {
   readonly pattern: DashPattern;
   readonly matrix: Matrix;
+  readonly visible: Subpath[];
+  readonly dense: Subpath[];
+  readonly joins: Join[];
   readonly stroke: DashStroke;
-};
-
-type Run = {
-  readonly points: number[];
-  readonly smooth: number[];
-  readonly sStart: number;
-  readonly sEnd: number;
-  readonly zeroLengthDash: boolean;
-  readonly directionX: number;
-  readonly directionY: number;
-};
-
-type DenseRun = {
-  readonly level: number;
-  readonly points: number[];
-  readonly smooth: number[];
+  dashesLeft: number;
+  verbsLeft: number;
 };
 
 export function dashSubpaths(
   subpaths: readonly Subpath[],
   stroke: DashStroke,
   matrix: Matrix,
-): DashLayers {
-  const solid: DashLayers = new Map([[FULL_INK, subpaths]]);
+  charge?: (units: number) => void,
+): DashResult {
+  const solid: DashResult = { kind: 'plain', subpaths };
   const pattern = preparePattern(stroke.lengths, stroke.phase);
   if (pattern === undefined) return solid;
-  const dashing: Dashing = { pattern, matrix, stroke };
-  if (exceedsStrokeDashes(subpaths, dashing)) return solid;
-  const layers = new Map<number, Subpath[]>();
+  const dashing: Dashing = {
+    pattern,
+    matrix,
+    stroke,
+    visible: [],
+    dense: [],
+    joins: [],
+    dashesLeft: MAX_DASHES_PER_STROKE,
+    verbsLeft: MAX_DASH_VERBS,
+  };
+  let dashes = 0;
   for (const subpath of subpaths) {
-    if (!dashOneSubpath(subpath, dashing, layers)) return solid;
+    charge?.(pattern.lengths.length);
+    dashes += countDashes(visibleLength(subpath, dashing), pattern);
+    if (dashes > MAX_DASHES_PER_STROKE) return proportional(subpaths, dashing);
   }
-  return layers;
+  for (const subpath of subpaths) {
+    const outcome = dashOneSubpath(subpath, dashing);
+    if (outcome === 'invalid') return solid;
+    if (outcome === 'exhausted') return proportional(subpaths, dashing);
+  }
+  const { visible, dense, joins } = dashing;
+  if (dense.length === 0) return { kind: 'plain', subpaths: visible };
+  const hairlineCaps = stroke.width === 0 && stroke.cap !== 'butt';
+  const ink = hairlineCaps ? 1 : inkFraction(pattern, stroke.cap, stroke.width);
+  return { kind: 'inked', ink, visible, dense, joins };
 }
 
-function addToLayer(layers: Map<number, Subpath[]>, level: number, subpath: Subpath): void {
-  if (level === 0) return;
-  const layer = layers.get(level);
-  if (layer === undefined) layers.set(level, [subpath]);
-  else layer.push(subpath);
+function proportional(subpaths: readonly Subpath[], { pattern, stroke }: Dashing): DashResult {
+  const width = stroke.width === 0 ? 1 / stroke.scale : stroke.width;
+  const ink = inkFraction(pattern, stroke.cap, width);
+  return { kind: 'inked', ink, visible: [], dense: subpaths, joins: [] };
 }
 
 function isDense(dx: number, dy: number, length: number, { pattern, matrix }: Dashing): boolean {
@@ -74,21 +95,10 @@ function isDense(dx: number, dy: number, length: number, { pattern, matrix }: Da
   return (pattern.total * Math.hypot(a * dx + c * dy, b * dx + d * dy)) / length < DENSE_PERIOD_PX;
 }
 
-function segmentInk(dx: number, dy: number, length: number, dashing: Dashing): number {
-  const { pattern, matrix, stroke } = dashing;
-  const { a, b, c, d } = matrix;
-  const hairlineWidth = length / Math.hypot(a * dx + c * dy, b * dx + d * dy);
-  const width = stroke.width === 0 ? hairlineWidth : stroke.width;
-  return inkLevel(pattern, stroke.cap, width);
-}
-
-function exceedsStrokeDashes(subpaths: readonly Subpath[], dashing: Dashing): boolean {
-  let dashes = 0;
-  for (const subpath of subpaths) {
-    dashes += countDashes(visibleLength(subpath, dashing), dashing.pattern);
-    if (dashes > MAX_DASHES_PER_STROKE) return true;
-  }
-  return false;
+function spendDash(dashing: Dashing): boolean {
+  dashing.dashesLeft--;
+  dashing.verbsLeft -= dashing.stroke.dashVerbs;
+  return dashing.dashesLeft >= 0 && dashing.verbsLeft >= 0;
 }
 
 function visibleLength({ points, closed }: Subpath, dashing: Dashing): number {
@@ -104,18 +114,14 @@ function visibleLength({ points, closed }: Subpath, dashing: Dashing): number {
   return visible;
 }
 
-function dashOneSubpath(
-  subpath: Subpath,
-  dashing: Dashing,
-  layers: Map<number, Subpath[]>,
-): boolean {
+function dashOneSubpath(subpath: Subpath, dashing: Dashing): 'done' | 'invalid' | 'exhausted' {
   const prepared = dashing.pattern;
-  if (!subpath.hasSegment) return true;
+  if (!subpath.hasSegment) return 'done';
   const vertices = normalizeVertices(subpath.points, subpath.smooth, subpath.closed);
   const vertexCount = vertices.x.length;
   if (vertexCount < 2) {
-    if (prepared.startIndex % 2 === 0) addToLayer(layers, FULL_INK, subpath);
-    return true;
+    if (prepared.startIndex % 2 === 0) dashing.visible.push(subpath);
+    return 'done';
   }
 
   const closed = subpath.closed;
@@ -130,7 +136,8 @@ function dashOneSubpath(
   const segEndSmooth: number[] = [];
   let pathLength = 0;
   let visible = 0;
-  const segInk: (number | undefined)[] = [];
+  const segDense: boolean[] = [];
+  let denseSegments = 0;
 
   for (let segment = 0; segment < segmentCount; segment++) {
     const endVertex = closed ? (segment + 1) % vertexCount : segment + 1;
@@ -141,12 +148,13 @@ function dashOneSubpath(
     const dx = x1 - x0;
     const dy = y1 - y0;
     const length = Math.hypot(dx, dy);
-    if (!Number.isFinite(length) || !(length > 0)) return false;
+    if (!Number.isFinite(length) || !(length > 0)) return 'invalid';
     pathLength += length;
-    if (!Number.isFinite(pathLength)) return false;
+    if (!Number.isFinite(pathLength)) return 'invalid';
     const dense = isDense(dx, dy, length, dashing);
-    segInk.push(dense ? segmentInk(dx, dy, length, dashing) : undefined);
-    if (!dense) visible += length;
+    segDense.push(dense);
+    if (dense) denseSegments++;
+    else visible += length;
     segX0.push(x0);
     segY0.push(y0);
     segX1.push(x1);
@@ -157,12 +165,11 @@ function dashOneSubpath(
     segEndSmooth.push(vertices.smooth[endVertex] ?? 0);
   }
 
-  if (!(countDashes(visible, prepared) <= MAX_DASHES)) return false;
+  if (!(countDashes(visible, prepared) <= MAX_DASHES)) return 'exhausted';
 
-  const wholeInk = segInk[0];
-  if (wholeInk !== undefined && segInk.every((ink) => ink === wholeInk)) {
-    addToLayer(layers, wholeInk, subpath);
-    return true;
+  if (denseSegments === segmentCount) {
+    dashing.dense.push(subpath);
+    return 'done';
   }
 
   const pattern = prepared.lengths;
@@ -175,12 +182,20 @@ function dashOneSubpath(
   let runStartS = 0;
   let dashCount = 0;
   let baseS = 0;
-  let denseRun: DenseRun | undefined;
+  const denseRuns: Run[] = [];
+  let denseRun: Run | undefined;
 
-  const endDenseRun = (): void => {
-    if (denseRun === undefined) return;
-    addToLayer(layers, denseRun.level, toOpenSubpath(denseRun.points, denseRun.smooth));
-    denseRun = undefined;
+  const joinAt = (segment: number): void => {
+    const previous = (segment + segmentCount - 1) % segmentCount;
+    dashing.joins.push({
+      x: segX0[segment] ?? 0,
+      y: segY0[segment] ?? 0,
+      inX: segDirX[previous] ?? 1,
+      inY: segDirY[previous] ?? 0,
+      outX: segDirX[segment] ?? 1,
+      outY: segDirY[segment] ?? 0,
+      smooth: (segEndSmooth[previous] ?? 0) !== 0,
+    });
   };
 
   for (let segment = 0; segment < segmentCount; segment++) {
@@ -194,33 +209,37 @@ function dashOneSubpath(
     let segmentPosition = 0;
     let segmentLeft = length;
 
-    const level = segInk[segment];
-    if (level !== undefined) {
+    if (segDense[segment] === true) {
       if (runActive) {
         runs.push(toRun(runPoints, runSmooth, runStartS, baseS));
+        joinAt(segment);
         runActive = false;
         runPoints = [];
         runSmooth = [];
       }
-      if (denseRun?.level !== level) {
-        endDenseRun();
-        denseRun = { level, points: [x0, y0], smooth: [0] };
+      if (denseRun === undefined) {
+        denseRun = toRun([x0, y0], [0], baseS, baseS);
+        denseRuns.push(denseRun);
       }
       denseRun.points.push(x1, y1);
       denseRun.smooth.push(segEndSmooth[segment] ?? 0);
+      denseRun.sEnd = baseS + length;
       const state = skipLength(prepared, stateIndex, stateRemaining, length);
       stateIndex = state.index;
       stateRemaining = state.remaining;
       baseS += length;
       continue;
     }
-    endDenseRun();
+    if (denseRun !== undefined) {
+      if (stateIndex % 2 === 0) joinAt(segment);
+      denseRun = undefined;
+    }
 
     while (segmentLeft > 0) {
       if (stateRemaining === 0) {
         if (stateIndex % 2 === 0) {
           dashCount++;
-          if (dashCount > MAX_DASHES) return false;
+          if (dashCount > MAX_DASHES || !spendDash(dashing)) return 'exhausted';
           const ratio = segmentPosition / length;
           runs.push({
             points: [x0 + (x1 - x0) * ratio, y0 + (y1 - y0) * ratio],
@@ -256,12 +275,15 @@ function dashOneSubpath(
 
       if (!runActive) {
         dashCount++;
-        if (dashCount > MAX_DASHES) return false;
+        if (dashCount > MAX_DASHES || !spendDash(dashing)) return 'exhausted';
         runPoints = [x0 + (x1 - x0) * startRatio, y0 + (y1 - y0) * startRatio];
         runSmooth = [0];
         runStartS = baseS + segmentPosition - step;
         runActive = true;
       }
+
+      if (runPoints.length > 2) dashing.verbsLeft -= dashing.stroke.vertexVerbs;
+      if (dashing.verbsLeft < 0) return 'exhausted';
 
       if (segmentLeft === 0) {
         runPoints.push(x1, y1);
@@ -295,59 +317,8 @@ function dashOneSubpath(
   }
 
   if (runActive) runs.push(toRun(runPoints, runSmooth, runStartS, baseS));
-  endDenseRun();
-  for (const item of closeRuns(runs, closed, pathLength)) addToLayer(layers, FULL_INK, item);
-  return true;
-}
-
-function closeRuns(runs: readonly Run[], closed: boolean, pathLength: number): Subpath[] {
-  const first = runs[0];
-  const last = runs[runs.length - 1];
-  if (!closed || first === undefined || last === undefined) return runs.map(openSubpath);
-  if (first.sStart !== 0 || first.zeroLengthDash || last.sEnd !== pathLength) {
-    return runs.map(openSubpath);
-  }
-  if (runs.length === 1) return [toSubpath(first, true)];
-  const merged = toRun(
-    [...last.points, ...first.points.slice(2)],
-    [...last.smooth, ...first.smooth.slice(1)],
-    last.sStart,
-    first.sEnd,
-  );
-  return [merged, ...runs.slice(1, -1)].map(openSubpath);
-}
-
-function toRun(points: number[], smooth: number[], sStart: number, sEnd: number): Run {
-  return { points, smooth, sStart, sEnd, zeroLengthDash: false, directionX: 0, directionY: 0 };
-}
-
-function openSubpath(run: Run): Subpath {
-  return toSubpath(run, false);
-}
-
-function toOpenSubpath(points: number[], smooth: number[]): Subpath {
-  return toSubpath(toRun(points, smooth, 0, 0), false);
-}
-
-function toSubpath(run: Run, closed: boolean): Subpath {
-  if (run.zeroLengthDash) {
-    return {
-      points: run.points,
-      smooth: new Uint8Array([0]),
-      closed: false,
-      hasSegment: true,
-      zeroLengthDash: true,
-      directionX: run.directionX,
-      directionY: run.directionY,
-    };
-  }
-  return {
-    points: run.points,
-    smooth: Uint8Array.from(run.smooth),
-    closed,
-    hasSegment: true,
-    zeroLengthDash: false,
-    directionX: 0,
-    directionY: 0,
-  };
+  if (closed) joinClosure(runs, denseRuns, pathLength, () => joinAt(0));
+  for (const run of denseRuns) dashing.dense.push(openSubpath(run));
+  for (const item of closeRuns(runs, closed, pathLength)) dashing.visible.push(item);
+  return 'done';
 }

@@ -337,7 +337,7 @@ describe('guiones', () => {
       10,
     );
     expectNear(surfaceArea(surface), 10, areaTolerance(surface));
-    expect(redAt(surface, 0, 4)).toBe(127);
+    expect(redAt(surface, 0, 4)).toBe(128);
   });
 
   test('en un subpath cerrado, el primer y el último guion se unen en el cierre', () => {

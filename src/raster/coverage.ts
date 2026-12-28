@@ -29,11 +29,7 @@ export function fillEdges(
   charge?: WorkCharge,
 ): void {
   if (edges.count === 0) return;
-  const sink: CoverageSink = {
-    writeRow(row, rowArea, rowCover, startColumn, endColumn) {
-      writeFillRow(surface, row, rowArea, rowCover, color, startColumn, endColumn, clip, paint);
-    },
-  };
+  const sink = fillSink(surface, color, clip, paint);
   rasterizeEdges(
     edges,
     evenOdd,
@@ -44,6 +40,19 @@ export function fillEdges(
     clip?.bottom ?? surface.height,
     charge,
   );
+}
+
+export function fillSink(
+  surface: Surface,
+  color: Color,
+  clip?: Clip,
+  paint?: PaintOptions,
+): CoverageSink {
+  return {
+    writeRow(row, rowArea, rowCover, startColumn, endColumn) {
+      writeFillRow(surface, row, rowArea, rowCover, color, startColumn, endColumn, clip, paint);
+    },
+  };
 }
 
 export function rasterizeEdges(

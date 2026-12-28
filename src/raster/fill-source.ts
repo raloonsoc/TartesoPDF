@@ -24,8 +24,28 @@ export function fillPathWithSource(
   }
   const edges = buildPathEdges(path, surface.height);
   if (edges.count === 0) return;
+  const sink = sourceSink(surface, source, clip, paint, charge);
+  rasterizeEdges(
+    edges,
+    rule === 'even-odd',
+    surface.width,
+    surface.height,
+    sink,
+    clip?.top ?? 0,
+    clip?.bottom ?? surface.height,
+    charge,
+  );
+}
+
+export function sourceSink(
+  surface: Surface,
+  source: PixelSource,
+  clip?: Clip,
+  paint?: PaintOptions,
+  charge?: WorkCharge,
+): CoverageSink {
   const scratch = new Float64Array(4);
-  const sink: CoverageSink = {
+  return {
     writeRow(row, rowArea, rowCover, startColumn, endColumn) {
       if (clip !== undefined && (row < clip.top || row >= clip.bottom)) return;
       charge?.((endColumn - startColumn) * SOURCE_PIXEL_WORK);
@@ -59,14 +79,4 @@ export function fillPathWithSource(
       }
     },
   };
-  rasterizeEdges(
-    edges,
-    rule === 'even-odd',
-    surface.width,
-    surface.height,
-    sink,
-    clip?.top ?? 0,
-    clip?.bottom ?? surface.height,
-    charge,
-  );
 }
