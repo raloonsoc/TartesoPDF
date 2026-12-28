@@ -34,7 +34,15 @@ const AREAS = {
   ],
   aplanado: ['flatten', 'path', 'simplify'],
   'formas diminutas': ['tiny', 'speck', 'speck-area', 'thin-stroke'],
-  'trazos y guiones': ['stroke', 'dash', 'dash-pattern', 'dash-runs', 'outline', 'shape'],
+  'trazos y guiones': [
+    'stroke',
+    'dash',
+    'dash-pattern',
+    'dash-runs',
+    'outline',
+    'stroke-contour',
+    'shape',
+  ],
   recorte: [
     'clip',
     'clip-bounds',

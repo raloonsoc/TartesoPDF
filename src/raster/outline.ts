@@ -1,17 +1,16 @@
 import { normalizeVertices, type Subpath } from './flatten.ts';
 import type { Matrix } from './path.ts';
 import {
-  addCaps,
   addCircle,
   addJoin,
   addOrientedSquare,
-  addSegmentRectangle,
   circleSides,
   MAX_POLYGON_VERTICES,
   type Join,
   type Outline,
 } from './shape.ts';
 import type { StrokeStyle } from './stroke.ts';
+import { addStrokeContours, type Segments } from './stroke-contour.ts';
 
 export function transformSubpaths(subpaths: readonly Subpath[], matrix: Matrix): Subpath[] {
   const { a, b, c, d, e, f } = matrix;
@@ -88,8 +87,8 @@ export function buildOutline(
     buildSubpathOutline(outline, subpath, halfWidth, style, sides, buffer, settle);
     settle();
   }
-  for (const { x, y, inX, inY, outX, outY, smooth } of joins) {
-    addJoin(outline, x, y, inX, inY, outX, outY, smooth, style, halfWidth, sides, buffer);
+  for (const join of joins) {
+    addJoin(outline, join, style, halfWidth, sides, buffer);
     settle();
   }
   return outline;
@@ -137,101 +136,25 @@ function buildSubpathOutline(
 
   const closed = subpath.closed;
   const segmentCount = closed ? vertexCount : vertexCount - 1;
-  const segX0: number[] = [];
-  const segY0: number[] = [];
-  const segX1: number[] = [];
-  const segY1: number[] = [];
-  const segDirX: number[] = [];
-  const segDirY: number[] = [];
-  const segEndSmooth: number[] = [];
-
+  const segments: Segments = { closed, x: [], y: [], dirX: [], dirY: [], length: [], smooth: [] };
   for (let segment = 0; segment < segmentCount; segment++) {
     const endVertex = closed ? (segment + 1) % vertexCount : segment + 1;
-    const x0 = vertices.x[segment] ?? 0;
-    const y0 = vertices.y[segment] ?? 0;
-    const x1 = vertices.x[endVertex] ?? 0;
-    const y1 = vertices.y[endVertex] ?? 0;
-    const dx = x1 - x0;
-    const dy = y1 - y0;
+    const x = vertices.x[segment] ?? 0;
+    const y = vertices.y[segment] ?? 0;
+    const dx = (vertices.x[endVertex] ?? 0) - x;
+    const dy = (vertices.y[endVertex] ?? 0) - y;
     const length = Math.hypot(dx, dy);
     if (!Number.isFinite(length) || !(length > 0)) return;
-    segX0.push(x0);
-    segY0.push(y0);
-    segX1.push(x1);
-    segY1.push(y1);
-    segDirX.push(dx / length);
-    segDirY.push(dy / length);
-    segEndSmooth.push(vertices.smooth[endVertex] ?? 0);
+    segments.x.push(x);
+    segments.y.push(y);
+    segments.dirX.push(dx / length);
+    segments.dirY.push(dy / length);
+    segments.length.push(length);
+    segments.smooth.push(vertices.smooth[endVertex] ?? 0);
   }
-
-  for (let segment = 0; segment < segmentCount; segment++) {
-    addSegmentRectangle(
-      outline,
-      segX0[segment] ?? 0,
-      segY0[segment] ?? 0,
-      segX1[segment] ?? 0,
-      segY1[segment] ?? 0,
-      segDirX[segment] ?? 1,
-      segDirY[segment] ?? 0,
-      halfWidth,
-      buffer,
-    );
-    settle();
+  if (!closed) {
+    segments.x.push(vertices.x[vertexCount - 1] ?? 0);
+    segments.y.push(vertices.y[vertexCount - 1] ?? 0);
   }
-
-  if (closed) {
-    for (let segment = 0; segment < segmentCount; segment++) {
-      const next = (segment + 1) % segmentCount;
-      addJoin(
-        outline,
-        segX1[segment] ?? 0,
-        segY1[segment] ?? 0,
-        segDirX[segment] ?? 1,
-        segDirY[segment] ?? 0,
-        segDirX[next] ?? 1,
-        segDirY[next] ?? 0,
-        (segEndSmooth[segment] ?? 0) !== 0,
-        style,
-        halfWidth,
-        sides,
-        buffer,
-      );
-      settle();
-    }
-    return;
-  }
-
-  for (let segment = 0; segment + 1 < segmentCount; segment++) {
-    addJoin(
-      outline,
-      segX1[segment] ?? 0,
-      segY1[segment] ?? 0,
-      segDirX[segment] ?? 1,
-      segDirY[segment] ?? 0,
-      segDirX[segment + 1] ?? 1,
-      segDirY[segment + 1] ?? 0,
-      (segEndSmooth[segment] ?? 0) !== 0,
-      style,
-      halfWidth,
-      sides,
-      buffer,
-    );
-    settle();
-  }
-  const last = segmentCount - 1;
-  addCaps(
-    outline,
-    segX0[0] ?? 0,
-    segY0[0] ?? 0,
-    segDirX[0] ?? 1,
-    segDirY[0] ?? 0,
-    segX1[last] ?? 0,
-    segY1[last] ?? 0,
-    segDirX[last] ?? 1,
-    segDirY[last] ?? 0,
-    style.cap,
-    halfWidth,
-    sides,
-    buffer,
-  );
+  addStrokeContours(outline, segments, style, halfWidth, sides, buffer, settle);
 }
