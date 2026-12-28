@@ -731,4 +731,37 @@ describe('Subrs definidas dos veces', () => {
     );
     expect(values(font.outline(font.glyphForName('A') ?? -1)).points).toEqual([0, 0, -40, -30]);
   });
+
+  test('el segundo array solo aporta los índices que el primero no tiene', () => {
+    const other = type1Program([-7, -9, type1Op(5), type1Op(11)]);
+    const extra = type1Program([-20, -25, type1Op(5), type1Op(11)]);
+    const calls = (index: number) =>
+      type1Program([
+        0,
+        500,
+        type1Op(13),
+        0,
+        0,
+        type1Op(21),
+        index,
+        type1Op(10),
+        type1Op(9),
+        type1Op(14),
+      ]);
+    const entry = (index: number, bytes: Uint8Array) =>
+      `dup ${index} ${bytes.length} RD ${String.fromCharCode(...bytes)}\nNP\n`;
+    const font = parseType1(
+      buildType1({
+        glyphs: [
+          { name: 'A', charstring: calls(0) },
+          { name: 'B', charstring: calls(1) },
+        ],
+        subrs: [stroke],
+        lenIV: -1,
+        encryptedSuffix: `/Subrs 2 array\n${entry(0, other)}${entry(1, extra)}`,
+      }),
+    );
+    expect(values(font.outline(font.glyphForName('A') ?? -1)).points).toEqual([0, 0, -40, -30]);
+    expect(values(font.outline(font.glyphForName('B') ?? -1)).points).toEqual([0, 0, -20, -25]);
+  });
 });

@@ -1,11 +1,14 @@
 import { type CffDict, dictOperands } from './cff-index.ts';
-import { type FontTransform, parseTransform } from './font-transform.ts';
+import type { FontTransform } from './font-transform.ts';
 
 const TOP_FONT_MATRIX = 1207;
 const DEFAULT_UNITS_PER_EM = 1000;
 const MIN_UNITS_PER_EM = 16;
 const MAX_UNITS_PER_EM = 16_384;
 const MAX_LINEAR_TERM = MAX_UNITS_PER_EM / MIN_UNITS_PER_EM;
+const DEGENERATE_TOLERANCE = 1e-3;
+const IDENTITY_TOLERANCE = 1e-3;
+const IDENTITY: FontTransform = [1, 0, 0, 1, 0, 0];
 
 export type FontMatrix = FontTransform;
 
@@ -37,6 +40,14 @@ function concatenate(first: FontMatrix, second: FontMatrix): FontMatrix {
   ];
 }
 
+function unitsFor([a, b, c, d, e, f]: FontMatrix): number | undefined {
+  const size = Math.hypot(a, b) * Math.hypot(c, d);
+  if (!(Math.abs(a * d - b * c) > DEGENERATE_TOLERANCE * size)) return undefined;
+  if (!(Math.abs(e) <= 1 && Math.abs(f) <= 1)) return undefined;
+  const units = Math.round(1 / Math.hypot(a, b));
+  return units >= MIN_UNITS_PER_EM && units <= MAX_UNITS_PER_EM ? units : undefined;
+}
+
 export function scaledMatrix(
   top: FontMatrix | undefined,
   fontDict: FontMatrix | undefined,
@@ -50,8 +61,8 @@ export function scaledMatrix(
   ];
   for (const matrix of candidates) {
     if (matrix === undefined) continue;
-    const units = Math.round(1 / Math.hypot(matrix[0], matrix[1]));
-    if (units >= MIN_UNITS_PER_EM && units <= MAX_UNITS_PER_EM) return { matrix, units };
+    const units = unitsFor(matrix);
+    if (units !== undefined) return { matrix, units };
   }
   return { matrix: DEFAULT_MATRIX, units: DEFAULT_UNITS_PER_EM };
 }
@@ -60,5 +71,18 @@ export function glyphTransform(
   scaled: ScaledMatrix,
   unitsPerEm: number,
 ): FontTransform | undefined {
-  return parseTransform(scaled.matrix, unitsPerEm, MAX_LINEAR_TERM);
+  const [a, b, c, d, e, f] = scaled.matrix;
+  const placed: FontTransform = [
+    a * unitsPerEm,
+    b * unitsPerEm,
+    c * unitsPerEm,
+    d * unitsPerEm,
+    e * unitsPerEm,
+    f * unitsPerEm,
+  ];
+  if (!placed.slice(0, 4).every((value) => Math.abs(value) <= MAX_LINEAR_TERM)) return undefined;
+  const unchanged = placed.every(
+    (value, index) => Math.abs(value - (IDENTITY[index] ?? 0)) <= IDENTITY_TOLERANCE,
+  );
+  return unchanged ? undefined : placed;
 }

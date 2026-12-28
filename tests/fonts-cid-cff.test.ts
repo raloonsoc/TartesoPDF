@@ -173,6 +173,34 @@ describe('FontMatrix completa', () => {
     expect(box({ dict: [0.0005, 0, 0, 0.001, 0, 0] })).toEqual(narrow);
   });
 
+  test('una matriz rechazada no altera los glifos de otro Font DICT', () => {
+    const font = parseCff(
+      buildCidCff({
+        glyphs: [EMPTY, BOX],
+        cids: [0, 1],
+        fdSelect: [0, 1],
+        fontDicts: [{ matrixScale: [0.04, 0, 0, 0.04, 1000, 0] }, { matrixScale: 0.001 }],
+      }),
+    );
+    expect(font.unitsPerEm).toBe(1000);
+    expect([...font.outline(1).points]).toEqual([0, 0, 1000, 0, 1000, 1000]);
+    expect(font.advanceWidth(1)).toBe(800);
+  });
+
+  test('dos escalas muy distintas conservan las dos su tamaño', () => {
+    const font = parseCff(
+      buildCidCff({
+        glyphs: [BOX, BOX],
+        cids: [0, 1],
+        fdSelect: [0, 1],
+        fontDicts: [{ matrixScale: 0.04 }, { matrixScale: 0.001 }],
+      }),
+    );
+    const em = (value: number) => value / font.unitsPerEm;
+    expect(em(font.outline(1).points[2] ?? 0)).toBeCloseTo(1);
+    expect(em(font.advanceWidth(1))).toBeCloseTo(0.8);
+  });
+
   test('la inclinación y el desplazamiento del Font DICT se aplican', () => {
     const slanted = box({ dict: [0.001, 0, 0.0002, 0.001, 0.1, 0] });
     expect(slanted.points).toEqual([0.1, 0, 1.1, 0, 1.3, 1]);

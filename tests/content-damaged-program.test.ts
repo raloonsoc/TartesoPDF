@@ -89,6 +89,20 @@ endcmap
     expect(unicode(complete.replace('endcmap', '% endcmap'))).not.toBe('Z');
   });
 
+  test('un resto ilegible rechaza el CMap sin colgarse', () => {
+    for (const tail of ['<', '(', ')', '>']) {
+      expect(unicode(`${complete.replace('endcmap', '')}${tail}`)).not.toBe('Z');
+      expect(unicode(`${complete}${tail}`)).not.toBe('Z');
+    }
+  });
+
+  test('un endcmap dentro de un procedimiento no cierra el CMap', () => {
+    for (const cmap of ['{ endcmap }', '{ { } endcmap }', '{ endcmap', '} endcmap']) {
+      expect(unicode(complete.replace('endcmap', cmap))).not.toBe('Z');
+    }
+    expect(unicode(complete.replace('endcmap', '{ } endcmap'))).toBe('Z');
+  });
+
   test('una fuente compuesta lo trata igual y las dos avisan del daño', () => {
     const composite = complete.replace('<00> <FF>', '<0000> <FFFF>').replace('<41>', '<0001>');
     function shown(cmap: string) {

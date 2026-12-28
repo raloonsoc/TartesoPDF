@@ -1,4 +1,4 @@
-import { type FontTransform, parseTransform } from './font-transform.ts';
+import type { FontTransform } from './font-transform.ts';
 import { baseEncoding } from './encodings.ts';
 import { FontError } from './font-error.ts';
 import {
@@ -47,12 +47,15 @@ const BYTE_COUNT = 256;
 
 const MAX_LINEAR_TERM = 4;
 
+const IDENTITY_TOLERANCE = 1e-3;
+
 const EMPTY_BYTES = new Uint8Array(0);
 
 type RawEntry = {
   readonly ciphertext: Uint8Array;
   readonly index?: number;
   readonly name?: string;
+  readonly array?: number;
 };
 
 type ParseState = {
@@ -67,6 +70,7 @@ type ParseState = {
   lastNumber: number | undefined;
   previousNumber: number | undefined;
   readonly rawSubrs: RawEntry[];
+  subrArray: number;
   readonly rawCharStrings: RawEntry[];
   totalCipherBytes: number;
   readonly recent: Token[];
@@ -111,7 +115,8 @@ function handleToken(state: ParseState, token: Token): void {
     } else if (token.value === 'lenIV') {
       state.lenIV = Number.NaN;
     } else if (token.value === 'Subrs') {
-      state.mode = state.rawSubrs.length === 0 ? 'subrs' : 'other';
+      state.mode = 'subrs';
+      state.subrArray++;
       state.inEncoding = false;
     } else if (token.value === 'CharStrings') {
       state.mode = 'charstrings';
@@ -183,7 +188,7 @@ function parsePostScript(bytes: Uint8Array, limit: number, state: ParseState): v
         }
         if (state.rawSubrs.length >= MAX_SUBRS)
           throw new FontError('Demasiadas subrutinas en la fuente Type 1');
-        state.rawSubrs.push({ ciphertext, index });
+        state.rawSubrs.push({ ciphertext, index, array: state.subrArray });
       } else if (state.mode === 'charstrings') {
         const name = state.lastName;
         if (name === '') continue;
@@ -207,6 +212,21 @@ function declaredUnitsPerEm(matrix: readonly number[]): number | undefined {
   const units = Math.round(1 / Math.abs(scale));
   if (units < MIN_UNITS_PER_EM || units > MAX_UNITS_PER_EM) return undefined;
   return units;
+}
+
+function parseTransform(matrix: readonly number[], unitsPerEm: number): FontTransform | undefined {
+  const [a, b, c, d, e, f] = matrix.map((value) => value * unitsPerEm);
+  if (a === undefined || b === undefined || c === undefined) return undefined;
+  if (d === undefined || e === undefined || f === undefined) return undefined;
+  const linear = [a, b, c, d];
+  if (!linear.every((value) => Math.abs(value) <= MAX_LINEAR_TERM)) return undefined;
+  if (!(Math.abs(e) <= unitsPerEm && Math.abs(f) <= unitsPerEm)) return undefined;
+  if (!(Math.abs(a * d - b * c) > IDENTITY_TOLERANCE)) return undefined;
+  const identity = [1, 0, 0, 1, 0, 0];
+  const unchanged = [a, b, c, d, e, f].every(
+    (value, index) => Math.abs(value - (identity[index] ?? 0)) <= IDENTITY_TOLERANCE,
+  );
+  return unchanged ? undefined : [a, b, c, d, e, f];
 }
 
 export function readType1Program(input: Uint8Array): Type1Program {
@@ -234,6 +254,7 @@ export function readType1Program(input: Uint8Array): Type1Program {
     lastNumber: undefined,
     previousNumber: undefined,
     rawSubrs: [],
+    subrArray: 0,
     rawCharStrings: [],
     totalCipherBytes: 0,
     recent: [],
@@ -253,8 +274,11 @@ export function readType1Program(input: Uint8Array): Type1Program {
     throw new FontError('La fuente Type 1 no contiene CharStrings');
   }
   const subrs: Uint8Array[] = Array.from({ length: maxSubrIndex + 1 }, () => EMPTY_BYTES);
+  const definedIn: (number | undefined)[] = [];
   for (const entry of state.rawSubrs) {
     if (entry.index === undefined) continue;
+    definedIn[entry.index] ??= entry.array;
+    if (definedIn[entry.index] !== entry.array) continue;
     subrs[entry.index] = decryptCharstring(entry.ciphertext, lenIV);
   }
   const glyphNames: string[] = [];
@@ -296,7 +320,6 @@ export function readType1Program(input: Uint8Array): Type1Program {
     encodingNames,
     codeToGlyph,
     unitsPerEm,
-    transform:
-      declared === undefined ? undefined : parseTransform(state.matrix, declared, MAX_LINEAR_TERM),
+    transform: declared === undefined ? undefined : parseTransform(state.matrix, declared),
   };
 }

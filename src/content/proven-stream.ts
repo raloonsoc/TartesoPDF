@@ -25,8 +25,16 @@ export function readProvenStream(
 
 export function closesCharacterMap(bytes: Uint8Array): boolean {
   const tokenizer = createCmapTokenizer(bytes);
+  let depth = 0;
+  let closed = false;
   for (let kind = nextCmapToken(tokenizer); kind !== 'end'; kind = nextCmapToken(tokenizer)) {
-    if (kind === 'word' && tokenizer.token.text === 'endcmap') return true;
+    if (kind === 'error') return false;
+    if (kind !== 'word') continue;
+    const { text } = tokenizer.token;
+    if (text === '{') depth++;
+    else if (text === '}' && depth === 0) return false;
+    else if (text === '}') depth--;
+    else if (text === 'endcmap' && depth === 0) closed = true;
   }
-  return false;
+  return closed && depth === 0;
 }
