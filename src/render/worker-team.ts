@@ -186,6 +186,15 @@ function readReport(shared: SharedArrayBuffer): PageReport | undefined {
   const text = new TextDecoder().decode(
     new Uint8Array(shared, REPORT_HEADER_BYTES, length).slice(),
   );
-  const report: unknown = JSON.parse(text);
+  const report = parseReport(text);
   return isPageReport(report) ? report : undefined;
+}
+
+function parseReport(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
 }

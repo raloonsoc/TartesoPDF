@@ -605,6 +605,16 @@ describe('dibujo repartido entre varios núcleos', () => {
     },
   );
 
+  test.skipIf(NEEDS_CORES)('termina la página si un worker entrega un informe ilegible', () => {
+    const alone = render(ALL_FEATURES_PDF, ALONE);
+
+    const garbled = render(ALL_FEATURES_PDF, { parallel: scripted('garbled') });
+
+    expect(garbled.workers).toBe(0);
+    expect(garbled.problems).toEqual(alone.problems);
+    expect(firstDifference(garbled.surface.pixels, alone.surface.pixels)).toBe(-1);
+  });
+
   test.skipIf(NEEDS_CORES)(
     'un worker vivo no tapa a otro que ha enmudecido',
     () => {
