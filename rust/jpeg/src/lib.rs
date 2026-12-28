@@ -38,3 +38,12 @@ pub extern "C" fn convert_row(
         halvings,
     );
 }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn complement_row(colors: usize, black: usize, output: usize, width: usize) {
+    color::complement_with_black(
+        layout::bytes(colors, width * 3),
+        layout::bytes(black, width),
+        layout::bytes_mut(output, width * 4),
+    );
+}

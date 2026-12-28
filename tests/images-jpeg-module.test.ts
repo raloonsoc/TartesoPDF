@@ -5,7 +5,7 @@ import { chooseChromaLayout, convertYcc } from '../src/images/jpeg-color.ts';
 import { openJpegModule } from '../src/images/jpeg-module.ts';
 import { parseJpegHeader } from '../src/images/jpeg-parse.ts';
 import { encodeGrayJpeg } from './cold/jpeg-encoder.ts';
-import { bytesFromBase64, RESTART_RGB } from './jpeg-fixtures.ts';
+import { bytesFromBase64, CMYK_BASELINE, RESTART_RGB } from './jpeg-fixtures.ts';
 
 const WIDTH = 40;
 const HEIGHT = 64;
@@ -111,4 +111,25 @@ test('el paso a RGB coincide con la fórmula exacta para cualquier crominancia',
   }
   module.release();
   expect(worst).toBeLessThanOrEqual(1);
+});
+
+test('una fila YCCK sale con las tintas complementadas y el negro tal cual', () => {
+  const data = bytesFromBase64(CMYK_BASELINE);
+  const { frame } = parseJpegHeader(data);
+  const module = requireModule(data);
+  const [luma, blue, red, black] = module.planes;
+  if (luma === undefined || blue === undefined || red === undefined || black === undefined) {
+    throw new Error('Faltan componentes');
+  }
+  luma.fill(200);
+  blue.fill(128);
+  red.fill(128);
+  for (let x = 0; x < frame.width; x++) black[x] = 3 * x + 1;
+
+  const row = module.convertInkRow(0, 0, 0, 0, false);
+
+  module.release();
+  expect([...row]).toEqual(
+    Array.from({ length: frame.width }, (_, x) => [55, 55, 55, 3 * x + 1]).flat(),
+  );
 });

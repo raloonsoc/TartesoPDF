@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["calculator", "jpeg", "jpx", "pixels"]
+members = ["calculator", "inks", "jpeg", "jpx", "pixels"]
 
 [profile.release]
 opt-level = 3

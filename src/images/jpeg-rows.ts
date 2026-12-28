@@ -165,8 +165,19 @@ function convertRow(
     }
     return output;
   }
+  const { module } = buffers;
+  const isInkFrame = frame.adobeTransform === 2;
+  if (module !== undefined && isInkFrame && isRegular(layout) && hasWholeBlack(frame)) {
+    return module.convertInkRow(
+      rowOffsets[0]?.[localRow] ?? 0,
+      rowOffsets[1]?.[localRow] ?? 0,
+      rowOffsets[2]?.[localRow] ?? 0,
+      rowOffsets[3]?.[localRow] ?? 0,
+      layout.kind === 'halved',
+    );
+  }
   const output = new Uint8Array(width * 4);
-  if (frame.adobeTransform === 2 && layout !== undefined) {
+  if (isInkFrame && layout !== undefined) {
     convertYccRow(output, buffers.buffers, layout, rowOffsets, localRow, 4);
     const base = rowOffsets[3]?.[localRow] ?? 0;
     complementWithBlack(output, buffers.buffers[3], horizontalMaps[3], base);
@@ -180,6 +191,10 @@ function isRegular(
   layout: ChromaLayout | undefined,
 ): layout is Exclude<ChromaLayout, { kind: 'mapped' }> {
   return layout !== undefined && layout.kind !== 'mapped';
+}
+
+function hasWholeBlack(frame: JpegFrame): boolean {
+  return frame.components[3]?.h === frame.maxH;
 }
 
 function isRgbFrame(frame: JpegFrame): boolean {

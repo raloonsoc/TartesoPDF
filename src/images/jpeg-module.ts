@@ -21,6 +21,7 @@ const QUANTIZATION_ADDRESS = SCAN_ADDRESS + 32 * 1024;
 const HEAP_ADDRESS = 192 * 1024;
 const ALIGNMENT = 16;
 const RGB_CHANNELS = 3;
+const INK_CHANNELS = 4;
 const MAX_MODULE_BYTES = 64 * 1024 * 1024;
 const RETAINED_MODULE_BYTES = 8 * 1024 * 1024;
 const MAX_IDLE_MODULES = 2;
@@ -36,12 +37,20 @@ type Exports = {
     width: number,
     halved: number,
   ) => void;
+  readonly complement_row: (colors: number, black: number, output: number, width: number) => void;
 };
 
 export type JpegModule = {
   readonly planes: readonly Uint8Array[];
   decodeRow(): boolean;
   convertRow(luma: number, blue: number, red: number, halved: boolean): Uint8Array;
+  convertInkRow(
+    luma: number,
+    blue: number,
+    red: number,
+    black: number,
+    halved: boolean,
+  ): Uint8Array;
   release(): void;
 };
 
@@ -77,6 +86,8 @@ export function openJpegModule(data: Uint8Array, header: ParsedJpegHeader): Jpeg
   const planeAddresses = planeBytes.map(reserve);
   const rowBytes = frame.width * RGB_CHANNELS;
   const output = reserve(rowBytes);
+  const inkBytes = frame.components.length === INK_CHANNELS ? frame.width * INK_CHANNELS : 0;
+  const inks = reserve(inkBytes);
   const scanData = data.subarray(firstScan.dataStart);
   const input = reserve(scanData.length);
   if (end > MAX_MODULE_BYTES) return undefined;
@@ -110,21 +121,28 @@ export function openJpegModule(data: Uint8Array, header: ParsedJpegHeader): Jpeg
     const address = QUANTIZATION_ADDRESS + component.quantizationId * BLOCK_AREA * 2;
     new Uint16Array(buffer, address, BLOCK_AREA).set(component.quantization);
   }
+  const convertColors = (luma: number, blue: number, red: number, halved: boolean): void =>
+    exports.convert_row(
+      (planeAddresses[0] ?? 0) + luma,
+      (planeAddresses[1] ?? 0) + blue,
+      (planeAddresses[2] ?? 0) + red,
+      output,
+      frame.width,
+      halved ? 1 : 0,
+    );
   return {
     planes: planeAddresses.map(
       (address, index) => new Uint8Array(buffer, address, planeBytes[index] ?? 0),
     ),
     decodeRow: () => exports.decode_row() !== 0,
     convertRow(luma, blue, red, halved) {
-      exports.convert_row(
-        (planeAddresses[0] ?? 0) + luma,
-        (planeAddresses[1] ?? 0) + blue,
-        (planeAddresses[2] ?? 0) + red,
-        output,
-        frame.width,
-        halved ? 1 : 0,
-      );
+      convertColors(luma, blue, red, halved);
       return bytes.slice(output, output + rowBytes);
+    },
+    convertInkRow(luma, blue, red, black, halved) {
+      convertColors(luma, blue, red, halved);
+      exports.complement_row(output, (planeAddresses[3] ?? 0) + black, inks, frame.width);
+      return bytes.slice(inks, inks + inkBytes);
     },
     release() {
       if (buffer.byteLength <= RETAINED_MODULE_BYTES && idle.length < MAX_IDLE_MODULES) {
@@ -182,13 +200,15 @@ function writeHuffman(buffer: ArrayBufferLike, index: number, table: HuffmanTabl
 
 function instantiate(): Exports {
   compiled ??= new WebAssembly.Module(Uint8Array.fromBase64(JPEG_CODE));
-  const { memory, decode_row, convert_row } = new WebAssembly.Instance(compiled).exports;
+  const { memory, decode_row, convert_row, complement_row } = new WebAssembly.Instance(compiled)
+    .exports;
   if (
     !(memory instanceof WebAssembly.Memory) ||
     typeof decode_row !== 'function' ||
-    typeof convert_row !== 'function'
+    typeof convert_row !== 'function' ||
+    typeof complement_row !== 'function'
   ) {
     throw new ImageError('El módulo de JPEG no exporta lo que se esperaba');
   }
-  return { memory, decode_row, convert_row } as Exports;
+  return { memory, decode_row, convert_row, complement_row } as Exports;
 }

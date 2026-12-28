@@ -137,3 +137,15 @@ pub fn convert(luma: &[u8], blue: &[u8], red: &[u8], output: &mut [u8], halvings
         output.copy_from_slice(&group[..output.len()]);
     }
 }
+
+pub fn complement_with_black(colors: &[u8], black: &[u8], output: &mut [u8]) {
+    for ((color, black), output) in colors
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(black)
+        .zip(output.as_chunks_mut::<4>().0)
+    {
+        *output = [!color[0], !color[1], !color[2], *black];
+    }
+}
