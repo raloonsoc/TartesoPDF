@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { MeshFormat, MeshGeometry } from '../src/content/mesh-data.ts';
+import type { MeshFormat, StoredMeshGeometry } from '../src/content/mesh-data.ts';
 import { parsePatchMesh } from '../src/content/mesh-patch-data.ts';
 import { parseFreeFormMesh, parseLatticeMesh } from '../src/content/mesh-triangle-data.ts';
 
@@ -17,7 +17,7 @@ function invalidFirstFlag(): Uint8Array {
   return data;
 }
 
-function retainedBytes(geometry: MeshGeometry): number {
+function retainedBytes(geometry: StoredMeshGeometry): number {
   const indices = geometry.kind === 'triangles' ? geometry.indices.buffer.byteLength : 0;
   return geometry.points.buffer.byteLength + geometry.values.buffer.byteLength + indices;
 }

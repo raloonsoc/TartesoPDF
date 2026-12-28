@@ -1,9 +1,10 @@
 import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
-import { PdfError } from '../cos/pdf-error.ts';
+import { PdfError, PdfStreamLimitError } from '../cos/pdf-error.ts';
+import { findStreamBytes } from '../cos/stream-bytes.ts';
 import { CHANNEL_MAX, toChannel, writeRgb } from './color-space.ts';
 import { MeshCache } from './mesh-cache.ts';
-import type { MeshFormat, ParsedMesh } from './mesh-data.ts';
+import type { MeshFormat, ParsedMesh, StoredMesh } from './mesh-data.ts';
 import { parsePatchMesh } from './mesh-patch-data.ts';
 import { parseFreeFormMesh, parseLatticeMesh } from './mesh-triangle-data.ts';
 import { compileFunction } from './pdf-function.ts';
@@ -46,7 +47,7 @@ export function resolveMeshShading(
   if (fn !== undefined) {
     let low = Number.POSITIVE_INFINITY;
     let high = Number.NEGATIVE_INFINITY;
-    for (const value of geometry.values) {
+    for (const value of geometry.kind === 'streamed' ? [] : geometry.values) {
       low = Math.min(low, value);
       high = Math.max(high, value);
     }
@@ -113,17 +114,62 @@ function parseMesh(
   const decoded = palette === undefined ? components : 1;
   const format = readFormat(document, dictionary, type, decoded);
   const perRow = type === 5 ? readVerticesPerRow(document, dictionary) : 0;
-  const data = document.readStream(stream, MAX_MESH_STREAM_BYTES);
-  let parsed: ParsedMesh;
-  if (type === 4) parsed = parseFreeFormMesh(data, format);
-  else if (type === 5) parsed = parseLatticeMesh(data, format, perRow);
-  else parsed = parsePatchMesh(data, format, type === 7);
-  if (palette !== undefined) parsed = expandIndices(parsed, palette, components);
+  const open = findStreamBytes(document, stream);
+  const streamed: ParsedMesh | undefined =
+    open === undefined
+      ? undefined
+      : {
+          geometry: {
+            kind: 'streamed',
+            type,
+            components,
+            format,
+            verticesPerRow: perRow,
+            palette,
+            open,
+          },
+          problem: undefined,
+        };
+  let parsed: ParsedMesh | undefined = parseStored(
+    document,
+    stream,
+    type,
+    format,
+    perRow,
+    streamed !== undefined,
+  );
+  if (parsed === undefined || (parsed.limited === true && streamed !== undefined)) {
+    if (streamed === undefined) throw new PdfError('La malla no se puede leer a trozos');
+    parsed = streamed;
+  } else if (palette !== undefined) {
+    parsed = expandIndices(parsed, palette, components);
+  }
   cache.remember(stream, palette, parsed);
   return parsed;
 }
 
+function parseStored(
+  document: CosDocument,
+  stream: PdfStream,
+  type: MeshType,
+  format: MeshFormat,
+  verticesPerRow: number,
+  streamable: boolean,
+): StoredMesh | undefined {
+  let data: Uint8Array;
+  try {
+    data = document.readStream(stream, MAX_MESH_STREAM_BYTES);
+  } catch (error) {
+    if (streamable && error instanceof PdfStreamLimitError) return undefined;
+    throw error;
+  }
+  if (type === 4) return parseFreeFormMesh(data, format);
+  if (type === 5) return parseLatticeMesh(data, format, verticesPerRow);
+  return parsePatchMesh(data, format, type === 7);
+}
+
 function expandIndices(parsed: ParsedMesh, table: Float64Array, components: number): ParsedMesh {
+  if (parsed.geometry.kind === 'streamed') return parsed;
   const indices = parsed.geometry.values;
   const highest = table.length / components - 1;
   const values = new Float32Array(indices.length * components);

@@ -13,7 +13,13 @@ export function paintArea(
   frame: Frame,
   painted: () => PixelWindow,
 ): PaintArea {
-  return { visible: paintBounds(frame.surface, frame.clip), painted, charge: state.charge };
+  const extent = {
+    left: 0,
+    top: 0,
+    right: frame.surface?.width ?? 0,
+    bottom: frame.surface?.height ?? 0,
+  };
+  return { visible: paintBounds(frame.surface, frame.clip), extent, painted, charge: state.charge };
 }
 
 export function pixelSourceFor(

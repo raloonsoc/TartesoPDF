@@ -1,10 +1,11 @@
 import { FilterError } from '../filters/filter-error.ts';
 import { openInflateStream } from '../filters/inflate-stream.ts';
 import { planPredictor, type PredictorPlan } from '../filters/predictor.ts';
-import { type ByteSource, createRowSource } from '../filters/predictor-rows.ts';
+import { createRowSource } from '../filters/predictor-rows.ts';
 import type { CosDocument, PacedStream } from './document.ts';
 import type { PdfObject, PdfStream } from './objects.ts';
 import { PdfError, PdfStreamLimitError } from './pdf-error.ts';
+import { openBytes } from './stream-bytes.ts';
 import { fullFilterName, readPredictorParameters } from './stream-decoder.ts';
 
 export const MAX_STREAMED_IMAGE_BYTES = 2 ** 33;
@@ -22,10 +23,6 @@ export type ImageRowLayout = {
 type Encoding = {
   readonly compressed: boolean;
   readonly plan: PredictorPlan | undefined;
-};
-
-type OpenBytes = ByteSource & {
-  close(): void;
 };
 
 export function findImageRows(
@@ -118,17 +115,4 @@ function asPdfFailure<Value>(task: () => Value, release?: () => void): Value {
       cause: error,
     });
   }
-}
-
-function openBytes(data: Uint8Array): OpenBytes {
-  let position = 0;
-  return {
-    read(target) {
-      const part = data.subarray(position, position + target.length);
-      target.set(part);
-      position += part.length;
-      return part.length;
-    },
-    close() {},
-  };
 }

@@ -1,5 +1,5 @@
 import type { Matrix } from './matrix.ts';
-import type { MeshGeometry } from './mesh-data.ts';
+import type { StoredMeshGeometry } from './mesh-data.ts';
 import { PATCH_POINT_VALUES } from './mesh-patch-data.ts';
 
 export type MeshTriangles = {
@@ -10,13 +10,13 @@ export type MeshTriangles = {
     | undefined;
 };
 
-type Patches = Extract<MeshGeometry, { readonly kind: 'patches' }>;
+type Patches = Extract<StoredMeshGeometry, { readonly kind: 'patches' }>;
 
-const TARGET_CELL_PIXELS = 4;
-const MAX_SUBDIVISION = 64;
+export const TARGET_CELL_PIXELS = 4;
+export const MAX_SUBDIVISION = 64;
 const MAX_PATCH_TRIANGLES = 1 << 19;
 
-export function meshTriangles(geometry: MeshGeometry, matrix: Matrix): MeshTriangles {
+export function meshTriangles(geometry: StoredMeshGeometry, matrix: Matrix): MeshTriangles {
   const points = transformPoints(geometry.points, matrix);
   if (geometry.kind === 'patches') return tessellatePatches(geometry, points);
   return { positions: points, indices: geometry.indices, groups: undefined };
@@ -101,7 +101,7 @@ function subdivisionLevel(control: Float64Array, count: number): number {
   return level;
 }
 
-function polygonLength(control: Float64Array, start: number, step: number): number {
+export function polygonLength(control: Float64Array, start: number, step: number): number {
   let length = 0;
   for (let segment = 0; segment < 3; segment++) {
     const from = start + segment * step;
@@ -114,7 +114,7 @@ function polygonLength(control: Float64Array, start: number, step: number): numb
   return length;
 }
 
-function bernsteinTable(level: number): Float64Array {
+export function bernsteinTable(level: number): Float64Array {
   const table = new Float64Array((level + 1) * 4);
   for (let step = 0; step <= level; step++) {
     const t = step / level;
@@ -127,7 +127,7 @@ function bernsteinTable(level: number): Float64Array {
   return table;
 }
 
-function writeSurfacePoint(
+export function writeSurfacePoint(
   control: Float64Array,
   patch: number,
   basis: Float64Array,

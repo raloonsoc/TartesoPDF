@@ -38,7 +38,7 @@ const AREAS = {
     'reduce-plane',
   ],
   transparencia: ['transparency', 'object-backdrop'],
-  'mallas y otros': ['mesh', 'paint-source', 'raster-error'],
+  'mallas y otros': ['mesh', 'mesh-canvas', 'paint-source', 'raster-error'],
 } as const;
 
 export type RasterArea = keyof typeof AREAS;
