@@ -22,7 +22,6 @@ import type { PaintArea } from './paint-source.ts';
 const TRIANGLE_WORK = 16;
 const MAX_MESH_CACHE_BYTES = 64 * 1024 * 1024;
 const MAX_STREAMED_CACHE_BYTES = 192 * 1024 * 1024;
-const MAX_WIDENED_CELLS = 1 << 28;
 export const MAX_CACHED_RASTERS = 1024;
 
 type MeshRaster = MeshCoverage & {
@@ -62,16 +61,15 @@ export function createMeshPixelSource(
   shading: MeshShading,
   allowBackground: boolean,
   matrix: Matrix,
-  { visible: bounds, extent, stripes, charge }: PaintArea,
+  { visible: bounds, stripes, charge }: PaintArea,
   cache: MeshCache,
 ): MeshPixelSource {
   const inverse = invert(matrix);
   if (inverse === undefined) throw new PdfError('La matriz de un sombreado es singular');
   const { geometry } = shading;
   if (geometry.kind === 'streamed') {
-    const boxed = shadingBounds(shading, matrix, extent);
-    const requested = intersectWindows(bounds, boxed);
-    const target = { matrix, requested, whole: boxed, stripes };
+    const requested = shadingBounds(shading, matrix, bounds);
+    const target = { matrix, requested, stripes };
     const raster = streamedRaster(geometry, target, cache, charge);
     const tinted = { ...shading, tint: rangedTint(cache, shading.tint, raster.range) };
     return streamedPixelSource(raster.canvas, tinted, allowBackground, inverse, bounds);
@@ -158,13 +156,12 @@ function meshRaster(
 type CanvasTarget = {
   readonly matrix: Matrix;
   readonly requested: PixelWindow;
-  readonly whole: PixelWindow;
   readonly stripes: Stripes | undefined;
 };
 
 function streamedRaster(
   mesh: StreamedMesh,
-  { matrix, requested, whole, stripes }: CanvasTarget,
+  { matrix, requested, stripes }: CanvasTarget,
   cache: MeshCache,
   charge: WorkCharge,
 ): StreamedRaster {
@@ -178,16 +175,10 @@ function streamedRaster(
   let byKey = cache.canvases.get(mesh);
   const previous = byKey?.get(key);
   if (previous !== undefined && containsWindow(previous.window, requested)) return previous;
-  const widen =
-    previous !== undefined &&
-    (previous.canvas.visitedCells / windowArea(previous.window)) * windowArea(whole) <=
-      MAX_WIDENED_CELLS &&
-    MeshCanvas.fits(whole, mesh.components, patched);
-  const window = widen ? whole : requested;
-  const canvas = new MeshCanvas(window, mesh.components, patched, charge, stripes);
+  const canvas = new MeshCanvas(requested, mesh.components, patched, charge, stripes);
   const range = feedMesh(mesh, matrix, canvas);
   canvas.flush();
-  const raster = { canvas, window, range };
+  const raster = { canvas, window: requested, range };
   if (previous !== undefined) {
     byKey?.delete(key);
     cache.cachedBytes -= previous.canvas.retainedBytes;
@@ -221,9 +212,9 @@ function rangedTint(
   return ranged;
 }
 
-function shadingBounds(shading: MeshShading, matrix: Matrix, extent: PixelWindow): PixelWindow {
+function shadingBounds(shading: MeshShading, matrix: Matrix, bounds: PixelWindow): PixelWindow {
   const box = shading.bbox;
-  if (box === undefined) return extent;
+  if (box === undefined) return bounds;
   const { a, b, c, d, e, f } = matrix;
   const columns: number[] = [];
   const rows: number[] = [];
@@ -233,7 +224,7 @@ function shadingBounds(shading: MeshShading, matrix: Matrix, extent: PixelWindow
       rows.push(b * x + d * y + f);
     }
   }
-  return intersectWindows(extent, {
+  return intersectWindows(bounds, {
     left: Math.floor(Math.min(...columns)),
     top: Math.floor(Math.min(...rows)),
     right: Math.ceil(Math.max(...columns)),

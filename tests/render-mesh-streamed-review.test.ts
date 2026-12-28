@@ -158,6 +158,28 @@ describe('ventana del lienzo', () => {
     SLOW_TEST_MILLISECONDS,
   );
 
+  test(
+    'un recorte en una zona vacía no hace dibujar después lo que no se pide',
+    () => {
+      const stacked = deflateSync(repeated(TRIANGLE, 90_000));
+      const bytes = buildClassicPdf(
+        pageObjects(
+          100,
+          '<< /Shading << /Sh1 10 0 R >> >>',
+          'q 95 95 1 1 re W n /Sh1 sh Q q 20 20 1 1 re W n /Sh1 sh Q 0 0 1 rg 50 0 10 10 re f',
+          [[10, { dictionary: meshDictionary(4, FLATE), data: stacked }]],
+        ),
+        '/Root 1 0 R',
+      );
+      const result = openDocument(bytes, { page: { maxWork: 30_000_000 } }).renderPage(0, 100);
+      expect(result.problems).toEqual([]);
+      expect(rgbAt(result.surface, 20, 20)).toEqual([255, 0, 0]);
+      expect(rgbAt(result.surface, 95, 95)).toEqual(WHITE);
+      expect(rgbAt(result.surface, 55, 5)).toEqual([0, 0, 255]);
+    },
+    SLOW_TEST_MILLISECONDS,
+  );
+
   test('un recorte que no cabe en el lienzo anterior se dibuja entero', () => {
     const result = renderMesh({
       dictionary: meshDictionary(4, FLATE),

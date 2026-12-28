@@ -34,7 +34,6 @@ type Tile = {
 
 export type PaintArea = {
   readonly visible: PixelWindow;
-  readonly extent: PixelWindow;
   readonly stripes?: Stripes | undefined;
   readonly painted: () => PixelWindow;
   readonly charge: WorkCharge;

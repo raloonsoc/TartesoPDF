@@ -102,6 +102,24 @@ function page(): Uint8Array {
   );
 }
 
+function streamed(data: Uint8Array) {
+  const document = CosDocument.open(
+    buildClassicPdf(
+      new Map<number, PdfFixture>([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+        [3, { dictionary: '/Filter /FlateDecode', data }],
+      ]),
+      '/Root 1 0 R',
+    ),
+  );
+  const stream = document.resolve({ kind: 'reference', objectNumber: 3, generation: 0 });
+  if (stream === null || typeof stream !== 'object' || stream.kind !== 'stream') {
+    throw new Error('El objeto 3 no es un stream');
+  }
+  return { document, stream };
+}
+
 describe('mallas grandes repartidas entre varios núcleos', () => {
   test.skipIf(NEEDS_CORES)(
     'dibujan byte a byte lo mismo que con un solo núcleo',
@@ -120,20 +138,7 @@ describe('mallas grandes repartidas entre varios núcleos', () => {
 
   test('cuentan lo que cada núcleo volvería a descomprimir', () => {
     const data = deflateSync(lattice());
-    const document = CosDocument.open(
-      buildClassicPdf(
-        new Map<number, PdfFixture>([
-          [1, '<< /Type /Catalog /Pages 2 0 R >>'],
-          [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
-          [3, { dictionary: '/Filter /FlateDecode', data }],
-        ]),
-        '/Root 1 0 R',
-      ),
-    );
-    const stream = document.resolve({ kind: 'reference', objectNumber: 3, generation: 0 });
-    if (stream === null || typeof stream !== 'object' || stream.kind !== 'stream') {
-      throw new Error('El objeto 3 no es un stream');
-    }
+    const { document, stream } = streamed(data);
     const budget = new PageBudget();
 
     document.withPageBudget(budget, () => {
@@ -147,6 +152,24 @@ describe('mallas grandes repartidas entre varios núcleos', () => {
       bytes?.close();
       expect(total).toBeGreaterThan(data.length);
       expect(budget.redecodedBytes).toBe(total);
+    });
+  });
+
+  test('lo descomprimido ya está contado cuando el presupuesto avisa al observador', () => {
+    const { document, stream } = streamed(deflateSync(new Uint8Array(8 << 20)));
+    const budget = new PageBudget();
+    let counted = 0;
+    budget.watch(() => {
+      counted = budget.redecodedBytes;
+      return false;
+    });
+
+    document.withPageBudget(budget, () => {
+      const bytes = findStreamBytes(document, stream)?.();
+      const chunk = new Uint8Array(1 << 20);
+      expect(bytes?.read(chunk)).toBe(chunk.length);
+      expect(counted).toBe(chunk.length);
+      bytes?.close();
     });
   });
 });

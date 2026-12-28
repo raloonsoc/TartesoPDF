@@ -150,11 +150,11 @@ function openStreamBytes(
           `El stream supera el tope de ${MAX_STREAMED_BYTES} bytes descomprimidos a trozos`,
         );
       }
-      pace(length);
       if (total > announced) {
         announce(total - announced);
         announced = total;
       }
+      pace(length);
       return length;
     },
     close: () => inflate?.close(),
