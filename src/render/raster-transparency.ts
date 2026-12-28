@@ -64,6 +64,7 @@ export type SharedRenderState = {
   readonly transparencyBudget: TransparencyBudget;
   readonly backdropBudget: BackdropBudget;
   readonly reportDegradation: () => void;
+  readonly reportCutStroke: () => void;
   readonly masks: WeakMap<SoftMaskHandle, RasterSoftMask>;
   readonly paintSources: PaintSourceCache;
   readonly charge: WorkCharge;
@@ -78,6 +79,8 @@ export type TargetState = {
 
 const LAYER_PIXEL_WORK = 4;
 
+const CUT_STROKE_MESSAGE =
+  'Un trazo supera el tope de 2000000 segmentos; se dibuja solo su principio';
 const DEGRADATION_MESSAGE =
   'Sin memoria para componer objetos con transparencia como uno solo: se pintan por separado';
 
@@ -88,11 +91,17 @@ export function createSharedRenderState(
   onPaintFailure?: () => void,
 ): SharedRenderState {
   let reported = false;
+  let strokeReported = false;
   return {
     paints: 0,
     clipBudget: createClipBudget(charge),
     transparencyBudget: createTransparencyBudget(),
     backdropBudget,
+    reportCutStroke() {
+      if (strokeReported) return;
+      strokeReported = true;
+      report(CUT_STROKE_MESSAGE);
+    },
     reportDegradation() {
       if (reported) return;
       reported = true;

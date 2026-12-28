@@ -24,7 +24,7 @@ Los contenidos de hasta 64 MiB siguen como antes: se descomprimen enteros. Cuand
 - Un content stream dañado y leído por partes solo se anota si `zlib` detecta el daño.
 - Los topes de operadores (268 millones) y glifos (33 millones, un millón por cadena) ya no protegen memoria, sino tiempo: son del orden de lo que cabe en el plazo de 25 s. La extracción de texto, que sí guarda cada glifo, sigue en un millón.
 - El tope de segmentos por trazado sube a 8 millones y sus coordenadas a 32 millones (256 MiB). El aplanado añade como mucho 8 millones de segmentos de curva; a partir de ahí usa cuerdas, y cobra su trabajo para que el plazo se mire mientras aplana.
-- Un trazo de más de 2 millones de puntos se aplana y se parte en guiones entero, pero su contorno se rasteriza por tandas que suman cobertura en una máscara, y se compone una sola vez: se conservan la fase, las uniones y los cierres sin que el contorno ocupe gigabytes.
+- El contorno de un trazo sí crece con sus segmentos, así que un trazo de más de 2 millones que no sea fino (ver abajo) se dibuja solo hasta ese número, el tope que antes tenía cualquier trazado, y se avisa.
 
 ## Formas diminutas
 
@@ -38,4 +38,4 @@ Las dos primeras solo actúan a partir de los 100.000 pintados de una página: u
 
 ## Reparto entre núcleos
 
-Con el ADR 0005, cada worker lee el contenido por partes desde el principio con su propia ventana, su inflador, su cuenta de bytes leídos y su cuenta de pintados, así que los umbrales saltan en el mismo pintado en todos. Las formas diminutas y la máscara de los trazos enormes escriben solo en las franjas propias.
+Con el ADR 0005, cada worker lee el contenido por partes desde el principio con su propia ventana, su inflador, su cuenta de bytes leídos y su cuenta de pintados, así que los umbrales saltan en el mismo pintado en todos. Las formas diminutas escriben solo en las franjas propias.

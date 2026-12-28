@@ -67,11 +67,6 @@ export function transformJoins(joins: readonly Join[], matrix: Matrix): Join[] {
   });
 }
 
-export type OutlineBatches = {
-  readonly verbs: number;
-  flush(outline: Outline): void;
-};
-
 export function buildOutline(
   subpaths: readonly Subpath[],
   halfWidth: number,
@@ -79,20 +74,15 @@ export function buildOutline(
   radiusPx: number,
   joins: readonly Join[] = [],
   charge?: (verbs: number) => void,
-  batches?: OutlineBatches,
 ): Outline {
   const outline: Outline = { verbs: [], points: [] };
   const buffer = new Float64Array(MAX_POLYGON_VERTICES * 2);
   const sides = circleSides(radiusPx);
   let charged = 0;
   const settle = (): void => {
-    charge?.(outline.verbs.length - charged);
+    if (charge === undefined) return;
+    charge(outline.verbs.length - charged);
     charged = outline.verbs.length;
-    if (batches === undefined || outline.verbs.length < batches.verbs) return;
-    batches.flush(outline);
-    outline.verbs.length = 0;
-    outline.points.length = 0;
-    charged = 0;
   };
   for (const subpath of subpaths) {
     buildSubpathOutline(outline, subpath, halfWidth, style, sides, buffer, settle);

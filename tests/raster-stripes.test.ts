@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 
 import { type Matrix, type Path, PathVerb } from '../src/raster/path.ts';
-import { strokePath } from '../src/raster/stroke.ts';
 import { type Color, createSurface, type Surface } from '../src/raster/surface.ts';
 import { fillTiny } from '../src/raster/tiny.ts';
 
@@ -32,23 +31,3 @@ test('las formas diminutas solo escriben en las franjas propias', () => {
 
   expect(paintedRows(surface)).toEqual([true, false, true]);
 });
-
-test('un trazo enorme solo escribe en las franjas propias', () => {
-  const repeats = (1 << 21) + 16;
-  const verbs = new Uint8Array(repeats + 2).fill(PathVerb.line);
-  verbs[0] = PathVerb.move;
-  const points = new Float64Array(verbs.length * 2);
-  for (let index = 0; index < verbs.length; index++) points.set([5.5, 0], index * 2);
-  points.set([5.5, SIDE], (verbs.length - 1) * 2);
-  const surface = striped();
-
-  strokePath(
-    surface,
-    { verbs, points },
-    { width: 3, cap: 'butt', join: 'miter', miterLimit: 10, dash: { lengths: [], phase: 0 } },
-    IDENTITY,
-    BLACK,
-  );
-
-  expect(paintedRows(surface)).toEqual([true, false, true]);
-}, 30_000);

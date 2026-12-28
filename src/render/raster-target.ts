@@ -20,6 +20,7 @@ import { beginObject, endObject, releaseObjectScope, suspendObject } from './obj
 import { paintBounds, pathRegion } from './paint-region.ts';
 import { PATH_VERB_WORK, showGlyphRun } from './raster-glyphs.ts';
 import { countPaint } from './dense-page.ts';
+import { leadingPath } from '../raster/path.ts';
 import { drawFrameImage } from './raster-images.ts';
 import { paintFrameShading } from './raster-shading.ts';
 import {
@@ -36,6 +37,7 @@ import {
 } from './raster-transparency.ts';
 import { createSoftMask } from './soft-mask-layer.ts';
 
+const MAX_STROKE_VERBS = 2_000_000;
 const CLIP_WORK = 256;
 const NO_CHARGE: WorkCharge = () => {};
 const NO_REPORT: (message: string) => void = () => {};
@@ -176,9 +178,11 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
         }
         const pixelSource =
           source === undefined ? undefined : pixelSourceFor(state, source, frame, paintTile);
+        const cut = path.verbs.length > MAX_STROKE_VERBS;
+        if (cut) state.reportCutStroke();
         strokeRasterPath(
           frame.surface,
-          path,
+          cut ? leadingPath(path, MAX_STROKE_VERBS) : path,
           style,
           localMatrix,
           color,

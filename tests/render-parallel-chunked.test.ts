@@ -9,7 +9,7 @@ const TEAM = 3;
 const SIDE = 200;
 const WHOLE_CONTENT_BYTES = 64 * 1024 * 1024;
 const THIN_VERBS = 100_100;
-const HUGE_VERBS = (1 << 21) + 16;
+const DASHED_VERBS = 1_000;
 const DENSE_SHAPES = 101_000;
 
 const ALONE: OpenOptions = { parallel: false };
@@ -34,7 +34,7 @@ function chunkedContent(): Uint8Array {
     }
   }
   shapes.push('.01 w 0 0 m ', '200 200 l 0 0 l '.repeat(THIN_VERBS / 2), 'S ');
-  shapes.push('6 w [9 4] 0 d 0 100 m ', '90 100 l '.repeat(HUGE_VERBS), '200 30 l S ');
+  shapes.push('6 w [9 4] 0 d 0 100 m ', '90 100 l '.repeat(DASHED_VERBS), '200 30 l S ');
   const drawing = new TextEncoder().encode(shapes.join(''));
   const content = new Uint8Array(WHOLE_CONTENT_BYTES + drawing.length).fill(0x20);
   content.set(drawing, WHOLE_CONTENT_BYTES);

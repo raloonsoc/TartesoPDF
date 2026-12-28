@@ -22,15 +22,7 @@ const AREAS = {
   'composición y relleno': ['composite', 'blend', 'fill', 'fill-source', 'inked-fill', 'surface'],
   aplanado: ['flatten', 'path', 'simplify'],
   'formas diminutas': ['tiny', 'speck', 'speck-area', 'thin-stroke'],
-  'trazos y guiones': [
-    'stroke',
-    'stroke-mask',
-    'dash',
-    'dash-pattern',
-    'dash-runs',
-    'outline',
-    'shape',
-  ],
+  'trazos y guiones': ['stroke', 'dash', 'dash-pattern', 'dash-runs', 'outline', 'shape'],
   recorte: ['clip', 'clip-region'],
   imágenes: [
     'draw-image',

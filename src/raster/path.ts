@@ -48,3 +48,13 @@ export function transformPath(path: Path, matrix: Matrix): Path {
   }
   return { verbs: new Uint8Array(path.verbs), points };
 }
+
+const VERB_COORDINATES: readonly number[] = [2, 2, 4, 6, 0];
+
+export function leadingPath({ verbs, points }: Path, count: number): Path {
+  let coordinates = 0;
+  for (let index = 0; index < count; index++) {
+    coordinates += VERB_COORDINATES[verbs[index] ?? PathVerb.close] ?? 0;
+  }
+  return { verbs: verbs.subarray(0, count), points: points.subarray(0, coordinates) };
+}
