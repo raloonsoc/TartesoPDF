@@ -34,6 +34,7 @@ export function fillPathWithSource(
     clip?.top ?? 0,
     clip?.bottom ?? surface.height,
     charge,
+    surface.stripes,
   );
 }
 

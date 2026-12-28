@@ -7,7 +7,7 @@ import {
   softMaskValue,
 } from './composite.ts';
 import { RasterError } from './raster-error.ts';
-import { createTransparentSurface, type Surface } from './surface.ts';
+import { createTransparentSurface, paintsRow, type Surface } from './surface.ts';
 
 export const MAX_TRANSPARENCY_DEPTH = 32;
 export const MAX_TRANSPARENCY_LAYER_PIXELS = 16_000_000;
@@ -151,6 +151,7 @@ function compositeIsolatedLayer(
   for (let y = 0; y < layer.height; y++) {
     const destinationY = destinationTop + y;
     if (destinationY < 0 || destinationY >= destination.height) continue;
+    if (!paintsRow(destination, destinationY)) continue;
     for (let x = 0; x < layer.width; x++) {
       const destinationX = destinationLeft + x;
       if (destinationX < 0 || destinationX >= destination.width) continue;
@@ -198,6 +199,7 @@ function compositeNonIsolatedLayer(
   for (let y = 0; y < layer.height; y++) {
     const destinationY = destinationTop + y;
     if (destinationY < 0 || destinationY >= destination.height) continue;
+    if (!paintsRow(destination, destinationY)) continue;
     for (let x = 0; x < layer.width; x++) {
       const destinationX = destinationLeft + x;
       if (destinationX < 0 || destinationX >= destination.width) continue;
@@ -276,6 +278,7 @@ function compositeRecoveredSource(
   for (let y = 0; y < layer.height; y++) {
     const destinationY = destinationTop + y;
     if (destinationY < 0 || destinationY >= destination.height) continue;
+    if (!paintsRow(destination, destinationY)) continue;
     for (let x = 0; x < layer.width; x++) {
       const destinationX = destinationLeft + x;
       if (destinationX < 0 || destinationX >= destination.width) continue;

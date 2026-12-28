@@ -4,7 +4,12 @@ import type { PageBudget } from '../cos/budget.ts';
 import type { CosDocument } from '../cos/document.ts';
 import type { Page } from '../cos/page-tree.ts';
 import { compositeOverPaper } from '../raster/composite.ts';
-import { type Color, createTransparentSurface, type Surface } from '../raster/surface.ts';
+import {
+  type Color,
+  createTransparentSurface,
+  type Stripes,
+  type Surface,
+} from '../raster/surface.ts';
 import { computePageGeometry } from './page-geometry.ts';
 import { createRasterTarget } from './raster-target.ts';
 
@@ -15,6 +20,12 @@ export type RenderPageResult = {
   readonly problems: readonly string[];
   readonly problemCount: number;
   readonly completion: PageCompletion;
+  readonly workers: number;
+};
+
+export type PageShare = {
+  readonly stripes: Stripes;
+  readonly onPaintFailure: () => void;
 };
 
 const WHITE: Color = { red: 255, green: 255, blue: 255 };
@@ -25,13 +36,21 @@ export function renderPage(
   longSidePixels: number,
   fonts: FontCache,
   budget: PageBudget,
+  share?: PageShare,
 ): RenderPageResult {
   const geometry = computePageGeometry(page.cropBox, page.rotation, page.userUnit, longSidePixels);
-  const surface = createTransparentSurface(geometry.widthPixels, geometry.heightPixels);
+  const whole = createTransparentSurface(geometry.widthPixels, geometry.heightPixels);
+  const surface = share === undefined ? whole : { ...whole, stripes: share.stripes };
   const degradations: string[] = [];
-  const target = createRasterTarget(surface, budget.chargeWork, (message) => {
-    degradations.push(message);
-  });
+  const target = createRasterTarget(
+    surface,
+    budget.chargeWork,
+    (message) => {
+      degradations.push(message);
+    },
+    undefined,
+    share?.onPaintFailure,
+  );
   const report = interpretPage(document, page, geometry.matrix, target, fonts, { budget });
   compositeOverPaper(surface, WHITE);
   return {
@@ -41,5 +60,6 @@ export function renderPage(
     problems: [...report.problems, ...degradations],
     problemCount: report.problemCount + degradations.length,
     completion: report.completion,
+    workers: 0,
   };
 }

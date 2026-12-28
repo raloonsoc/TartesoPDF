@@ -10,7 +10,7 @@ import {
 } from './image-draw-types.ts';
 import { blendPixel, resampleAlignedRow, type StencilInk } from './image-draw-pixels.ts';
 import { RasterError } from './raster-error.ts';
-import type { Surface } from './surface.ts';
+import { paintsRow, type Surface } from './surface.ts';
 
 const CHANNELS = 4;
 const EDGE_EPSILON = 1e-9;
@@ -71,6 +71,7 @@ export function drawAligned(
   let sharedIndex = -1;
   let sharedRow: Float32Array | null = null;
   const descending = layout.outerSlope < 0;
+  let neededRows = 0;
   for (let step = 0; step < outerLineCount; step++) {
     const outerCoordinate = descending ? layout.outerHigh - 1 - step : layout.outerLow + step;
     const first = layout.outerSlope * outerCoordinate + layout.outerIntercept;
@@ -85,6 +86,11 @@ export function drawAligned(
     const firstRow = Math.floor(clippedLow);
     const lastRow = Math.min(height - 1, Math.ceil(clippedHigh) - 1);
     const verticalLength = clippedHigh - clippedLow;
+    if (!swapped && !paintsRow(surface, outerCoordinate)) {
+      charge?.(3 * innerCount * CHANNELS);
+      neededRows = Math.max(neededRows, lastRow + 1);
+      continue;
+    }
     if (sharedIndex >= 0 && sharedIndex < firstRow) {
       sharedIndex = -1;
       sharedRow = null;
@@ -165,6 +171,11 @@ export function drawAligned(
       paint,
       ink,
     );
+  }
+  while (nextSourceRow < neededRows) {
+    charge?.(width);
+    if (iterator.next().done) throw new RasterError('La imagen no entrega todas sus filas');
+    nextSourceRow += 1;
   }
 }
 
@@ -274,6 +285,7 @@ function writeAccumulatedLine(
     const innerCoordinate = layout.innerLow + index;
     const x = layout.swapped ? outerCoordinate : innerCoordinate;
     const y = layout.swapped ? innerCoordinate : outerCoordinate;
+    if (layout.swapped && !paintsRow(surface, y)) continue;
     let coverage = inner * outerCoverage;
     if (clip !== undefined) {
       const clipValue = clipCoverageAt(clip, x, y);

@@ -8,6 +8,7 @@ import {
   PAGE_BYTES,
 } from './kernel-layout.ts';
 import { RasterError } from './raster-error.ts';
+import type { Stripes } from './surface.ts';
 
 export type WorkCharge = (units: number) => void;
 
@@ -35,6 +36,9 @@ type Exports = {
     evenOdd: number,
     rowStart: number,
     rowEnd: number,
+    stripeIndex: number,
+    stripeCount: number,
+    stripeOffset: number,
   ) => number;
   readonly nextRow: () => number;
   readonly countVisibleEdges: (
@@ -154,6 +158,7 @@ export class RasterKernel {
     height: number,
     rowStart: number,
     rowEnd: number,
+    stripes: Stripes | undefined,
   ): boolean {
     const current = this.capacity;
     const fits =
@@ -164,7 +169,19 @@ export class RasterKernel {
       this.reserve(edges.count, visible, width, height);
     }
     this.load(edges, 0, edges.count);
-    return this.exports.begin(edges.count, width, height, evenOdd ? 1 : 0, rowStart, rowEnd) !== 0;
+    return (
+      this.exports.begin(
+        edges.count,
+        width,
+        height,
+        evenOdd ? 1 : 0,
+        rowStart,
+        rowEnd,
+        stripes?.index ?? 0,
+        stripes?.count ?? 1,
+        stripes?.offset ?? 0,
+      ) !== 0
+    );
   }
 
   nextRow(): number {

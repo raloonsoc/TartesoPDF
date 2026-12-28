@@ -17,7 +17,7 @@ test:
     bun test
 
 build:
-    bun build --compile --minify --bytecode --format=esm --outfile {{binary}} src/cli/main.ts
+    bun build --compile --minify --bytecode --format=esm --outfile {{binary}} src/cli/main.ts src/render/page-worker.ts
 
 comprobar-binario: build
     bun test ./tests/compiled/binary.check.ts

@@ -13,7 +13,7 @@ import type { KnockoutBackdrop, PaintOptions, RasterSoftMask } from '../raster/c
 import type { WorkCharge } from '../raster/coverage.ts';
 import type { BackdropBudget, ObjectBackdrop } from '../raster/object-backdrop.ts';
 import { RasterError } from '../raster/raster-error.ts';
-import type { Surface } from '../raster/surface.ts';
+import { stripedLike, type Surface } from '../raster/surface.ts';
 import {
   allocateShapeMask,
   allocateTransparencyLayer,
@@ -67,6 +67,7 @@ export type SharedRenderState = {
   readonly masks: WeakMap<SoftMaskHandle, RasterSoftMask>;
   readonly paintSources: PaintSourceCache;
   readonly charge: WorkCharge;
+  readonly onPaintFailure: (() => void) | undefined;
 };
 
 export type TargetState = {
@@ -83,6 +84,7 @@ export function createSharedRenderState(
   charge: WorkCharge,
   backdropBudget: BackdropBudget,
   report: (message: string) => void,
+  onPaintFailure?: () => void,
 ): SharedRenderState {
   let reported = false;
   return {
@@ -97,6 +99,7 @@ export function createSharedRenderState(
     masks: new WeakMap(),
     paintSources: createPaintSourceCache(),
     charge,
+    onPaintFailure,
   };
 }
 
@@ -254,7 +257,7 @@ export function beginTransparencyGroup(
     height,
   });
   frames.push({
-    surface: layer,
+    surface: stripedLike(parent.surface, layer, top - parent.originY),
     originX: left,
     originY: top,
     clip,

@@ -1,9 +1,11 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { openDocument } from '../../src/render/open-document.ts';
 import { buildCorpus } from '../cold/corpus.ts';
 import { bandedRows, compressed, imagePdf } from '../huge-image-fixtures.ts';
+import { heavyPdf } from '../parallel-fixtures.ts';
 import { buildTextPdf } from '../text-fixtures.ts';
 
 const ROOT = resolve(import.meta.dir, '../..');
@@ -17,6 +19,11 @@ const HUGE_WIDTH = 17_000;
 const HUGE_HEIGHT = 16_000;
 const HUGE_GRAYS = [40, 200];
 const RGB_CHANNELS = 3;
+const RGBA_CHANNELS = 4;
+const HEAVY_SHAPES = 400;
+const HEAVY_SIDE = 2000;
+const MIN_PARALLEL_CORES = 3;
+const MIN_CPU_PER_WALL = 1.2;
 const MAX_HEADER_BYTES = 32;
 const directory = mkdtempSync(join(tmpdir(), 'tartesopdf-binario-'));
 
@@ -99,6 +106,32 @@ describe('binario compilado', () => {
       const pixels = ppm.subarray(ppm.length - LONG_SIDE * LONG_SIDE * RGB_CHANNELS);
       const grayAt = (x: number, y: number) => pixels[(y * LONG_SIDE + x) * RGB_CHANNELS];
       expect([grayAt(100, 50), grayAt(100, 150)]).toEqual(HUGE_GRAYS);
+    },
+    TEST_LIMIT_MILLISECONDS,
+  );
+
+  test.skipIf(availableParallelism() < MIN_PARALLEL_CORES)(
+    'reparte una página pesada entre varios núcleos sin cambiar el dibujo',
+    () => {
+      const bytes = heavyPdf(HEAVY_SHAPES);
+      const file = join(directory, 'pesada.pdf');
+      const prefix = join(directory, 'pesada');
+      writeFileSync(file, bytes);
+      const alone = openDocument(bytes, { parallel: false }).renderPage(0, HEAVY_SIDE).surface;
+
+      const started = performance.now();
+      const child = Bun.spawnSync({
+        cmd: [...BINARY, file, String(HEAVY_SIDE), prefix, '1'],
+        timeout: RUN_LIMIT_MILLISECONDS,
+      });
+      const wallMilliseconds = performance.now() - started;
+
+      expect(child.exitCode).toBe(0);
+      const cpuMilliseconds = Number(child.resourceUsage?.cpuTime.total ?? 0) / 1000;
+      expect(cpuMilliseconds / wallMilliseconds).toBeGreaterThan(MIN_CPU_PER_WALL);
+      const ppm = readFileSync(`${prefix}_p1.ppm`);
+      const rgb = alone.pixels.filter((_, index) => index % RGBA_CHANNELS !== RGB_CHANNELS);
+      expect(ppm.subarray(ppm.length - rgb.length).equals(Buffer.from(rgb))).toBe(true);
     },
     TEST_LIMIT_MILLISECONDS,
   );

@@ -6,6 +6,7 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 
 ### Añadido
 
+- Las páginas pesadas se reparten entre varios núcleos, con el mismo dibujo byte a byte; las rápidas se siguen dibujando con uno.
 - Lee streams con los filtros ASCIIHex, ASCII85, RunLength y LZW, también encadenados y con sus nombres abreviados, y dibuja las imágenes en línea.
 - Abre PDFs bien formados y sin cifrar y cuenta sus páginas.
 - Dibuja formas y colores de cada página y escribe cada imagen en formato PPM.

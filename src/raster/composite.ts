@@ -6,7 +6,7 @@ import {
   type ObjectBackdrop,
   recallBackdrop,
 } from './object-backdrop.ts';
-import type { Color, Surface } from './surface.ts';
+import { type Color, paintsRow, type Surface } from './surface.ts';
 
 export type RasterSoftMask = {
   readonly left: number;
@@ -183,7 +183,22 @@ export function compositeOverPaper(surface: Surface, paper: Color): void {
   const paperRed = paper.red;
   const paperGreen = paper.green;
   const paperBlue = paper.blue;
-  for (let offset = 0; offset < pixels.length; offset += CHANNELS) {
+  const rowLength = surface.width * CHANNELS;
+  for (let row = 0; row < surface.height; row++) {
+    if (!paintsRow(surface, row)) continue;
+    compositeRowOverPaper(pixels, row * rowLength, rowLength, paperRed, paperGreen, paperBlue);
+  }
+}
+
+function compositeRowOverPaper(
+  pixels: Uint8ClampedArray,
+  start: number,
+  length: number,
+  paperRed: number,
+  paperGreen: number,
+  paperBlue: number,
+): void {
+  for (let offset = start; offset < start + length; offset += CHANNELS) {
     const alphaByte = pixels[offset + 3] ?? 0;
     if (alphaByte === MAX_CHANNEL) continue;
     if (alphaByte === 0) {

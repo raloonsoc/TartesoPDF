@@ -8,7 +8,7 @@ export const MAX_OPEN_MILLISECONDS = 20_000;
 
 const WORK_PER_CLOCK_CHECK = 1 << 18;
 
-export type BudgetResource = 'decoded-bytes' | 'work' | 'time';
+export type BudgetResource = 'decoded-bytes' | 'work' | 'time' | 'superseded';
 
 export type PageLimits = {
   readonly maxDecodedBytes?: number;
@@ -34,6 +34,7 @@ const EXHAUSTED_MESSAGES: Readonly<Record<BudgetResource, string>> = {
   'decoded-bytes': 'Se agotó el presupuesto de bytes descomprimidos de la página',
   work: 'Se agotó el presupuesto de trabajo de la página',
   time: 'Se agotó el presupuesto de tiempo de la página',
+  superseded: 'La página ya la han dibujado otros hilos',
 };
 
 export class BudgetExhaustedError extends Error {
@@ -51,6 +52,7 @@ export class PageBudget {
   private readonly now: () => number;
   private readonly deadline: number;
   private exhausted: BudgetResource | undefined = undefined;
+  private isSuperseded: (() => boolean) | undefined = undefined;
 
   constructor(limits: PageLimits = {}) {
     this.decodedBytes = limits.maxDecodedBytes ?? MAX_PAGE_DECODED_BYTES;
@@ -72,6 +74,14 @@ export class PageBudget {
     this.checkDeadline();
   };
 
+  get remainingMilliseconds(): number {
+    return Math.max(0, this.deadline - this.now());
+  }
+
+  watch(isSuperseded: () => boolean): void {
+    this.isSuperseded = isSuperseded;
+  }
+
   chargeDecodedBytes(length: number): void {
     if (length > this.decodedBytes) this.exhaust('decoded-bytes');
     this.decodedBytes -= length;
@@ -80,6 +90,7 @@ export class PageBudget {
   checkDeadline(): void {
     if (this.exhausted !== undefined) this.exhaust(this.exhausted);
     if (this.now() > this.deadline) this.exhaust('time');
+    if (this.isSuperseded?.() === true) this.exhaust('superseded');
   }
 
   exhaust(resource: BudgetResource): never {
