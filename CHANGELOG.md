@@ -7,6 +7,7 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 ### Cambiado
 
 - Las páginas se dibujan bastante más deprisa, sobre todo al pasar de una a otra y al ampliar. Los bucles más pesados (relleno, imágenes, JPEG, JPEG 2000, tintas CMYK, capas y funciones PostScript) están ahora en Rust, y el ejecutable se compila por adelantado con Bun 1.5.0.
+- El visor estrena interfaz: un panel lateral con la búsqueda y el índice, una sola barra de herramientas, pantalla de inicio propia, tema oscuro completo y las fuentes de la marca. El índice marca la sección que estás leyendo, el zoom tiene un menú con página completa y tamaños fijos, y puedes soltar un PDF en cualquier parte de la ventana.
 
 ### Corregido
 
@@ -14,6 +15,7 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 - Se dibujan los patrones anidados hasta 64 niveles y los recortes y guiones enormes que antes se descartaban.
 - Los sombreados radiales eligen el círculo que toca y las líneas finas repetidas no desaparecen al reducirlas.
 - Abren sin colgarse los ficheros con comentarios tras `endstream` o con muchos objetos dañados seguidos, y sin contraseña los que solo cifran sus adjuntos.
+- El visor indica la página correcta al saltar a ella; con algunos tamaños marcaba la anterior.
 
 ## [0.1.0] - 2026-12-28
 

@@ -32,6 +32,7 @@ interface ViewerEvent {
   stopPropagation(): void;
   readonly target: ViewerElement | null;
   readonly currentTarget: ViewerElement | null;
+  readonly relatedTarget: ViewerElement | null;
   readonly clientX: number;
   readonly clientY: number;
   readonly button: number;
@@ -60,6 +61,7 @@ interface ViewerFileList {
 }
 
 interface ViewerDataTransfer {
+  readonly types: readonly string[];
   readonly files: ViewerFileList;
   dropEffect: string;
 }
@@ -107,6 +109,8 @@ interface ViewerElement {
   focus(): void;
   blur(): void;
   click(): void;
+  select(): void;
+  scrollIntoView(options: { readonly block: 'nearest' }): void;
   closest(selector: string): ViewerElement | null;
   querySelector(selector: string): ViewerElement | null;
   querySelectorAll(selector: string): ViewerElementList;

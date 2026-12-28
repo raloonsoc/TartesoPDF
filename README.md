@@ -50,12 +50,13 @@ El visor es todavía un prototipo. Se ejecuta con Bun desde el repositorio, sin 
 bun viewer/main.ts
 ```
 
-El comando imprime una dirección `http://127.0.0.1:<puerto>/#token=…`. Ábrela completa en el navegador, porque el token es la clave de acceso, y arrastra un PDF a la página o pulsa **Abrir PDF**. `Ctrl+C` lo cierra. El documento no sale de tu equipo.
+El comando imprime una dirección `http://127.0.0.1:<puerto>/#token=…`. Ábrela completa en el navegador, porque el token es la clave de acceso, y arrastra un PDF a la ventana o pulsa **Elegir fichero**. `Ctrl+C` lo cierra. El documento no sale de tu equipo.
 
-- **Lectura:** desplazamiento continuo, zoom y ajuste a la anchura. También con `Ctrl` o `Cmd` y `+`, `-`, `0` o la rueda del ratón; las flechas izquierda y derecha cambian de página.
-- **Búsqueda** en todo el documento, con las coincidencias resaltadas. `Intro` va a la siguiente y `Mayús+Intro`, a la anterior.
+- **Lectura:** desplazamiento continuo, zoom y ajuste a la anchura o a la página completa. También con `Ctrl` o `Cmd` y `+`, `-`, `0` o la rueda del ratón; las flechas izquierda y derecha cambian de página.
+- **Búsqueda** en todo el documento, con las coincidencias resaltadas. `Ctrl+F` o `Cmd+F` lleva al buscador, `Intro` va a la siguiente y `Mayús+Intro`, a la anterior.
 - **Selección y copia** del texto en orden de lectura, también en páginas con columnas.
-- **Índice y enlaces** internos y web; los enlaces web piden confirmación antes de abrirse.
+- **Índice** en un panel lateral plegable, que marca la sección que estás leyendo.
+- **Enlaces** internos y web; los enlaces web piden confirmación antes de abrirse.
 
 Admite documentos de hasta 64 MiB y 10.000 páginas. El resto de límites y su funcionamiento están en [`docs/visor.md`](docs/visor.md).
 

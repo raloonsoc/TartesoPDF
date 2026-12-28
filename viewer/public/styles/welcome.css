@@ -1,0 +1,91 @@
+.welcome {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding: clamp(24px, 6vw, 80px);
+  overflow: hidden;
+  background: var(--visor-panel);
+  color: var(--visor-panel-text);
+}
+
+.welcome :focus-visible {
+  outline-color: var(--visor-panel-text);
+}
+
+.welcome-face {
+  position: absolute;
+  top: -6%;
+  right: -3vw;
+  height: 132%;
+  fill: var(--visor-stone);
+}
+
+.welcome-logo {
+  position: absolute;
+  top: 28px;
+  left: calc(clamp(24px, 6vw, 80px) - 11px);
+  height: 52px;
+}
+
+.welcome-text {
+  position: relative;
+  max-width: 432px;
+}
+
+.welcome h1 {
+  margin: 0;
+  font-family: "Grenze", Georgia, serif;
+  font-size: clamp(2.75rem, 6vw, 4.5rem);
+  font-weight: 600;
+  line-height: 1.08;
+}
+
+.welcome p {
+  max-width: 32ch;
+  margin: 16px 0 24px;
+  font-size: 1.25rem;
+  line-height: 1.4;
+}
+
+.welcome small {
+  display: block;
+  margin-top: 16px;
+  color: var(--visor-panel-muted);
+  font-size: 0.875rem;
+}
+
+.button-stone {
+  min-height: 48px;
+  padding-inline: 20px;
+  background: var(--visor-stone);
+  color: var(--visor-on-stone);
+}
+
+.button-stone:hover {
+  background: var(--bi-accent-200);
+}
+
+@media (max-width: 860px) {
+  .welcome {
+    align-items: flex-end;
+    padding-bottom: 88px;
+  }
+
+  .welcome-face {
+    top: -2%;
+    right: -8vw;
+    height: 52%;
+  }
+
+  .welcome-logo {
+    top: auto;
+    bottom: 16px;
+  }
+}
+
+@media (max-height: 600px) and (max-width: 860px) {
+  .welcome-face {
+    display: none;
+  }
+}

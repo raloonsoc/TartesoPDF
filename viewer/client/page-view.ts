@@ -15,6 +15,11 @@ export type PageViewCallbacks = {
   readonly cached: (page: number) => RenderedPage | undefined;
 };
 
+function showLoading(state: ViewerElement, page: number): void {
+  state.textContent = String(page + 1);
+  state.setAttribute('aria-label', `Cargando la página ${page + 1}`);
+}
+
 export class PageViewManager {
   private readonly mounted = new Map<number, PageElementInfo>();
   private readonly painted = new Map<number, number>();
@@ -51,7 +56,7 @@ export class PageViewManager {
     canvas.setAttribute('aria-hidden', 'true');
     const state = document.createElement('div');
     state.className = 'page-state';
-    state.textContent = 'Cargando…';
+    showLoading(state, page);
     const overlay = document.createElement('div');
     overlay.className = 'page-overlay';
     element.append(canvas, state, overlay);
@@ -106,17 +111,23 @@ export class PageViewManager {
     info.element.classList.add('has-error');
     const state = info.element.querySelector('.page-state');
     if (state === null) return;
-    state.textContent = message;
+    const title = document.createElement('strong');
+    title.className = 'page-error-title';
+    title.textContent = `No se ha podido dibujar la página ${page + 1}`;
+    const reason = document.createElement('p');
+    reason.textContent = message;
     const retry = document.createElement('button');
-    retry.className = 'page-retry';
+    retry.className = 'button button-primary page-retry';
     retry.setAttribute('type', 'button');
     retry.textContent = 'Reintentar';
     retry.addEventListener('click', () => {
       info.element.classList.remove('has-error');
-      state.textContent = 'Cargando…';
+      showLoading(state, page);
       this.callbacks.onRetry(page);
     });
-    state.appendChild(retry);
+    state.textContent = '';
+    state.removeAttribute('aria-label');
+    state.append(title, reason, retry);
   }
 
   private applyStyle(info: PageElementInfo, layoutPage: PageLayout): void {

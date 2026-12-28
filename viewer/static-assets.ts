@@ -14,6 +14,7 @@ const MIME_TYPES: Readonly<Record<string, string>> = {
   '.svg': 'image/svg+xml',
   '.ts': 'text/javascript; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.woff2': 'font/woff2',
 };
 
 const BRAND_FILES: ReadonlyMap<string, string> = new Map([
@@ -52,6 +53,17 @@ export function createStaticAssets(): StaticAssets {
     if (asset === undefined) return undefined;
     return withHeaders(asset.bytes, 200, {
       'Content-Type': asset.type,
+      'Cache-Control': 'public, max-age=3600',
+    });
+  }
+
+  function serveFont(pathname: string): Response | undefined {
+    const name = pathname.slice('/fonts/'.length);
+    if (!/^[a-z0-9-]+\.woff2$/.test(name)) return undefined;
+    const file = join(import.meta.dir, 'public', 'fonts', name);
+    if (!existsSync(file)) return undefined;
+    return withHeaders(new Uint8Array(readFileSync(file)), 200, {
+      'Content-Type': MIME_TYPES['.woff2'] ?? 'font/woff2',
       'Cache-Control': 'public, max-age=3600',
     });
   }
@@ -100,6 +112,7 @@ export function createStaticAssets(): StaticAssets {
           'Cache-Control': 'no-store',
         });
       }
+      if (pathname.startsWith('/fonts/')) return serveFont(pathname);
       if (pathname.startsWith('/brand/')) return serveBrand(pathname);
       if (pathname.startsWith('/app/')) return serveClientScript(pathname);
       return undefined;

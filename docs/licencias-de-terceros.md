@@ -15,6 +15,16 @@ El motor es código propio, sin paquetes de npm ni piezas de otros lectores de P
 | Lista de glifos de Adobe (`agl-aglfn`) | Pasar de nombres de glifo a Unicode | BSD de 3 cláusulas | [`LICENSE-agl-aglfn.md`](../src/fonts/LICENSE-agl-aglfn.md) |
 | Tabla `dingbat-to-unicode` | Interpretar Wingdings, Webdings y similares | BSD de 2 cláusulas | [`LICENSE-dingbat-to-unicode.txt`](../src/fonts/LICENSE-dingbat-to-unicode.txt) |
 
+## Recursos del visor
+
+El visor, que se ejecuta desde el repositorio, lleva además estos recursos:
+
+| Recurso | Para qué | Licencia | Texto |
+|---|---|---|---|
+| Alegreya Sans | Texto de la interfaz | SIL OFL 1.1 | [`alegreya-sans-OFL.txt`](../viewer/public/fonts/alegreya-sans-OFL.txt) |
+| Grenze | Títulos de la interfaz | SIL OFL 1.1 | [`grenze-OFL.txt`](../viewer/public/fonts/grenze-OFL.txt) |
+| Lucide | Iconos de la barra y del panel | ISC y MIT | [`lucide-LICENSE.txt`](../viewer/public/lucide-LICENSE.txt) |
+
 ## Ideas de otros proyectos
 
 El motor no copia código de estos proyectos, pero sí usa ideas suyas, escritas de nuevo:

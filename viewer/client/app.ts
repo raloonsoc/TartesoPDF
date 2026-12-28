@@ -5,8 +5,10 @@ import { DocumentSession } from './document-session.ts';
 import { DocumentView } from './document-view.ts';
 import { isAbortError, messageOf, needElement } from './dom.ts';
 import { bindSessionLifecycle } from './session-lifecycle.ts';
+import { createSidePanel } from './side-panel.ts';
 import { bindViewerInput } from './viewer-input.ts';
 import type { Viewer } from './viewer-types.ts';
+import { bindZoomMenu } from './zoom-menu.ts';
 
 export type { PageElementInfo } from './page-view.ts';
 export type { LayoutState, PageMetrics, PagePoint, Viewer } from './viewer-types.ts';
@@ -23,22 +25,22 @@ export function whenViewerReady(): Promise<Viewer> {
 
 export function startApp(api: ViewerApi): Viewer {
   const fileInput = needElement('file-input');
-  const dropzone = needElement('dropzone');
+  const app = needElement('app');
+  const reader = needElement('reader');
   const stage = needElement('stage');
   const welcome = needElement('welcome');
   const strip = needElement('page-strip');
-  const zoomControls = needElement('zoom-controls');
   const zoomOut = needElement('zoom-out');
   const zoomIn = needElement('zoom-in');
   const zoomValue = needElement('zoom-value');
-  const zoomFit = needElement('zoom-fit');
-  const pageControls = needElement('page-controls');
   const prevPage = needElement('prev-page');
   const nextPage = needElement('next-page');
   const pageInfo = needElement('page-info');
   const documentName = needElement('document-name');
-  const status = needElement('status');
-  const alert = needElement('alert');
+
+  needElement('welcome-open').addEventListener('click', () => fileInput.click());
+  needElement('open-other').addEventListener('click', () => fileInput.click());
+  needElement('alert-close').addEventListener('click', () => view.showAlert(undefined));
 
   const session = new DocumentSession(api);
   bindSessionLifecycle(session);
@@ -46,17 +48,27 @@ export function startApp(api: ViewerApi): Viewer {
     session,
     stage,
     strip,
-    zoomControls,
-    pageControls,
+    reader,
     welcome,
+    welcomeStatus: needElement('welcome-status'),
     documentName,
     pageInfo,
     prevPage,
     nextPage,
     zoomValue,
-    status,
-    alert,
+    status: needElement('status'),
+    alert: needElement('alert'),
+    alertText: needElement('alert-text'),
   });
+  const panel = createSidePanel(
+    {
+      reader,
+      panel: needElement('panel'),
+      toggle: needElement('panel-toggle'),
+      close: needElement('panel-close'),
+    },
+    () => view.resize(),
+  );
 
   const replaceDocument = createDocumentOpener(api);
   let generation = 0;
@@ -101,16 +113,13 @@ export function startApp(api: ViewerApi): Viewer {
       if (isAbortError(error)) return;
       view.showAlert(messageOf(error));
       view.setStatus('No se pudo abrir el documento');
-      if (view.getDocument() === undefined) {
-        documentName.textContent = 'Ningún documento abierto';
-        welcome.hidden = false;
-      }
     } finally {
       if (openController === controller) openController = undefined;
     }
   }
 
   const viewer: Viewer = {
+    panel,
     request(path, signal) {
       return session.request(path, signal);
     },
@@ -122,6 +131,9 @@ export function startApp(api: ViewerApi): Viewer {
     },
     getZoom() {
       return view.getZoom();
+    },
+    getFitMode() {
+      return view.getFitMode();
     },
     getVisiblePages() {
       return view.getVisiblePages();
@@ -171,6 +183,9 @@ export function startApp(api: ViewerApi): Viewer {
     onLayout(listener) {
       return view.onLayout(listener);
     },
+    onScroll(listener) {
+      return view.onScroll(listener);
+    },
     onPageMounted(listener) {
       return view.onPageMounted(listener);
     },
@@ -180,7 +195,7 @@ export function startApp(api: ViewerApi): Viewer {
   };
 
   bindViewerInput(
-    { fileInput, dropzone, stage, prevPage, nextPage, zoomOut, zoomIn, zoomValue, zoomFit },
+    { fileInput, app, stage, prevPage, nextPage, zoomOut, zoomIn },
     {
       openFile(file) {
         void openFile(file);
@@ -198,15 +213,23 @@ export function startApp(api: ViewerApi): Viewer {
         if (target < 0 || target >= documentInfo.pageCount) return;
         view.scrollToPage(target);
       },
-      fitWidth() {
-        view.fitWidth();
-      },
       scroll() {
         view.refreshVisible();
       },
       resize() {
         view.resize();
       },
+    },
+  );
+
+  bindZoomMenu(
+    { button: zoomValue, menu: needElement('zoom-menu') },
+    {
+      currentFit: () => view.getFitMode(),
+      currentZoom: () => view.getZoom(),
+      fitWidth: () => view.fitWidth(),
+      fitPage: () => view.fitPage(),
+      setZoom: (zoom) => view.setZoom(zoom),
     },
   );
 
