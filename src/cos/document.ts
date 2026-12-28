@@ -185,6 +185,14 @@ export class CosDocument {
     this.pageBudget?.checkDeadline();
   }
 
+  beginCompilation(): void {
+    this.pageBudget?.beginCompilation();
+  }
+
+  endCompilation(): void {
+    this.pageBudget?.endCompilation();
+  }
+
   readStream(
     stream: PdfStream,
     maxBytes = MAX_DECODED_STREAM_BYTES,

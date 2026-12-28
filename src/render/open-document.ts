@@ -1,3 +1,4 @@
+import { compiledKernels } from '../content/calculator-kernel-cache.ts';
 import { createFontCache, type FontCache } from '../content/font-cache.ts';
 import { type PageText, readPageText } from '../content/page-text.ts';
 import { BudgetExhaustedError, PageBudget, type PageLimits } from '../cos/budget.ts';
@@ -153,6 +154,7 @@ function renderIndexedPage(
           pageLimits: options.page ?? {},
           remainingMilliseconds: () => budget.remainingMilliseconds,
           redecodedBytes: () => budget.redecodedBytes,
+          kernels: () => compiledKernels(document),
         },
         options.parallel ?? {},
       );
@@ -166,7 +168,7 @@ function renderIndexedPage(
         if (drawn !== undefined) return { result: drawn, abandoned: false };
       }
       budget.watch(() => {
-        superseded = !paintFailed && helpers.takeOver();
+        superseded = !paintFailed && !budget.compiling && helpers.takeOver();
         return superseded;
       });
     }

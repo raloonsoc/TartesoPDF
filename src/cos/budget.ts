@@ -53,6 +53,7 @@ export class PageBudget {
   private workUntilClockCheck = WORK_PER_CLOCK_CHECK;
   private readonly now: () => number;
   private readonly deadline: number;
+  private compilingNow = false;
   private exhausted: BudgetResource | undefined = undefined;
   private isSuperseded: (() => boolean) | undefined = undefined;
 
@@ -83,6 +84,18 @@ export class PageBudget {
 
   get remainingMilliseconds(): number {
     return Math.max(0, this.deadline - this.now());
+  }
+
+  get compiling(): boolean {
+    return this.compilingNow;
+  }
+
+  beginCompilation(): void {
+    this.compilingNow = true;
+  }
+
+  endCompilation(): void {
+    this.compilingNow = false;
   }
 
   watch(isSuperseded: () => boolean): void {

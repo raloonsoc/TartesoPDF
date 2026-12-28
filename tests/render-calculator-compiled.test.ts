@@ -71,3 +71,25 @@ describe('sombreado de función con PostScript compilado', () => {
     expect(result.problems.join(' ')).toContain('tiempo');
   });
 });
+
+describe('detalle de un píxel dentro de una zona lisa', () => {
+  const padding = '0 add '.repeat(6000);
+  const onePixel = 'floor 57 sub dup mul exch floor 42 sub dup mul add';
+  const straight = `{ ${onePixel} ${padding} dup dup }`;
+  const branched = `{ ${onePixel} 0 eq { 0 } { 1 } ifelse ${padding} dup dup }`;
+
+  test.each([
+    ['en línea recta', straight],
+    ['con una rama', branched],
+  ])('no desaparece con una función larga %s', (_name, program) => {
+    const { colorAt } = renderSpec(shadingPage(program));
+    const dark: [number, number][] = [];
+    for (let column = 0; column < 100; column++) {
+      for (let row = 0; row < 100; row++) {
+        if (colorAt(column, row)[0] !== 255) dark.push([column, row]);
+      }
+    }
+
+    expect(dark).toEqual([[42, 57]]);
+  });
+});

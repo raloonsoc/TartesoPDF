@@ -141,12 +141,14 @@ function compare(
 
 function imported(body: Body, name: ImportName, operands: readonly number[]): ValueType {
   for (const operand of operands) emitValue(body, operand, 'f64');
-  op(
-    body,
-    OPCODE.call,
-    IMPORTS.findIndex((entry) => entry.name === name),
-  );
+  op(body, OPCODE.call, calleeOf(body, name));
   return 'f64';
+}
+
+function calleeOf(body: Body, name: ImportName): number {
+  const memoized = body.addresses.memoized.indexOf(name);
+  if (memoized >= 0) return IMPORTS.length + body.layout.functions.length + memoized;
+  return IMPORTS.findIndex((entry) => entry.name === name);
 }
 
 function emitInteger(body: Body, id: number): void {
