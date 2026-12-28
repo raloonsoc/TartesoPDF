@@ -19,6 +19,8 @@ export function residentCeiling(machineBytes: number): number {
 export function planWorkers(plan: WorkerPlan): number {
   const bytesPerWorker = WORKER_BASE_BYTES + plan.surfaceBytes;
   const affordable = Math.floor((plan.ceilingBytes - plan.residentBytes) / bytesPerWorker);
-  const count = Math.min(plan.wanted ?? MAX_WORKERS, plan.cores - 1, affordable);
+  const wanted = plan.wanted ?? MAX_WORKERS;
+  if (!Number.isInteger(wanted)) return 0;
+  const count = Math.min(wanted, MAX_WORKERS, plan.cores - 1, affordable);
   return count >= MIN_USEFUL_WORKERS ? count : 0;
 }

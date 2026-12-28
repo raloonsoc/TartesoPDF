@@ -17,7 +17,8 @@ Dibujar una página tiene dos partes. La interpretación (content streams, fuent
 - **Cada worker devuelve sus filas** copiándolas a un búfer compartido; el primero devuelve además los avisos de la página.
 - **A los 3 s, el hilo principal arranca los workers y espera** dentro de su propio dibujo, en una comprobación del reloj de `PageBudget`. Si los workers entregan la página, abandona la suya como si se hubiera agotado un presupuesto y descarta la caché de fuentes. Si no, sigue dibujando donde estaba, sin haber perdido nada.
 - **La señal para repartir es el tiempo ya gastado.** No depende del nombre, el tamaño ni la forma del fichero.
-- **Ante cualquier duda, el dibujo de un núcleo.** Los workers se descartan si alguno no arranca en 1 s, pasa 5 s sin dar señales de vida, falla, falla una operación de pintura o no completa la página por algo que no sea el plazo.
+- **Ante cualquier duda, el dibujo de un núcleo.** Los workers se descartan si alguno no arranca en 1 s, pasa 5 s sin dar señales de vida, falla, falla una operación de pintura, no completa la página por algo que no sea el plazo o entregan fuera de él.
+- **Cada worker tiene su estado y su latido** en la memoria compartida: un solo valor atómico dice si está pendiente, dibujando, ha dibujado o ha fallado. Así un worker vivo no tapa a otro que ha enmudecido, y un fallo no puede colarse entre dos lecturas.
 - **El worker es un segundo punto de entrada** de `bun build --compile`. En el binario se carga como `./render/page-worker.ts`, relativo a la raíz `src/`; sin compilar, desde el módulo vecino. Quien empaquete `render` de otra forma indica la ruta con `parallel.workerSpecifier`.
 - `render` importa `node:worker_threads` y `node:os`. La tabla de dependencias entre módulos no cambia.
 
@@ -26,10 +27,12 @@ Dibujar una página tiene dos partes. La interpretación (content streams, fuent
 - El reparto es solo para páginas muy largas. **Una página normal no gana nada con él**, y con un umbral de 3 s no crea ningún hilo.
 - Como mucho 8 workers, y nunca más que los núcleos disponibles menos uno. Con menos de 2 no se reparte.
 - Antes de arrancar se hace la cuenta de memoria: 256 MiB por worker más su superficie, sobre la memoria residente que ya ocupa el proceso. El tope es la cuarta parte de la memoria del equipo (`os.totalmem`), hasta 4 GiB. Si no caben todos, arrancan menos. Si se supera el tope durante la espera, se terminan.
-- Los ficheros de más de 256 MiB no se reparten, ni las páginas que a la hora de arrancar ya han descomprimido más de 32 MiB o han abierto una imagen que se lee por filas y pasa de esa cifra: cada worker volvería a hacerlo.
+- Los ficheros de más de 256 MiB no se reparten, ni las páginas que a la hora de arrancar ya han descomprimido más de 32 MiB, contando las imágenes decodificadas enteras y las que se leen por filas: cada worker volvería a hacerlo.
+- Se piden como mucho 8 workers, y un número que no sea entero no reparte.
+- Lo que el documento conserva de un stream, como un programa de fuente, se descuenta una sola vez. Por eso la caché de fuentes que se descarta tras repartir puede volver a cargarse sin agotar `maxRetainedBytes`.
 - Si ya ha fallado una operación de pintura en el hilo principal, tampoco se reparte: los workers podrían no fallar y el dibujo cambiaría.
 - Tampoco si quien abre el documento fija su propio reloj, presupuesto de trabajo o de bytes descomprimidos. Los workers cargan menos trabajo que un solo núcleo, porque no calculan las filas ajenas, así que con el presupuesto de trabajo por defecto una página que lo agotara con un núcleo podría salir completa.
-- El plazo de la página es del conjunto: cada worker recibe lo que le queda al hilo principal menos 500 ms para entregar. Con menos de 1 s por delante no se reparte. Si el plazo se agota en los workers, la página se entrega a medias con lo que dibujaron todos.
+- El plazo de la página es del conjunto. Antes de copiar el fichero y crear los hilos se fija un vencimiento común, medido con `performance.timeOrigin + performance.now()`, que comparten todos los hilos. Cada worker descuenta de él su arranque y su apertura, y deja 500 ms para entregar; el hilo principal no acepta una entrega posterior. Con menos de 1 s por delante no se reparte. Si el plazo se agota en los workers, la página se entrega a medias con lo que dibujaron todos.
 - El presupuesto de trabajo y el de bytes descomprimidos son los de la página, por hilo.
 - Cada worker tiene sus cachés de fuentes, imágenes y patrones, y las pierde al terminar. No se conservan hilos entre páginas.
 

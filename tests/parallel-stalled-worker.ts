@@ -1,5 +1,7 @@
 import { workerData } from 'node:worker_threads';
-import { isPageJob, STARTED_SLOT } from '../src/render/page-job.ts';
+import { DRAWING_STATE, isPageJob, markState } from '../src/render/page-job.ts';
 
-if (isPageJob(workerData)) Atomics.add(new Int32Array(workerData.status), STARTED_SLOT, 1);
+if (isPageJob(workerData)) {
+  markState(new Int32Array(workerData.status), workerData.stripeIndex, DRAWING_STATE);
+}
 setInterval(() => {}, 1000);

@@ -60,6 +60,7 @@ export class CosDocument {
   private readonly objectStreams = new Map<number, CachedObjectStream>();
   private sortedObjectOffsets: Float64Array | undefined = undefined;
   private remainingRetainedBytes: number;
+  private readonly retainedStreams = new Map<PdfStream, Map<StreamDamage, Uint8Array>>();
   private remainingDecryptedBytes: number;
   private pageBudget: PageBudget | undefined = undefined;
   private reportDamage: ((message: string) => void) | undefined = undefined;
@@ -193,6 +194,8 @@ export class CosDocument {
   }
 
   readRetainedStream(stream: PdfStream, damage: StreamDamage = 'reject'): Uint8Array {
+    const retained = this.retainedStreams.get(stream)?.get(damage);
+    if (retained !== undefined) return retained;
     const limit = Math.min(MAX_DECODED_STREAM_BYTES, this.remainingRetainedBytes);
     let decoded: Uint8Array;
     try {
@@ -204,6 +207,8 @@ export class CosDocument {
       throw new PdfError('Se agotó el presupuesto de bytes que el documento puede conservar');
     }
     this.remainingRetainedBytes -= decoded.length;
+    const byDamage = this.retainedStreams.get(stream) ?? new Map<StreamDamage, Uint8Array>();
+    this.retainedStreams.set(stream, byDamage.set(damage, decoded));
     return decoded;
   }
 
@@ -228,6 +233,7 @@ export class CosDocument {
         this.encryption !== undefined,
         {
           charge: (bytes) => {
+            this.pageBudget?.noteRedecodedBytes(bytes);
             this.chargeWork(bytes);
             return MAX_DECODED_STREAM_BYTES;
           },
@@ -252,7 +258,7 @@ export class CosDocument {
     return {
       data: this.readEncodedStream(stream),
       pace: (units) => paceForPage(this.pageBudget, units),
-      announce: (length) => this.pageBudget?.noteStreamedBytes(length),
+      announce: (length) => this.pageBudget?.noteRedecodedBytes(length),
       reportDamage: this.damageHandler(),
     };
   }

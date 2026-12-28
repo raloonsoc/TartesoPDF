@@ -1,13 +1,39 @@
 import type { DocumentLimits } from '../cos/document.ts';
 import type { PageLimits } from '../cos/budget.ts';
 
-export const FINISHED_SLOT = 0;
-export const FAILED_SLOT = 1;
-export const STARTED_SLOT = 2;
-export const HEARTBEAT_SLOT = 3;
-export const PARTIAL_SLOT = 4;
-export const ABORT_SLOT = 5;
-export const STATUS_BYTES = 6 * Int32Array.BYTES_PER_ELEMENT;
+export const ABORT_SLOT = 0;
+export const PARTIAL_SLOT = 1;
+export const EVENTS_SLOT = 2;
+const SHARED_SLOTS = 3;
+const SLOTS_PER_WORKER = 2;
+
+export const PENDING_STATE = 0;
+export const DRAWING_STATE = 1;
+export const DRAWN_STATE = 2;
+export const FAILED_STATE = 3;
+
+export function statusBytes(workers: number): number {
+  return (SHARED_SLOTS + workers * SLOTS_PER_WORKER) * Int32Array.BYTES_PER_ELEMENT;
+}
+
+export function stateSlot(worker: number): number {
+  return SHARED_SLOTS + worker * SLOTS_PER_WORKER;
+}
+
+export function beatSlot(worker: number): number {
+  return stateSlot(worker) + 1;
+}
+
+export function markState(status: Int32Array, worker: number, state: number): void {
+  Atomics.store(status, stateSlot(worker), state);
+  Atomics.add(status, EVENTS_SLOT, 1);
+  Atomics.notify(status, EVENTS_SLOT);
+}
+
+export function sharedNow(): number {
+  return performance.timeOrigin + performance.now();
+}
+
 export const REPORT_BYTES = 64 * 1024;
 export const REPORT_HEADER_BYTES = Int32Array.BYTES_PER_ELEMENT;
 
@@ -17,6 +43,7 @@ export type PageJob = {
   readonly longSidePixels: number;
   readonly documentLimits: DocumentLimits;
   readonly pageLimits: PageLimits;
+  readonly deadline: number;
   readonly stripeIndex: number;
   readonly stripeCount: number;
   readonly status: SharedArrayBuffer;
@@ -41,6 +68,8 @@ export function isPageJob(value: unknown): value is PageJob {
     value.pixels instanceof SharedArrayBuffer &&
     'report' in value &&
     value.report instanceof SharedArrayBuffer &&
+    'deadline' in value &&
+    typeof value.deadline === 'number' &&
     'stripeIndex' in value &&
     typeof value.stripeIndex === 'number' &&
     'stripeCount' in value &&

@@ -5,46 +5,40 @@ import { paintsRow, type Surface } from '../raster/surface.ts';
 import { readDocument } from './open-document.ts';
 import {
   ABORT_SLOT,
-  FAILED_SLOT,
-  FINISHED_SLOT,
-  HEARTBEAT_SLOT,
+  beatSlot,
+  DRAWING_STATE,
+  DRAWN_STATE,
+  FAILED_STATE,
   isPageJob,
+  markState,
   PARTIAL_SLOT,
   type PageJob,
   type PageReport,
   REPORT_HEADER_BYTES,
-  STARTED_SLOT,
+  sharedNow,
 } from './page-job.ts';
 import { renderPage } from './render-page.ts';
 
 const CHANNELS = 4;
 
-function openUnlessAborted(
-  job: PageJob,
-  isAborted: () => boolean,
-): ReturnType<typeof readDocument> | undefined {
-  try {
-    return readDocument(job.bytes, {
-      ...job.documentLimits,
-      now: () => performance.now() + (isAborted() ? Number.MAX_SAFE_INTEGER : 0),
-    });
-  } catch (error) {
-    if (isAborted()) return undefined;
-    throw error;
-  }
-}
-
-function drawStripes(job: PageJob): boolean {
-  const status = new Int32Array(job.status);
-  const isAborted = () => Atomics.load(status, ABORT_SLOT) !== 0;
-  if (isAborted()) return false;
-  const opened = openUnlessAborted(job, isAborted);
-  if (opened === undefined) return false;
-  const { document, pages } = opened;
-  const budget = new PageBudget(job.pageLimits);
+function drawStripes(job: PageJob, status: Int32Array, mustStop: () => boolean): boolean {
+  if (mustStop()) return false;
+  const beat = () => Atomics.add(status, beatSlot(job.stripeIndex), 1);
+  const { document, pages } = readDocument(job.bytes, {
+    ...job.documentLimits,
+    now() {
+      beat();
+      return performance.now() + (mustStop() ? Number.MAX_SAFE_INTEGER : 0);
+    },
+  });
+  if (mustStop()) return false;
+  const budget = new PageBudget({
+    ...job.pageLimits,
+    maxMilliseconds: job.deadline - sharedNow(),
+  });
   budget.watch(() => {
-    Atomics.add(status, HEARTBEAT_SLOT, 1);
-    return isAborted();
+    beat();
+    return Atomics.load(status, ABORT_SLOT) !== 0;
   });
   const page = document.withPageBudget(budget, () => pages.page(job.pageIndex));
   if (page === undefined || page.kind === 'broken') return false;
@@ -87,14 +81,15 @@ function writeReport(shared: SharedArrayBuffer, report: PageReport): boolean {
 
 function run(job: PageJob): void {
   const status = new Int32Array(job.status);
-  Atomics.add(status, STARTED_SLOT, 1);
+  const mustStop = () => Atomics.load(status, ABORT_SLOT) !== 0 || sharedNow() >= job.deadline;
+  markState(status, job.stripeIndex, DRAWING_STATE);
   let drawn = false;
   try {
-    drawn = drawStripes(job);
+    drawn = drawStripes(job, status, mustStop);
+  } catch (error) {
+    if (!mustStop()) throw error;
   } finally {
-    if (!drawn) Atomics.store(status, FAILED_SLOT, 1);
-    Atomics.add(status, FINISHED_SLOT, 1);
-    Atomics.notify(status, FINISHED_SLOT);
+    markState(status, job.stripeIndex, drawn ? DRAWN_STATE : FAILED_STATE);
   }
 }
 

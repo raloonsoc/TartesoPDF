@@ -1,21 +1,24 @@
 import { describe, expect, mock, spyOn, test } from 'bun:test';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import {
   ABORT_SLOT,
-  FINISHED_SLOT,
+  DRAWING_STATE,
+  PENDING_STATE,
   type PageJob,
   REPORT_BYTES,
-  STARTED_SLOT,
-  STATUS_BYTES,
+  stateSlot,
+  statusBytes,
 } from '../src/render/page-job.ts';
 import { type OpenOptions, openDocument } from '../src/render/open-document.ts';
 import { shareDrawing } from '../src/render/shared-drawing.ts';
 import { planWorkers, residentCeiling } from '../src/render/worker-plan.ts';
 import { bandedRows, compressed, imagePdf } from './huge-image-fixtures.ts';
 import { ALL_FEATURES_PDF, heavyPdf } from './parallel-fixtures.ts';
+import { buildTextPdf, EMPTY_GLYPH, SQUARE_GLYPH } from './text-fixtures.ts';
+import { buildTrueTypeFont } from './truetype-builder.ts';
 
 const SIDE = 331;
 const CORES = availableParallelism();
@@ -48,6 +51,75 @@ function render(bytes: Uint8Array, options: OpenOptions, side = SIDE) {
 function firstDifference(left: Uint8ClampedArray, right: Uint8ClampedArray): number {
   if (left.length !== right.length) return 0;
   return left.findIndex((value, index) => value !== right[index]);
+}
+
+const SHARING_LATER = {
+  startAfterMilliseconds: 1000,
+  maxWorkers: 3,
+  maxResidentBytes: Number.POSITIVE_INFINITY,
+  startTimeoutMilliseconds: 20_000,
+};
+
+function clockThatJumps(checksBefore: number) {
+  let checks = 0;
+  return {
+    now: () => (++checks > checksBefore ? 10_000 : 0),
+    jumped: () => checks > checksBefore,
+    checks: () => checks,
+  };
+}
+
+function checksOfWholePage(bytes: Uint8Array, side: number): number {
+  const clock = clockThatJumps(Number.POSITIVE_INFINITY);
+  render(bytes, { parallel: { ...SHARING_LATER, now: clock.now } }, side);
+  return clock.checks();
+}
+
+function twoPagesSharingFont(program: Uint8Array): Uint8Array {
+  let content = 'BT /F1 40 Tf 20 20 Td (A) Tj ET ';
+  for (let index = 0; index < 60; index++) {
+    content += `0.2 0.4 0.6 rg ${index} ${index * 3} m 280 ${index * 2} l 140 390 l f `;
+  }
+  content += 'BT /F1 40 Tf 20 320 Td (A) Tj ET';
+  return buildTextPdf({
+    fonts: [{ programBytes: program }],
+    content,
+    extraObjects: [
+      [2, '<< /Type /Pages /Kids [3 0 R 5 0 R] >>'],
+      [
+        5,
+        '<< /Type /Page /MediaBox [0 0 300 400] /Resources << /Font << /F1 100 0 R >> >> /Contents 4 0 R >>',
+      ],
+    ],
+  });
+}
+
+function scripted(name: string) {
+  return {
+    startAfterMilliseconds: 0,
+    maxWorkers: 2,
+    maxResidentBytes: Number.POSITIVE_INFINITY,
+    startTimeoutMilliseconds: 20_000,
+    workerSpecifier: new URL(`./parallel-${name}-worker.ts`, import.meta.url).href,
+  };
+}
+
+function withSlowFirstRead<Value>(milliseconds: number, run: () => Value): Value {
+  const load = Atomics.load;
+  const pause = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+  let held = false;
+  const spy = spyOn(Atomics, 'load').mockImplementation(((array: Int32Array, index: number) => {
+    const value = load(array, index);
+    if (held) return value;
+    held = true;
+    Atomics.wait(pause, 0, 0, milliseconds);
+    return value;
+  }) as typeof Atomics.load);
+  try {
+    return run();
+  } finally {
+    spy.mockRestore();
+  }
 }
 
 describe('dibujo repartido entre varios núcleos', () => {
@@ -108,6 +180,17 @@ describe('dibujo repartido entre varios núcleos', () => {
     expect(planWorkers({ ...ROOMY, wanted: 6 })).toBe(6);
   });
 
+  test.each([2.5, Number.NaN, -1, Number.POSITIVE_INFINITY])(
+    'no reparte si se le piden %d workers',
+    (wanted) => {
+      expect(planWorkers({ ...ROOMY, wanted })).toBe(0);
+    },
+  );
+
+  test('no pasa de 8 workers aunque se pidan más', () => {
+    expect(planWorkers({ ...ROOMY, cores: 32, wanted: 20 })).toBe(8);
+  });
+
   test.each([
     [5, 5],
     [2, 2],
@@ -137,6 +220,25 @@ describe('dibujo repartido entre varios núcleos', () => {
       parallel: { startAfterMilliseconds: 50, maxResidentBytes: Number.POSITIVE_INFINITY },
     });
 
+    expect(result.workers).toBe(0);
+  }, 60_000);
+
+  test('no reparte una página que ya ha descomprimido entera una imagen grande', () => {
+    const side = 6000;
+    let shapes = `q 300 0 0 400 0 0 cm /Im Do Q `;
+    for (let index = 0; index < 150; index++) {
+      shapes += `0.2 0.4 0.6 rg ${index % 90} ${index} m ${(index % 90) + 90} ${index} l 60 90 l f `;
+    }
+    const bytes = imagePdf({
+      dictionary: `/Width ${side} /Height ${side} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode`,
+      data: compressed(bandedRows(side, side, [40, 200])),
+      content: shapes,
+    });
+    const clock = clockThatJumps(Math.floor(checksOfWholePage(bytes, 700) / 2));
+
+    const result = render(bytes, { parallel: { ...SHARING_LATER, now: clock.now } }, 700);
+
+    expect(clock.jumped()).toBe(true);
     expect(result.workers).toBe(0);
   }, 60_000);
 
@@ -178,34 +280,85 @@ describe('dibujo repartido entre varios núcleos', () => {
     expect(firstDifference(silent.surface.pixels, alone.surface.pixels)).toBe(-1);
   });
 
-  test('respeta el plazo de la página para el conjunto', () => {
-    const started = performance.now();
-    const result = render(heavyPdf(4000), { ...SHARED, page: { maxMilliseconds: 150 } }, 1000);
-
-    expect(result.completion).toEqual({ kind: 'partial', exhausted: 'time' });
-    expect(performance.now() - started).toBeLessThan(5000);
-  });
-
-  test('reparte también a mitad de la página y dibuja lo mismo', () => {
+  test.skipIf(NEEDS_CORES)('reparte a mitad de la página y dibuja lo mismo', () => {
     const bytes = heavyPdf(150);
     const alone = render(bytes, ALONE, 700);
-    const raced = render(bytes, { parallel: { startAfterMilliseconds: 0 } }, 700);
+    const clock = clockThatJumps(Math.floor(checksOfWholePage(bytes, 700) / 2));
 
-    expect(firstDifference(raced.surface.pixels, alone.surface.pixels)).toBe(-1);
+    const shared = render(bytes, { parallel: { ...SHARING_LATER, now: clock.now } }, 700);
+
+    expect(clock.jumped()).toBe(true);
+    expect(shared.workers).toBeGreaterThan(0);
+    expect(firstDifference(shared.surface.pixels, alone.surface.pixels)).toBe(-1);
+  });
+
+  test('sigue dibujando si los workers fallan a mitad de la página', () => {
+    const bytes = heavyPdf(150);
+    const alone = render(bytes, ALONE, 700);
+    const clock = clockThatJumps(Math.floor(checksOfWholePage(bytes, 700) / 2));
+    const workerSpecifier = new URL('./parallel-broken-worker.ts', import.meta.url).href;
+
+    const result = render(
+      bytes,
+      {
+        parallel: {
+          ...SHARING_LATER,
+          workerSpecifier,
+          startTimeoutMilliseconds: 500,
+          now: clock.now,
+        },
+      },
+      700,
+    );
+
+    expect(clock.jumped()).toBe(true);
+    expect(result.workers).toBe(0);
+    expect(result.completion).toEqual({ kind: 'complete' });
+    expect(firstDifference(result.surface.pixels, alone.surface.pixels)).toBe(-1);
   });
 
   test.skipIf(NEEDS_CORES)('entrega lo que dibujan los workers cuando se agota el plazo', () => {
+    const clock = clockThatJumps(10);
+    const started = performance.now();
+
     const result = render(
       heavyPdf(8000),
-      {
-        parallel: { startAfterMilliseconds: 0, maxResidentBytes: Number.POSITIVE_INFINITY },
-        page: { maxMilliseconds: 1500 },
-      },
+      { parallel: { ...SHARING_LATER, now: clock.now }, page: { maxMilliseconds: 1500 } },
       1000,
     );
 
+    expect(clock.jumped()).toBe(true);
     expect(result.completion).toEqual({ kind: 'partial', exhausted: 'time' });
     expect(result.workers).toBeGreaterThan(0);
+    expect(performance.now() - started).toBeLessThan(5000);
+  });
+
+  test.skipIf(NEEDS_CORES)('tras repartir, la página siguiente conserva sus fuentes', () => {
+    const program = buildTrueTypeFont({
+      glyphs: [EMPTY_GLYPH, SQUARE_GLYPH],
+      cmaps: [{ platform: 3, encoding: 1, format: 4, mappings: [[65, 1]] }],
+    });
+    const bytes = twoPagesSharingFont(program);
+    const limits = { maxRetainedBytes: Math.floor(program.length * 1.5) };
+    const alone = openDocument(bytes, { ...limits, parallel: false });
+    const expected = [alone.renderPage(0, 700), alone.renderPage(1, 700)];
+    const clock = clockThatJumps(Math.floor(checksOfWholePage(bytes, 700) / 2));
+    const document = openDocument(bytes, {
+      ...limits,
+      parallel: { ...SHARING_LATER, now: clock.now },
+    });
+
+    const first = document.renderPage(0, 700);
+    const second = document.renderPage(1, 700);
+
+    expect(first.workers).toBeGreaterThan(0);
+    expect(second.problems).toEqual(expected[1]?.problems ?? []);
+    expect(
+      firstDifference(
+        second.surface.pixels,
+        expected[1]?.surface.pixels ?? new Uint8ClampedArray(),
+      ),
+    ).toBe(-1);
   });
 
   test('deja de esperar a un worker que arranca y enmudece', () => {
@@ -285,7 +438,7 @@ describe('dibujo repartido entre varios núcleos', () => {
 
   test('un worker al que se le pide parar abandona el dibujo', async () => {
     const side = 1000;
-    const status = new SharedArrayBuffer(STATUS_BYTES);
+    const status = new SharedArrayBuffer(statusBytes(1));
     const pixels = new SharedArrayBuffer(side * side * 4);
     const job: PageJob = {
       bytes: heavyPdf(8000),
@@ -293,6 +446,7 @@ describe('dibujo repartido entre varios núcleos', () => {
       longSidePixels: side,
       documentLimits: {},
       pageLimits: {},
+      deadline: performance.timeOrigin + performance.now() + 20_000,
       stripeIndex: 0,
       stripeCount: 1,
       status,
@@ -304,11 +458,103 @@ describe('dibujo repartido entre varios núcleos', () => {
       workerData: job,
     });
     try {
-      while (Atomics.load(slots, STARTED_SLOT) === 0) await Bun.sleep(1);
+      while (Atomics.load(slots, stateSlot(0)) === PENDING_STATE) await Bun.sleep(1);
       Atomics.store(slots, ABORT_SLOT, 1);
-      while (Atomics.load(slots, FINISHED_SLOT) === 0) await Bun.sleep(1);
+      while (Atomics.load(slots, stateSlot(0)) === DRAWING_STATE) await Bun.sleep(1);
 
       expect(new Uint8Array(pixels).some((value) => value !== 0)).toBe(false);
+    } finally {
+      await worker.terminate();
+    }
+  }, 20_000);
+
+  test.skipIf(NEEDS_CORES)(
+    'no acepta la página si el último worker falla mientras se mira el estado',
+    () => {
+      const result = withSlowFirstRead(1500, () =>
+        render(ALL_FEATURES_PDF, { parallel: scripted('late-failure') }),
+      );
+
+      expect(result.workers).toBe(0);
+    },
+  );
+
+  test.skipIf(NEEDS_CORES)(
+    'un worker vivo no tapa a otro que ha enmudecido',
+    () => {
+      const started = performance.now();
+
+      const result = render(ALL_FEATURES_PDF, {
+        parallel: { ...scripted('lopsided'), stallTimeoutMilliseconds: 300 },
+      });
+
+      expect(result.workers).toBe(0);
+      expect(performance.now() - started).toBeLessThan(4000);
+    },
+    20_000,
+  );
+
+  test.skipIf(NEEDS_CORES)('no acepta una entrega que llega fuera de plazo', () => {
+    const result = withSlowFirstRead(2500, () =>
+      render(ALL_FEATURES_PDF, {
+        parallel: scripted('punctual'),
+        page: { maxMilliseconds: 1500 },
+      }),
+    );
+
+    expect(result.workers).toBe(0);
+    expect(result.completion).toEqual({ kind: 'partial', exhausted: 'time' });
+  });
+
+  test.skipIf(NEEDS_CORES)(
+    'los workers reciben el vencimiento de la página, no su duración',
+    () => {
+      const directory = mkdtempSync(join(tmpdir(), 'tartesopdf-'));
+      const marker = join(directory, 'vencimiento');
+      process.env.TARTESOPDF_DEADLINE_MARKER = marker;
+      try {
+        const before = performance.timeOrigin + performance.now();
+        render(ALL_FEATURES_PDF, {
+          parallel: scripted('punctual'),
+          page: { maxMilliseconds: 20_000 },
+        });
+        const after = performance.timeOrigin + performance.now();
+
+        const deadline = Number(readFileSync(marker, 'utf8'));
+        expect(deadline).toBeGreaterThan(before);
+        expect(deadline).toBeLessThan(after + 20_000);
+      } finally {
+        delete process.env.TARTESOPDF_DEADLINE_MARKER;
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
+
+  test('un worker con el plazo vencido no dibuja', async () => {
+    const side = 700;
+    const status = new SharedArrayBuffer(statusBytes(1));
+    const pixels = new SharedArrayBuffer(side * side * 4);
+    const job: PageJob = {
+      bytes: heavyPdf(150),
+      pageIndex: 0,
+      longSidePixels: side,
+      documentLimits: {},
+      pageLimits: {},
+      deadline: performance.timeOrigin + performance.now() - 1,
+      stripeIndex: 0,
+      stripeCount: 1,
+      status,
+      pixels,
+      report: new SharedArrayBuffer(REPORT_BYTES),
+    };
+    const worker = new Worker(new URL('../src/render/page-worker.ts', import.meta.url), {
+      workerData: job,
+    });
+    try {
+      const slots = new Int32Array(status);
+      while (Atomics.load(slots, stateSlot(0)) <= DRAWING_STATE) await Bun.sleep(1);
+
+      expect(new Uint8Array(pixels).every((value) => value === 0 || value === 255)).toBe(true);
     } finally {
       await worker.terminate();
     }
