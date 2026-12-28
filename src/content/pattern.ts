@@ -42,6 +42,7 @@ export type PatternRuntime = {
   readonly optionalContent: OptionalContent;
   readonly glyphs: GlyphState;
   readonly fallbackResources: PdfDictionary | undefined;
+  readonly maxGlyphs: number;
 };
 
 export type TilingPattern = {
@@ -85,6 +86,7 @@ export type PatternResolutionContext = {
   readonly imageState: PageImageState;
   readonly optionalContent: OptionalContent;
   readonly glyphs: GlyphState;
+  readonly maxGlyphs: number;
 };
 
 export function resolveNamedPattern(
@@ -182,6 +184,7 @@ function resolveTilingPattern(
     optionalContent: context.optionalContent,
     glyphs: context.glyphs,
     fallbackResources: context.resources,
+    maxGlyphs: context.maxGlyphs,
   };
   return {
     kind: 'tiling',

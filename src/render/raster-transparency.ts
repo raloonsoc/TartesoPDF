@@ -68,6 +68,7 @@ export type SharedRenderState = {
   readonly paintSources: PaintSourceCache;
   readonly charge: WorkCharge;
   readonly onPaintFailure: (() => void) | undefined;
+  paints: number;
 };
 
 export type TargetState = {
@@ -88,6 +89,7 @@ export function createSharedRenderState(
 ): SharedRenderState {
   let reported = false;
   return {
+    paints: 0,
     clipBudget: createClipBudget(charge),
     transparencyBudget: createTransparencyBudget(),
     backdropBudget,

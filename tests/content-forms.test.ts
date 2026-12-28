@@ -2,7 +2,6 @@ import { expect, spyOn, test } from 'bun:test';
 import { deflateSync } from 'node:zlib';
 import { interpretPage } from '../src/content/interpreter.ts';
 import { IDENTITY } from '../src/content/matrix.ts';
-import { MAX_GLYPHS_PER_PAGE } from '../src/content/text-show.ts';
 import { MAX_FORM_BYTES, MAX_FORM_DEPTH } from '../src/content/form-xobject.ts';
 import { createOperatorBudget, readContentOperators } from '../src/content/operator-reader.ts';
 import { createProblemRecorder } from '../src/content/problem-report.ts';
@@ -341,7 +340,8 @@ test('limita la profundidad de anidamiento de forms sin ciclo', () => {
 });
 
 test('el texto anterior y posterior a un form comparte su presupuesto de glifos', () => {
-  const many = 'A'.repeat(MAX_GLYPHS_PER_PAGE);
+  const maxGlyphs = 1000;
+  const many = 'A'.repeat(maxGlyphs);
   const bytes = buildTextPdf({
     fonts: [TEXT_FONT],
     content: 'BT /F1 10 Tf (AB) Tj ET /Fm Do BT /F1 10 Tf (C) Tj ET',
@@ -350,8 +350,9 @@ test('el texto anterior y posterior a un form comparte su presupuesto de glifos'
   });
   const recording = createRecordingTarget();
   const { document, page } = openTextPage(bytes);
-  const report = interpretPage(document, page, IDENTITY, recording.target);
-  expect(recording.runs.map((run) => run.codes.length)).toEqual([2, MAX_GLYPHS_PER_PAGE - 2]);
+  const options = { maxGlyphs };
+  const report = interpretPage(document, page, IDENTITY, recording.target, undefined, options);
+  expect(recording.runs.map((run) => run.codes.length)).toEqual([2, maxGlyphs - 2]);
   expect(report.problemCount).toBe(1);
   expect(report.problems[0]).toContain('glifos');
 });
@@ -393,9 +394,10 @@ test('la descompresión de cada form recibe solo los bytes restantes y no reinte
   ]);
 });
 
-test('limita los bytes decodificados de los forms de la página', () => {
+test('un form mayor que lo que se guarda en la página se recorre por partes', () => {
   const oversized = new Uint8Array(MAX_FORM_BYTES + 1);
   oversized.fill(0x20);
+  oversized.set(new TextEncoder().encode('0 0 5 5 re f'), oversized.length - 12);
   const { recording, report } = interpretContent({
     contents: '/Fm Do 0 0 10 10 re f',
     resources: '<< /XObject << /Fm 4 0 R >> >>',
@@ -410,9 +412,8 @@ test('limita los bytes decodificados de los forms de la página', () => {
     ],
   });
 
-  expect(report.problemCount).toBe(1);
-  expect(report.problems[0]).toContain('bytes');
-  expect(recording.fills).toHaveLength(1);
+  expect(report.problemCount).toBe(0);
+  expect(recording.fills).toHaveLength(2);
 });
 
 test('el presupuesto de operadores se comparte y se anota una sola vez', () => {

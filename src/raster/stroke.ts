@@ -9,6 +9,7 @@ import type { PixelSource } from './paint-source.ts';
 import { FLATTEN_TOLERANCE_PX, flattenPath, type Subpath } from './flatten.ts';
 import { buildOutline, transformJoins, transformSubpaths } from './outline.ts';
 import { type Matrix, type Path, transformPath } from './path.ts';
+import { strokeBatches } from './stroke-batches.ts';
 import { RasterError } from './raster-error.ts';
 import { circleSides, dashVerbs, dotVerbs, type Join, type Turn, vertexVerbs } from './shape.ts';
 import { simplifySubpath } from './simplify.ts';
@@ -25,6 +26,8 @@ export type StrokeStyle = {
   };
 };
 
+const MAX_WHOLE_STROKE_VERBS = 1 << 21;
+const STROKE_BATCH_VERBS = 1 << 18;
 const HAIRLINE_HALF_WIDTH = 0.5;
 const SIMPLIFY_TOLERANCE_PX = 0.025;
 const OUTLINE_VERB_WORK = 16;
@@ -48,6 +51,12 @@ export function strokePath(
     throw new RasterError(`Unión de trazo desconocida: ${String(style.join)}`);
   }
   if (!Number.isFinite(style.width) || style.width < 0) return;
+  if (path.verbs.length > MAX_WHOLE_STROKE_VERBS) {
+    for (const batch of strokeBatches(path, STROKE_BATCH_VERBS)) {
+      strokePath(surface, batch, style, matrix, color, clip, paint, paintSource, charge);
+    }
+    return;
+  }
 
   const scale = matrixMaxScale(matrix);
   const safeScale = scale > 0 ? scale : 1;

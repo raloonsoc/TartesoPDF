@@ -1,3 +1,4 @@
+import type { ContentSource } from '../cos/content-source.ts';
 import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import type { Page } from '../cos/page-tree.ts';
@@ -25,6 +26,7 @@ export type FormState = {
   readonly active: Set<PdfStream>;
   readonly failed: Set<PdfStream>;
   readonly streamBytes: Map<PdfStream, Uint8Array>;
+  readonly chunked: Set<PdfStream>;
   bytes: number;
 };
 
@@ -51,8 +53,10 @@ export type InterpreterContext = {
   bxDepth: number;
   colorLocked: boolean;
   retainsInlineImages: boolean;
+  readonly maxGlyphs: number;
   lockedColorProblemReported: boolean;
   interpretContent: (bytes: Uint8Array) => void;
+  interpretChunked: (source: ContentSource) => void;
   runOperator: (operator: string, operands: readonly Operand[]) => void;
 };
 

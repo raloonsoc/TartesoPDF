@@ -10,12 +10,16 @@ import { fillPath as fillRasterPath } from '../raster/fill.ts';
 import { fillPathWithSource } from '../raster/fill-source.ts';
 import { transformPath } from '../raster/path.ts';
 import { RasterError } from '../raster/raster-error.ts';
+import { fillSpeck } from '../raster/speck.ts';
 import { strokePath as strokeRasterPath } from '../raster/stroke.ts';
 import type { Surface } from '../raster/surface.ts';
+import { strokeThin } from '../raster/thin-stroke.ts';
+import { fillTiny, strokeTiny } from '../raster/tiny.ts';
 import { pixelSourceFor, type TilePainter } from './frame-paint.ts';
 import { beginObject, endObject, releaseObjectScope, suspendObject } from './object-scope.ts';
 import { paintBounds, pathRegion } from './paint-region.ts';
 import { PATH_VERB_WORK, showGlyphRun } from './raster-glyphs.ts';
+import { countPaint } from './dense-page.ts';
 import { drawFrameImage } from './raster-images.ts';
 import { paintFrameShading } from './raster-shading.ts';
 import {
@@ -109,6 +113,15 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
         paint?.softMask,
       );
       try {
+        if (
+          countPaint(state) &&
+          source === undefined &&
+          (fillTiny(frame.surface, path, localMatrix, color, frame.clip, options) ||
+            (rule === 'nonzero' &&
+              fillSpeck(frame.surface, path, localMatrix, color, frame.clip, options)))
+        ) {
+          return;
+        }
         const devicePath = transformPath(path, localMatrix);
         if (source !== undefined) {
           const pixelSource = pixelSourceFor(state, source, frame, paintTile, () =>
@@ -143,6 +156,24 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
         paint?.softMask,
       );
       try {
+        const dense = countPaint(state);
+        if (
+          source === undefined &&
+          ((dense &&
+            strokeTiny(frame.surface, path, style, localMatrix, color, frame.clip, options)) ||
+            strokeThin(
+              frame.surface,
+              path,
+              style,
+              localMatrix,
+              color,
+              frame.clip,
+              options,
+              state.charge,
+            ))
+        ) {
+          return;
+        }
         const pixelSource =
           source === undefined ? undefined : pixelSourceFor(state, source, frame, paintTile);
         strokeRasterPath(

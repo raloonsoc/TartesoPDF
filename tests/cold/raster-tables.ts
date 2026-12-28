@@ -21,7 +21,16 @@ const AREAS = {
   'ordenación de aristas': ['edges', 'kernel-sort'],
   'composición y relleno': ['composite', 'blend', 'fill', 'fill-source', 'inked-fill', 'surface'],
   aplanado: ['flatten', 'path', 'simplify'],
-  'trazos y guiones': ['stroke', 'dash', 'dash-pattern', 'dash-runs', 'outline', 'shape'],
+  'formas diminutas': ['tiny', 'speck', 'thin-stroke'],
+  'trazos y guiones': [
+    'stroke',
+    'stroke-batches',
+    'dash',
+    'dash-pattern',
+    'dash-runs',
+    'outline',
+    'shape',
+  ],
   recorte: ['clip', 'clip-region'],
   imágenes: [
     'draw-image',

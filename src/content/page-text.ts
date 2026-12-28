@@ -18,6 +18,8 @@ export type PageText = {
   readonly completion: PageCompletion;
 };
 
+const MAX_TEXT_GLYPHS = 1_000_000;
+
 export function readPageText(
   document: CosDocument,
   page: Page,
@@ -33,7 +35,7 @@ export function readPageText(
     },
     drawImage() {},
   };
-  const options = { drawImages: false, budget };
+  const options = { drawImages: false, budget, maxGlyphs: MAX_TEXT_GLYPHS };
   const { completion } = interpretPage(document, page, IDENTITY, target, fonts, options);
   return { glyphs, completion };
 }

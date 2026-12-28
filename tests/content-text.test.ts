@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { GlyphRun } from '../src/content/draw-target.ts';
 import { multiply } from '../src/content/matrix.ts';
-import { MAX_GLYPHS_PER_PAGE } from '../src/content/text-show.ts';
+import { MAX_GLYPHS_PER_SHOW } from '../src/content/text-show.ts';
 import type { TestCmap } from './truetype-builder.ts';
 import { createRecordingTarget } from './content-fixtures.ts';
 import {
@@ -362,14 +362,14 @@ describe('Estado gráfico y texto', () => {
 });
 
 describe('Tope de glifos', () => {
-  test('corta los glifos mostrados por encima del tope y anota un problema', () => {
-    const many = 'A'.repeat(MAX_GLYPHS_PER_PAGE + 1);
+  test('corta una cadena por encima de su tope de glifos y anota un problema', () => {
+    const many = 'A'.repeat(MAX_GLYPHS_PER_SHOW + 1);
     const { recording, report } = interpret(`BT /F1 10 Tf (${many}) Tj ET`);
     expect(report.problemCount).toBe(1);
     expect(recording.runs).toHaveLength(1);
     const run = requireRun(recording.runs[0]);
-    expect(run.codes.length).toBe(MAX_GLYPHS_PER_PAGE);
-    expect(run.offsets.length).toBe(MAX_GLYPHS_PER_PAGE);
+    expect(run.codes.length).toBe(MAX_GLYPHS_PER_SHOW);
+    expect(run.offsets.length).toBe(MAX_GLYPHS_PER_SHOW);
   });
 });
 

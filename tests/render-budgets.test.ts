@@ -95,7 +95,7 @@ function runFirstPage(name: string, bytes: Uint8Array) {
   });
 }
 
-test('una bomba Flate acaba en un error dentro del tiempo y la memoria fijados', () => {
+test('una bomba Flate en /Contents se recorre dentro del tiempo y la memoria fijados', () => {
   const bomb: PdfFixture = {
     dictionary: '/Filter /FlateDecode',
     data: deflateSync(new Uint8Array(BOMB_BYTES)),
@@ -112,7 +112,7 @@ test('una bomba Flate acaba en un error dentro del tiempo y la memoria fijados',
 
   const run = runFirstPage('bomba', bytes);
 
-  expect(run.stderr).toContain('tope');
+  expect(run.stderr).toBe('');
   expect(run.exitCode).toBe(0);
   expect(run.residentBytes).toBeLessThan(MAX_RESIDENT_BYTES);
 }, 30_000);
@@ -463,7 +463,7 @@ test('muchos content streams comprimidos que se inflan mucho no se acumulan en m
 
   const run = runFirstPage('acumulado', bytes);
 
-  expect(run.stderr).toContain('tope');
+  expect(run.stderr).toBe('');
   expect(run.exitCode).toBe(0);
   expect(run.residentBytes).toBeLessThan(MAX_ACCUMULATED_BYTES);
 }, 30_000);

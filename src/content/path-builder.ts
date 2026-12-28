@@ -16,7 +16,8 @@ import {
 } from './path.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
 
-export const MAX_PATH_SEGMENTS = 2_000_000;
+export const MAX_PATH_SEGMENTS = 1 << 23;
+const MAX_PATH_COORDINATES = 1 << 25;
 
 const RECTANGLE_VERBS = 5;
 const RECTANGLE_REPLACEMENT_VERBS = 4;
@@ -194,7 +195,8 @@ function setCurrent(state: PathState, x: number, y: number): void {
 }
 
 function canAppend(state: PathState, verbs: number): boolean {
-  if (state.builder.verbCount + verbs <= MAX_PATH_SEGMENTS) return true;
+  const { verbCount, pointCount } = state.builder;
+  if (verbCount + verbs <= MAX_PATH_SEGMENTS && pointCount < MAX_PATH_COORDINATES) return true;
   if (!state.limitReported) {
     addProblem(state.recorder, `El path supera el tope de ${MAX_PATH_SEGMENTS} segmentos`);
     state.limitReported = true;
