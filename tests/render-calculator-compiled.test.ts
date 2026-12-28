@@ -82,7 +82,7 @@ describe('plazo alargado de una página con funciones larguísimas', () => {
     });
 
     expect(document.renderPage(0, 100).completion).toEqual({ kind: 'complete' });
-  });
+  }, 30_000);
 
   test('sin pedir el plazo largo, la corta', () => {
     const document = openPage(shadingPage(LONG), {

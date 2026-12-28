@@ -217,4 +217,24 @@ describe('plazo de las páginas que pasan su tiempo en funciones', () => {
 
     expect(exhaustedResource(() => budget.checkDeadline())).toBe('time');
   });
+
+  test('no se alarga si aún no ha pasado tiempo ni hay trabajo de funciones', () => {
+    expect(clocked().budget.remainingMilliseconds).toBe(10);
+  });
+
+  test('un reloj que retrocede ni alarga el plazo ni resta trabajo de funciones', () => {
+    const idle = clocked();
+    idle.at(-1);
+    expect(idle.budget.remainingMilliseconds).toBe(11);
+
+    const busy = clocked();
+    busy.budget.beginFunctionWork();
+    busy.at(6);
+    busy.budget.endFunctionWork();
+    busy.budget.beginFunctionWork();
+    busy.at(1);
+    busy.budget.endFunctionWork();
+    busy.at(11);
+    expect(exhaustedResource(() => busy.budget.checkDeadline())).toBeUndefined();
+  });
 });

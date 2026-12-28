@@ -118,7 +118,7 @@ export class PageBudget {
 
   endFunctionWork(): void {
     if (this.functionStart === undefined) return;
-    this.functionMilliseconds += this.now() - this.functionStart;
+    this.functionMilliseconds += Math.max(0, this.now() - this.functionStart);
     this.functionStart = undefined;
   }
 
@@ -146,9 +146,9 @@ export class PageBudget {
   private extendForFunctions(now: number): void {
     const extended = this.functionDeadline;
     if (extended === undefined || extended <= this.deadline) return;
-    const running = this.functionStart === undefined ? 0 : now - this.functionStart;
+    const running = this.functionStart === undefined ? 0 : Math.max(0, now - this.functionStart);
     const spent = this.functionMilliseconds + running;
-    if (spent * FUNCTION_SHARE_DIVISOR < now - this.start) return;
+    if (spent <= 0 || spent * FUNCTION_SHARE_DIVISOR < now - this.start) return;
     this.deadline = extended;
   }
 

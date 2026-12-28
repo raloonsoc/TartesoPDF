@@ -12,15 +12,22 @@ import {
 import { openPage, pageBytes, type PageSpec, stream } from './page-fixtures.ts';
 
 const NEEDS_CORES = availableParallelism() < 3;
-const PROGRAM = `{ ${'0.999 mul 0.05 add '.repeat(3000)} exch 100 div 0.5 }`;
-const PAGE: PageSpec = {
-  content: '/S sh',
-  resources: '<< /Shading << /S 5 0 R >> >>',
-  objects: [
-    [5, '<< /ShadingType 1 /ColorSpace /DeviceRGB /Domain [0 100 0 100] /Function 6 0 R >>'],
-    [6, stream(PROGRAM, '/FunctionType 4 /Domain [0 100 0 100] /Range [0 1 0 1 0 1]')],
-  ],
-};
+const PAGE = functionPage(3000);
+const ENDLESS_PAGE = functionPage(60_000);
+const WORKER_MILLISECONDS = 5000;
+
+function functionPage(rounds: number): PageSpec {
+  const program = `{ ${'0.999 mul 0.05 add '.repeat(rounds)} exch 100 div 0.5 }`;
+  return {
+    content: '/S sh',
+    resources: '<< /Shading << /S 5 0 R >> >>',
+    objects: [
+      [5, '<< /ShadingType 1 /ColorSpace /DeviceRGB /Domain [0 100 0 100] /Function 6 0 R >>'],
+      [6, stream(program, '/FunctionType 4 /Domain [0 100 0 100] /Range [0 1 0 1 0 1]')],
+    ],
+  };
+}
+
 const LATER = {
   startAfterMilliseconds: 100,
   maxWorkers: 2,
@@ -32,9 +39,22 @@ test.skipIf(NEEDS_CORES)(
   'pasa a los hilos las funciones ya compiladas',
   () => {
     const workerSpecifier = new URL('./parallel-kernels-worker.ts', import.meta.url).href;
-    const document = openPage(PAGE, { parallel: { ...LATER, workerSpecifier } });
+    let time = 0;
+    const end = PageBudget.prototype.endCompilation;
+    const compilation = spyOn(PageBudget.prototype, 'endCompilation').mockImplementation(function (
+      this: PageBudget,
+    ) {
+      end.call(this);
+      time = LATER.startAfterMilliseconds;
+    });
+    try {
+      const parallel = { ...LATER, workerSpecifier, now: () => time };
+      const document = openPage(PAGE, { parallel });
 
-    expect(document.renderPage(0, 600).problems).toEqual(['funciones: 1']);
+      expect(document.renderPage(0, 600).problems).toEqual(['funciones: 1']);
+    } finally {
+      compilation.mockRestore();
+    }
   },
   30_000,
 );
@@ -79,14 +99,14 @@ test('un hilo no alarga por su cuenta el plazo que le da el principal', async ()
   const side = 2000;
   const status = new SharedArrayBuffer(statusBytes(1));
   const job: PageJob = {
-    bytes: pageBytes(PAGE),
+    bytes: pageBytes(ENDLESS_PAGE),
     pageIndex: 0,
     longSidePixels: side,
     documentLimits: {},
     cachedFonts: 0,
     kernels: new Map(),
     pageLimits: { maxFunctionMilliseconds: 60_000 },
-    deadline: sharedNow() + 1500,
+    deadline: sharedNow() + WORKER_MILLISECONDS,
     stripeIndex: 0,
     stripeCount: 1,
     status,
