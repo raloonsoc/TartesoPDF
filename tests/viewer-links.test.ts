@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { openDocument, PageError } from '../src/render/open-document.ts';
+import { applyLinkDestination } from '../viewer/client/links-feature.ts';
 import {
   activateLink,
   type LinkDestination,
@@ -657,6 +658,75 @@ describe('política de enlaces y rutas del visor', () => {
     });
     expect(oversized.links).toHaveLength(2000);
     expect(oversized.truncated).toBe(true);
+  });
+
+  test('un destino /XYZ null 700 null conserva el desplazamiento horizontal con zoom 2', () => {
+    const geometry: PageGeometry = {
+      cropBox: { left: 0, bottom: 0, right: 300, top: 400 },
+      rotation: 0,
+      userUnit: 1,
+    };
+    const stage = { scrollLeft: 180, scrollTop: 40, clientWidth: 800, clientHeight: 600 };
+    let zoom = 2;
+    const calls: string[] = [];
+    const viewer = {
+      getPageGeometry: () => geometry,
+      getPageMetrics: () => undefined,
+      getZoom: () => zoom,
+      getStage: () => stage,
+      setZoom: (next: number) => {
+        calls.push(`zoom:${next}`);
+        zoom = next;
+      },
+      fitWidth: () => {
+        calls.push('fitWidth');
+      },
+      fitPage: () => {
+        calls.push('fitPage');
+      },
+      scrollToPage: () => {
+        calls.push('page');
+        stage.scrollLeft = 0;
+        stage.scrollTop = 0;
+      },
+      scrollToPagePoint: (_page: number, x: number, y: number, alignment?: string) => {
+        calls.push(`point:${x}:${y}:${alignment ?? ''}`);
+        stage.scrollLeft = x;
+        stage.scrollTop = y;
+      },
+    };
+    applyLinkDestination(viewer, {
+      pageIndex: 1,
+      left: undefined,
+      top: 700,
+      zoom: undefined,
+    });
+    expect(stage.scrollLeft).toBe(180);
+    expect(stage.scrollTop).toBe(700);
+    expect(zoom).toBe(2);
+    expect(calls.some((call) => call.startsWith('point:'))).toBe(true);
+
+    applyLinkDestination(viewer, {
+      pageIndex: 1,
+      left: 42,
+      top: 700,
+      zoom: undefined,
+    });
+    expect(stage.scrollLeft).toBe(42);
+    expect(stage.scrollTop).toBe(700);
+
+    stage.scrollLeft = 180;
+    stage.scrollTop = 40;
+    zoom = 1;
+    applyLinkDestination(viewer, {
+      pageIndex: 1,
+      left: undefined,
+      top: 700,
+      zoom: 2,
+    });
+    expect(zoom).toBe(2);
+    expect(stage.scrollLeft).toBe(180);
+    expect(stage.scrollTop).toBe(700);
   });
 
   test('coloca los enlaces con CropBox, rotación y UserUnit', () => {
