@@ -66,6 +66,7 @@ export function showGlyphRun(
       const yOffset = yOffsets[index] ?? 0;
       const outline = font.outline(code, length);
       if (outline === undefined || outline.verbs.length === 0) continue;
+      if (separate) separateObject(frame.object);
       if (countPaint(state) && onlyFills) {
         const x = offset;
         const y = rise + yOffset;
@@ -95,7 +96,6 @@ export function showGlyphRun(
         f: rise + yOffset,
       };
       const glyphMatrix = multiply(local, textMatrix);
-      if (separate) separateObject(frame.object);
       if (run.fill !== undefined || run.fillSource !== undefined) {
         const pixelMatrix = multiply(glyphMatrix, matrix);
         try {

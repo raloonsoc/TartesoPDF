@@ -289,6 +289,41 @@ function captureRun(content: string): GlyphRun {
   return run;
 }
 
+describe('glifos sueltos de una página densa', () => {
+  const DENSE_PAINTS = 100_000;
+
+  function paintOverlapped(dense: boolean): number {
+    const run = captureRun('/Off gs /GS gs BT /F1 1 Tf 20 20 Td (AA) Tj ET');
+    const surface = createTransparentSurface(4, 4);
+    const target = createRasterTarget(surface);
+    const nothing = { verbs: new Uint8Array(0), points: new Float64Array(0) };
+    const black = { red: 0, green: 0, blue: 0 };
+    for (let paint = 0; dense && paint < DENSE_PAINTS; paint++) {
+      target.fillPath(nothing, 'nonzero', IDENTITY, black);
+    }
+    target.showGlyphs({
+      ...run,
+      matrix: IDENTITY,
+      textMatrix: { ...IDENTITY, e: 1, f: 1 },
+      offsets: Float64Array.of(0, 0),
+      fontSize: 2,
+      separateGlyphObjects: true,
+    });
+    let alpha = 0;
+    for (let index = 3; index < surface.pixels.length; index += CHANNELS) {
+      alpha += surface.pixels[index] ?? 0;
+    }
+    return alpha;
+  }
+
+  test('cada uno se compone aparte igual que en una página normal', () => {
+    const expected = paintOverlapped(false);
+
+    expect(expected).toBeGreaterThan(0);
+    expect(Math.abs(paintOverlapped(true) - expected)).toBeLessThanOrEqual(CHANNELS);
+  });
+});
+
 describe('cierre de los objetos compuestos', () => {
   test('un error en un glifo con /TK false no deja su objeto abierto', () => {
     const run = captureRun('/Off gs /GS gs BT 2 Tr /F1 40 Tf 20 20 Td (A) Tj ET');

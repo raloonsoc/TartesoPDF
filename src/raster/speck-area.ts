@@ -11,6 +11,8 @@ export type SpeckArea = {
   readonly maxY: number;
 };
 
+const NO_INK: SpeckArea = { area: 0, minX: 0, minY: 0, maxX: 0, maxY: 0 };
+
 type Piece = readonly number[];
 
 type Contour = {
@@ -26,15 +28,16 @@ export function measureSpeck(path: Path): SpeckArea | null {
   const contours = traceContours(path);
   if (contours === null) return null;
   const inked = contours.filter((contour) => !isFlat(contour));
+  if (inked.length === 0) return NO_INK;
   if (!inked.every(isSimple)) return null;
   const area = coveredArea(inked);
   if (area === undefined) return null;
   return {
     area,
-    minX: Math.min(...contours.map((contour) => contour.minX)),
-    minY: Math.min(...contours.map((contour) => contour.minY)),
-    maxX: Math.max(...contours.map((contour) => contour.maxX)),
-    maxY: Math.max(...contours.map((contour) => contour.maxY)),
+    minX: Math.min(...inked.map((contour) => contour.minX)),
+    minY: Math.min(...inked.map((contour) => contour.minY)),
+    maxX: Math.max(...inked.map((contour) => contour.maxX)),
+    maxY: Math.max(...inked.map((contour) => contour.maxY)),
   };
 }
 
@@ -148,8 +151,7 @@ function traceContours({ verbs, points }: Path): Contour[] | null {
 function isFlat({ pieces }: Contour): boolean {
   const ax = pieces[0]?.[0] ?? 0;
   const ay = pieces[0]?.[1] ?? 0;
-  const bx = (pieces[0]?.[pieces[0].length - 2] ?? 0) - ax;
-  const by = (pieces[0]?.[pieces[0].length - 1] ?? 0) - ay;
+  const { x: bx, y: by } = firstDirection(pieces, ax, ay);
   return pieces.every((piece) => {
     for (let at = 0; at < piece.length; at += 2) {
       if (bx * ((piece[at + 1] ?? 0) - ay) !== by * ((piece[at] ?? 0) - ax)) return false;
@@ -158,9 +160,20 @@ function isFlat({ pieces }: Contour): boolean {
   });
 }
 
+function firstDirection(pieces: readonly Piece[], x: number, y: number): { x: number; y: number } {
+  for (const piece of pieces) {
+    for (let at = 0; at < piece.length; at += 2) {
+      const alongX = (piece[at] ?? 0) - x;
+      const alongY = (piece[at + 1] ?? 0) - y;
+      if (alongX !== 0 || alongY !== 0) return { x: alongX, y: alongY };
+    }
+  }
+  return { x: 0, y: 0 };
+}
+
 function isSimple({ pieces }: Contour): boolean {
   const count = pieces.length;
-  if (count < 3) return false;
+  if (count < 3 || !pieces.every(advances)) return false;
   for (let first = 0; first < count; first++) {
     const piece = pieces[first] ?? [];
     for (let second = first + 1; second < count; second++) {
@@ -173,6 +186,27 @@ function isSimple({ pieces }: Contour): boolean {
         return false;
       }
     }
+  }
+  return true;
+}
+
+function advances(piece: Piece): boolean {
+  for (let leg = 2; leg < piece.length; leg += 2) {
+    if (turnsLessThanHalf(piece, leg)) return true;
+  }
+  return false;
+}
+
+function turnsLessThanHalf(piece: Piece, leg: number): boolean {
+  const alongX = (piece[leg] ?? 0) - (piece[leg - 2] ?? 0);
+  const alongY = (piece[leg + 1] ?? 0) - (piece[leg - 1] ?? 0);
+  if (alongX === 0 && alongY === 0) return false;
+  for (let at = 2; at < piece.length; at += 2) {
+    const nextX = (piece[at] ?? 0) - (piece[at - 2] ?? 0);
+    const nextY = (piece[at + 1] ?? 0) - (piece[at - 1] ?? 0);
+    const turn = alongX * nextY - alongY * nextX;
+    if (turn < 0) return false;
+    if (turn === 0 && alongX * nextX + alongY * nextY < 0) return false;
   }
   return true;
 }

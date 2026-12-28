@@ -241,3 +241,73 @@ test('la mancha acepta un anillo de curvas como el de una letra', () => {
   expect(ink(surface, 3, 3)).toBeGreaterThan(Math.round(0.5 * 255));
   expect(ink(surface, 3, 3)).toBeLessThan(Math.round(0.75 * 255));
 });
+
+function expectSameInk(shape: Path, matrix: Matrix): void {
+  const speck = createSurface(2, 2, WHITE);
+  const general = createSurface(2, 2, WHITE);
+  fillPath(general, transformPath(shape, matrix), 'nonzero', BLACK);
+
+  expect(fillSpeck(speck, shape, matrix, BLACK)).toBe(true);
+  expect([...speck.pixels]).toEqual([...general.pixels]);
+}
+
+test('una mancha que empieza con una curva cerrada sobre sí misma no desaparece', () => {
+  const shape = path(
+    [PathVerb.move, PathVerb.cubic, PathVerb.line, PathVerb.line, PathVerb.line, PathVerb.close],
+    [0.6, 0.5, 0.6, 0.7, 0.8, 0.3, 0, 0.5, 0, 0.95, 0.95, 0.95, 0.95, 0.5],
+  );
+  const closed = path(
+    [PathVerb.move, PathVerb.cubic, PathVerb.close],
+    [0.5, 0.5, 0.9, 0.5, 0.5, 0.9, 0.5, 0.5],
+  );
+
+  for (const each of [shape, closed]) {
+    const speck = createSurface(2, 2, WHITE);
+    const general = createSurface(2, 2, WHITE);
+    fillPath(general, each, 'nonzero', BLACK);
+    if (!fillSpeck(speck, each, IDENTITY, BLACK)) continue;
+    expect(ink(general, 0, 0)).toBeGreaterThan(0);
+    expect(Math.abs(ink(speck, 0, 0) - ink(general, 0, 0))).toBeLessThanOrEqual(1);
+  }
+});
+
+test('un contorno sin área no mueve la tinta de la mancha', () => {
+  const verbs = [PathVerb.move, PathVerb.line, PathVerb.line, PathVerb.line, PathVerb.close];
+  const shape = path(
+    [...verbs, PathVerb.move, PathVerb.line],
+    [...rectangle(0.1, 0.1, 0.4, 0.4), 0.95, 0.95, 0.98, 0.98],
+  );
+
+  expectSameInk(shape, { ...IDENTITY, e: 0.5, f: 0.5 });
+  expectSameInk(path([PathVerb.move, PathVerb.line], [0.1, 0.1, 0.4, 0.4]), IDENTITY);
+});
+
+test('la mancha no acepta una curva que hace un bucle dentro de una de sus mitades', () => {
+  for (const [endX, endY] of [
+    [0.5, 0.91],
+    [-0.5, 0.2],
+  ] as const) {
+    const corners = [0, 0, 0, 1, 1, 1, endX, endY];
+    const extended = extendCubic(corners);
+    const shape = path(
+      [PathVerb.move, PathVerb.cubic, PathVerb.line, PathVerb.line, PathVerb.close],
+      [...extended, 9, 9, 9, -9].map((value) => value / 40),
+    );
+
+    expect(fillSpeck(createSurface(2, 2, WHITE), shape, IDENTITY, BLACK)).toBe(false);
+  }
+});
+
+function extendCubic(corners: readonly number[]): number[] {
+  const at = (index: number, axis: number): number => corners[index * 2 + axis] ?? 0;
+  const mix = (first: number, second: number): number => 2 * second - first;
+  return [0, 1, 2, 3].flatMap((order) =>
+    [0, 1].map((axis) => {
+      let row = [0, 1, 2, 3].map((index) => at(index, axis));
+      for (let step = 0; step < order; step++) {
+        row = row.slice(1).map((value, index) => mix(row[index] ?? 0, value));
+      }
+      return row[0] ?? 0;
+    }),
+  );
+}
