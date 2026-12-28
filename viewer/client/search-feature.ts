@@ -13,7 +13,7 @@ const SEARCH_DELAY_MS = 180;
 const MAX_RESULTS = 1000;
 const MAX_QUERY_LENGTH = 200;
 
-export type SearchPageUpdate = {
+type SearchPageUpdate = {
   readonly accepted: readonly SearchMatch[];
   readonly pageTruncated: boolean;
   readonly globalTruncated: boolean;
@@ -24,13 +24,15 @@ export function mergeSearchPageResults(
   existingResults: readonly SearchMatch[],
   pageResult: SearchPageResult,
   maxResults: number,
+  earlierPageTruncated = false,
 ): SearchPageUpdate {
   const merged = mergePageResults(existingResults.length, pageResult.matches, maxResults);
   const totalAfter = existingResults.length + merged.accepted.length;
-  const globalTruncated = merged.truncated || (pageResult.truncated && totalAfter >= maxResults);
+  const pageTruncated = earlierPageTruncated || pageResult.truncated;
+  const globalTruncated = merged.truncated || (pageTruncated && totalAfter >= maxResults);
   return {
     accepted: merged.accepted,
-    pageTruncated: pageResult.truncated,
+    pageTruncated,
     globalTruncated,
     stop: globalTruncated,
   };
@@ -275,7 +277,7 @@ function initSearch(viewer: Viewer): void {
         const layout = buildPageLayout(text.glyphs);
         if (layout.truncated) incomplete = true;
         const pageResult = searchPageWithStatus(layout, rawQuery, page);
-        const update = mergeSearchPageResults(results, pageResult, MAX_RESULTS);
+        const update = mergeSearchPageResults(results, pageResult, MAX_RESULTS, pageTruncated);
         if (update.pageTruncated) pageTruncated = true;
         if (update.globalTruncated) globalTruncated = true;
         for (const match of update.accepted) accepted.push(match);

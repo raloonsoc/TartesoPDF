@@ -534,6 +534,9 @@ describe('maquetación del texto de una página', () => {
       truncated: false,
     });
     const exact = [pageFrom(0, 500), pageFrom(1, 500), pageFrom(2, 0)];
+    const mixed = mergeSearchPageResults(pageFrom(0, 500).matches, pageFrom(1, 500), 1000, true);
+    expect(mixed.globalTruncated).toBe(true);
+    expect(mixed.stop).toBe(true);
     let exactResults: SearchMatch[] = [];
     let exactGlobal = false;
     let exactPage = false;
