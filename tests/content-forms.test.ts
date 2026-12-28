@@ -414,6 +414,9 @@ test('un form mayor que lo que se guarda en la página se recorre por partes', (
 
   expect(report.problemCount).toBe(0);
   expect(recording.fills).toHaveLength(2);
+  const last = recording.fills[1];
+  expect(last && describePath(last.path)[0]).toEqual(['move', 0, 0]);
+  expect(last && describePath(last.path)[2]).toEqual(['line', 10, 10]);
 });
 
 test('el presupuesto de operadores se comparte y se anota una sola vez', () => {

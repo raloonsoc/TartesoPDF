@@ -9,6 +9,7 @@ import {
   readContentOperators,
 } from '../src/content/operator-reader.ts';
 import type { Operand } from '../src/content/operand-parser.ts';
+import { PathVerb } from '../src/content/path.ts';
 import { createPathState } from '../src/content/path-builder.ts';
 import { createProblemRecorder } from '../src/content/problem-report.ts';
 import { bytesSource } from '../src/cos/content-source.ts';
@@ -89,12 +90,21 @@ describe('Lectura por partes', () => {
   test('el carril de los trazados construye lo mismo que los operadores, partido por donde sea', () => {
     const content = '1 2 m 3.5 4 l 5 6 7 8 9 10 c h 1 1 2 2 re S 4 4 m 5 5 l f ';
     const painted = ['S', 'f'];
+    const { move, line, cubic, close } = PathVerb;
+    const verbs = [move, line, cubic, close, move, line, line, line, close, move, line];
+    const coordinates = [
+      [1, 2, 3.5, 4, 5, 6, 7, 8, 9, 10],
+      [1, 1, 3, 1, 3, 3, 1, 3],
+      [4, 4, 5, 5],
+    ].flat();
 
     for (let windowBytes = 1; windowBytes <= 64; windowBytes++) {
       const actual = chunkedReading(content, windowBytes, true);
+      const { builder } = actual.path;
       expect(actual.consumed.map(([operator]) => operator)).toEqual(painted);
       expect(actual.problems).toEqual([]);
-      expect(actual.path.builder.verbCount).toBeGreaterThan(0);
+      expect(Array.from(builder.verbs.subarray(0, builder.verbCount))).toEqual(verbs);
+      expect(Array.from(builder.points.subarray(0, builder.pointCount))).toEqual(coordinates);
     }
   });
 });
