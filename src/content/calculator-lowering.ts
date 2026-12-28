@@ -3,6 +3,7 @@ import { MAX_STEPS, STACK_SIZE, toInteger } from './calculator-machine.ts';
 import { type CalculatorProgram, Opcode } from './calculator-program.ts';
 
 const MAX_MERGE_WORK = 1 << 26;
+const STEPS_PER_DEADLINE_CHECK = 1 << 12;
 
 export type LoweredProgram = {
   readonly graph: Graph;
@@ -16,15 +17,26 @@ type Lowering = {
   stack: number[];
   steps: number;
   mergeWork: number;
+  readonly checkDeadline: () => void;
+  nextDeadlineCheck: number;
 };
 
 export function lowerCalculatorProgram(
   program: CalculatorProgram,
   domain: Float64Array,
   outputCount: number,
+  checkDeadline: () => void,
 ): LoweredProgram {
   const graph = new Graph();
-  const lowering: Lowering = { program, graph, stack: [], steps: 0, mergeWork: 0 };
+  const lowering: Lowering = {
+    program,
+    graph,
+    stack: [],
+    steps: 0,
+    mergeWork: 0,
+    checkDeadline,
+    nextDeadlineCheck: 0,
+  };
   for (let index = 0; index < domain.length / 2; index++) {
     lowering.stack.push(graph.input(index, domain[2 * index] ?? 0, domain[2 * index + 1] ?? 0));
   }
@@ -108,6 +120,7 @@ function conditional(lowering: Lowering, start: number, target: number): number 
   const alternative = codes[target - 1] === Opcode.jump && (operands[target - 1] ?? 0) > target;
   const thenEnd = alternative ? target - 1 : target;
   const end = alternative ? (operands[target - 1] ?? target) : target;
+  if (alternative) count(lowering, 1);
   const condition = pop(lowering);
   const fixed = graph.constantValue(condition);
   if (fixed !== undefined) {
@@ -138,6 +151,9 @@ function conditional(lowering: Lowering, start: number, target: number): number 
 function count(lowering: Lowering, steps: number): void {
   lowering.steps += steps;
   if (lowering.steps >= MAX_STEPS) throw new UncompilableError('demasiados pasos');
+  if (lowering.steps < lowering.nextDeadlineCheck) return;
+  lowering.nextDeadlineCheck = lowering.steps + STEPS_PER_DEADLINE_CHECK;
+  lowering.checkDeadline();
 }
 
 function push(lowering: Lowering, value: number): void {

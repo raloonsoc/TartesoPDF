@@ -31,17 +31,18 @@ export function compileCalculatorKernel(
   program: CalculatorProgram,
   domain: Float64Array,
   outputCount: number,
+  checkDeadline: () => void,
 ): CalculatorKernel {
   const inputCount = domain.length / 2;
-  const lowered = lowerCalculatorProgram(program, domain, outputCount);
-  const layout = layoutProgram(lowered);
+  const lowered = lowerCalculatorProgram(program, domain, outputCount, checkDeadline);
+  const layout = layoutProgram(lowered, checkDeadline);
   const operations = Math.max(layout.liveCount, 1);
   const batch = Math.max(1, Math.min(MAX_BATCH, Math.floor(OPERATIONS_PER_BATCH / operations)));
   const stride = (inputCount + outputCount) * VALUE_BYTES;
   const slotBase = batch * stride;
   const pages = Math.ceil((slotBase + layout.slotCount * VALUE_BYTES) / PAGE_BYTES);
   const addresses = { inputCount, slotBase };
-  const chunks = emitFunctions(lowered.graph, layout, addresses, lowered.outputs);
+  const chunks = emitFunctions(lowered.graph, layout, addresses, lowered.outputs, checkDeadline);
   const count = localAt(0);
   const record = localAt(1);
   const end = localAt(2);
@@ -64,8 +65,11 @@ export function compileCalculatorKernel(
     memory: { minimumPages: pages, maximumPages: pages },
     functions: [...chunks, run],
   });
+  checkDeadline();
+  const module = new WebAssembly.Module(bytes);
+  checkDeadline();
   return {
-    module: new WebAssembly.Module(bytes),
+    module,
     inputCount,
     outputCount,
     batch,

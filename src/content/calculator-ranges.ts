@@ -3,6 +3,7 @@ import { FULL_TURN, MAX_INTEGER, MIN_INTEGER } from './calculator-machine.ts';
 import { Opcode } from './calculator-program.ts';
 
 const SAFE_MAGNITUDE = 1e300;
+const SINE_UNDERFLOW_MAGNITUDE = 1e-300;
 const BOOLEAN_KIND: Kind = 1;
 
 type Bounds = {
@@ -65,11 +66,11 @@ export function rangeOf(
     case Opcode.sqrt:
       return squareRoot(first);
     case Opcode.sin:
-      return finite(-1, 1, false, first.negativeZero);
+      return finite(-1, 1, false, sineReachesNegativeZero(first));
     case Opcode.cos:
       return finite(-1, 1, false, false);
     case Opcode.atan:
-      return finite(0, FULL_TURN, false, first.negativeZero);
+      return finite(0, FULL_TURN, false, first.negativeZero || first.low < 0);
     case Opcode.div:
     case Opcode.exp:
     case Opcode.ln:
@@ -142,11 +143,12 @@ function multiplied(first: Bounds, second: Bounds): Range {
     product(first.high, second.low),
     product(first.high, second.high),
   ];
+  const exactFactors = first.integer && second.integer;
   const negativeZero =
     first.negativeZero ||
     second.negativeZero ||
-    (containsZero(first) && second.low < 0) ||
-    (containsZero(second) && first.low < 0);
+    (first.low < 0 && (!exactFactors || containsZero(second))) ||
+    (second.low < 0 && (!exactFactors || containsZero(first)));
   return checked(
     Math.min(...corners),
     Math.max(...corners),
@@ -184,6 +186,10 @@ function containsZero(bounds: Bounds): boolean {
 
 function truncatesToZero(bounds: Bounds): boolean {
   return bounds.negativeZero || (bounds.low < 0 && bounds.high > -1);
+}
+
+function sineReachesNegativeZero(bounds: Bounds): boolean {
+  return bounds.negativeZero || (bounds.low < 0 && bounds.high > -SINE_UNDERFLOW_MAGNITUDE);
 }
 
 function isNatural(bounds: Bounds): boolean {

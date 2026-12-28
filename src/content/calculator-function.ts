@@ -30,6 +30,7 @@ import type { CompiledFunction } from './pdf-function.ts';
 const STEPS_PER_CHARGE = 1 << 12;
 const STEP_WORK = 16;
 const COMPILATION_WORK = 16;
+const WORK_PER_DEADLINE_CHECK = 1 << 12;
 export const COMPILATION_THRESHOLD = 1 << 17;
 
 type Shape = {
@@ -69,12 +70,13 @@ export function compileCalculatorFunction(
     evaluations += count;
     if (evaluations * program.length < COMPILATION_THRESHOLD) return interpret;
     document.chargeWork(program.length * COMPILATION_WORK);
-    const kernel = tryCompile(program, shape);
+    const kernel = tryCompile(program, shape, () => document.checkDeadline());
     if (kernel === undefined) {
       refused = true;
       return interpret;
     }
     compiled = executor(document, instantiateCalculatorKernel(kernel), kernel, shape);
+    document.checkDeadline();
     return compiled;
   };
   const single = new Float64Array(outputCount);
@@ -91,9 +93,13 @@ export function compileCalculatorFunction(
   };
 }
 
-function tryCompile(program: CalculatorProgram, shape: Shape): CalculatorKernel | undefined {
+function tryCompile(
+  program: CalculatorProgram,
+  shape: Shape,
+  checkDeadline: () => void,
+): CalculatorKernel | undefined {
   try {
-    return compileCalculatorKernel(program, shape.domain, shape.outputCount);
+    return compileCalculatorKernel(program, shape.domain, shape.outputCount, checkDeadline);
   } catch (error) {
     if (isRefusal(error)) return undefined;
     throw error;
@@ -118,10 +124,14 @@ function executor(
   const { domain, range, inputCount, outputCount } = shape;
   const stride = inputCount + outputCount;
   const records = instance.records;
+  let unwatchedWork = 0;
   return (inputs, outputs, count) => {
     for (let start = 0; start < count; start += kernel.batch) {
       const size = Math.min(kernel.batch, count - start);
       document.chargeWork(size * kernel.work);
+      unwatchedWork += size * kernel.work;
+      const watched = unwatchedWork >= WORK_PER_DEADLINE_CHECK;
+      if (watched) document.checkDeadline();
       for (let item = 0; item < size; item++) {
         for (let index = 0; index < inputCount; index++) {
           records[item * stride + index] = clamp(
@@ -132,6 +142,10 @@ function executor(
         }
       }
       instance.run(size);
+      if (watched) {
+        unwatchedWork = 0;
+        document.checkDeadline();
+      }
       for (let item = 0; item < size; item++) {
         const offset = (start + item) * outputCount;
         for (let index = 0; index < outputCount; index++) {

@@ -54,9 +54,10 @@ type Placement = {
   readonly aliases: Map<number, number>;
 };
 
-export function layoutProgram(program: LoweredProgram): Layout {
+export function layoutProgram(program: LoweredProgram, checkDeadline: () => void): Layout {
   const graph = program.graph;
   const live = markLive(program);
+  checkDeadline();
   const placement: Placement = {
     graph,
     live,
@@ -67,6 +68,7 @@ export function layoutProgram(program: LoweredProgram): Layout {
   };
   const body = placeProgram(placement, program);
   placement.functions[0] = { items: body, exits: false };
+  checkDeadline();
   return assignStorage(program, placement);
 }
 

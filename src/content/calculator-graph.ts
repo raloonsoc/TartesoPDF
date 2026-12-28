@@ -109,6 +109,15 @@ export class Graph {
     return this.operations[id] === Node.constant ? this.low[id] : undefined;
   }
 
+  fitsInt32(id: number): boolean {
+    return (
+      this.integers[id] === true &&
+      this.negativeZeros[id] !== true &&
+      (this.low[id] ?? 0) >= MIN_INTEGER &&
+      (this.high[id] ?? 0) <= MAX_INTEGER
+    );
+  }
+
   unary(operation: Opcode, operand: number): number {
     const kind = this.kindOf(operand);
     if (operation === Opcode.not && kind === Kind.mixed) {
@@ -225,7 +234,9 @@ export class Graph {
     const inner = this.operations[operand];
     const source = this.left[operand] ?? NONE;
     if (operation === Opcode.not) {
-      if (inner === Opcode.not) return source;
+      if (inner === Opcode.not) {
+        return kind === Kind.boolean || this.fitsInt32(source) ? source : undefined;
+      }
       if (kind !== Kind.boolean) return undefined;
       if (inner === Opcode.lt) return this.binary(Opcode.ge, source, this.right[operand] ?? NONE);
       if (inner === Opcode.le) return this.binary(Opcode.gt, source, this.right[operand] ?? NONE);
@@ -233,7 +244,9 @@ export class Graph {
     }
     if (kind !== Kind.number) return undefined;
     if (operation === Opcode.cvr) return operand;
-    if (operation === Opcode.neg && inner === Opcode.neg) return source;
+    if (operation === Opcode.neg && inner === Opcode.neg) {
+      return this.kindOf(source) === Kind.number ? source : undefined;
+    }
     if (operation === Opcode.abs) {
       if (inner === Opcode.abs) return operand;
       if (inner === Opcode.neg) return this.unary(Opcode.abs, source);
@@ -244,7 +257,7 @@ export class Graph {
     if (operation === Opcode.cvi && inRange) return operand;
     if (operation === Opcode.floor || operation === Opcode.ceiling) return operand;
     if (operation === Opcode.truncate) return operand;
-    if (operation === Opcode.round && this.negativeZeros[operand] !== true) return operand;
+    if (operation === Opcode.round && this.fitsInt32(operand)) return operand;
     return undefined;
   }
 

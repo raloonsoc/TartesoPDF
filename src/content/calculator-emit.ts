@@ -26,9 +26,11 @@ export function emitFunctions(
   layout: Layout,
   addresses: Addresses,
   outputs: readonly number[],
+  checkDeadline: () => void,
 ): FunctionDefinition[] {
   let total = 0;
   return layout.functions.map(({ items, exits }, position) => {
+    checkDeadline();
     const body: Body = {
       graph,
       layout,

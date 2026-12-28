@@ -192,7 +192,7 @@ function interpret(source: string, inputs: ArrayLike<number>): number[] {
 
 function compiledRunner(source: string) {
   const program = parseCalculatorProgram(new TextEncoder().encode(source));
-  const kernel = compileCalculatorKernel(program, DOMAIN, OUTPUTS);
+  const kernel = compileCalculatorKernel(program, DOMAIN, OUTPUTS, () => {});
   const instance = instantiateCalculatorKernel(kernel);
   return (batch: readonly number[][]): number[][] => {
     const results: number[][] = [];
@@ -282,7 +282,9 @@ describe('función PostScript compilada', () => {
     '{ 0 gt { true } { 1 } ifelse not }',
   ])('no compila lo que no puede demostrar: %s', (source) => {
     const program = parseCalculatorProgram(new TextEncoder().encode(source));
-    expect(() => compileCalculatorKernel(program, DOMAIN, OUTPUTS)).toThrow(UncompilableError);
+    expect(() => compileCalculatorKernel(program, DOMAIN, OUTPUTS, () => {})).toThrow(
+      UncompilableError,
+    );
   });
 });
 
@@ -317,7 +319,7 @@ describe('salida temprana de condiciones que no pueden volver a cumplirse', () =
 test('el módulo compilado se puede clonar para instanciarlo en otro worker', () => {
   const program = parseCalculatorProgram(new TextEncoder().encode('{ 2 mul exch pop exch pop }'));
   const instance = instantiateCalculatorKernel(
-    structuredClone(compileCalculatorKernel(program, DOMAIN, 1)),
+    structuredClone(compileCalculatorKernel(program, DOMAIN, 1, () => {})),
   );
   instance.records.set([1, 2, 21]);
   instance.run(1);

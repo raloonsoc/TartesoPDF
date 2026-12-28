@@ -3,7 +3,6 @@ import type { ValueType } from '../wasm/function.ts';
 import { F64_ALIGNMENT, I32_ALIGNMENT, MISC_OPCODE, OPCODE } from '../wasm/opcodes.ts';
 import type { Graph } from './calculator-graph.ts';
 import type { Layout } from './calculator-layout.ts';
-import { MAX_INTEGER, MIN_INTEGER } from './calculator-machine.ts';
 
 export const RECORD = 0;
 export const VALUE_BYTES = 8;
@@ -24,12 +23,7 @@ export type Body = {
 };
 
 export function reprOf(graph: Graph, id: number): ValueType {
-  const fits =
-    graph.integers[id] === true &&
-    graph.negativeZeros[id] !== true &&
-    (graph.low[id] ?? 0) >= MIN_INTEGER &&
-    (graph.high[id] ?? 0) <= MAX_INTEGER;
-  return fits ? 'i32' : 'f64';
+  return graph.fitsInt32(id) ? 'i32' : 'f64';
 }
 
 export function scratch(body: Body, name: string, type: ValueType): number {
