@@ -5,12 +5,13 @@ import {
   buildStripLayout,
   currentPageForScroll,
   DEFAULT_ZOOM,
-  fitPageZoom,
-  fitWidthZoom,
+  type FitMode,
+  fitZoom,
   PAGE_TOP_MARGIN,
+  type PageSize,
   type StripLayout,
+  type Viewport,
   visiblePageRange,
-  zoomForArrivedGeometry,
 } from './layout.ts';
 import { ByteLruCache } from './page-cache.ts';
 import { DEFAULT_PAGE_SIZE, PageGeometryStore } from './page-geometry-store.ts';
@@ -37,14 +38,16 @@ const MAX_CLIENT_SIDE = 3000;
 const MAX_DEVICE_PIXEL_RATIO = 2;
 const MAX_ZOOM = 4;
 const MIN_ZOOM = 0.25;
+const MIN_VIEWPORT_WIDTH = 320;
+const NO_DOCUMENT_STATUS = 'PDF de hasta 64 MiB';
 
 export type DocumentViewOptions = {
   readonly session: DocumentSession;
   readonly stage: ViewerElement;
   readonly strip: ViewerElement;
-  readonly zoomControls: ViewerElement;
-  readonly pageControls: ViewerElement;
+  readonly reader: ViewerElement;
   readonly welcome: ViewerElement;
+  readonly welcomeStatus: ViewerElement;
   readonly documentName: ViewerElement;
   readonly pageInfo: ViewerElement;
   readonly prevPage: ViewerElement;
@@ -52,6 +55,7 @@ export type DocumentViewOptions = {
   readonly zoomValue: ViewerElement;
   readonly status: ViewerElement;
   readonly alert: ViewerElement;
+  readonly alertText: ViewerElement;
 };
 
 export class DocumentView {
@@ -62,19 +66,20 @@ export class DocumentView {
   private currentVisible: readonly number[] = [];
   private currentPage = 0;
   private zoom = DEFAULT_ZOOM;
-  private fitWidthMode = true;
+  private fitMode: FitMode = 'width';
   private readonly geometry = new PageGeometryStore();
   private rebuildQueued = false;
   private readonly documentListeners = new Set<(document: DocumentSummary | undefined) => void>();
+  private readonly scrollListeners = new Set<() => void>();
   private readonly layoutListeners = new Set<(state: LayoutState) => void>();
   private readonly mountedListeners = new Set<(info: PageElementInfo) => void>();
   private readonly unmountedListeners = new Set<(page: number) => void>();
   private readonly pageViews: PageViewManager;
   private readonly stage: ViewerElement;
   private readonly strip: ViewerElement;
-  private readonly zoomControls: ViewerElement;
-  private readonly pageControls: ViewerElement;
+  private readonly reader: ViewerElement;
   private readonly welcome: ViewerElement;
+  private readonly welcomeStatus: ViewerElement;
   private readonly documentName: ViewerElement;
   private readonly pageInfo: ViewerElement;
   private readonly prevPage: ViewerElement;
@@ -82,15 +87,16 @@ export class DocumentView {
   private readonly zoomValue: ViewerElement;
   private readonly status: ViewerElement;
   private readonly alert: ViewerElement;
+  private readonly alertText: ViewerElement;
   private readonly session: DocumentSession;
 
   constructor(options: DocumentViewOptions) {
     this.session = options.session;
     this.stage = options.stage;
     this.strip = options.strip;
-    this.zoomControls = options.zoomControls;
-    this.pageControls = options.pageControls;
+    this.reader = options.reader;
     this.welcome = options.welcome;
+    this.welcomeStatus = options.welcomeStatus;
     this.documentName = options.documentName;
     this.pageInfo = options.pageInfo;
     this.prevPage = options.prevPage;
@@ -98,6 +104,7 @@ export class DocumentView {
     this.zoomValue = options.zoomValue;
     this.status = options.status;
     this.alert = options.alert;
+    this.alertText = options.alertText;
     this.pageViews = new PageViewManager(options.strip, {
       onMounted: (info) => this.emitMounted(info),
       onUnmounted: (page) => this.emitUnmounted(page),
@@ -108,15 +115,16 @@ export class DocumentView {
 
   setStatus(message: string): void {
     this.status.textContent = message;
+    this.welcomeStatus.textContent = message;
   }
 
   showAlert(message: string | undefined): void {
     if (message === undefined) {
       this.alert.hidden = true;
-      this.alert.textContent = '';
+      this.alertText.textContent = '';
       return;
     }
-    this.alert.textContent = message;
+    this.alertText.textContent = message;
     this.alert.hidden = false;
   }
 
@@ -130,6 +138,10 @@ export class DocumentView {
 
   getZoom(): number {
     return this.zoom;
+  }
+
+  getFitMode(): FitMode {
+    return this.fitMode;
   }
 
   getCurrentPage(): number {
@@ -172,6 +184,11 @@ export class DocumentView {
     return () => this.layoutListeners.delete(listener);
   }
 
+  onScroll(listener: () => void): () => void {
+    this.scrollListeners.add(listener);
+    return () => this.scrollListeners.delete(listener);
+  }
+
   onPageMounted(listener: (info: PageElementInfo) => void): () => void {
     this.mountedListeners.add(listener);
     return () => this.mountedListeners.delete(listener);
@@ -198,10 +215,9 @@ export class DocumentView {
     this.strip.style.setProperty('width', '0px');
     this.strip.style.setProperty('height', '0px');
     this.welcome.hidden = false;
-    this.zoomControls.hidden = true;
-    this.pageControls.hidden = true;
-    this.documentName.textContent = 'Ningún documento abierto';
-    this.setStatus('Elige un PDF para empezar');
+    this.reader.hidden = true;
+    this.documentName.textContent = '';
+    this.setStatus(NO_DOCUMENT_STATUS);
     this.emitDocument(undefined);
     return previousId;
   }
@@ -210,15 +226,13 @@ export class DocumentView {
     this.documentInfo = summary;
     this.geometry.reset();
     this.setStatus(preparingStatus(0, summary.pageCount));
-    this.zoom = fitWidthZoom(Math.max(320, this.stage.clientWidth), DEFAULT_PAGE_SIZE.widthPoints);
-    this.fitWidthMode = true;
     this.strip.hidden = false;
+    this.reader.hidden = false;
     this.welcome.hidden = true;
-    this.zoomControls.hidden = false;
-    this.pageControls.hidden = false;
-    this.documentName.textContent = `${summary.name} · ${summary.pageCount} ${
-      summary.pageCount === 1 ? 'página' : 'páginas'
-    }`;
+    this.fitMode = 'width';
+    this.zoom = this.fittedZoom(DEFAULT_PAGE_SIZE);
+    this.documentName.textContent = summary.name;
+    this.documentName.title = summary.name;
     const docId = summary.id;
     const cache = new ByteLruCache<number, RenderedPage>(
       CACHE_BYTES,
@@ -274,31 +288,18 @@ export class DocumentView {
     );
     if (Math.abs(target - this.zoom) < 0.0001) return;
     this.zoom = target;
-    this.fitWidthMode = false;
+    this.fitMode = 'none';
     this.rebuildLayout(anchor ?? centerPoint(this.stage));
   }
 
   fitWidth(page = this.currentPage): void {
     if (this.documentInfo === undefined || this.currentLayout === undefined) return;
-    const target = this.clampPage(page);
-    const pageWidth =
-      this.currentLayout.pages[target]?.widthPoints ?? this.geometry.sizeFor(target).widthPoints;
-    this.zoom = fitWidthZoom(Math.max(320, this.stage.clientWidth), pageWidth);
-    this.fitWidthMode = true;
-    this.rebuildLayout(centerPoint(this.stage));
+    this.fit('width', page);
   }
 
-  fitPage(page: number): void {
+  fitPage(page = this.currentPage): void {
     if (this.documentInfo === undefined || this.currentLayout === undefined) return;
-    const target = this.clampPage(page);
-    const size = this.geometry.sizeFor(target);
-    this.zoom = fitPageZoom(
-      Math.max(320, this.stage.clientWidth),
-      Math.max(1, this.stage.clientHeight),
-      size,
-    );
-    this.fitWidthMode = false;
-    this.rebuildLayout(centerPoint(this.stage));
+    this.fit('page', page);
   }
 
   scrollToPage(page: number): void {
@@ -384,16 +385,29 @@ export class DocumentView {
       }
       this.currentScheduler.update(needs);
     }
+    for (const listener of [...this.scrollListeners]) listener();
   }
 
   resize(): void {
     if (this.documentInfo === undefined || this.currentLayout === undefined) return;
-    if (this.fitWidthMode) {
-      const pageWidth =
-        this.currentLayout.pages[this.currentPage]?.widthPoints ??
-        this.geometry.sizeFor(this.currentPage).widthPoints;
-      this.zoom = fitWidthZoom(Math.max(320, this.stage.clientWidth), pageWidth);
-    }
+    this.zoom = this.fittedZoom(this.geometry.sizeFor(this.currentPage));
+    this.rebuildLayout(centerPoint(this.stage));
+  }
+
+  private viewport(): Viewport {
+    return {
+      width: Math.max(MIN_VIEWPORT_WIDTH, this.stage.clientWidth),
+      height: Math.max(1, this.stage.clientHeight),
+    };
+  }
+
+  private fittedZoom(size: PageSize): number {
+    return fitZoom(this.fitMode, this.viewport(), size, this.zoom);
+  }
+
+  private fit(mode: FitMode, page: number): void {
+    this.fitMode = mode;
+    this.zoom = this.fittedZoom(this.geometry.sizeFor(this.clampPage(page)));
     this.rebuildLayout(centerPoint(this.stage));
   }
 
@@ -439,7 +453,7 @@ export class DocumentView {
     }
     const selected = currentPageForScroll(this.currentLayout, this.stage.scrollTop);
     this.currentPage = selected;
-    this.pageInfo.textContent = `${selected + 1} / ${this.documentInfo.pageCount}`;
+    this.pageInfo.textContent = `${selected + 1} de ${this.documentInfo.pageCount}`;
     this.prevPage.disabled = selected <= 0;
     this.nextPage.disabled = selected >= this.documentInfo.pageCount - 1;
   }
@@ -453,7 +467,7 @@ export class DocumentView {
       !resetScroll && this.currentLayout !== undefined && anchorClient !== undefined
         ? captureAnchor(this.stage, this.currentLayout, anchorClient.clientX, anchorClient.clientY)
         : undefined;
-    const viewportWidth = Math.max(320, this.stage.clientWidth);
+    const viewportWidth = this.viewport().width;
     const layout = buildStripLayout(
       this.geometry.sizes(this.documentInfo.pageCount),
       this.zoom,
@@ -489,20 +503,8 @@ export class DocumentView {
 
   private applyGeometry(page: number, rendered: RenderedPage): void {
     if (this.documentInfo === undefined) return;
-    let changed = this.geometry.apply(page, rendered);
-    if (changed && this.fitWidthMode) {
-      const width = this.geometry.sizeFor(this.currentPage).widthPoints;
-      const nextZoom = zoomForArrivedGeometry(
-        true,
-        Math.max(320, this.stage.clientWidth),
-        width,
-        this.zoom,
-      );
-      if (Math.abs(nextZoom - this.zoom) > 0.0001) {
-        this.zoom = nextZoom;
-        changed = true;
-      }
-    }
-    if (changed) this.scheduleLayoutRebuild();
+    if (!this.geometry.apply(page, rendered)) return;
+    this.zoom = this.fittedZoom(this.geometry.sizeFor(this.currentPage));
+    this.scheduleLayoutRebuild();
   }
 }

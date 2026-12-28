@@ -1,4 +1,5 @@
 import { type Viewer, whenViewerReady } from './app.ts';
+import { needElement } from './dom.ts';
 import { type PageText, PageTextStore } from './page-text-source.ts';
 import { mergePageResults } from './search-results.ts';
 import {
@@ -42,47 +43,14 @@ function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError';
 }
 
-function installStyles(): void {
-  const link = document.createElement('link');
-  link.setAttribute('rel', 'stylesheet');
-  link.setAttribute('href', '/styles/search.css');
-  document.body.appendChild(link);
-}
-
 function initSearch(viewer: Viewer): void {
-  installStyles();
-  const toolbar = document.querySelector('.toolbar');
-  if (toolbar === null) return;
-
-  const group = document.createElement('div');
-  group.className = 'search-group';
-  group.setAttribute('role', 'search');
-  const input = document.createElement('input');
-  input.className = 'search-input';
-  input.setAttribute('type', 'search');
-  input.setAttribute('placeholder', 'Buscar en el documento');
-  input.setAttribute('aria-label', 'Buscar en el documento');
+  const input = needElement('search-input');
+  const clear = needElement('search-clear');
+  const navigation = needElement('search-navigation');
+  const count = needElement('search-count');
+  const previous = needElement('search-previous');
+  const next = needElement('search-next');
   input.setAttribute('maxlength', String(MAX_QUERY_LENGTH));
-  input.setAttribute('autocomplete', 'off');
-  input.setAttribute('spellcheck', 'false');
-  const count = document.createElement('span');
-  count.className = 'search-count';
-  count.setAttribute('aria-live', 'polite');
-  const previous = document.createElement('button');
-  previous.className = 'search-button';
-  previous.setAttribute('type', 'button');
-  previous.setAttribute('aria-label', 'Resultado anterior');
-  previous.setAttribute('title', 'Resultado anterior (Mayús+Intro)');
-  previous.textContent = '↑';
-  const next = document.createElement('button');
-  next.className = 'search-button';
-  next.setAttribute('type', 'button');
-  next.setAttribute('aria-label', 'Resultado siguiente');
-  next.setAttribute('title', 'Resultado siguiente (Intro)');
-  next.textContent = '↓';
-  group.append(input, count, previous, next);
-  toolbar.appendChild(group);
-  group.hidden = true;
 
   let store: PageTextStore | undefined;
   let debounceTimer = 0;
@@ -109,6 +77,7 @@ function initSearch(viewer: Viewer): void {
   }
 
   function updateCount(searchingText?: string): void {
+    navigation.hidden = activeQuery.length === 0;
     if (searchingText !== undefined) {
       count.textContent = searchingText;
       count.title = '';
@@ -226,6 +195,7 @@ function initSearch(viewer: Viewer): void {
     failedPages = 0;
     activeQuery = '';
     input.value = '';
+    clear.hidden = true;
     updateCount();
     renderAllHighlights();
   }
@@ -304,8 +274,17 @@ function initSearch(viewer: Viewer): void {
     }
   }
 
+  function clearSearch(): void {
+    input.value = '';
+    clear.hidden = true;
+    if (debounceTimer !== 0) window.clearTimeout(debounceTimer);
+    debounceTimer = 0;
+    void performSearch('');
+  }
+
   function scheduleSearch(): void {
     const query = input.value.trim();
+    clear.hidden = input.value.length === 0;
     if (debounceTimer !== 0) window.clearTimeout(debounceTimer);
     debounceTimer = window.setTimeout(() => {
       debounceTimer = 0;
@@ -318,12 +297,10 @@ function initSearch(viewer: Viewer): void {
     if (documentInfo === undefined) {
       store?.clear();
       store = undefined;
-      group.hidden = true;
       input.disabled = true;
       return;
     }
     store = new PageTextStore((path, signal) => viewer.request(path, signal), documentInfo.id);
-    group.hidden = false;
     input.disabled = false;
   }
 
@@ -340,13 +317,24 @@ function initSearch(viewer: Viewer): void {
   });
 
   input.addEventListener('input', scheduleSearch);
-  input.addEventListener('search', scheduleSearch);
+  clear.addEventListener('click', () => {
+    clearSearch();
+    input.focus();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'f') return;
+    if (viewer.getDocument() === undefined) return;
+    event.preventDefault();
+    viewer.panel.open();
+    input.focus();
+    input.select();
+  });
   input.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       event.preventDefault();
-      input.value = '';
-      input.blur();
-      void performSearch('');
+      event.stopPropagation();
+      clearSearch();
+      viewer.getStage().focus();
       return;
     }
     if (event.key === 'Enter') {

@@ -1,4 +1,5 @@
 import { whenViewerReady, type PageElementInfo, type Viewer } from './app.ts';
+import { needElement } from './dom.ts';
 import { PageTextStore } from './page-text-source.ts';
 import {
   normalizeSelection,
@@ -27,15 +28,7 @@ type DragState = {
   anchor: SelectionPoint | undefined;
 };
 
-function installStyles(): void {
-  const link = document.createElement('link');
-  link.setAttribute('rel', 'stylesheet');
-  link.setAttribute('href', '/styles/selection.css');
-  document.body.appendChild(link);
-}
-
 function initSelection(viewer: Viewer): void {
-  installStyles();
   const bar = document.createElement('div');
   bar.className = 'selection-bar';
   bar.hidden = true;
@@ -45,11 +38,9 @@ function initSelection(viewer: Viewer): void {
   copyButton.className = 'selection-copy';
   copyButton.setAttribute('type', 'button');
   copyButton.textContent = 'Copiar';
-  const hint = document.createElement('span');
-  hint.className = 'selection-bar-hint';
-  hint.textContent = 'Ctrl+C · Selección limitada a una página';
-  bar.append(information, copyButton, hint);
-  document.body.appendChild(bar);
+  copyButton.title = 'Copiar el texto seleccionado (Ctrl+C o Cmd+C)';
+  bar.append(information, copyButton);
+  needElement('reading').appendChild(bar);
 
   let store: PageTextStore | undefined;
   let activeDocumentId = '';
