@@ -108,8 +108,8 @@ export function bufferRows(
   rows: Iterator<Uint8Array>,
   rowBytes: number,
   height: number,
+  buffer = new Uint8Array(rowBytes * height),
 ): Uint8Array {
-  const buffer = new Uint8Array(rowBytes * height);
   for (let y = 0; y < height; y++) {
     const next = rows.next();
     if (next.done) throw new RasterError('La imagen no entrega todas sus filas');

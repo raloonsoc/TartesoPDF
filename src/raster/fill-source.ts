@@ -1,5 +1,5 @@
 import { clipCoverageAt, type Clip } from './clip-region.ts';
-import { lineMemory } from './line-memory.ts';
+import { lineMemory, maskRow } from './line-memory.ts';
 import { blendsPlainly, pixelMemory, pixelOperations } from './pixel-module.ts';
 import { compositePixel, type PaintOptions } from './composite.ts';
 import { rasterizeEdges, type CoverageSink, type WorkCharge } from './coverage.ts';
@@ -146,20 +146,6 @@ function weighRow(
   for (let column = from; column < to; column++) {
     running += rowCover[column] ?? 0;
     weights[column - from] = Math.min(running + (rowArea[column] ?? 0), 1);
-  }
-}
-
-function maskRow(
-  weights: Float32Array,
-  clip: Clip,
-  mask: Float32Array,
-  row: number,
-  from: number,
-  count: number,
-): void {
-  const start = (row - clip.maskTop) * clip.maskWidth + from - clip.maskLeft;
-  for (let index = 0; index < count; index++) {
-    weights[index] = (weights[index] ?? 0) * (mask[start + index] ?? 0);
   }
 }
 

@@ -52,6 +52,7 @@ const AREAS = {
     'draw-image-aligned',
     'aligned-lines',
     'image-module',
+    'footprint-module',
     'line-memory',
     'draw-image-covered',
     'draw-image-general',

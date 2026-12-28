@@ -44,11 +44,17 @@ pub fn surface(pixels: usize) -> &'static mut [u32] {
     unsafe { slice::from_raw_parts_mut(SURFACE_ADDRESS as *mut u32, pixels) }
 }
 
+pub fn surface_bytes(count: usize) -> &'static [u8] {
+    let length = count + SOURCE_PADDING;
+    assert!(length <= core::arch::wasm32::memory_size(0) * 65536 - SURFACE_ADDRESS);
+    unsafe { slice::from_raw_parts(SURFACE_ADDRESS as *const u8, length) }
+}
+
 pub struct ImageLines {
     pub total: &'static mut [v128],
     pub slots: [&'static mut [v128]; 2],
     pub spans: &'static [Span],
-    pub weights: &'static [f32],
+    pub weights: &'static mut [f32],
     pub source: &'static [u8],
 }
 
@@ -68,7 +74,7 @@ pub fn image_lines(count: usize, source_bytes: usize) -> ImageLines {
                 slice::from_raw_parts_mut((IMAGE_ADDRESS + 2 * row) as *mut v128, count),
             ],
             spans: slice::from_raw_parts(spans as *const Span, count),
-            weights: slice::from_raw_parts(weights as *const f32, count),
+            weights: slice::from_raw_parts_mut(weights as *mut f32, count),
             source: slice::from_raw_parts(source as *const u8, source_length),
         }
     }

@@ -1,3 +1,4 @@
+import type { Clip } from './clip-region.ts';
 import { type PixelMemory, SURFACE_ADDRESS } from './pixel-module.ts';
 
 const IMAGE_ADDRESS = 192 * 1024;
@@ -32,4 +33,18 @@ export function lineMemory(
     weights: new Float32Array(buffer, weights, count),
     source: new Uint8Array(buffer, source, sourceBytes),
   };
+}
+
+export function maskRow(
+  weights: Float32Array,
+  clip: Clip,
+  mask: Float32Array,
+  row: number,
+  from: number,
+  count: number,
+): void {
+  const start = (row - clip.maskTop) * clip.maskWidth + from - clip.maskLeft;
+  for (let index = 0; index < count; index++) {
+    weights[index] = (weights[index] ?? 0) * (mask[start + index] ?? 0);
+  }
 }

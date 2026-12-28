@@ -4,6 +4,7 @@ mod area;
 mod blend;
 mod contours;
 mod float;
+mod footprint;
 mod image;
 mod layout;
 mod outline;
@@ -12,6 +13,7 @@ mod row;
 mod stripes;
 
 use blend::{Ink, Target};
+use footprint::{Source, Step};
 use image::Line;
 use outline::Matrix;
 use stripes::Stripes;
@@ -175,7 +177,7 @@ pub extern "C" fn blend_bytes(
     row::blend_bytes(
         target,
         layout::row_bytes(capacity),
-        (masked != 0).then_some(weights),
+        (masked != 0).then_some(&*weights),
         opacity,
     );
 }
@@ -193,7 +195,44 @@ pub extern "C" fn merge_bytes(
     row::merge_bytes(
         target,
         layout::row_bytes(count),
-        (masked != 0).then_some(weights),
+        (masked != 0).then_some(&*weights),
         opacity,
     );
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn average(
+    capacity: usize,
+    count: usize,
+    width: usize,
+    height: usize,
+    channels: usize,
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+    u: f64,
+    v: f64,
+    color: u32,
+) {
+    let source = Source {
+        bytes: layout::surface_bytes(width * height * channels),
+        width,
+        height,
+        channels,
+        left,
+        top,
+        right,
+        bottom,
+    };
+    let lines = layout::image_lines(capacity, 0);
+    let outputs = lines.total[..count]
+        .iter_mut()
+        .zip(&mut lines.weights[..count]);
+    footprint::average(outputs, &source, &Step { a, b, c, d }, u, v, color);
 }

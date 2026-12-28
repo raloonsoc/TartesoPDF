@@ -28,6 +28,7 @@ export type PixelOperations = {
   readonly blendColors: Operation;
   readonly blendBytes: Operation;
   readonly mergeBytes: Operation;
+  readonly average: Operation;
 };
 
 export type PixelMemory = {
@@ -44,6 +45,13 @@ let compiled: WebAssembly.Module | undefined;
 
 export function createModulePixels(width: number, height: number): Uint8ClampedArray {
   const length = width * height * CHANNELS;
+  const target = createPixelMemory(length);
+  const pixels = new Uint8ClampedArray(target.memory.buffer, SURFACE_ADDRESS, length);
+  memories.set(pixels, target);
+  return pixels;
+}
+
+export function createPixelMemory(length: number): PixelMemory {
   const pages = Math.ceil((SURFACE_ADDRESS + length) / PAGE_BYTES);
   let memory: WebAssembly.Memory;
   try {
@@ -51,16 +59,14 @@ export function createModulePixels(width: number, height: number): Uint8ClampedA
   } catch (error) {
     throw new RasterError('No se pudo reservar la superficie de la página', { cause: error });
   }
-  const pixels = new Uint8ClampedArray(memory.buffer, SURFACE_ADDRESS, length);
-  memories.set(pixels, {
+  return {
     memory,
     verbs: new Uint8Array(memory.buffer, VERBS_ADDRESS, MAX_VERBS),
     points: new Float64Array(memory.buffer, POINTS_ADDRESS, MAX_COORDINATES),
     mask: new Float32Array(memory.buffer, MASK_ADDRESS, MAX_MASK_CELLS),
     clip: undefined,
     operations: undefined,
-  });
-  return pixels;
+  };
 }
 
 export function pixelMemory(surface: Surface): PixelMemory | undefined {
@@ -167,6 +173,7 @@ function instantiate(target: PixelMemory): PixelOperations {
     blendColors: operation(exports, 'blend_colors'),
     blendBytes: operation(exports, 'blend_bytes'),
     mergeBytes: operation(exports, 'merge_bytes'),
+    average: operation(exports, 'average'),
   };
 }
 
