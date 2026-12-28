@@ -5,6 +5,10 @@
   margin-block: 24px;
 }
 
+.rail:not(:has(.rail-chapter, .rail-mark)) {
+  visibility: hidden;
+}
+
 .rail-chapters,
 .rail-marks {
   position: absolute;
