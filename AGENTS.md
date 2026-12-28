@@ -22,6 +22,8 @@ Un solo paquete, sin dependencias en ejecución. **Una responsabilidad por módu
 
 Cada módulo se crea cuando llega su primera función; no se añaden módulos vacíos.
 
+Los bucles por píxel, muestra o bit están en Rust, en `rust/`, y se guardan compilados dentro del módulo de `src/` que los usa (`*-code.ts`). Tras cambiarlos, ejecuta `bun scripts/generate-rust-modules.ts`. El resto del motor se escribe en TypeScript ([ADR 0011](docs/adr/0011-bucles-criticos-en-rust-y-compilacion-anticipada.md)).
+
 ### Reglas de dependencias (obligatorias)
 
 - `cli -> render -> {cos, content, fonts, images, raster}`

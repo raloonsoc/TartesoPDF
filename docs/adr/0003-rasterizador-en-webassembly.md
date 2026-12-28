@@ -1,6 +1,6 @@
 # 0003. Cobertura en WebAssembly con un ensamblador propio
 
-- Estado: Aceptado
+- Estado: Aceptado. El ADR 0011 lleva la composición a un módulo en Rust
 - Fecha: 2026-12-27
 
 ## Contexto

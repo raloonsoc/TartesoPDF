@@ -1,6 +1,6 @@
 # 0001. Bun y un motor propio
 
-- Estado: Aceptado
+- Estado: Aceptado. El ADR 0011 añade Rust para los bucles críticos y la compilación anticipada
 - Fecha: 2026-12-26
 
 ## Contexto
