@@ -58,7 +58,7 @@ export function compileCalculatorFunction(
   }
   const source = document.readStream(stream, MAX_CALCULATOR_BYTES);
   chargeBudget(budget, 'bytes', source.length);
-  const program = parseAsFunctionWork(document, source);
+  const program = parseCalculatorProgram(source);
   chargeBudget(budget, 'instructions', program.length);
   const shape: Shape = { domain, range, inputCount, outputCount };
   const interpret = interpreter(document, program, shape);
@@ -93,15 +93,6 @@ export function compileCalculatorFunction(
       evaluator(count)(inputs, outputs, count);
     },
   };
-}
-
-function parseAsFunctionWork(document: CosDocument, source: Uint8Array): CalculatorProgram {
-  document.beginFunctionWork();
-  try {
-    return parseCalculatorProgram(source);
-  } finally {
-    document.endFunctionWork();
-  }
 }
 
 function compileOnce(
@@ -169,8 +160,7 @@ function executor(
           );
         }
       }
-      if (watched) runAsFunctionWork(document, instance, size);
-      else instance.run(size);
+      instance.run(size);
       if (watched) {
         unwatchedWork = 0;
         document.checkDeadline();
@@ -184,19 +174,6 @@ function executor(
       }
     }
   };
-}
-
-function runAsFunctionWork(
-  document: CosDocument,
-  instance: CalculatorInstance,
-  size: number,
-): void {
-  document.beginFunctionWork();
-  try {
-    instance.run(size);
-  } finally {
-    document.endFunctionWork();
-  }
 }
 
 function interpreter(document: CosDocument, program: CalculatorProgram, shape: Shape): Evaluator {

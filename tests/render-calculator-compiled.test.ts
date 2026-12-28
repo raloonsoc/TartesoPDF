@@ -72,19 +72,10 @@ describe('sombreado de función con PostScript compilado', () => {
   });
 });
 
-describe('plazo alargado de una página con funciones larguísimas', () => {
+describe('plazo de una página con funciones larguísimas', () => {
   const LONG = `{ pop ${'1.0001 mul 0.5 add '.repeat(20_000)} dup dup }`;
 
-  test('termina la función que no cabe en el plazo base', () => {
-    const document = openPage(shadingPage(LONG), {
-      parallel: false,
-      page: { maxMilliseconds: 100, maxFunctionMilliseconds: 60_000 },
-    });
-
-    expect(document.renderPage(0, 100).completion).toEqual({ kind: 'complete' });
-  }, 30_000);
-
-  test('sin pedir el plazo largo, la corta', () => {
+  test('corta la función que no cabe en él', () => {
     const document = openPage(shadingPage(LONG), {
       parallel: false,
       page: { maxMilliseconds: 100 },

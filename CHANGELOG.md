@@ -4,6 +4,8 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 
 ## [Sin publicar]
 
+## [0.1.0] - 2026-12-28
+
 ### Añadido
 
 - Navegar por el índice y seguir enlaces internos y enlaces web con confirmación.
@@ -11,13 +13,8 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 - Navegar por el documento con desplazamiento continuo, zoom y ajuste al ancho.
 - Buscar texto en todo el documento y resaltar coincidencias.
 - Seleccionar y copiar texto en orden de lectura.
-
-## [0.1.0] - 2026-12-28
-
-### Añadido
-
 - El README explica lo que ya hace el motor, y `docs/licencias-de-terceros.md` reúne las licencias de lo que va en el ejecutable.
-- El comando da 38 segundos a cada página, y hasta 84 a las que pasan su tiempo en funciones PostScript, que así terminan de dibujarse.
+- El comando da 84 segundos a cada página, para que las muy pesadas terminen de dibujarse.
 - Las funciones PostScript larguísimas de los sombreados se evalúan varias veces más deprisa, con el mismo color.
 - Las páginas que tardan más de 3 segundos se reparten entre varios núcleos, con el mismo dibujo byte a byte; las demás se siguen dibujando con uno.
 - Lee streams con los filtros ASCIIHex, ASCII85, RunLength y LZW, también encadenados y con sus nombres abreviados, y dibuja las imágenes en línea.

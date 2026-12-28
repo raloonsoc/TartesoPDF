@@ -12,7 +12,18 @@ El motor es código propio, sin paquetes de npm ni piezas de otros lectores de P
 | Noto Sans CJK y Noto Serif CJK | Chino, japonés y coreano sin incrustar | SIL OFL 1.1 | [`LICENSE-NotoSansCJK.txt`](../src/fonts/cjk/LICENSE-NotoSansCJK.txt), [`LICENSE-NotoSerifCJK.txt`](../src/fonts/cjk/LICENSE-NotoSerifCJK.txt) |
 | CMaps predefinidos de Adobe | Leer textos CJK | BSD de 3 cláusulas | [`LICENSE-cmap-resources.md`](../src/fonts/LICENSE-cmap-resources.md) |
 | Tablas de CID a Unicode de Adobe | Recuperar el texto CJK | BSD de 3 cláusulas | [`LICENSE-mapping-resources-pdf.txt`](../src/fonts/cid-unicode/LICENSE-mapping-resources-pdf.txt) |
+| Lista de glifos de Adobe (`agl-aglfn`) | Pasar de nombres de glifo a Unicode | BSD de 3 cláusulas | [`LICENSE-agl-aglfn.md`](../src/fonts/LICENSE-agl-aglfn.md) |
 | Tabla `dingbat-to-unicode` | Interpretar Wingdings, Webdings y similares | BSD de 2 cláusulas | [`LICENSE-dingbat-to-unicode.txt`](../src/fonts/LICENSE-dingbat-to-unicode.txt) |
+
+## Ideas de otros proyectos
+
+El motor no copia código de estos proyectos, pero sí usa ideas suyas, escritas de nuevo:
+
+| Proyecto | Idea | Licencia |
+|---|---|---|
+| [font-rs](https://github.com/raphlinus/font-rs) | Repartir el área que cubre cada arista entre los píxeles de su fila | Apache 2.0 |
+| [libjpeg-turbo](https://github.com/libjpeg-turbo/libjpeg-turbo) | Reducir una foto JPEG al descomprimirla, con una transformada inversa más pequeña | IJG, BSD de 3 cláusulas y zlib |
+| [OpenJPEG](https://github.com/uclouvain/openjpeg) | Descartar los niveles de resolución que no hacen falta en JPEG 2000 y guardar juntos los vecinos de cada coeficiente | BSD de 2 cláusulas |
 
 ## Datos medidos en otros lectores
 

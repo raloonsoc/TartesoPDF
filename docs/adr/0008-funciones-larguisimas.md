@@ -1,6 +1,6 @@
 # 0008. Dos plazos por página en el comando
 
-- Estado: Aceptado
+- Estado: Sustituido por el [ADR 0010](0010-un-solo-plazo-por-pagina.md)
 - Fecha: 2026-12-28
 
 ## Contexto
