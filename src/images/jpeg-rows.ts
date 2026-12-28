@@ -2,6 +2,7 @@ import { ImageError } from './image-error.ts';
 import { chooseChromaLayout, type ChromaLayout, convertYcc } from './jpeg-color.ts';
 import { BLOCK_SIDE } from './jpeg-coefficients.ts';
 import { idctBlock, idctReducedBlock } from './jpeg-idct.ts';
+import type { JpegModule } from './jpeg-module.ts';
 import type { JpegScale } from './jpeg-scale.ts';
 import { BLOCK_AREA } from './jpeg-scan-common.ts';
 import type { JpegFrame } from './jpeg-types.ts';
@@ -12,6 +13,7 @@ const MAX_CHANNEL = 255;
 export type JpegRowBuffers = {
   readonly frame: JpegFrame;
   readonly buffers: readonly Uint8Array[];
+  readonly module: JpegModule | undefined;
   clear(): void;
   putBlock(
     componentIndex: number,
@@ -23,7 +25,11 @@ export type JpegRowBuffers = {
   ): void;
 };
 
-export function createJpegRowBuffers(frame: JpegFrame, scale: JpegScale): JpegRowBuffers {
+export function createJpegRowBuffers(
+  frame: JpegFrame,
+  scale: JpegScale,
+  module?: JpegModule,
+): JpegRowBuffers {
   const buffers: Uint8Array[] = [];
   let totalBytes = 0;
   for (const [index, component] of frame.components.entries()) {
@@ -34,11 +40,12 @@ export function createJpegRowBuffers(frame: JpegFrame, scale: JpegScale): JpegRo
     if (!Number.isSafeInteger(totalBytes) || totalBytes > MAX_ROW_BUFFER_BYTES) {
       throw new ImageError('La imagen JPEG supera el tope de buffers de fila');
     }
-    buffers.push(new Uint8Array(size));
+    buffers.push(module?.planes[index] ?? new Uint8Array(size));
   }
   return {
     frame,
     buffers,
+    module,
     clear() {
       for (const buffer of buffers) buffer.fill(0);
     },
@@ -141,6 +148,15 @@ function convertRow(
   if (count === 1)
     return convertGrayRow(width, buffers.buffers[0], horizontalMaps[0], rowOffsets[0], localRow);
   if (count === 3) {
+    const { module } = buffers;
+    if (module !== undefined && !isRgbFrame(frame) && isRegular(layout)) {
+      return module.convertRow(
+        rowOffsets[0]?.[localRow] ?? 0,
+        rowOffsets[1]?.[localRow] ?? 0,
+        rowOffsets[2]?.[localRow] ?? 0,
+        layout.kind === 'halved',
+      );
+    }
     const output = new Uint8Array(width * 3);
     if (isRgbFrame(frame)) {
       convertRgbRow(width, output, buffers.buffers, horizontalMaps, rowOffsets, localRow);
@@ -158,6 +174,12 @@ function convertRow(
     convertRaw4Row(width, output, buffers.buffers, horizontalMaps, rowOffsets, localRow);
   }
   return output;
+}
+
+function isRegular(
+  layout: ChromaLayout | undefined,
+): layout is Exclude<ChromaLayout, { kind: 'mapped' }> {
+  return layout !== undefined && layout.kind !== 'mapped';
 }
 
 function isRgbFrame(frame: JpegFrame): boolean {

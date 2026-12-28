@@ -3,5 +3,9 @@
 version = 4
 
 [[package]]
+name = "tarteso-jpeg"
+version = "0.0.0"
+
+[[package]]
 name = "tarteso-pixels"
 version = "0.0.0"

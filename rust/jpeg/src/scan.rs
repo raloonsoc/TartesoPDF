@@ -1,0 +1,120 @@
+use crate::entropy::Reader;
+use crate::layout::{self, BLOCK_AREA, Component, Huffman, MAX_COMPONENTS, Scan, State};
+use crate::transform;
+
+const BLOCK_SIDE: usize = 8;
+const MAX_DC_CATEGORY: u32 = 16;
+const ZERO_RUN: u32 = 0xf0;
+const ZIGZAG: [u8; BLOCK_AREA] = [
+    0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20,
+    13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59,
+    52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
+];
+
+struct Plane {
+    component: Component,
+    dc: &'static Huffman,
+    ac: &'static Huffman,
+    quantization: &'static [u16; BLOCK_AREA],
+    samples: &'static mut [u8],
+    stride: usize,
+}
+
+impl Plane {
+    fn new(component: Component) -> Self {
+        let stride = component.blocks_wide as usize * BLOCK_SIDE;
+        let rows = component.vertical as usize * BLOCK_SIDE;
+        Self {
+            component,
+            dc: layout::huffman(component.dc_table),
+            ac: layout::huffman(component.ac_table),
+            quantization: layout::quantization(component.quantization),
+            samples: layout::bytes_mut(component.plane as usize, stride * rows),
+            stride,
+        }
+    }
+}
+
+pub fn decode_row(scan: &Scan, state: &mut State) -> Option<()> {
+    let count = scan.component_count as usize;
+    let mut planes: [Option<Plane>; MAX_COMPONENTS] = [const { None }; MAX_COMPONENTS];
+    for (plane, component) in planes.iter_mut().zip(&scan.components).take(count) {
+        *plane = Some(Plane::new(*component));
+    }
+    let data = layout::bytes(scan.data as usize, scan.data_length as usize);
+    let mut reader = Reader::new(data, state);
+    for column in 0..scan.mcu_columns as usize {
+        let interval = scan.restart_interval;
+        if interval > 0 && state.mcu_index > 0 && state.mcu_index % interval == 0 {
+            reader.restart()?;
+            state.predictors = [0; MAX_COMPONENTS];
+        }
+        for (plane, predictor) in planes.iter_mut().flatten().zip(&mut state.predictors) {
+            decode_unit(&mut reader, plane, predictor, column)?;
+        }
+        state.mcu_index += 1;
+    }
+    reader.store(state);
+    Some(())
+}
+
+fn decode_unit(
+    reader: &mut Reader,
+    plane: &mut Plane,
+    predictor: &mut i32,
+    column: usize,
+) -> Option<()> {
+    let across = plane.component.horizontal as usize;
+    for vertical in 0..plane.component.vertical as usize {
+        for horizontal in 0..across {
+            let mut block = [0i16; BLOCK_AREA];
+            let last = decode_block(reader, plane, predictor, &mut block)?;
+            let x = column * across + horizontal;
+            if x >= plane.component.blocks_wide as usize {
+                continue;
+            }
+            let start = vertical * BLOCK_SIDE * plane.stride + x * BLOCK_SIDE;
+            let samples = &mut plane.samples[start..];
+            if last == 0 {
+                transform::flat(block[0], plane.quantization[0], samples, plane.stride);
+            } else {
+                transform::inverse(&block, plane.quantization, samples, plane.stride);
+            }
+        }
+    }
+    Some(())
+}
+
+fn decode_block(
+    reader: &mut Reader,
+    plane: &Plane,
+    predictor: &mut i32,
+    block: &mut [i16; BLOCK_AREA],
+) -> Option<usize> {
+    let category = reader.symbol(plane.dc)?;
+    if category > MAX_DC_CATEGORY {
+        return None;
+    }
+    let value = *predictor + reader.extended(category)?;
+    block[0] = i16::try_from(value).ok()?;
+    *predictor = value;
+    let mut index = 1;
+    let mut last = 0;
+    while index < BLOCK_AREA {
+        let symbol = reader.symbol(plane.ac)?;
+        let size = symbol & 15;
+        if size == 0 {
+            if symbol != ZERO_RUN {
+                break;
+            }
+            index += 16;
+            continue;
+        }
+        index += (symbol >> 4) as usize;
+        let natural = *ZIGZAG.get(index)?;
+        block[natural as usize & (BLOCK_AREA - 1)] = reader.extended(size)? as i16;
+        last = index;
+        index += 1;
+    }
+    Some(last)
+}

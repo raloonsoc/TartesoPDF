@@ -1,11 +1,6 @@
-[package]
-name = "tarteso-pixels"
-version = "0.0.0"
-edition = "2024"
-publish = false
-
-[lib]
-crate-type = ["cdylib"]
+[workspace]
+resolver = "3"
+members = ["jpeg", "pixels"]
 
 [profile.release]
 opt-level = 3

@@ -11,7 +11,8 @@ import {
 import type { ImageExtent } from './image-extent.ts';
 import { allocateCoefficients, type CoefficientPlane, storeBlock } from './jpeg-coefficients.ts';
 import { decodeProgressiveScan } from './jpeg-progressive-scan.ts';
-import { createJpegRowBuffers, generateJpegRows } from './jpeg-rows.ts';
+import { type JpegModule, openJpegModule } from './jpeg-module.ts';
+import { createJpegRowBuffers, generateJpegRows, type JpegRowBuffers } from './jpeg-rows.ts';
 import { chooseJpegScale, fullScale, type JpegReduction, type JpegScale } from './jpeg-scale.ts';
 import { iterateBaselineBlocks } from './jpeg-scan.ts';
 import type { DecodeBudget, JpegFrame, JpegScan, JpegTables } from './jpeg-types.ts';
@@ -81,15 +82,46 @@ function* streamBaseline(
   header: ParsedJpegHeader,
   scale: JpegScale,
 ): Generator<Uint8Array, void, void> {
+  validateQuantizationTables(header.frame, header.tables);
+  const module = openJpegModule(data, header);
+  try {
+    yield* baselineRows(data, header, scale, module);
+  } finally {
+    module?.release();
+  }
+}
+
+function baselineRows(
+  data: Uint8Array,
+  header: ParsedJpegHeader,
+  scale: JpegScale,
+  module: JpegModule | undefined,
+): Generator<Uint8Array, void, void> {
+  const { frame } = header;
+  const buffers = createJpegRowBuffers(frame, scale, module);
+  let fillRow: ((mcuRow: number) => void) | undefined;
+  return generateJpegRows(frame, buffers, scale, (mcuRow) => {
+    if (fillRow === undefined) {
+      if (module?.decodeRow()) return;
+      fillRow = baselineRowFiller(data, header, buffers);
+      for (let row = 0; row < mcuRow; row++) fillRow(row);
+    }
+    fillRow(mcuRow);
+  });
+}
+
+function baselineRowFiller(
+  data: Uint8Array,
+  header: ParsedJpegHeader,
+  buffers: JpegRowBuffers,
+): (mcuRow: number) => void {
   const { frame, tables, firstScan: scan } = header;
-  validateQuantizationTables(frame, tables);
   const entropy = createEntropyState(data, scan.dataStart);
   const blocks = iterateBaselineBlocks(scan, frame, tables, entropy);
-  const buffers = createJpegRowBuffers(frame, scale);
   const blocksPerMcu = countBlocksPerMcu(scan, frame);
   const blocksPerRow = frame.mcuCols * blocksPerMcu;
   const interleaved = scan.components.length > 1;
-  yield* generateJpegRows(frame, buffers, scale, (mcuRow) => {
+  return (mcuRow) => {
     buffers.clear();
     for (let index = 0; index < blocksPerRow; index++) {
       const next = blocks.next();
@@ -107,7 +139,7 @@ function* streamBaseline(
         requireQuantization(component.quantizationId, tables),
       );
     }
-  });
+  };
 }
 
 function* streamCoefficients(
