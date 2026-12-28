@@ -37,13 +37,15 @@ export type OperatorBudget = {
   remaining: number;
   reported: boolean;
   readonly charge: ((units: number) => void) | undefined;
+  readonly stop?: (() => boolean) | undefined;
 };
 
 export function createOperatorBudget(
   limit = MAX_OPERATORS,
   charge?: (units: number) => void,
+  stop?: () => boolean,
 ): OperatorBudget {
-  return { limit, remaining: limit, reported: false, charge };
+  return { limit, remaining: limit, reported: false, charge, stop };
 }
 
 type OperandRing = {
@@ -214,6 +216,7 @@ function readWindow(reading: Reading, tokenizer: ContentTokenizer, final: boolea
     }
   };
 
+  if (budget.stop?.() === true) return STOPPED;
   if (resumable) skipPathRuns();
   for (;;) {
     const kind = nextContentToken(tokenizer);
@@ -258,6 +261,7 @@ function readWindow(reading: Reading, tokenizer: ContentTokenizer, final: boolea
           clearRing(ring);
           consume(operator, operands);
         }
+        if (budget.stop?.() === true) return STOPPED;
         if (!resumable) continue;
         resume = lexer.position;
         problems = recorder.problems.length;

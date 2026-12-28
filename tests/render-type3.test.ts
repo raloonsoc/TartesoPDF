@@ -72,7 +72,9 @@ test('los avances, Tc, Tw, Tz y Ts colocan cada glifo Type 3', () => {
 test('el modo de texto 3 no dibuja los glifos Type 3 pero conserva el texto', () => {
   const page = type3Page({ A: `1000 0 d0 ${SQUARE}` }, 'BT /T 40 Tf 3 Tr 10 10 Td (A) Tj ET');
   expect(renderSpec(page).colorAt(25, 25)).toEqual([...WHITE]);
-  expect(openPage(page).pageText(0).glyphs).toEqual([{ text: 'A', x: 10, y: 10, width: 40 }]);
+  expect(openPage(page).pageText(0).glyphs).toEqual([
+    { text: 'A', x: 10, y: 10, width: 40, height: 40, angle: 0 },
+  ]);
 });
 
 test('un modo de recorte no vacía el recorte con un glifo Type 3', () => {
@@ -91,8 +93,8 @@ test('el texto Type 3 sale con su Unicode y su posición sin duplicar el interio
     { objects: [[11, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']] },
   );
   expect(openPage(page).pageText(0).glyphs).toEqual([
-    { text: 'A', x: 20, y: 30, width: 10 },
-    { text: 'A', x: 30, y: 30, width: 10 },
+    { text: 'A', x: 20, y: 30, width: 10, height: 10, angle: 0 },
+    { text: 'A', x: 30, y: 30, width: 10, height: 10, angle: 0 },
   ]);
 });
 
