@@ -23,7 +23,8 @@ Los contenidos de hasta 64 MiB siguen como antes: se descomprimen enteros. Cuand
 - Un Form XObject enorme que se usa varias veces se descomprime cada vez.
 - Un content stream dañado y leído por partes solo se anota si `zlib` detecta el daño.
 - Los topes de operadores (268 millones) y glifos (33 millones, un millón por cadena) ya no protegen memoria, sino tiempo: son del orden de lo que cabe en el plazo de 25 s. La extracción de texto, que sí guarda cada glifo, sigue en un millón.
-- El tope de segmentos por trazado sube a 8 millones y sus coordenadas a 32 millones (256 MiB). Un trazo de más de 2 millones de verbos se traza por tandas, para que su contorno no ocupe gigabytes.
+- El tope de segmentos por trazado sube a 8 millones y sus coordenadas a 32 millones (256 MiB). El aplanado añade como mucho 8 millones de segmentos de curva; a partir de ahí usa cuerdas, y cobra su trabajo para que el plazo se mire mientras aplana.
+- Un trazo de más de 2 millones de puntos se aplana y se parte en guiones entero, pero su contorno se rasteriza por tandas que suman cobertura en una máscara, y se compone una sola vez: se conservan la fase, las uniones y los cierres sin que el contorno ocupe gigabytes.
 
 ## Formas diminutas
 

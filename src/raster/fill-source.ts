@@ -3,6 +3,7 @@ import { compositePixel, type PaintOptions } from './composite.ts';
 import { rasterizeEdges, type CoverageSink, type WorkCharge } from './coverage.ts';
 import { buildPathEdges } from './edges.ts';
 import type { FillRule } from './fill.ts';
+import { chargeFlattening } from './flatten.ts';
 import type { PixelSource } from './paint-source.ts';
 import type { Path } from './path.ts';
 import { RasterError } from './raster-error.ts';
@@ -22,7 +23,7 @@ export function fillPathWithSource(
   if (rule !== 'nonzero' && rule !== 'even-odd') {
     throw new RasterError(`Regla de relleno desconocida: ${String(rule)}`);
   }
-  const edges = buildPathEdges(path, surface.height);
+  const edges = buildPathEdges(path, surface.height, chargeFlattening(charge));
   if (edges.count === 0) return;
   const sink = sourceSink(surface, source, clip, paint, charge);
   rasterizeEdges(

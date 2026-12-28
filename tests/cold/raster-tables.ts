@@ -24,7 +24,7 @@ const AREAS = {
   'formas diminutas': ['tiny', 'speck', 'speck-area', 'thin-stroke'],
   'trazos y guiones': [
     'stroke',
-    'stroke-batches',
+    'stroke-mask',
     'dash',
     'dash-pattern',
     'dash-runs',
