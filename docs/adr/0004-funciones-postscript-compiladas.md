@@ -19,6 +19,15 @@ Una función de tipo 4 se evalúa una vez por píxel en un sombreado, y el fiche
 - **Lotes.** El módulo evalúa hasta 256 puntos por llamada; cuanto mayor es el programa, menor es el lote.
 - **Plazo.** Se comprueba entre las fases de la compilación y, al bajar el programa y generar el código, por trozos. Al ejecutar se comprueba antes y después de los lotes que suman al menos 4096 unidades de trabajo, de modo que los lotes pequeños no consultan el reloj uno a uno.
 
+## Funciones larguísimas (2026-12-28)
+
+- **El código se compila una vez.** El hilo principal pasa a los demás el `WebAssembly.Module` de cada función de al menos 4096 instrucciones (como mucho 8 por documento) y no reparte mientras compila. JavaScriptCore comparte así el código máquina: con una copia por hilo no cabe en la caché. `enigma` de la arena pasa de 171 a 42 s con los mismos cuatro carriles.
+- **Cuatro puntos intercalados** en los programas sin ramas de 4096 a 524 288 valores. Una cadena larga de operaciones dependientes está limitada por latencia, y el procesador no puede solapar solo un punto con el siguiente. Con el código compartido, `enigma` tarda 70 s con un carril, 48 con dos y 42 con cuatro; con seis u ocho el código pasa del límite de tamaño y vuelve a uno. Si no cabe, se compila de uno en uno.
+- **`sin`, `cos`, `ln` y `log` recuerdan** sus últimos resultados en 256 entradas por operación, comparando los bits del argumento: las órbitas que convergen repiten casi todos.
+- Descartado: SIMD, que exige un segundo generador de código, y dividir por una constante con multiplicación y desplazamiento, sin mejora medible.
+
+Medido con el binario compilado en un Apple M4 con carga de 10 a 14: son cifras orientativas.
+
 ## Límites
 
 - 2^21 instrucciones, 2^20 valores intermedios, 4 MiB de código por función y 12 MiB por módulo, y 16 cadenas de salida temprana.
@@ -27,4 +36,4 @@ Una función de tipo 4 se evalúa una vez por píxel en un sombreado, y el fiche
 ## Consecuencias
 
 - Un fallo del generador cambiaría colores sin avisar: un test compara la versión compilada con la interpretada, bit a bit, en miles de funciones generadas al azar.
-- **Varios workers (#32).** El `WebAssembly.Module` y sus datos (`CalculatorKernel`) se pueden enviar a un worker; cada instancia tiene su memoria y no hay estado global. Repartir las franjas no está implementado.
+- **Varios workers (#32).** El `WebAssembly.Module` y sus datos (`CalculatorKernel`) se pueden enviar a un worker; cada instancia tiene su memoria y no hay estado global. El reparto está en el ADR 0005, y los plazos de estas páginas, en el ADR 0008.

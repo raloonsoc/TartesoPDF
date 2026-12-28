@@ -2,7 +2,7 @@ import { type Graph, Node, operandsOf } from './calculator-graph.ts';
 import type { LoweredProgram } from './calculator-lowering.ts';
 import { findRuns } from './calculator-runs.ts';
 
-export const CHUNK_SIZE = 4096;
+const CHUNK_SIZE = 4096;
 const MAX_INLINE_DEPTH = 24;
 
 export type Item =
@@ -52,9 +52,14 @@ type Placement = {
   readonly sizes: Map<number, number>;
   readonly functions: Chunk[];
   readonly aliases: Map<number, number>;
+  readonly chunkSize: number;
 };
 
-export function layoutProgram(program: LoweredProgram, checkDeadline: () => void): Layout {
+export function layoutProgram(
+  program: LoweredProgram,
+  checkDeadline: () => void,
+  lanes = 1,
+): Layout {
   const graph = program.graph;
   const live = markLive(program);
   checkDeadline();
@@ -65,6 +70,7 @@ export function layoutProgram(program: LoweredProgram, checkDeadline: () => void
     sizes: new Map(),
     functions: [{ items: [], exits: false }],
     aliases: new Map(),
+    chunkSize: Math.floor(CHUNK_SIZE / lanes),
   };
   const body = placeProgram(placement, program);
   placement.functions[0] = { items: body, exits: false };
@@ -114,7 +120,7 @@ function split(placement: Placement, live: readonly number[], target: number, ex
   for (const id of live) total += sizeOf(placement, id);
   const first = exit === Exit.none ? -1 : (live[0] ?? -1);
   const exitOf = (id: number): Exit => (id === first ? Exit.first : exit);
-  if (total <= CHUNK_SIZE || live.length === 1) {
+  if (total <= placement.chunkSize || live.length === 1) {
     return live.map((id) => placeStatement(placement, id, target, exitOf(id)));
   }
   const calls: Item[] = [];
@@ -125,7 +131,7 @@ function split(placement: Placement, live: readonly number[], target: number, ex
     const id = live[position];
     const next = id === undefined ? 0 : sizeOf(placement, id);
     const boundary = !exits || placement.graph.branches.has(live[position - 1] ?? -1);
-    if (position > start && (id === undefined || (boundary && size + next > CHUNK_SIZE))) {
+    if (position > start && (id === undefined || (boundary && size + next > placement.chunkSize))) {
       const created = placement.functions.length;
       placement.functions.push({ items: [], exits });
       const items = live

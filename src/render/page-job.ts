@@ -1,3 +1,4 @@
+import type { CompiledKernels } from '../content/calculator-kernel-cache.ts';
 import type { DocumentLimits } from '../cos/document.ts';
 import type { PageLimits } from '../cos/budget.ts';
 
@@ -45,6 +46,7 @@ export type PageJob = {
   readonly pageLimits: PageLimits;
   readonly deadline: number;
   readonly cachedFonts: number;
+  readonly kernels: CompiledKernels;
   readonly stripeIndex: number;
   readonly stripeCount: number;
   readonly status: SharedArrayBuffer;
@@ -63,6 +65,8 @@ export function isPageJob(value: unknown): value is PageJob {
     value !== null &&
     'bytes' in value &&
     value.bytes instanceof Uint8Array &&
+    'kernels' in value &&
+    value.kernels instanceof Map &&
     'status' in value &&
     value.status instanceof SharedArrayBuffer &&
     'pixels' in value &&

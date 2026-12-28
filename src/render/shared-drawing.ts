@@ -1,4 +1,5 @@
 import { availableParallelism, totalmem } from 'node:os';
+import type { CompiledKernels } from '../content/calculator-kernel-cache.ts';
 import type { PageLimits } from '../cos/budget.ts';
 import type { DocumentLimits } from '../cos/document.ts';
 import { type PageReport, sharedNow } from './page-job.ts';
@@ -28,6 +29,7 @@ export type SharedPage = {
   readonly pageLimits: PageLimits;
   readonly remainingMilliseconds: () => number;
   readonly redecodedBytes: () => number;
+  readonly kernels: () => CompiledKernels;
 };
 
 export type SharedResult = PageReport & {

@@ -1,3 +1,4 @@
+import { compiledKernels } from '../content/calculator-kernel-cache.ts';
 import { createFontCache, type FontCache } from '../content/font-cache.ts';
 import { type PageText, readPageText } from '../content/page-text.ts';
 import { BudgetExhaustedError, PageBudget, type PageLimits } from '../cos/budget.ts';
@@ -11,7 +12,7 @@ import { type ParallelOptions, shareDrawing, type SharedDrawing } from './shared
 
 export type OpenedDocument = {
   readonly pageCount: number;
-  renderPage(index: number, longSidePixels: number): RenderPageResult;
+  renderPage(index: number, longSidePixels: number, limits?: PageLimits): RenderPageResult;
   pageText(index: number): PageText;
 };
 
@@ -54,8 +55,10 @@ export function openDocument(bytes: Uint8Array, options: OpenOptions = {}): Open
   let fonts = createFontCache(document);
   return {
     pageCount: pages.pageCount,
-    renderPage(index: number, longSidePixels: number): RenderPageResult {
-      const drawn = renderIndexedPage(source, index, longSidePixels, fonts);
+    renderPage(index: number, longSidePixels: number, limits?: PageLimits): RenderPageResult {
+      const page = { ...options.page, ...limits };
+      const paged = { ...source, options: { ...options, page } };
+      const drawn = renderIndexedPage(paged, index, longSidePixels, fonts);
       if (drawn.abandoned) fonts = createFontCache(document);
       return drawn.result;
     },
@@ -153,6 +156,7 @@ function renderIndexedPage(
           pageLimits: options.page ?? {},
           remainingMilliseconds: () => budget.remainingMilliseconds,
           redecodedBytes: () => budget.redecodedBytes,
+          kernels: () => compiledKernels(document),
         },
         options.parallel ?? {},
       );
@@ -166,7 +170,7 @@ function renderIndexedPage(
         if (drawn !== undefined) return { result: drawn, abandoned: false };
       }
       budget.watch(() => {
-        superseded = !paintFailed && helpers.takeOver();
+        superseded = !paintFailed && !budget.compiling && helpers.takeOver();
         return superseded;
       });
     }

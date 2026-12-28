@@ -1,4 +1,5 @@
 import { workerData } from 'node:worker_threads';
+import { adoptKernels } from '../content/calculator-kernel-cache.ts';
 import { createFontCache, MAX_CACHED_FONTS } from '../content/font-cache.ts';
 import { PageBudget } from '../cos/budget.ts';
 import { paintsRow, type Surface } from '../raster/surface.ts';
@@ -32,8 +33,10 @@ function drawStripes(job: PageJob, status: Int32Array, mustStop: () => boolean):
     },
   });
   if (mustStop()) return false;
+  adoptKernels(document, job.kernels);
+  const { maxFunctionMilliseconds: _decidedByTheCaller, ...pageLimits } = job.pageLimits;
   const budget = new PageBudget({
-    ...job.pageLimits,
+    ...pageLimits,
     maxMilliseconds: job.deadline - sharedNow(),
   });
   budget.watch(() => {

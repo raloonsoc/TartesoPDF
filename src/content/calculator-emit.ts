@@ -13,9 +13,9 @@ import {
   memory,
   op,
   RECORD,
+  recordOffset,
   reprOf,
   slotAddress,
-  VALUE_BYTES,
 } from './calculator-writer.ts';
 
 const MAX_MODULE_CODE_BYTES = 12 * 1024 * 1024;
@@ -39,6 +39,7 @@ export function emitFunctions(
       locals: [],
       localOf: new Map(),
       scratch: new Map(),
+      lane: 0,
     };
     emitItems(body, items, exits);
     if (position === 0) emitOutputs(body, outputs);
@@ -56,10 +57,12 @@ export function emitFunctions(
 }
 
 function emitOutputs(body: Body, outputs: readonly number[]): void {
-  outputs.forEach((output, position) => {
-    op(body, OPCODE.localGet, RECORD);
-    emitValue(body, output, 'f64');
-    memory(body, OPCODE.f64Store, (body.addresses.inputCount + position) * VALUE_BYTES);
+  forEachLane(body, () => {
+    outputs.forEach((output, position) => {
+      op(body, OPCODE.localGet, RECORD);
+      emitValue(body, output, 'f64');
+      memory(body, OPCODE.f64Store, recordOffset(body, body.addresses.inputCount + position));
+    });
   });
 }
 
@@ -94,8 +97,16 @@ function emitItems(body: Body, items: readonly Item[], returns: boolean): void {
     }
     const storage = body.layout.storage[item.id];
     if (storage !== Storage.local && storage !== Storage.slot) continue;
-    emitStore(body, item.id, () => emitCompute(body, item.id));
+    forEachLane(body, () => emitStore(body, item.id, () => emitCompute(body, item.id)));
   }
+}
+
+function forEachLane(body: Body, emit: () => void): void {
+  for (let lane = 0; lane < body.addresses.lanes; lane++) {
+    body.lane = lane;
+    emit();
+  }
+  body.lane = 0;
 }
 
 function emitBranch(body: Body, item: Extract<Item, { kind: 'branch' }>, returns: boolean): void {

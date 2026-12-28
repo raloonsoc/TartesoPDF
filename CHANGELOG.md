@@ -6,6 +6,8 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 
 ### Añadido
 
+- El comando da 38 segundos a cada página, y hasta 84 a las que pasan su tiempo en funciones PostScript, que así terminan de dibujarse.
+- Las funciones PostScript larguísimas de los sombreados se evalúan varias veces más deprisa, con el mismo color.
 - Las páginas que tardan más de 3 segundos se reparten entre varios núcleos, con el mismo dibujo byte a byte; las demás se siguen dibujando con uno.
 - Lee streams con los filtros ASCIIHex, ASCII85, RunLength y LZW, también encadenados y con sus nombres abreviados, y dibuja las imágenes en línea.
 - Abre PDFs bien formados y sin cifrar y cuenta sus páginas.

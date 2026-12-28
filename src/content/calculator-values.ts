@@ -11,10 +11,10 @@ import {
   memory,
   op,
   RECORD,
+  recordOffset,
   reprOf,
   scratch,
   slotAddress,
-  VALUE_BYTES,
 } from './calculator-writer.ts';
 
 export function emitStore(body: Body, id: number, compute: () => ValueType): void {
@@ -37,7 +37,7 @@ export function emitValue(body: Body, id: number, wanted: ValueType): void {
   }
   if (operation === Node.input) {
     op(body, OPCODE.localGet, RECORD);
-    memory(body, OPCODE.f64Load, (body.graph.left[id] ?? 0) * VALUE_BYTES);
+    memory(body, OPCODE.f64Load, recordOffset(body, body.graph.left[id] ?? 0));
     convert(body, 'f64', wanted);
     return;
   }

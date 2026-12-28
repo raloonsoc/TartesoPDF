@@ -10,6 +10,10 @@ export const VALUE_BYTES = 8;
 export type Addresses = {
   readonly inputCount: number;
   readonly slotBase: number;
+  readonly memoized: readonly string[];
+  readonly lanes: number;
+  readonly recordStride: number;
+  readonly slotStride: number;
 };
 
 export type Body = {
@@ -20,6 +24,7 @@ export type Body = {
   readonly locals: ValueType[];
   readonly localOf: Map<number, number>;
   readonly scratch: Map<string, number>;
+  lane: number;
 };
 
 export function reprOf(graph: Graph, id: number): ValueType {
@@ -69,16 +74,22 @@ export function convert(body: Body, from: ValueType, to: ValueType): void {
 }
 
 export function slotAddress(body: Body, id: number): number {
-  return body.addresses.slotBase + (body.layout.slotOf[id] ?? 0) * VALUE_BYTES;
+  const { slotBase, slotStride } = body.addresses;
+  return slotBase + body.lane * slotStride + (body.layout.slotOf[id] ?? 0) * VALUE_BYTES;
+}
+
+export function recordOffset(body: Body, value: number): number {
+  return body.lane * body.addresses.recordStride + value * VALUE_BYTES;
 }
 
 export function localFor(body: Body, id: number, type: ValueType): number {
   const root = body.layout.aliases.get(id) ?? id;
-  let local = body.localOf.get(root);
+  const key = root * body.addresses.lanes + body.lane;
+  let local = body.localOf.get(key);
   if (local === undefined) {
     body.locals.push(type);
     local = body.locals.length;
-    body.localOf.set(root, local);
+    body.localOf.set(key, local);
   }
   return local;
 }
