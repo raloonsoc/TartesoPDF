@@ -22,6 +22,7 @@ import type { PdfDictionary, PdfObject } from './objects.ts';
 import { PdfError, PdfOffsetError, PdfPasswordError } from './pdf-error.ts';
 import type { XrefLookup } from './xref-section.ts';
 
+const FIRST_CRYPT_FILTER_REVISION = 4;
 const EMPTY_PASSWORD = new Uint8Array();
 const MIN_CLASSIC_KEY_BITS = 40;
 const MAX_CLASSIC_KEY_BITS = 128;
@@ -56,7 +57,7 @@ export type EncryptionConfig = {
 
 export type OpenedStandardSecurity = {
   readonly config: EncryptionConfig;
-  readonly fileKey: Uint8Array;
+  readonly fileKey: Uint8Array | undefined;
   readonly encryptObjectNumber: number | undefined;
 };
 
@@ -81,11 +82,11 @@ export function openStandardSecurity(
   const permissions = readPermissions(dictionary, resolve);
   const config = parseConfig(dictionary, revision, encryptMetadata, resolve);
 
-  let fileKey: Uint8Array;
+  let fileKey: Uint8Array | undefined;
   if (revision <= 4) {
     const ownerValue = requireString(dictionary, 'O', CLASSIC_OWNER_LENGTH, resolve);
     const userValue = requireString(dictionary, 'U', CLASSIC_USER_LENGTH, resolve);
-    const derived = authenticateClassic({
+    fileKey = authenticateClassic({
       password: EMPTY_PASSWORD,
       ownerValue,
       userValue,
@@ -95,8 +96,6 @@ export function openStandardSecurity(
       keyBits: config.keyBits,
       encryptMetadata,
     });
-    if (derived === undefined) throw passwordRequiredError();
-    fileKey = derived;
   } else {
     const userValue = readModernHashString(dictionary, 'U', resolve);
     if (userValue === undefined) throw new PdfError('Falta /U en el diccionario de cifrado');
@@ -106,25 +105,34 @@ export function openStandardSecurity(
     const encryptedUserKey = requireString(dictionary, 'UE', MODERN_KEY_LENGTH, resolve);
     requireString(dictionary, 'OE', MODERN_KEY_LENGTH, resolve);
     const encryptedPermissions = requireString(dictionary, 'Perms', PERMISSIONS_LENGTH, resolve);
-    const derived = authenticateModern({
+    fileKey = authenticateModern({
       password: EMPTY_PASSWORD,
       revision,
       userValue,
       encryptedUserKey,
     });
-    if (derived === undefined) throw passwordRequiredError();
-    if (!validateModernPermissions(derived, encryptedPermissions, permissions, encryptMetadata)) {
+    if (
+      fileKey !== undefined &&
+      !validateModernPermissions(fileKey, encryptedPermissions, permissions, encryptMetadata)
+    ) {
       throw new PdfError(
         '/Perms no coincide con /P, /EncryptMetadata o el formato del documento cifrado',
       );
     }
-    fileKey = derived;
   }
+  if (fileKey === undefined && encryptsByDefault(config)) throw passwordRequiredError();
 
   return { config, fileKey, encryptObjectNumber: objectNumber };
 }
 
-function passwordRequiredError(): PdfPasswordError {
+function encryptsByDefault({ revision, cryptFilters, ...config }: EncryptionConfig): boolean {
+  if (revision < FIRST_CRYPT_FILTER_REVISION) return true;
+  return [config.streamFilterName, config.stringFilterName].some(
+    (name) => name !== 'Identity' && cryptFilters.get(name)?.kind !== 'identity',
+  );
+}
+
+export function passwordRequiredError(): PdfPasswordError {
   return new PdfPasswordError('El documento cifrado requiere una contraseña de usuario');
 }
 

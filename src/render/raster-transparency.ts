@@ -21,11 +21,13 @@ import {
   copyTransparencyRegion,
   createTransparencyBudget,
   MAX_TRANSPARENCY_DEPTH,
+  releaseTransparencyBytes,
   type TransparencyBudget,
   validateTransparencyLayer,
 } from '../raster/transparency.ts';
 import { Canvas } from './canvas.ts';
 import { translateClip } from './group-clip.ts';
+import { createMaskReservation, type MaskReservation, releaseMasks } from './mask-reservation.ts';
 import {
   createObjectScope,
   type ObjectScope,
@@ -46,6 +48,7 @@ export type FrameGroup = {
   readonly blendMode: RasterBlendMode;
   readonly softMask: SoftMaskHandle | undefined;
   readonly sourceShape: Uint8ClampedArray | undefined;
+  readonly reservedBytes: number;
 };
 
 export type Frame = {
@@ -60,6 +63,7 @@ export type Frame = {
   readonly coverage: Uint8ClampedArray | undefined;
   readonly group: FrameGroup | undefined;
   readonly object: ObjectScope;
+  readonly masks: MaskReservation;
 };
 
 export type SharedRenderState = {
@@ -130,6 +134,7 @@ export function createRootFrame(surface: Surface, originX: number, originY: numb
     coverage: undefined,
     group: undefined,
     object: createObjectScope(),
+    masks: createMaskReservation(),
   };
 }
 
@@ -229,6 +234,7 @@ export function beginTransparencyGroup(
   let knockoutEnabled = false;
   const needsCoverage = parent.knockout !== undefined || parent.coverage !== undefined;
   chargeLayerWork(state, width, height);
+  const availableBytes = state.transparencyBudget.remainingBytes;
   try {
     validateTransparencyLayer(width, height);
     if (request.isolated) {
@@ -264,6 +270,7 @@ export function beginTransparencyGroup(
       }
     }
   } catch (error) {
+    state.transparencyBudget.remainingBytes = availableBytes;
     throw rasterFailure(error, 'No se pudo crear el grupo de transparencia');
   }
   const clip = translateClip(parent.clip, {
@@ -283,12 +290,14 @@ export function beginTransparencyGroup(
     shape,
     coverage,
     object: createObjectScope(),
+    masks: createMaskReservation(),
     group: {
       isolated: request.isolated,
       opacity,
       blendMode,
       softMask: request.softMask,
       sourceShape: shape,
+      reservedBytes: availableBytes - state.transparencyBudget.remainingBytes,
     },
   });
 }
@@ -299,6 +308,7 @@ export function endTransparencyGroup(frames: Frame[], state: SharedRenderState):
   const parent = frames[frames.length - 1];
   if (child === undefined || parent === undefined) return;
   releaseObjectScope(child.object, state.backdropBudget);
+  releaseMasks(child.masks, state.transparencyBudget);
   if (child.canvas === undefined || parent.canvas === undefined || child.group === undefined) {
     return;
   }
@@ -329,6 +339,7 @@ export function endTransparencyGroup(frames: Frame[], state: SharedRenderState):
     throw rasterFailure(error, 'No se pudo componer el grupo de transparencia');
   } finally {
     child.canvas.release(state.clipBudget);
+    releaseTransparencyBytes(state.transparencyBudget, group.reservedBytes);
   }
 }
 
@@ -377,12 +388,14 @@ function createEmptyGroupFrame(
     shape: undefined,
     coverage: undefined,
     object: createObjectScope(),
+    masks: createMaskReservation(),
     group: {
       isolated: request.isolated,
       opacity,
       blendMode,
       softMask: request.softMask,
       sourceShape: undefined,
+      reservedBytes: 0,
     },
   };
 }

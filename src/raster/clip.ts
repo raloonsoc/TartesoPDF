@@ -7,8 +7,8 @@ import {
 } from './clip-bounds.ts';
 import {
   allocateMask,
-  chargeClipWork,
   type ClipBudget,
+  chargeClipWork,
   findRecent,
   forgetRecent,
   releaseMask,
@@ -30,7 +30,7 @@ import type { Path } from './path.ts';
 import { RasterError } from './raster-error.ts';
 import type { SurfaceSize } from './surface.ts';
 
-export const MAX_CLIP_PATH_SEGMENTS = 250_000;
+export const MAX_CLIP_PATH_SEGMENTS = 1 << 23;
 
 export type PathClip = {
   readonly clip: Clip;

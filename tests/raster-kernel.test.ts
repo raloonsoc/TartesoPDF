@@ -119,6 +119,24 @@ test('con más de 64 aristas en una fila la cobertura muestreada sigue a la refe
   }
 });
 
+test('una franja más fina que una muestra conserva su altura aunque se repita cientos de veces', () => {
+  const strip = (top: number, bottom: number): Point[] => [
+    [2, top],
+    [14, top],
+    [14, bottom],
+    [2, bottom],
+  ];
+  for (const [top, bottom] of [
+    [5.5, 5.52],
+    [5.01, 5.03],
+    [5.97, 6.01],
+  ] as const) {
+    const once = coverageOf(edgesOf([strip(top, bottom)]), false);
+    const repeated = coverageOf(edgesOf(Array(300).fill(strip(top, bottom))), false);
+    expect(largestDifference(once, repeated)).toBeLessThan(1e-9);
+  }
+});
+
 test('un relleno dentro de otro no altera las filas del de fuera', () => {
   const outer = edgesOf([polygon(5)]);
   const inner = edgesOf([polygon(7), polygon(4)]);

@@ -8,11 +8,12 @@ import {
   type CipherKind,
   type EncryptionConfig,
   openStandardSecurity,
+  passwordRequiredError,
 } from './encryption-dictionary.ts';
 import type { PdfDictionary, PdfObject } from './objects.ts';
 import { PdfError, PdfUnrecoverableError } from './pdf-error.ts';
-import { MAX_FILTERS } from './stream-decoder.ts';
 import { MAX_DECODED_STREAM_BYTES } from './stream-data.ts';
+import { MAX_FILTERS } from './stream-decoder.ts';
 import type { XrefLookup } from './xref-section.ts';
 
 const AES_STREAM_OVERHEAD_BYTES = 2 * AES_BLOCK_BYTES;
@@ -56,16 +57,19 @@ function checkDecryptedStreamSize(kind: CipherKind, length: number): void {
   }
 }
 
-function createHandler(config: EncryptionConfig, fileKey: Uint8Array): DocumentEncryption {
+function createHandler(
+  config: EncryptionConfig,
+  fileKey: Uint8Array | undefined,
+): DocumentEncryption {
   const decryptData = (
     kind: CipherKind,
     data: Uint8Array,
     objectNumber: number,
     generation: number,
   ): Uint8Array => {
+    if (kind === 'identity') return data;
+    if (fileKey === undefined) throw passwordRequiredError();
     switch (kind) {
-      case 'identity':
-        return data;
       case 'rc4': {
         const key =
           config.revision >= 5

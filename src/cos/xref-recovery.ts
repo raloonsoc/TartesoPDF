@@ -4,6 +4,7 @@ import { ObjectParser } from './object-parser.ts';
 import {
   asReference,
   containsStreamHeader,
+  createFailedReads,
   dictionaryType,
   findNextCandidate,
   isCatalog,
@@ -109,6 +110,7 @@ function scanObjects(
     remainingObjectStreamBytes: MAX_REBUILT_OBJECT_STREAM_BYTES,
     checkDeadline,
   };
+  const failures = createFailedReads(bytes);
   let position = 0;
 
   while (position < bytes.length) {
@@ -119,7 +121,7 @@ function scanObjects(
       position = scanTrailer(bytes, candidate, state);
       continue;
     }
-    const parsed = parseIndirect(bytes, candidate.headerStart);
+    const parsed = parseIndirect(bytes, candidate.headerStart, failures);
     if (parsed === undefined) {
       state.findings.damagedObjects.add(candidate.objectNumber);
       noteDamagedXrefStream(bytes, candidate.keywordEnd, state.findings);
@@ -169,7 +171,10 @@ function scanObjects(
       if (error instanceof PdfError) return undefined;
       throw error;
     }
-    if (!located.exact && containsStreamHeader(bytes, value.dataStart, located.objectEnd)) {
+    if (
+      !located.exact &&
+      containsStreamHeader(bytes, value.dataStart, located.objectEnd, failures)
+    ) {
       throw new PdfError(
         'La reconstrucción de la xref es ambigua: hay otro stream antes del cierre',
       );

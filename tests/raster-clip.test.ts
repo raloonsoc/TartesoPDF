@@ -7,8 +7,8 @@ import {
   MAX_CLIP_BUDGET_BYTES,
   openClipScope,
 } from '../src/raster/clip-budget.ts';
-import { ROW_FIELDS } from '../src/raster/clip-mask.ts';
 import { createFlood, floodClip, floodsClip, settleFlood } from '../src/raster/clip-flood.ts';
+import { ROW_FIELDS } from '../src/raster/clip-mask.ts';
 import type { Clip } from '../src/raster/clip-region.ts';
 import { drawImage, type RasterImage } from '../src/raster/draw-image.ts';
 import { fillPath } from '../src/raster/fill.ts';
@@ -303,9 +303,9 @@ describe('Recortes en raster', () => {
 
   test('el tope por recorte incluye los segmentos generados sin presupuesto de página', () => {
     const surface = createSurface(10, 10, WHITE);
-    const verbs = new Uint8Array(501).fill(PathVerb.quadratic);
+    const verbs = new Uint8Array(20_001).fill(PathVerb.quadratic);
     verbs[0] = PathVerb.move;
-    const points = new Float64Array(2002);
+    const points = new Float64Array(80_002);
     points[1] = -1;
     for (let i = 3; i < points.length; i += 4) {
       points[i] = -100000;

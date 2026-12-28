@@ -5,25 +5,25 @@ import { PdfError } from '../cos/pdf-error.ts';
 import { intersectPathClip } from '../raster/clip.ts';
 import { closeClipScope, openClipScope } from '../raster/clip-budget.ts';
 import { floodsClip } from '../raster/clip-flood.ts';
-import { isPlainPaint } from '../raster/composite.ts';
-import { createBackdropBudget } from '../raster/object-backdrop.ts';
 import { emptyClip, isEmptyClip } from '../raster/clip-region.ts';
+import { isPlainPaint } from '../raster/composite.ts';
 import type { WorkCharge } from '../raster/coverage.ts';
 import { fillPath as fillRasterPath } from '../raster/fill.ts';
 import { fillPathWithSource } from '../raster/fill-source.ts';
-import { transformPath } from '../raster/path.ts';
+import { createBackdropBudget } from '../raster/object-backdrop.ts';
+import { leadingPath, transformPath } from '../raster/path.ts';
 import { RasterError } from '../raster/raster-error.ts';
 import { fillSpeck } from '../raster/speck.ts';
 import { strokePath as strokeRasterPath } from '../raster/stroke.ts';
 import type { Surface } from '../raster/surface.ts';
 import { strokeThin } from '../raster/thin-stroke.ts';
 import { fillTiny, strokeTiny } from '../raster/tiny.ts';
+import { countPaint } from './dense-page.ts';
 import { type DetachedPainter, pixelSourceFor, type TilePainter } from './frame-paint.ts';
+import { releaseMasks, restoreMasks, saveMasks } from './mask-reservation.ts';
 import { beginObject, endObject, releaseObjectScope, suspendObject } from './object-scope.ts';
 import { paintBounds, pathRegion } from './paint-region.ts';
 import { PATH_VERB_WORK, showGlyphRun } from './raster-glyphs.ts';
-import { countPaint } from './dense-page.ts';
-import { leadingPath } from '../raster/path.ts';
 import { drawFrameImage } from './raster-images.ts';
 import { paintFrameShading } from './raster-shading.ts';
 import {
@@ -287,6 +287,7 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
         scope: openClipScope(state.clipBudget),
       });
       frame.ownsClipMask = false;
+      saveMasks(frame.masks);
     },
     restoreClip() {
       const frame = currentFrame(frames);
@@ -295,6 +296,7 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
       frame.clip = saved.clip;
       frame.ownsClipMask = saved.ownsClipMask;
       closeClipScope(state.clipBudget, saved.scope);
+      restoreMasks(frame.masks, state.transparencyBudget);
     },
     beginObject() {
       beginObject(currentFrame(frames).object);
@@ -323,6 +325,7 @@ function releaseTarget({ frames }: TargetState, state: SharedRenderState): void 
   for (const frame of frames) {
     frame.canvas?.release(state.clipBudget);
     releaseObjectScope(frame.object, state.backdropBudget);
+    releaseMasks(frame.masks, state.transparencyBudget);
   }
 }
 

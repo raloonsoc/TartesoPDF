@@ -11,8 +11,8 @@ import { createTransparentSurface, paintsRow, type Surface } from './surface.ts'
 
 export const MAX_TRANSPARENCY_DEPTH = 32;
 export const MAX_TRANSPARENCY_LAYER_PIXELS = 16_000_000;
-export const MAX_TRANSPARENCY_BUDGET_BYTES = 128 * 1024 * 1024;
-export const MAX_TRANSPARENCY_BUDGET_WORK = 128 * 1024 * 1024;
+export const MAX_TRANSPARENCY_BUDGET_BYTES = 256 * 1024 * 1024;
+export const MAX_TRANSPARENCY_BUDGET_WORK = 2 ** 33;
 
 export const CHANNELS = 4;
 export const MAX_CHANNEL = 255;
@@ -107,6 +107,10 @@ export function chargeTransparencyBudget(
   }
   budget.remainingBytes -= bytes;
   budget.remainingWork -= work;
+}
+
+export function releaseTransparencyBytes(budget: TransparencyBudget, bytes: number): void {
+  budget.remainingBytes = Math.min(MAX_TRANSPARENCY_BUDGET_BYTES, budget.remainingBytes + bytes);
 }
 
 export type LayerCompositeOptions = {

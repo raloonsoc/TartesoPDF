@@ -7,16 +7,17 @@ import {
   ifThen,
   type Local,
   type Node,
+  ret,
   select,
 } from '../wasm/instructions.ts';
-import { countUp } from './kernel-loops.ts';
-import { MAX_CROSSING_PAIRS } from './kernel-layout.ts';
 import { addSampleEdge, contributeEdge, distributePiece } from './kernel-area.ts';
+import { MAX_CROSSING_PAIRS } from './kernel-layout.ts';
+import { countUp } from './kernel-loops.ts';
 import { arrays, increment, state } from './kernel-state.ts';
 
 const HALF = 0.5;
 const ROW_SAMPLES = 16;
-const SAMPLE_HEIGHT = 1 / ROW_SAMPLES;
+const MAX_ROW_BREAKS = 32;
 
 function eachWinding(
   index: Local,
@@ -165,52 +166,104 @@ const processBand = defineFunction({
   },
 });
 
+const sampleLine = defineFunction({
+  name: 'sampleLine',
+  params: { rowCount: 'i32', centerY: 'f64', startT: 'f64', endT: 'f64' },
+  results: [],
+  locals: { index: 'i32', edge: 'i32', count: 'i32', winding: 'i32', before: 'i32' },
+  body: ({ rowCount, centerY, startT, endT, index, edge, count, winding, before }) => [
+    count.set(i32.const(0)),
+    countUp(index, i32.const(0), rowCount.get, () => [
+      edge.set(arrays.rowEdges.get(index.get)),
+      ifThen(
+        i32.and(
+          f64.le(arrays.y0.get(edge.get), centerY.get),
+          f64.lt(centerY.get, arrays.y1.get(edge.get)),
+        ),
+        [
+          arrays.bandEdges.set(count.get, edge.get),
+          arrays.keys.set(count.get, call('edgeXAt', [edge.get, centerY.get])),
+          increment(count),
+        ],
+      ),
+    ]),
+    ifThen(i32.eqz(count.get), [ret()]),
+    call('charge', [count.get]),
+    call('sortBand', [count.get]),
+    eachWinding(index, edge, winding, before, count.get, (sign) =>
+      call(addSampleEdge.name, [index.get, startT.get, endT.get, sign]),
+    ),
+  ],
+});
+
+const collectBreaks = defineFunction({
+  name: 'collectBreaks',
+  params: { eventCount: 'i32', top: 'f64' },
+  results: ['i32'],
+  locals: { index: 'i32', known: 'i32', count: 'i32', y: 'f64' },
+  body: ({ eventCount, top, index, known, count, y }) => [
+    arrays.splitYs.set(i32.const(0), top.get),
+    count.set(i32.const(1)),
+    countUp(index, i32.const(0), eventCount.get, (next) => [
+      y.set(arrays.eventY.get(index.get)),
+      countUp(known, i32.const(0), count.get, () => [
+        brIf(next, f64.eq(arrays.splitYs.get(known.get), y.get)),
+      ]),
+      ifThen(i32.geS(count.get, i32.const(MAX_ROW_BREAKS)), [ret(i32.const(1))]),
+      arrays.splitYs.set(count.get, y.get),
+      increment(count),
+    ]),
+    call('sortSplits', [count.get]),
+    count.get,
+  ],
+});
+
 const sampleRow = defineFunction({
   name: 'sampleRow',
-  params: { rowCount: 'i32', row: 'f64' },
+  params: { rowCount: 'i32', eventCount: 'i32', row: 'f64' },
   results: [],
   locals: {
+    breaks: 'i32',
+    band: 'i32',
     sample: 'i32',
-    index: 'i32',
-    edge: 'i32',
-    count: 'i32',
-    winding: 'i32',
-    before: 'i32',
-    centerY: 'f64',
+    samples: 'i32',
+    from: 'f64',
+    to: 'f64',
+    height: 'f64',
     startT: 'f64',
-    endT: 'f64',
   },
-  body: ({ rowCount, row, sample, index, edge, count, winding, before, centerY, startT, endT }) => [
-    countUp(sample, i32.const(0), i32.const(ROW_SAMPLES), (next) => [
-      centerY.set(
-        f64.add(
-          row.get,
-          f64.mul(f64.add(f64.convertI32(sample.get), f64.const(HALF)), f64.const(SAMPLE_HEIGHT)),
-        ),
+  body: ({
+    rowCount,
+    eventCount,
+    row,
+    breaks,
+    band,
+    sample,
+    samples,
+    from,
+    to,
+    height,
+    startT,
+  }) => [
+    breaks.set(call(collectBreaks.name, [eventCount.get, row.get])),
+    arrays.splitYs.set(breaks.get, f64.add(row.get, f64.const(1))),
+    countUp(band, i32.const(0), breaks.get, () => [
+      from.set(arrays.splitYs.get(band.get)),
+      to.set(arrays.splitYs.get(i32.add(band.get, i32.const(1)))),
+      samples.set(
+        i32.truncSatF64(f64.ceil(f64.mul(f64.sub(to.get, from.get), f64.const(ROW_SAMPLES)))),
       ),
-      startT.set(f64.mul(f64.convertI32(sample.get), f64.const(SAMPLE_HEIGHT))),
-      endT.set(f64.add(startT.get, f64.const(SAMPLE_HEIGHT))),
-      count.set(i32.const(0)),
-      countUp(index, i32.const(0), rowCount.get, () => [
-        edge.set(arrays.rowEdges.get(index.get)),
-        ifThen(
-          i32.and(
-            f64.le(arrays.y0.get(edge.get), centerY.get),
-            f64.lt(centerY.get, arrays.y1.get(edge.get)),
-          ),
-          [
-            arrays.bandEdges.set(count.get, edge.get),
-            arrays.keys.set(count.get, call('edgeXAt', [edge.get, centerY.get])),
-            increment(count),
-          ],
-        ),
+      height.set(f64.div(f64.sub(to.get, from.get), f64.convertI32(samples.get))),
+      from.set(f64.sub(from.get, row.get)),
+      countUp(sample, i32.const(0), samples.get, () => [
+        startT.set(f64.add(from.get, f64.mul(f64.convertI32(sample.get), height.get))),
+        call(sampleLine.name, [
+          rowCount.get,
+          f64.add(row.get, f64.add(startT.get, f64.mul(height.get, f64.const(HALF)))),
+          startT.get,
+          f64.add(startT.get, height.get),
+        ]),
       ]),
-      brIf(next, i32.eqz(count.get)),
-      call('charge', [count.get]),
-      call('sortBand', [count.get]),
-      eachWinding(index, edge, winding, before, count.get, (sign) =>
-        call(addSampleEdge.name, [index.get, startT.get, endT.get, sign]),
-      ),
     ]),
   ],
 });
@@ -221,5 +274,7 @@ export const sweepFunctions = [
   processSubBand,
   processBand,
   addSampleEdge,
+  sampleLine,
+  collectBreaks,
   sampleRow,
 ];

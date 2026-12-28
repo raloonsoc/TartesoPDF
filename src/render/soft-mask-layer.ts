@@ -11,10 +11,12 @@ import {
 } from '../raster/surface.ts';
 import {
   chargeTransparencyBudget,
+  releaseTransparencyBytes,
   type TransparencyBudget,
   validateTransparencyLayer,
 } from '../raster/transparency.ts';
 import type { DetachedPaint, DetachedPainter } from './frame-paint.ts';
+import { replaceMask } from './mask-reservation.ts';
 import {
   chargeLayerWork,
   clampUnit,
@@ -59,10 +61,11 @@ export function createSoftMask(
   const width = right - left;
   const height = bottom - top;
   chargeLayerWork(state, width, height);
+  const budget = state.transparencyBudget;
+  const layerBytes = width * height * CHANNELS;
   let maskSurface: Surface;
   try {
-    const pixels = validateTransparencyLayer(width, height);
-    chargeMaskBudget(state.transparencyBudget, pixels);
+    chargeMaskBudget(budget, validateTransparencyLayer(width, height));
     maskSurface =
       options.kind === 'alpha'
         ? createTransparentSurface(width, height)
@@ -75,6 +78,7 @@ export function createSoftMask(
   try {
     painted = paintDetached(maskSurface, left, top, paintMask);
   } catch (error) {
+    releaseTransparencyBytes(budget, 2 * layerBytes);
     throw rasterFailure(error, 'No se pudo dibujar la máscara suave');
   }
   const { clip } = painted;
@@ -99,6 +103,8 @@ export function createSoftMask(
       values[index] = value;
     }
   }
+  releaseTransparencyBytes(budget, layerBytes);
+  replaceMask(frame.masks, budget, layerBytes);
   const handle: SoftMaskHandle = { kind: 'soft-mask' };
   state.masks.set(handle, { left, top, width, height, values, outside });
   return handle;

@@ -4,9 +4,9 @@ import { PdfError } from '../cos/pdf-error.ts';
 import { CHANNEL_MAX, toChannel, writeRgb } from './color-space.ts';
 import { IDENTITY, invert, type Matrix } from './matrix.ts';
 import { compileFunction } from './pdf-function.ts';
-import { backgroundSample, outsideShadingBBox } from './shading-sample.ts';
 import type { ParametricShading, ShadingHeader } from './shading.ts';
 import { readFixedNumbers } from './shading-entries.ts';
+import { backgroundSample, outsideShadingBBox } from './shading-sample.ts';
 
 export function resolveParametricShading(
   document: CosDocument,
@@ -274,8 +274,10 @@ function locateRadialShading(
       const root = Math.sqrt(discriminant);
       const first = (-b - root) / (2 * a);
       const second = (-b + root) / (2 * a);
-      s = Math.max(first, second);
+      const largest = Math.max(first, second);
+      s = paintsCircle(shading, largest, r0, dr) ? largest : Math.min(first, second);
     }
+    if (r0 + s * dr < 0) return fallback(shading, out, offset, allowBackground);
   }
   const t0 = shading.domain[0] ?? 0;
   const t1 = shading.domain[1] ?? 1;
@@ -291,6 +293,12 @@ function locateRadialShading(
   }
   shading.inputs[0] = parameter;
   return true;
+}
+
+function paintsCircle(shading: ParametricShading, s: number, r0: number, dr: number): boolean {
+  if (r0 + s * dr < 0) return false;
+  if (s < 0) return shading.extend[0];
+  return s <= 1 || shading.extend[1];
 }
 
 function skip(out: Float64Array, offset: number): false {

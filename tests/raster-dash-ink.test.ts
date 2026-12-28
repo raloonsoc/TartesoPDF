@@ -224,7 +224,7 @@ describe('topes de los guiones', () => {
   test.each([0.124, 0.125, 0.5])(
     'al agotarse con un periodo de %p px conserva la proporción',
     (period) => {
-      const longLine = polyline([0, 20], [300_000 * period, 20]);
+      const longLine = polyline([0, 20], [1_200_000 * period, 20]);
       expectRowInk(stroke(longLine, style([period / 2, period / 2])), 20, 0.5);
     },
   );
@@ -232,7 +232,7 @@ describe('topes de los guiones', () => {
   test('cuentan los guiones emitidos aunque un tramo denso haya movido la fase', () => {
     const verbs: number[] = [];
     const points: number[] = [];
-    for (let copy = 0; copy < 5300; copy++) {
+    for (let copy = 0; copy < 10_600; copy++) {
       verbs.push(PathVerb.move, PathVerb.line, PathVerb.line);
       points.push(0, 0, 6, 0, 6, 2);
     }
@@ -251,7 +251,7 @@ describe('topes de los guiones', () => {
         charged += units;
       },
     );
-    expect(charged).toBeLessThan(5_000_000);
+    expect(charged).toBeLessThan(10_000_000);
   });
 
   test('un patrón larguísimo sobre muchos vértices no cuesta su producto', () => {
@@ -334,4 +334,20 @@ test('en una superficie por franjas los guiones finos solo se pintan en las fila
   expect(ink(striped, 20, 24)).toBeGreaterThan(0);
   expect(ink(whole, 20, 40)).toBeGreaterThan(0);
   expect(ink(striped, 20, 40)).toBe(0);
+});
+
+test('seiscientos mil guiones visibles se dibujan uno a uno', () => {
+  const rows = 6000;
+  const commands = Array.from({ length: rows }, (_, row): readonly Point[] => [
+    [0, (row % 100) + 0.5],
+    [200, (row % 100) + 0.5],
+  ]);
+  const path: Path = {
+    verbs: Uint8Array.from(commands.flatMap(() => [PathVerb.move, PathVerb.line])),
+    points: Float64Array.from(commands.flat(2)),
+  };
+  const surface = stroke(path, style([1, 1], 'butt', 1), IDENTITY, 200, 100);
+
+  expect(ink(surface, 10, 50)).toBeCloseTo(1, 2);
+  expect(ink(surface, 11, 50)).toBeCloseTo(0, 2);
 });

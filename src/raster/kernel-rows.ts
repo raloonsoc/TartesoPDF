@@ -10,8 +10,8 @@ import {
   type Node,
   ret,
 } from '../wasm/instructions.ts';
-import { countUp, whileTrue } from './kernel-loops.ts';
 import { ARRAY_NAMES, MAX_CROSSING_PAIRS } from './kernel-layout.ts';
+import { countUp, whileTrue } from './kernel-loops.ts';
 import { arrayBase, arrays, increment, isFinite64, state } from './kernel-state.ts';
 import { STRIPE_SHIFT } from './surface.ts';
 
@@ -286,7 +286,7 @@ const nextRow = defineFunction({
             ]),
             ifThen(
               fallback.get,
-              [call('sampleRow', [rowCount.get, top.get])],
+              [call('sampleRow', [rowCount.get, eventCount.get, top.get])],
               [
                 eventIndex.set(i32.const(0)),
                 bandY.set(top.get),
