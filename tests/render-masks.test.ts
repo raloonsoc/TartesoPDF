@@ -174,23 +174,29 @@ test('una máscara no admitida anota un problema y no se dibuja como opaca', () 
   expectRgb(wrongSpaceResult.surface, 30, 20, 0, 0, 255);
 });
 
-test('un /Mask stream que no es ImageMask no se pinta', () => {
-  const notImageMask = buildMaskPdf({
+test.each([
+  { name: 'sin /Decode', decode: '', opacities: [0, 85, 170, 255] },
+  { name: 'con /Decode [1 0]', decode: ' /Decode [1 0]', opacities: [255, 170, 85, 0] },
+])('una /Mask gris de 8 bits sin /ImageMask $name da la opacidad', ({ decode, opacities }) => {
+  const bytes = buildMaskPdf({
     baseDictionary:
-      '/Type /XObject /Subtype /Image /Width 2 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Mask 5 0 R',
+      '/Type /XObject /Subtype /Image /Width 4 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Mask 5 0 R',
+    baseData: Uint8Array.of(255, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0),
     extraObjects: [
       [
         5,
         imageStream(
-          '/Type /XObject /Subtype /Image /Width 2 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8',
-          Uint8Array.of(0, 255),
+          `/Type /XObject /Subtype /Image /Width 4 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8${decode}`,
+          Uint8Array.of(0, 85, 170, 255),
         ),
       ],
     ],
   });
-  const notImageMaskResult = openDocument(notImageMask).renderPage(0, 40);
-  expect(notImageMaskResult.problemCount).toBe(1);
-  expectRgb(notImageMaskResult.surface, 10, 20, 0, 0, 255);
+  const result = openDocument(bytes).renderPage(0, 40);
+  expect(result.problemCount).toBe(0);
+  for (const [index, alpha] of opacities.entries()) {
+    expectRgb(result.surface, index * 10 + 5, 20, alpha, 0, 255 - alpha);
+  }
 });
 
 test('un /SMask sigue la orientación de la imagen al girarla', () => {

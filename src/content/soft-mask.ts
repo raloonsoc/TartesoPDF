@@ -241,9 +241,9 @@ function readBackdropColor(
   if (value.items.length !== count) {
     addProblem(
       recorder,
-      `El número de componentes de /BC no coincide con el espacio de la máscara /${name}`,
+      `El número de componentes de /BC no coincide con el espacio de la máscara /${name}; se usa el negro`,
     );
-    return undefined;
+    return BLACK;
   }
   const components = new Float64Array(count);
   for (let index = 0; index < count; index++) {

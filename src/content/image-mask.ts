@@ -32,10 +32,29 @@ export function readImageMasks(
 ): ImageMaskSet | undefined {
   const softEntry = softMaskEntry(document, dictionary);
   if (softEntry !== undefined) {
-    return readSoftMask(document, baseStream, softEntry, baseComponents, resources, budget);
+    return readSoftMask(
+      document,
+      baseStream,
+      softEntry,
+      '/SMask',
+      baseComponents,
+      resources,
+      budget,
+    );
   }
   const maskEntry = dictionary.entries.get('Mask');
   if (maskEntry === undefined || isColorKey(document, maskEntry)) return undefined;
+  if (isGrayImageMask(document, maskEntry, resources)) {
+    return readSoftMask(
+      document,
+      baseStream,
+      maskEntry,
+      '/Mask',
+      baseComponents,
+      resources,
+      budget,
+    );
+  }
   const stencil = readStencilMask(document, baseStream, maskEntry, budget);
   return { ...stencil, matte: undefined, declared: stencil };
 }
@@ -63,7 +82,7 @@ export function readStencilSoftMask(
   try {
     const entry = softMaskEntry(document, stream.dictionary);
     if (entry === undefined) return { mask: undefined, problem: undefined };
-    const mask = readSoftMask(document, stream, entry, 1, resources, budget);
+    const mask = readSoftMask(document, stream, entry, '/SMask', 1, resources, budget);
     requireEveryRow(document, mask);
     return { mask, problem: undefined };
   } catch (error) {
@@ -94,11 +113,12 @@ function readSoftMask(
   document: CosDocument,
   baseStream: PdfStream,
   entry: PdfObject,
+  label: '/SMask' | '/Mask',
   baseComponents: number,
   resources: PdfDictionary | undefined,
   budget: JpxBudget,
 ): ImageMaskSet {
-  const stream = resolveMaskStream(document, baseStream, entry, '/SMask');
+  const stream = resolveMaskStream(document, baseStream, entry, label);
   rejectNestedMasks(document, stream, baseStream);
   const dictionary = stream.dictionary;
   validateMaskSubtype(document, dictionary, '/SMask');
@@ -107,7 +127,15 @@ function readSoftMask(
   }
   const size = readImageDimensions(document, dictionary, '/SMask');
   if (isJpxStream(document, dictionary)) {
-    const source = readJpxSource(document, stream, DEVICE_GRAY, budget, true);
+    const ownSpace = label === '/Mask' && !dictionary.entries.has('ColorSpace');
+    const source = readJpxSource(
+      document,
+      stream,
+      ownSpace ? undefined : DEVICE_GRAY,
+      budget,
+      true,
+    );
+    if (source.space !== DEVICE_GRAY) throw new PdfError('/Mask sin /ImageMask debe ser gris');
     const decode = dictionary.entries.has('ColorSpace')
       ? readDecodeArray(document, dictionary, [0, 1])
       : [0, 1];
@@ -170,6 +198,20 @@ function readStencilMask(
   const { width, height } = stencil;
   const problem = stencil.problem ?? '/Mask de imagen: se ignora su /SMask';
   return { width, height, problem, rows: () => stencil.rows() };
+}
+
+function isGrayImageMask(
+  document: CosDocument,
+  entry: PdfObject,
+  resources: PdfDictionary | undefined,
+): boolean {
+  const stream = document.resolve(entry);
+  if (stream === null || typeof stream !== 'object' || stream.kind !== 'stream') return false;
+  if (isStencilImage(document, stream.dictionary)) return false;
+  const space = stream.dictionary.entries.get('ColorSpace');
+  if (space === undefined) return isJpxStream(document, stream.dictionary);
+  const colorSpace = resolveColorSpace(document, resources, space, false);
+  return colorSpace.kind === 'supported' && isGray(colorSpace.space);
 }
 
 function resolveMaskStream(
