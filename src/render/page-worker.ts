@@ -58,7 +58,7 @@ function drawStripes(job: PageJob, status: Int32Array, mustStop: () => boolean):
     if (result.completion.exhausted !== 'time') return false;
     Atomics.store(status, PARTIAL_SLOT, 1);
   }
-  copyStripes(result.surface, job.pixels);
+  copyStripes(result.surface, job.sharedPixels);
   if (job.stripeIndex > 0) return true;
   return writeReport(job.report, {
     problems: result.problems,

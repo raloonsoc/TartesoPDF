@@ -581,7 +581,7 @@ describe('dibujo repartido entre varios núcleos', () => {
       stripeIndex: 0,
       stripeCount: 1,
       status,
-      pixels,
+      sharedPixels: pixels,
       report: new SharedArrayBuffer(REPORT_BYTES),
     };
     const slots = new Int32Array(status);
@@ -687,7 +687,7 @@ describe('dibujo repartido entre varios núcleos', () => {
       stripeIndex: 0,
       stripeCount: 1,
       status,
-      pixels,
+      sharedPixels: pixels,
       report: new SharedArrayBuffer(REPORT_BYTES),
     };
     const worker = new Worker(new URL('../src/render/page-worker.ts', import.meta.url), {

@@ -162,7 +162,7 @@ export function createImageXObjectSource(
           samples.maxSample,
           bounds,
           {
-            pixels: size.width * size.height,
+            pixelCount: size.width * size.height,
             chargeWork: (units) => document.chargeWork(units),
           },
         ),

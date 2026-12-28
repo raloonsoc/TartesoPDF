@@ -51,14 +51,17 @@ export function sourceSink(
     writeRow(row, rowArea, rowCover, startColumn, endColumn) {
       if (clip !== undefined && (row < clip.top || row >= clip.bottom)) return;
       charge?.((endColumn - startColumn) * SOURCE_PIXEL_WORK);
+      const left = clip === undefined ? startColumn : Number(clip.left);
+      const right = clip === undefined ? endColumn : Number(clip.right);
+      const mask = clip?.mask;
       let running = 0;
       for (let column = startColumn; column < endColumn; column++) {
         running += rowCover[column] ?? 0;
         const coverage = running + (rowArea[column] ?? 0);
         if (coverage <= 0) continue;
-        if (clip !== undefined && (column < clip.left || column >= clip.right)) continue;
+        if (column < left || column >= right) continue;
         let effective = Math.min(coverage, 1);
-        if (clip?.mask !== undefined) {
+        if (clip !== undefined && mask !== undefined) {
           effective *= clipCoverageAt(clip, column, row);
           if (effective <= 0) continue;
         }

@@ -22,7 +22,7 @@ export function createWindowPixelSource(
   window: PixelWindow,
   paintTile: TilePainter,
   charge: WorkCharge,
-): { readonly pixels: PixelSource; readonly opaque: boolean } {
+): { readonly cells: PixelSource; readonly opaque: boolean } {
   const width = window.right - window.left;
   const height = window.bottom - window.top;
   if (!(width > 0) || !(height > 0)) {
@@ -31,7 +31,7 @@ export function createWindowPixelSource(
         out.fill(0);
       },
     };
-    return { pixels: empty, opaque: true };
+    return { cells: empty, opaque: true };
   }
   charge(width * height * WINDOW_PIXEL_WORK);
   const surface = createTransparentSurface(width, height);
@@ -40,10 +40,11 @@ export function createWindowPixelSource(
     opaque = paintPatternCells(source, localMatrix, inverse, window, target, charge);
   });
   const pixels = surface.pixels;
+  const { left, top } = window;
   const cells: PixelSource = {
     sample(x, y, out) {
-      const column = Math.floor(x) - window.left;
-      const row = Math.floor(y) - window.top;
+      const column = Math.floor(x) - left;
+      const row = Math.floor(y) - top;
       if (column < 0 || row < 0 || column >= width || row >= height) {
         out.fill(0);
         return;
@@ -55,7 +56,7 @@ export function createWindowPixelSource(
       out[3] = (pixels[offset + 3] ?? 0) / MAX_CHANNEL;
     },
   };
-  return { pixels: cells, opaque };
+  return { cells, opaque };
 }
 
 function paintPatternCells(

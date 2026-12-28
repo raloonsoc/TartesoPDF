@@ -35,7 +35,7 @@ export function paintFrameShading(
     paint?.softMask,
   );
   try {
-    const { pixels, area } = createShadingFill(
+    const { painted, area } = createShadingFill(
       source,
       frame.originX,
       frame.originY,
@@ -43,8 +43,8 @@ export function paintFrameShading(
       paintArea(state, frame, () => bounds),
     );
     const target: ShadingTarget = { state, surface, clip, area, options };
-    if (pixels.sampleSpan === undefined) paintByPixel(target, pixels);
-    else paintByRow(target, pixels.sampleSpan.bind(pixels));
+    if (painted.sampleSpan === undefined) paintByPixel(target, painted);
+    else paintByRow(target, painted.sampleSpan.bind(painted));
   } catch (error) {
     throw rasterFailure(error, 'No se pudo pintar el sombreado');
   }

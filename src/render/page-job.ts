@@ -50,7 +50,7 @@ export type PageJob = {
   readonly stripeIndex: number;
   readonly stripeCount: number;
   readonly status: SharedArrayBuffer;
-  readonly pixels: SharedArrayBuffer;
+  readonly sharedPixels: SharedArrayBuffer;
   readonly report: SharedArrayBuffer;
 };
 
@@ -69,8 +69,8 @@ export function isPageJob(value: unknown): value is PageJob {
     value.kernels instanceof Map &&
     'status' in value &&
     value.status instanceof SharedArrayBuffer &&
-    'pixels' in value &&
-    value.pixels instanceof SharedArrayBuffer &&
+    'sharedPixels' in value &&
+    value.sharedPixels instanceof SharedArrayBuffer &&
     'report' in value &&
     value.report instanceof SharedArrayBuffer &&
     'cachedFonts' in value &&

@@ -190,74 +190,81 @@ function compositeNonIsolatedLayer(
     compositeRecoveredSource(destination, destinationLeft, destinationTop, layer, options);
     return;
   }
-  const destinationPixels = destination.pixels;
-  const layerPixels = layer.pixels;
+  const {
+    pixels: destinationPixels,
+    width: destinationWidth,
+    height: destinationHeight,
+  } = destination;
+  const { pixels: layerPixels, width: layerWidth, height: layerHeight } = layer;
+  const { softMask, opacity, destinationShape, sourceCoverage, destinationCoverage } = options;
   const shape = options.sourceShape;
-  const destinationShape = options.destinationShape;
-  const sourceCoverage = options.sourceCoverage;
-  const destinationCoverage = options.destinationCoverage;
-  for (let y = 0; y < layer.height; y++) {
+  for (let y = 0; y < layerHeight; y++) {
     const destinationY = destinationTop + y;
-    if (destinationY < 0 || destinationY >= destination.height) continue;
+    if (destinationY < 0 || destinationY >= destinationHeight) continue;
     if (!paintsRow(destination, destinationY)) continue;
-    for (let x = 0; x < layer.width; x++) {
+    for (let x = 0; x < layerWidth; x++) {
       const destinationX = destinationLeft + x;
-      if (destinationX < 0 || destinationX >= destination.width) continue;
-      const sourceOffset = (y * layer.width + x) * CHANNELS;
-      const destinationOffset = (destinationY * destination.width + destinationX) * CHANNELS;
+      if (destinationX < 0 || destinationX >= destinationWidth) continue;
+      const sourceOffset = (y * layerWidth + x) * CHANNELS;
+      const destinationOffset = (destinationY * destinationWidth + destinationX) * CHANNELS;
       const maskValue =
-        options.softMask === undefined
-          ? 1
-          : softMaskValue(options.softMask, destinationX, destinationY);
-      const factor = clampUnit(options.opacity * maskValue);
-      const layerAlpha = (layerPixels[sourceOffset + 3] ?? 0) / MAX_CHANNEL;
-      const destinationAlpha = (destinationPixels[destinationOffset + 3] ?? 0) / MAX_CHANNEL;
-      const layerRed = (layerPixels[sourceOffset] ?? 0) / MAX_CHANNEL;
-      const layerGreen = (layerPixels[sourceOffset + 1] ?? 0) / MAX_CHANNEL;
-      const layerBlue = (layerPixels[sourceOffset + 2] ?? 0) / MAX_CHANNEL;
-      const backdropRed = (destinationPixels[destinationOffset] ?? 0) / MAX_CHANNEL;
-      const backdropGreen = (destinationPixels[destinationOffset + 1] ?? 0) / MAX_CHANNEL;
-      const backdropBlue = (destinationPixels[destinationOffset + 2] ?? 0) / MAX_CHANNEL;
+        softMask === undefined ? 1 : softMaskValue(softMask, destinationX, destinationY);
+      const factor = clampUnit(opacity * maskValue);
       if (factor > 0) {
-        const outputAlpha = destinationAlpha + factor * (layerAlpha - destinationAlpha);
-        const outputRed =
-          backdropRed * destinationAlpha +
-          factor * (layerRed * layerAlpha - backdropRed * destinationAlpha);
-        const outputGreen =
-          backdropGreen * destinationAlpha +
-          factor * (layerGreen * layerAlpha - backdropGreen * destinationAlpha);
-        const outputBlue =
-          backdropBlue * destinationAlpha +
-          factor * (layerBlue * layerAlpha - backdropBlue * destinationAlpha);
-        writeUnpremultiplied(
-          destinationPixels,
-          destinationOffset,
-          outputRed,
-          outputGreen,
-          outputBlue,
-          outputAlpha,
-        );
+        blendLayerPixel(layerPixels, sourceOffset, destinationPixels, destinationOffset, factor);
       }
       if (destinationShape !== undefined && shape !== undefined) {
-        const shapeAlpha = ((shape[y * layer.width + x] ?? 0) / MAX_CHANNEL) * factor;
+        const shapeAlpha = ((shape[y * layerWidth + x] ?? 0) / MAX_CHANNEL) * factor;
         if (shapeAlpha > 0)
-          updateShape(destinationShape, destinationX, destinationY, destination.width, shapeAlpha);
+          updateShape(destinationShape, destinationX, destinationY, destinationWidth, shapeAlpha);
       }
       if (destinationCoverage !== undefined && sourceCoverage !== undefined && factor > 0) {
-        const coverageAlpha =
-          ((sourceCoverage[y * layer.width + x] ?? 0) / MAX_CHANNEL) * maskValue;
+        const coverageAlpha = ((sourceCoverage[y * layerWidth + x] ?? 0) / MAX_CHANNEL) * maskValue;
         if (coverageAlpha > 0) {
           updateShape(
             destinationCoverage,
             destinationX,
             destinationY,
-            destination.width,
+            destinationWidth,
             clampUnit(coverageAlpha),
           );
         }
       }
     }
   }
+}
+
+function blendLayerPixel(
+  layerPixels: Uint8ClampedArray,
+  sourceOffset: number,
+  destinationPixels: Uint8ClampedArray,
+  destinationOffset: number,
+  factor: number,
+): void {
+  const layerRed = layerPixels[sourceOffset] ?? 0;
+  const layerGreen = layerPixels[sourceOffset + 1] ?? 0;
+  const layerBlue = layerPixels[sourceOffset + 2] ?? 0;
+  const layerByte = layerPixels[sourceOffset + 3] ?? 0;
+  const red = destinationPixels[destinationOffset] ?? 0;
+  const green = destinationPixels[destinationOffset + 1] ?? 0;
+  const blue = destinationPixels[destinationOffset + 2] ?? 0;
+  const alphaByte = destinationPixels[destinationOffset + 3] ?? 0;
+  const unchanged =
+    layerRed === red && layerGreen === green && layerBlue === blue && layerByte === alphaByte;
+  if (unchanged && alphaByte !== 0) return;
+  const layerAlpha = layerByte / MAX_CHANNEL;
+  const alpha = alphaByte / MAX_CHANNEL;
+  const backdropRed = (red / MAX_CHANNEL) * alpha;
+  const backdropGreen = (green / MAX_CHANNEL) * alpha;
+  const backdropBlue = (blue / MAX_CHANNEL) * alpha;
+  writeUnpremultiplied(
+    destinationPixels,
+    destinationOffset,
+    backdropRed + factor * ((layerRed / MAX_CHANNEL) * layerAlpha - backdropRed),
+    backdropGreen + factor * ((layerGreen / MAX_CHANNEL) * layerAlpha - backdropGreen),
+    backdropBlue + factor * ((layerBlue / MAX_CHANNEL) * layerAlpha - backdropBlue),
+    alpha + factor * (layerAlpha - alpha),
+  );
 }
 
 function compositeRecoveredSource(

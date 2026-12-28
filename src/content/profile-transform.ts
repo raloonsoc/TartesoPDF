@@ -19,7 +19,7 @@ const WORK_PER_PREPARED_LEVEL = 16;
 
 export type ProfileSamples = {
   readonly maxSample: number;
-  readonly pixels: number;
+  readonly pixelCount: number;
   readonly chargeWork: (units: number) => void;
 };
 
@@ -53,7 +53,7 @@ export function createProfileRows(
   profile: ProfileTransform,
   ranges: Float64Array,
   decode: Float64Array,
-  { maxSample, pixels, chargeWork }: ProfileSamples,
+  { maxSample, pixelCount, chargeWork }: ProfileSamples,
 ): ProfileRows {
   const levels = maxSample + 1;
   const level: Level = (channel, sample) => {
@@ -64,7 +64,7 @@ export function createProfileRows(
     const top = ranges[2 * channel + 1] ?? 1;
     return linearize(profile, channel, Math.min(top, Math.max(bottom, value)));
   };
-  const prepare = pixels >= levels;
+  const prepare = pixelCount >= levels;
   if (prepare) chargeWork(levels * profile.curves.length * WORK_PER_PREPARED_LEVEL);
   const { matrix } = profile;
   if (matrix === undefined) return grayRows(level, levels, prepare);

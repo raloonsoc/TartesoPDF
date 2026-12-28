@@ -128,15 +128,15 @@ export function createShadingFill(
   originY: number,
   cache: PaintSourceCache,
   area: PaintArea,
-): { readonly pixels: PixelSource; readonly area: PixelWindow } {
+): { readonly painted: PixelSource; readonly area: PixelWindow } {
   const localMatrix = translateSourceMatrix(source.matrix, originX, originY);
   const { shading, allowBackground, transfer } = source;
   if (shading.kind !== 'mesh') {
     const pixels = createShadingPixelSource(shading, allowBackground, localMatrix);
-    return { pixels: transferPixels(transfer, pixels), area: area.visible };
+    return { painted: transferPixels(transfer, pixels), area: area.visible };
   }
   const pixels = createMeshPixelSource(shading, allowBackground, localMatrix, area, cache.meshes);
-  return { pixels: transferPixels(transfer, pixels), area: pixels.window };
+  return { painted: transferPixels(transfer, pixels), area: pixels.window };
 }
 
 function createTilingPixelSource(
@@ -186,7 +186,7 @@ function createTilingPixelSource(
       paintTile,
       area.charge,
     );
-    return paintedWith(source, window.pixels, window.opaque);
+    return paintedWith(source, window.cells, window.opaque);
   }
   if (tile === undefined) {
     const surface = createTransparentSurface(width, height);

@@ -12,7 +12,7 @@ const SAMPLE_MASK = 0xffff;
 const CACHE_BITS = 12;
 const CACHE_SIZE = 1 << CACHE_BITS;
 const HASH_FACTOR = 0x9e3779b1;
-const UNKNOWN_COST = { pixels: Number.POSITIVE_INFINITY, chargeWork: () => {} };
+const UNKNOWN_COST = { pixelCount: Number.POSITIVE_INFINITY, chargeWork: () => {} };
 
 type Samples = Uint8Array | Uint16Array;
 
@@ -39,7 +39,7 @@ export function createConvertedRows(
   masks: ImageMaskSet | undefined,
   maxSample: number = CHANNEL_MAX,
   colorKey?: ColorKey,
-  cost: Pick<ProfileSamples, 'pixels' | 'chargeWork'> = UNKNOWN_COST,
+  cost: Pick<ProfileSamples, 'pixelCount' | 'chargeWork'> = UNKNOWN_COST,
 ): Iterator<Uint8Array> {
   const table = Float64Array.from(decode);
   const profile =

@@ -309,7 +309,7 @@ describe('memoria y trabajo de los perfiles', () => {
       { curves: [curve, curve, curve], matrix: Float64Array.of(1, 0, 0, 0, 1, 0, 0, 0, 1) },
       Float64Array.of(0, 1, 0, 1, 0, 1),
       Float64Array.of(0, 1, 0, 1, 0, 1),
-      { maxSample, pixels, chargeWork: (units) => (work += units) },
+      { maxSample, pixelCount: pixels, chargeWork: (units) => (work += units) },
     );
     const output = new Uint8Array(3);
     converter.convert(Uint16Array.of(0, maxSample, 0), output, 1);
