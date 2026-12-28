@@ -251,7 +251,7 @@ function glyphCountOf(file: string): number {
   return parseFontProgram(new Uint8Array(bytes)).font.glyphCount;
 }
 
-function exitCodeOfCheck(check: string): number {
+function exitCodeOfCheck(check: string): number | null {
   return Bun.spawnSync({ cmd: [process.execPath, 'test', check], cwd: `${import.meta.dir}/..` })
     .exitCode;
 }
