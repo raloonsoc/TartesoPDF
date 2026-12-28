@@ -1,5 +1,6 @@
 import type { DrawTarget } from '../content/draw-target.ts';
 import type { Matrix } from '../content/matrix.ts';
+import { BudgetExhaustedError } from '../cos/budget.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { intersectPathClip } from '../raster/clip.ts';
 import { createBackdropBudget } from '../raster/object-backdrop.ts';
@@ -40,12 +41,13 @@ export function createRasterTarget(
   charge = NO_CHARGE,
   report = NO_REPORT,
   backdropBytes?: number,
+  onPaintFailure?: () => void,
 ): DrawTarget {
   const budget =
     backdropBytes === undefined
       ? createBackdropBudget(surface.width, surface.height)
       : { remainingBytes: backdropBytes };
-  const state = createSharedRenderState(charge, budget, report);
+  const state = createSharedRenderState(charge, budget, report, onPaintFailure);
   return createTargetState(surface, 0, 0, state).target;
 }
 
@@ -57,7 +59,29 @@ function createTargetState(
 ): TargetState {
   const frames = [createRootFrame(surface, originX, originY)];
   const target = createTarget(frames, state);
-  return { target, frames };
+  const onFailure = state.onPaintFailure;
+  return { target: onFailure === undefined ? target : watched(target, onFailure), frames };
+}
+
+function watched(target: DrawTarget, onFailure: () => void): DrawTarget {
+  function watch<Args extends unknown[]>(paint: (...args: Args) => void): (...args: Args) => void {
+    return (...args) => {
+      try {
+        paint(...args);
+      } catch (error) {
+        if (!(error instanceof BudgetExhaustedError)) onFailure();
+        throw error;
+      }
+    };
+  }
+  return {
+    ...target,
+    fillPath: watch(target.fillPath),
+    strokePath: watch(target.strokePath),
+    showGlyphs: watch(target.showGlyphs),
+    drawImage: watch(target.drawImage),
+    ...(target.paintShading === undefined ? {} : { paintShading: watch(target.paintShading) }),
+  };
 }
 
 function createTarget(frames: TargetState['frames'], state: SharedRenderState): DrawTarget {

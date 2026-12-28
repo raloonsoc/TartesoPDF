@@ -5,7 +5,9 @@ import { CosDocument, type DocumentLimits } from '../cos/document.ts';
 import { type Page, type PageTree, readPageTree } from '../cos/page-tree.ts';
 import { PdfError, PdfOffsetError } from '../cos/pdf-error.ts';
 import { RasterError } from '../raster/raster-error.ts';
+import { computePageGeometry } from './page-geometry.ts';
 import { type RenderPageResult, renderPage } from './render-page.ts';
+import { type ParallelOptions, shareDrawing, type SharedDrawing } from './shared-drawing.ts';
 
 export type OpenedDocument = {
   readonly pageCount: number;
@@ -15,6 +17,7 @@ export type OpenedDocument = {
 
 export type OpenOptions = DocumentLimits & {
   readonly page?: PageLimits;
+  readonly parallel?: ParallelOptions | false;
 };
 
 export class DocumentError extends Error {
@@ -25,35 +28,49 @@ export class PageError extends Error {
   override readonly name = 'PageError';
 }
 
-export function openDocument(bytes: Uint8Array, options: OpenOptions = {}): OpenedDocument {
-  let document: CosDocument;
-  let pages: PageTree;
+export function readDocument(
+  bytes: Uint8Array,
+  options: DocumentLimits,
+): { readonly document: CosDocument; readonly pages: PageTree } {
   try {
-    document = CosDocument.open(bytes, options);
+    const document = CosDocument.open(bytes, options);
     try {
-      pages = readPageTree(document);
+      return { document, pages: readPageTree(document) };
     } catch (error) {
       if (!(error instanceof PdfOffsetError)) throw error;
       const rebuilt = CosDocument.openRebuilt(bytes, options, document.checkOpenDeadline);
       if (rebuilt === undefined) throw error;
-      document = rebuilt;
-      pages = readPageTree(document);
+      return { document: rebuilt, pages: readPageTree(rebuilt) };
     }
   } catch (error) {
     if (error instanceof PdfError) throw new DocumentError(error.message, { cause: error });
     throw error;
   }
-  const fonts = createFontCache(document);
+}
+
+export function openDocument(bytes: Uint8Array, options: OpenOptions = {}): OpenedDocument {
+  const { document, pages } = readDocument(bytes, options);
+  const source: Source = { bytes, document, pages, options };
+  let fonts = createFontCache(document);
   return {
     pageCount: pages.pageCount,
     renderPage(index: number, longSidePixels: number): RenderPageResult {
-      return renderIndexedPage(document, pages, index, longSidePixels, fonts, options.page);
+      const drawn = renderIndexedPage(source, index, longSidePixels, fonts);
+      if (drawn.abandoned) fonts = createFontCache(document);
+      return drawn.result;
     },
     pageText(index: number): PageText {
       return readIndexedPageText(document, pages, index, fonts, options.page);
     },
   };
 }
+
+type Source = {
+  readonly bytes: Uint8Array;
+  readonly document: CosDocument;
+  readonly pages: PageTree;
+  readonly options: OpenOptions;
+};
 
 function pageForIndex(
   document: CosDocument,
@@ -89,24 +106,99 @@ function readWithinBudget(
   }
 }
 
+type DrawnPage = {
+  readonly result: RenderPageResult;
+  readonly abandoned: boolean;
+};
+
 function renderIndexedPage(
-  document: CosDocument,
-  pages: PageTree,
+  { bytes, document, pages, options }: Source,
   index: number,
   longSidePixels: number,
   fonts: FontCache,
-  limits: PageLimits | undefined,
-): RenderPageResult {
-  const budget = new PageBudget(limits);
+): DrawnPage {
+  const budget = new PageBudget(options.page);
+  const start = { documentLimits: document.remainingLimits, cachedFonts: fonts.size };
   const page = pageForIndex(document, pages, index, budget);
+  let shared: SharedDrawing | undefined;
   try {
-    return renderPage(document, page, longSidePixels, fonts, budget);
+    const geometry = computePageGeometry(
+      page.cropBox,
+      page.rotation,
+      page.userUnit,
+      longSidePixels,
+    );
+    const fromWorkers = (): RenderPageResult | undefined => {
+      const drawn = shared?.result();
+      if (drawn === undefined) return undefined;
+      const { pixels, partial, ...report } = drawn;
+      return {
+        ...report,
+        surface: { width: geometry.widthPixels, height: geometry.heightPixels, pixels },
+        widthPoints: geometry.widthPoints,
+        heightPoints: geometry.heightPoints,
+        completion: partial ? { kind: 'partial', exhausted: 'time' } : { kind: 'complete' },
+      };
+    };
+    if (options.parallel !== false && canShare(options)) {
+      shared = shareDrawing(
+        {
+          bytes,
+          pageIndex: index,
+          longSidePixels,
+          width: geometry.widthPixels,
+          height: geometry.heightPixels,
+          documentLimits: { ...documentLimitsOf(options), ...start.documentLimits },
+          cachedFonts: start.cachedFonts,
+          pageLimits: options.page ?? {},
+          remainingMilliseconds: () => budget.remainingMilliseconds,
+          redecodedBytes: () => budget.redecodedBytes,
+        },
+        options.parallel ?? {},
+      );
+    }
+    let superseded = false;
+    let paintFailed = false;
+    if (shared !== undefined) {
+      const helpers = shared;
+      if (helpers.takeOver()) {
+        const drawn = fromWorkers();
+        if (drawn !== undefined) return { result: drawn, abandoned: false };
+      }
+      budget.watch(() => {
+        superseded = !paintFailed && helpers.takeOver();
+        return superseded;
+      });
+    }
+    const result = renderPage(document, page, longSidePixels, fonts, budget, {
+      onPaintFailure() {
+        paintFailed = true;
+      },
+    });
+    if (!superseded) return { result, abandoned: false };
+    return { result: fromWorkers() ?? result, abandoned: true };
   } catch (error) {
     if (error instanceof PdfError || error instanceof RasterError) {
       throw new PageError(error.message, { cause: error });
     }
     throw error;
+  } finally {
+    shared?.dispose();
   }
+}
+
+function canShare({ now, page }: OpenOptions): boolean {
+  return (
+    now === undefined &&
+    page?.now === undefined &&
+    page?.maxWork === undefined &&
+    page?.maxDecodedBytes === undefined
+  );
+}
+
+function documentLimitsOf(options: OpenOptions): DocumentLimits {
+  const { page: _page, parallel: _parallel, now: _now, ...limits } = options;
+  return limits;
 }
 
 function readIndexedPageText(

@@ -2,7 +2,7 @@ import { type Clip, clipCoverageAt } from './clip-region.ts';
 import { compositePixel, type PaintOptions } from './composite.ts';
 import type { Edges } from './edge-list.ts';
 import { acquireKernel, releaseKernel, type WorkCharge } from './kernel.ts';
-import type { Color, Surface } from './surface.ts';
+import type { Color, Stripes, Surface } from './surface.ts';
 
 const MAX_CHANNEL = 255;
 const CHANNELS = 4;
@@ -39,6 +39,7 @@ export function fillEdges(
     clip?.top ?? 0,
     clip?.bottom ?? surface.height,
     charge,
+    surface.stripes,
   );
 }
 
@@ -64,12 +65,13 @@ export function rasterizeEdges(
   rowStart = 0,
   rowEnd = height,
   charge?: WorkCharge,
+  stripes?: Stripes,
 ): void {
   if (edges.count === 0) return;
   const kernel = acquireKernel();
   try {
     kernel.charge = charge;
-    if (!kernel.begin(edges, evenOdd, width, height, rowStart, rowEnd)) return;
+    if (!kernel.begin(edges, evenOdd, width, height, rowStart, rowEnd, stripes)) return;
     const { rowArea, rowCover, minColumn, maxColumn } = kernel;
     for (let row = kernel.nextRow(); row >= 0; row = kernel.nextRow()) {
       sink.writeRow(row, rowArea, rowCover, minColumn, maxColumn);

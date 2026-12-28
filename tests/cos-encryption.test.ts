@@ -354,3 +354,17 @@ test('rechaza un stream AES con longitud inválida al leerlo', () => {
   const document = CosDocument.open(buildClassicEncryptedPdf(security, objects));
   expect(() => document.readStream(resolveStream(document, 4))).toThrow(PdfError);
 });
+
+test('cuenta lo que queda por descifrar y avisa de lo que deniega', () => {
+  const security = createSecurityFixture({ family: 'r4-aes' });
+  const bytes = buildClassicEncryptedPdf(security, sampleObjects(security));
+  const roomy = CosDocument.open(bytes, { maxDecryptedBytes: 10_000 });
+  const tight = CosDocument.open(bytes, { maxDecryptedBytes: 1 });
+
+  roomy.readStream(resolveStream(roomy, 4));
+
+  expect(roomy.remainingLimits.maxDecryptedBytes).toBeLessThan(10_000);
+  expect(roomy.retentionDenied).toBe(false);
+  expect(() => tight.readStream(resolveStream(tight, 4))).toThrow('conservar');
+  expect(tight.retentionDenied).toBe(true);
+});

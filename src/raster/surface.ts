@@ -6,11 +6,20 @@ export type Color = {
   readonly blue: number;
 };
 
+export type Stripes = {
+  readonly index: number;
+  readonly count: number;
+  readonly offset: number;
+};
+
 export type Surface = {
   readonly width: number;
   readonly height: number;
   readonly pixels: Uint8ClampedArray;
+  readonly stripes?: Stripes | undefined;
 };
+
+export const STRIPE_SHIFT = 4;
 
 const MAX_SURFACE_PIXELS = 1 << 26;
 const CHANNELS = 4;
@@ -32,6 +41,18 @@ export function createSurface(width: number, height: number, background: Color):
 export function createTransparentSurface(width: number, height: number): Surface {
   validateDimensions(width, height);
   return { width, height, pixels: new Uint8ClampedArray(width * height * CHANNELS) };
+}
+
+export function paintsRow(surface: Surface, row: number): boolean {
+  const stripes = surface.stripes;
+  if (stripes === undefined) return true;
+  return ((row + stripes.offset) >> STRIPE_SHIFT) % stripes.count === stripes.index;
+}
+
+export function stripedLike(parent: Surface, surface: Surface, top: number): Surface {
+  const stripes = parent.stripes;
+  if (stripes === undefined) return surface;
+  return { ...surface, stripes: { ...stripes, offset: stripes.offset + top } };
 }
 
 function validateDimensions(width: number, height: number): void {

@@ -2,7 +2,13 @@ import type { DrawTarget, SoftMaskHandle, SoftMaskOptions } from '../content/dra
 import { PdfError } from '../cos/pdf-error.ts';
 import { clipCoverageAt } from '../raster/clip-region.ts';
 import { RasterError } from '../raster/raster-error.ts';
-import { createSurface, createTransparentSurface, type Surface } from '../raster/surface.ts';
+import {
+  createSurface,
+  createTransparentSurface,
+  paintsRow,
+  stripedLike,
+  type Surface,
+} from '../raster/surface.ts';
 import {
   chargeTransparencyBudget,
   type TransparencyBudget,
@@ -63,6 +69,7 @@ export function createSoftMask(
   } catch (error) {
     throw rasterFailure(error, 'No se pudo crear la máscara suave');
   }
+  maskSurface = stripedLike(frame.surface, maskSurface, top - frame.originY);
   const maskTargetState = createMaskState(maskSurface, left, top);
   try {
     paintMask(maskTargetState.target);
@@ -77,6 +84,7 @@ export function createSoftMask(
   const values = new Float32Array(width * height);
   const pixels = maskSurface.pixels;
   for (let y = 0; y < height; y++) {
+    if (!paintsRow(maskSurface, y)) continue;
     for (let x = 0; x < width; x++) {
       const index = y * width + x;
       const offset = index * CHANNELS;

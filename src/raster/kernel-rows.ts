@@ -1,14 +1,34 @@
 import { defineFunction, type FunctionDefinition } from '../wasm/function.ts';
-import { brIf, call, f64, i32, ifThen, localAt, memory, ret } from '../wasm/instructions.ts';
+import {
+  brIf,
+  call,
+  f64,
+  i32,
+  ifThen,
+  localAt,
+  memory,
+  type Node,
+  ret,
+} from '../wasm/instructions.ts';
 import { countUp, whileTrue } from './kernel-loops.ts';
 import { ARRAY_NAMES, MAX_CROSSING_PAIRS } from './kernel-layout.ts';
 import { arrayBase, arrays, increment, isFinite64, state } from './kernel-state.ts';
+import { STRIPE_SHIFT } from './surface.ts';
 
 const ROW_EDGE_WORK = 16;
 const MAX_ROW_WORK = 4096;
 const MAX_EXACT_EDGES = Math.floor((1 + Math.sqrt(1 + 8 * MAX_CROSSING_PAIRS)) / 2);
 const HEADER_MIN_COLUMN = 0;
 const HEADER_MAX_COLUMN = 4;
+
+const ownsRow = (row: Node) =>
+  i32.eq(
+    i32.remS(
+      i32.shrS(i32.add(row, state.stripeOffset.get), i32.const(STRIPE_SHIFT)),
+      state.stripeCount.get,
+    ),
+    state.stripeIndex.get,
+  );
 
 const configure: FunctionDefinition = {
   name: 'configure',
@@ -27,6 +47,9 @@ const begin = defineFunction({
     evenOdd: 'i32',
     rowStart: 'i32',
     rowEnd: 'i32',
+    stripeIndex: 'i32',
+    stripeCount: 'i32',
+    stripeOffset: 'i32',
   },
   results: ['i32'],
   locals: {
@@ -48,6 +71,9 @@ const begin = defineFunction({
     evenOdd,
     rowStart,
     rowEnd,
+    stripeIndex,
+    stripeCount,
+    stripeOffset,
     edge,
     bucket,
     y0,
@@ -68,6 +94,9 @@ const begin = defineFunction({
       state.width.set(width.get),
       state.height.set(height.get),
       state.evenOdd.set(evenOdd.get),
+      state.stripeIndex.set(stripeIndex.get),
+      state.stripeCount.set(stripeCount.get),
+      state.stripeOffset.set(stripeOffset.get),
       ifThen(i32.eqz(call('computeBounds', [])), [ret(i32.const(0))]),
       ifThen(i32.ltS(state.minRow.get, rowStart.get), [state.minRow.set(rowStart.get)]),
       ifThen(i32.gtS(state.maxRow.get, rowEnd.get), [state.maxRow.set(rowEnd.get)]),
@@ -226,72 +255,74 @@ const nextRow = defineFunction({
               state.minColumn.get,
             ),
           ]),
-          sweepCount.set(i32.const(0)),
-          eventCount.set(i32.const(0)),
-          countUp(index, i32.const(0), rowCount.get, () => [
-            edge.set(arrays.rowEdges.get(index.get)),
-            y0.set(arrays.y0.get(edge.get)),
-            y1.set(arrays.y1.get(edge.get)),
-            ifThen(f64.le(y0.get, top.get), activate, [
-              ifThen(f64.lt(y0.get, below.get), addEvent(y0, 1)),
-            ]),
-            ifThen(i32.and(f64.gt(y1.get, top.get), f64.lt(y1.get, below.get)), addEvent(y1, -1)),
-          ]),
-          clearRow('rowArea'),
-          clearRow('rowCover'),
-          fallback.set(i32.gtS(rowCount.get, i32.const(MAX_EXACT_EDGES))),
-          ifThen(i32.eqz(fallback.get), [
-            ifThen(i32.gtS(eventCount.get, i32.const(1)), [call('sortEvents', [eventCount.get])]),
-            bands.set(i32.const(1)),
-            countUp(index, i32.const(1), eventCount.get, () => [
-              ifThen(
-                f64.ne(
-                  arrays.eventY.get(index.get),
-                  arrays.eventY.get(i32.sub(index.get, i32.const(1))),
-                ),
-                [increment(bands)],
-              ),
-            ]),
-            fallback.set(i32.gtS(i32.mul(rowCount.get, bands.get), i32.const(MAX_ROW_WORK))),
-          ]),
-          ifThen(
-            fallback.get,
-            [call('sampleRow', [rowCount.get, top.get])],
-            [
-              eventIndex.set(i32.const(0)),
-              bandY.set(top.get),
-              whileTrue(f64.lt(bandY.get, below.get), () => [
-                nextY.set(below.get),
-                ifThen(i32.ltS(eventIndex.get, eventCount.get), [
-                  candidate.set(arrays.eventY.get(eventIndex.get)),
-                  ifThen(f64.lt(candidate.get, nextY.get), [nextY.set(candidate.get)]),
-                ]),
-                ifThen(
-                  i32.and(f64.gt(nextY.get, bandY.get), i32.gtS(sweepCount.get, i32.const(0))),
-                  [call('processBand', [sweepCount.get, bandY.get, nextY.get, top.get])],
-                ),
-                bandY.set(nextY.get),
-                whileTrue(i32.ltS(eventIndex.get, eventCount.get), (exit) => [
-                  brIf(exit, i32.eqz(f64.le(arrays.eventY.get(eventIndex.get), bandY.get))),
-                  edge.set(arrays.eventEdge.get(eventIndex.get)),
-                  ifThen(i32.gtS(arrays.eventKind.get(eventIndex.get), i32.const(0)), activate, [
-                    position.set(arrays.rowPos.get(edge.get)),
-                    last.set(i32.sub(sweepCount.get, i32.const(1))),
-                    ifThen(i32.ltS(position.get, sweepCount.get), [
-                      ifThen(i32.ne(position.get, last.get), [
-                        moved.set(arrays.sweepActive.get(last.get)),
-                        arrays.sweepActive.set(position.get, moved.get),
-                        arrays.rowPos.set(moved.get, position.get),
-                      ]),
-                      sweepCount.set(i32.sub(sweepCount.get, i32.const(1))),
-                    ]),
-                  ]),
-                  increment(eventIndex),
-                ]),
+          ifThen(ownsRow(row.get), [
+            sweepCount.set(i32.const(0)),
+            eventCount.set(i32.const(0)),
+            countUp(index, i32.const(0), rowCount.get, () => [
+              edge.set(arrays.rowEdges.get(index.get)),
+              y0.set(arrays.y0.get(edge.get)),
+              y1.set(arrays.y1.get(edge.get)),
+              ifThen(f64.le(y0.get, top.get), activate, [
+                ifThen(f64.lt(y0.get, below.get), addEvent(y0, 1)),
               ]),
-            ],
-          ),
-          ret(row.get),
+              ifThen(i32.and(f64.gt(y1.get, top.get), f64.lt(y1.get, below.get)), addEvent(y1, -1)),
+            ]),
+            clearRow('rowArea'),
+            clearRow('rowCover'),
+            fallback.set(i32.gtS(rowCount.get, i32.const(MAX_EXACT_EDGES))),
+            ifThen(i32.eqz(fallback.get), [
+              ifThen(i32.gtS(eventCount.get, i32.const(1)), [call('sortEvents', [eventCount.get])]),
+              bands.set(i32.const(1)),
+              countUp(index, i32.const(1), eventCount.get, () => [
+                ifThen(
+                  f64.ne(
+                    arrays.eventY.get(index.get),
+                    arrays.eventY.get(i32.sub(index.get, i32.const(1))),
+                  ),
+                  [increment(bands)],
+                ),
+              ]),
+              fallback.set(i32.gtS(i32.mul(rowCount.get, bands.get), i32.const(MAX_ROW_WORK))),
+            ]),
+            ifThen(
+              fallback.get,
+              [call('sampleRow', [rowCount.get, top.get])],
+              [
+                eventIndex.set(i32.const(0)),
+                bandY.set(top.get),
+                whileTrue(f64.lt(bandY.get, below.get), () => [
+                  nextY.set(below.get),
+                  ifThen(i32.ltS(eventIndex.get, eventCount.get), [
+                    candidate.set(arrays.eventY.get(eventIndex.get)),
+                    ifThen(f64.lt(candidate.get, nextY.get), [nextY.set(candidate.get)]),
+                  ]),
+                  ifThen(
+                    i32.and(f64.gt(nextY.get, bandY.get), i32.gtS(sweepCount.get, i32.const(0))),
+                    [call('processBand', [sweepCount.get, bandY.get, nextY.get, top.get])],
+                  ),
+                  bandY.set(nextY.get),
+                  whileTrue(i32.ltS(eventIndex.get, eventCount.get), (exit) => [
+                    brIf(exit, i32.eqz(f64.le(arrays.eventY.get(eventIndex.get), bandY.get))),
+                    edge.set(arrays.eventEdge.get(eventIndex.get)),
+                    ifThen(i32.gtS(arrays.eventKind.get(eventIndex.get), i32.const(0)), activate, [
+                      position.set(arrays.rowPos.get(edge.get)),
+                      last.set(i32.sub(sweepCount.get, i32.const(1))),
+                      ifThen(i32.ltS(position.get, sweepCount.get), [
+                        ifThen(i32.ne(position.get, last.get), [
+                          moved.set(arrays.sweepActive.get(last.get)),
+                          arrays.sweepActive.set(position.get, moved.get),
+                          arrays.rowPos.set(moved.get, position.get),
+                        ]),
+                        sweepCount.set(i32.sub(sweepCount.get, i32.const(1))),
+                      ]),
+                    ]),
+                    increment(eventIndex),
+                  ]),
+                ]),
+              ],
+            ),
+            ret(row.get),
+          ]),
         ]),
       ]),
       i32.const(-1),

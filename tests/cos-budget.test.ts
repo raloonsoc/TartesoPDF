@@ -5,7 +5,7 @@ import { CosDocument } from '../src/cos/document.ts';
 import type { PdfStream } from '../src/cos/objects.ts';
 import { PdfError } from '../src/cos/pdf-error.ts';
 import { XrefEntryBudget } from '../src/cos/xref-section.ts';
-import { buildClassicPdf, type PdfFixture } from './pdf-builder.ts';
+import { buildClassicPdf, buildCompressedPdf, type PdfFixture } from './pdf-builder.ts';
 
 function exhaustedResource(run: () => void): string | undefined {
   try {
@@ -117,4 +117,45 @@ test('los streams xref de un documento comparten un tope de bytes descomprimidos
 
   expect(budget.remainingDecodedBytes).toBe(40);
   expect(() => budget.chargeDecodedBytes(41)).toThrow(PdfError);
+});
+
+test('cuenta lo que queda por conservar y avisa de lo que deniega', () => {
+  const bytes = buildClassicPdf(
+    new Map<number, PdfFixture>([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+      [3, zeros(100)],
+      [4, zeros(100)],
+    ]),
+    '/Root 1 0 R',
+  );
+  const document = CosDocument.open(bytes, { maxRetainedBytes: 150 });
+  const stream = (number: number) => {
+    const value = document.resolve({ kind: 'reference', objectNumber: number, generation: 0 });
+    if (typeof value !== 'object' || value?.kind !== 'stream') throw new Error('Falta el stream');
+    return value;
+  };
+
+  document.readRetainedStream(stream(3));
+
+  expect(document.remainingLimits.maxRetainedBytes).toBe(50);
+  expect(document.retentionDenied).toBe(false);
+  expect(() => document.readRetainedStream(stream(4))).toThrow('conservar');
+  expect(document.retentionDenied).toBe(true);
+});
+
+test('avisa también cuando deniega un stream de objetos', () => {
+  const bytes = buildCompressedPdf(
+    new Map<number, PdfFixture>([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+    ]),
+    '/Root 1 0 R',
+  );
+  const document = CosDocument.open(bytes, { maxRetainedBytes: 10 });
+
+  expect(() => document.resolve({ kind: 'reference', objectNumber: 2, generation: 0 })).toThrow(
+    PdfError,
+  );
+  expect(document.retentionDenied).toBe(true);
 });

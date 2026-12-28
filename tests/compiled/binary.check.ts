@@ -1,9 +1,10 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { availableParallelism, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { buildCorpus } from '../cold/corpus.ts';
 import { bandedRows, compressed, imagePdf } from '../huge-image-fixtures.ts';
+import { heavyPdf } from '../parallel-fixtures.ts';
 import { buildTextPdf } from '../text-fixtures.ts';
 
 const ROOT = resolve(import.meta.dir, '../..');
@@ -17,6 +18,20 @@ const HUGE_WIDTH = 17_000;
 const HUGE_HEIGHT = 16_000;
 const HUGE_GRAYS = [40, 200];
 const RGB_CHANNELS = 3;
+const MIN_PARALLEL_CORES = 3;
+const PROBE_SHAPES = 60;
+const PARALLEL_PROBE = `
+import { readFileSync, writeSync } from 'node:fs';
+import { openDocument } from './render/open-document.ts';
+
+const bytes = readFileSync(process.argv[2] ?? '');
+const alone = openDocument(bytes, { parallel: false }).renderPage(0, 500);
+const shared = openDocument(bytes, {
+  parallel: { startAfterMilliseconds: 0, startTimeoutMilliseconds: 20_000 },
+}).renderPage(0, 500);
+const same = Buffer.from(alone.surface.pixels).equals(Buffer.from(shared.surface.pixels));
+writeSync(1, shared.workers > 1 && same ? 'repartida e idéntica\\n' : \`workers \${shared.workers}\\n\`);
+`;
 const MAX_HEADER_BYTES = 32;
 const directory = mkdtempSync(join(tmpdir(), 'tartesopdf-binario-'));
 
@@ -99,6 +114,40 @@ describe('binario compilado', () => {
       const pixels = ppm.subarray(ppm.length - LONG_SIDE * LONG_SIDE * RGB_CHANNELS);
       const grayAt = (x: number, y: number) => pixels[(y * LONG_SIDE + x) * RGB_CHANNELS];
       expect([grayAt(100, 50), grayAt(100, 150)]).toEqual(HUGE_GRAYS);
+    },
+    TEST_LIMIT_MILLISECONDS,
+  );
+
+  test.skipIf(availableParallelism() < MIN_PARALLEL_CORES)(
+    'arranca dentro del binario el worker incluido y dibuja lo mismo',
+    () => {
+      const sources = join(directory, 'fuentes');
+      cpSync(join(ROOT, 'src'), sources, { recursive: true });
+      writeFileSync(join(sources, 'probe.ts'), PARALLEL_PROBE);
+      const file = join(directory, 'repartida.pdf');
+      writeFileSync(file, heavyPdf(PROBE_SHAPES));
+      const probe = join(directory, 'probe');
+      const build = Bun.spawnSync({
+        cmd: [
+          process.execPath,
+          'build',
+          '--compile',
+          '--minify',
+          '--bytecode',
+          '--format=esm',
+          '--outfile',
+          probe,
+          join(sources, 'probe.ts'),
+          join(sources, 'render/page-worker.ts'),
+        ],
+        timeout: RUN_LIMIT_MILLISECONDS,
+      });
+      expect(build.exitCode).toBe(0);
+
+      const child = Bun.spawnSync({ cmd: [probe, file], timeout: RUN_LIMIT_MILLISECONDS });
+
+      expect(child.stderr.toString()).toBe('');
+      expect(child.stdout.toString()).toBe('repartida e idéntica\n');
     },
     TEST_LIMIT_MILLISECONDS,
   );

@@ -3,7 +3,7 @@ import { clipCoverageAt, isEmptyClip } from '../raster/clip-region.ts';
 import { compositePixel, type PaintOptions } from '../raster/composite.ts';
 import type { PixelWindow } from '../raster/mesh.ts';
 import type { PixelSource } from '../raster/paint-source.ts';
-import type { Surface } from '../raster/surface.ts';
+import { paintsRow, type Surface } from '../raster/surface.ts';
 import { paintArea } from './frame-paint.ts';
 import { paintBounds } from './paint-region.ts';
 import { createShadingFill } from './paint-source.ts';
@@ -63,6 +63,7 @@ function paintByPixel(target: ShadingTarget, pixels: PixelSource): void {
   const sample = new Float64Array(4);
   for (let row = area.top; row < area.bottom; row++) {
     state.charge(Math.max(0, area.right - area.left) * SHADING_PIXEL_WORK);
+    if (!paintsRow(surface, row)) continue;
     for (let column = area.left; column < area.right; column++) {
       let coverage = 1;
       if (clip?.mask !== undefined) {
@@ -98,6 +99,7 @@ function paintByRow(
   const samples = new Float64Array(4 * width);
   for (let row = area.top; row < area.bottom; row++) {
     state.charge(width * SHADING_PIXEL_WORK);
+    if (!paintsRow(surface, row)) continue;
     let pending = 0;
     for (let column = area.left; column < area.right; column++) {
       let coverage = 1;

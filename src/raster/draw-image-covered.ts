@@ -19,7 +19,7 @@ import {
 import { firstSegment, lastSegment, type MergedAxis, mergeGrids } from './image-grid.ts';
 import { RasterError } from './raster-error.ts';
 import { reducePlane } from './reduce-plane.ts';
-import type { Surface } from './surface.ts';
+import { paintsRow, type Surface } from './surface.ts';
 
 const MAX_CHANNEL = 255;
 const FULL_COVERAGE = 1 - 1e-9;
@@ -149,6 +149,7 @@ function drawStraight(
   const rowWork = Math.ceil(samplingWork / (maximumY - minimumY));
   for (let y = minimumY; y < maximumY; y++) {
     sampler.charge?.(rowWork);
+    if (!paintsRow(target.surface, y)) continue;
     for (let x = minimumX; x < maximumX; x++) {
       const column = (swapped ? y : x) - across.low;
       const row = (swapped ? x : y) - down.low;
@@ -252,6 +253,7 @@ function drawOblique(target: Target, sampler: Sampler, matrix: RasterMatrix): vo
       if (work > MAX_IMAGE_DRAW_WORK) {
         throw new RasterError('Trabajo de dibujo de imagen excesivo');
       }
+      if (!paintsRow(target.surface, y)) continue;
       setPixelFootprint(u0, v0, u1, v1, u2, v2, u3, v3);
       for (let j = firstRow; j <= lastRow; j++) {
         for (let i = firstColumn; i <= lastColumn; i++) {

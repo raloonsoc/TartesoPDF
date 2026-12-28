@@ -14,6 +14,9 @@ const STATE_NAMES = [
   'maxColumn',
   'rowOffset',
   'activeCount',
+  'stripeIndex',
+  'stripeCount',
+  'stripeOffset',
 ] as const;
 
 type StateName = (typeof STATE_NAMES)[number];
@@ -40,6 +43,9 @@ export const state = {
   maxColumn: globalFor('maxColumn'),
   rowOffset: globalFor('rowOffset'),
   activeCount: globalFor('activeCount'),
+  stripeIndex: globalFor('stripeIndex'),
+  stripeCount: globalFor('stripeCount'),
+  stripeOffset: globalFor('stripeOffset'),
 };
 
 export function arrayBase(name: ArrayName): Global {

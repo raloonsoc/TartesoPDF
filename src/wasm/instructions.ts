@@ -212,6 +212,7 @@ export const i32 = {
   add: operator(0x6a),
   sub: operator(0x6b),
   mul: operator(0x6c),
+  remS: operator(0x6f),
   and: operator(0x71),
   or: operator(0x72),
   xor: operator(0x73),

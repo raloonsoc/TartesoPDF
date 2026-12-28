@@ -15,7 +15,7 @@ import {
 import { footprintAreaWithin, setPixelFootprint } from './image-cell-area.ts';
 import { blendPixel, type StencilInk } from './image-draw-pixels.ts';
 import { RasterError } from './raster-error.ts';
-import type { Surface } from './surface.ts';
+import { paintsRow, type Surface } from './surface.ts';
 
 const MAX_CHANNEL = 255;
 const EDGE_EPSILON = 1e-9;
@@ -102,6 +102,7 @@ export function drawGeneral(
       if (!Number.isSafeInteger(work) || work > MAX_IMAGE_DRAW_WORK) {
         throw new RasterError('Trabajo de dibujo de imagen excesivo');
       }
+      if (!paintsRow(surface, y)) continue;
       let totalArea = 0;
       let sumRed = 0;
       let sumGreen = 0;
