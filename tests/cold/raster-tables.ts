@@ -21,7 +21,7 @@ const AREAS = {
   'ordenación de aristas': ['edges', 'kernel-sort'],
   'composición y relleno': ['composite', 'blend', 'fill', 'fill-source', 'inked-fill', 'surface'],
   aplanado: ['flatten', 'path', 'simplify'],
-  'formas diminutas': ['tiny', 'speck', 'thin-stroke'],
+  'formas diminutas': ['tiny', 'speck', 'speck-area', 'thin-stroke'],
   'trazos y guiones': [
     'stroke',
     'stroke-batches',

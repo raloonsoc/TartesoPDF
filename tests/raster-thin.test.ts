@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
-import { PathVerb, type Matrix, type Path } from '../src/raster/path.ts';
+import { PathVerb, type Matrix, type Path, transformPath } from '../src/raster/path.ts';
 import { fillSpeck } from '../src/raster/speck.ts';
 import type { StrokeStyle } from '../src/raster/stroke.ts';
 import { createSurface, type Color, type Surface } from '../src/raster/surface.ts';
 import { strokeThin, THIN_PATH_VERBS } from '../src/raster/thin-stroke.ts';
+import { fillPath } from '../src/raster/fill.ts';
 
 const SIZE = 16;
 const WHITE: Color = { red: 255, green: 255, blue: 255 };
@@ -121,4 +122,51 @@ test('una mancha a caballo entre píxeles reparte su área y una mayor que un p�
     expect(ink(surface, column, row)).toBe(Math.round(0.25 * 255));
   }
   expect(fillSpeck(surface, square, { ...IDENTITY, a: 2, e: 8, f: 8 }, BLACK)).toBe(false);
+});
+
+function rectangle(x0: number, y0: number, x1: number, y1: number, clockwise = false): number[] {
+  return clockwise ? [x0, y0, x0, y1, x1, y1, x1, y0] : [x0, y0, x1, y0, x1, y1, x0, y1];
+}
+
+function polygons(...corners: number[][]): Path {
+  const verbs = corners.flatMap(() => [
+    PathVerb.move,
+    PathVerb.line,
+    PathVerb.line,
+    PathVerb.line,
+    PathVerb.close,
+  ]);
+  return path(verbs, corners.flat());
+}
+
+test('la mancha nunca pinta distinto del camino general por la orientación o los solapes', () => {
+  const shapes = [
+    polygons(rectangle(0, 0, 0.5, 1), rectangle(0.5, 0, 1, 1, true)),
+    polygons(rectangle(0, 0, 0.75, 1), rectangle(0.25, 0, 1, 1)),
+    polygons(rectangle(0, 0, 0.75, 1), rectangle(0.25, 0, 1, 1, true)),
+    polygons(rectangle(0, 0, 1, 1), rectangle(0.25, 0.25, 0.75, 0.75)),
+    polygons(rectangle(0, 0, 1, 1), rectangle(0.25, 0.25, 0.75, 0.75, true)),
+    polygons(rectangle(0, 0, 1, 1), rectangle(0, 0, 1, 1)),
+    polygons(rectangle(0, 0, 1, 1), rectangle(0, 0, 0.5, 1, true)),
+    polygons([0, 0, 1, 1, 1, 0, 0, 1]),
+    polygons([0, 0, 1, 0, 0, 1, 0.75, 0.75]),
+  ];
+  const matrix: Matrix = { ...IDENTITY, e: 3, f: 3 };
+
+  for (const [index, shape] of shapes.entries()) {
+    const speck = createSurface(SIZE, SIZE, WHITE);
+    const general = createSurface(SIZE, SIZE, WHITE);
+    fillPath(general, transformPath(shape, matrix), 'nonzero', BLACK);
+    if (!fillSpeck(speck, shape, matrix, BLACK)) continue;
+    expect([index, ink(speck, 3, 3)]).toEqual([index, ink(general, 3, 3)]);
+  }
+});
+
+test('la mancha sigue aceptando huecos y piezas separadas', () => {
+  const surface = createSurface(SIZE, SIZE, WHITE);
+  const separate = polygons(rectangle(0, 0, 0.25, 1), rectangle(0.5, 0, 1, 1, true));
+  const holed = polygons(rectangle(0, 0, 1, 1), rectangle(0.25, 0.25, 0.75, 0.75, true));
+
+  expect(fillSpeck(surface, separate, { ...IDENTITY, e: 2, f: 2 }, BLACK)).toBe(true);
+  expect(fillSpeck(surface, holed, { ...IDENTITY, e: 5, f: 5 }, BLACK)).toBe(true);
 });
