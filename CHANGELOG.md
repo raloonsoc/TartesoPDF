@@ -41,6 +41,7 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 
 ### Cambiado
 
+- Abre en aproximadamente la mitad del tiempo los documentos con cientos de miles de objetos comprimidos, como un árbol de páginas de un millón de niveles, que antes agotaba el plazo de apertura en equipos cargados.
 - Las páginas con mucho texto o muchas figuras se dibujan más deprisa, sin cambiar ni un píxel: entre un 23 % y un 27 % menos de tiempo total en las pruebas en frío, y un 8 % menos en la de transparencias. Las que se van en imágenes, degradados o funciones PostScript tardan lo mismo.
 
 ### Corregido

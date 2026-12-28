@@ -363,3 +363,45 @@ test('dos referencias al mismo objeto bajo el mismo nodo dan la misma página', 
   expect(pages[1]).toBe(pages[0]);
   expect(pages[3]).toEqual(pages[2]);
 });
+
+const CHAIN_LEVELS = 20_000;
+const CHAIN_FIRST_NODE = 3;
+const CHAIN_DECODED_BYTES = 4 * 1024 * 1024;
+
+function compressedChain(deepestKids: string): Uint8Array {
+  const objects = new Map([
+    [1, CATALOG],
+    [
+      2,
+      `<< /Type /Pages /Count 1 /Kids [${CHAIN_FIRST_NODE} 0 R] /MediaBox [0 0 300 400] /Rotate 90 /Resources << /ID 2 >> >>`,
+    ],
+  ]);
+  const deepest = CHAIN_FIRST_NODE + CHAIN_LEVELS - 1;
+  for (let number = CHAIN_FIRST_NODE; number < deepest; number += 1) {
+    objects.set(number, `<< /Type /Pages /Count 1 /Kids [${number + 1} 0 R] >>`);
+  }
+  objects.set(deepest, `<< /Type /Pages /Kids [${deepestKids}] >>`);
+  objects.set(deepest + 1, '<< /Type /Page >>');
+  return buildCompressedPdf(objects, ROOT);
+}
+
+test('una cadena comprimida de miles de niveles conserva los atributos y descomprime una sola vez', () => {
+  const bytes = compressedChain(`${CHAIN_FIRST_NODE + CHAIN_LEVELS} 0 R`);
+  const document = CosDocument.open(bytes, { maxRetainedBytes: CHAIN_DECODED_BYTES });
+
+  const tree = readPageTree(document);
+
+  expect(tree.pageCount).toBe(1);
+  expect(tree.page(0)).toMatchObject({
+    kind: 'page',
+    mediaBox: { left: 0, bottom: 0, right: 300, top: 400 },
+    rotation: 90,
+    resources: { entries: new Map([['ID', 2]]) },
+  });
+});
+
+test('un ciclo al final de una cadena comprimida de miles de niveles termina', () => {
+  const document = CosDocument.open(compressedChain(`${CHAIN_FIRST_NODE} 0 R`));
+
+  expect(() => readPageTree(document)).toThrow(`objeto ${CHAIN_FIRST_NODE}`);
+});

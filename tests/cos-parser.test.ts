@@ -281,3 +281,21 @@ test('rechaza cabeceras, cierres y separadores inválidos de objetos indirectos'
     expect(() => parser(source).parseIndirectObject()).toThrow(PdfError);
   }
 });
+
+test('lee los enteros con signo y los de muchas cifras con el valor de Number', () => {
+  const values = [
+    '-0',
+    '+17',
+    '007',
+    '999999999999999',
+    '12345678901234567890',
+    '-98765432109876543210',
+  ];
+
+  expect(tokens(values.join(' '))).toEqual(
+    values.map((value) => ({ kind: 'number', value: Number(value), isInteger: true })),
+  );
+  expect(lexer('12345678901234567890 ').tryReadUnsignedInteger()).toBe(
+    Number('12345678901234567890'),
+  );
+});
