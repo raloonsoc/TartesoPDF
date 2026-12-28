@@ -4,9 +4,9 @@
 
 **Un motor de PDF escrito desde cero en TypeScript, sobre Bun.**
 
-*Dibuja documentos reales con su texto, fotos, transparencias y degradados. Todavía no tiene visor: es un motor y un comando.*
+*Dibuja documentos reales con su texto, fotos, transparencias y degradados. Es un motor, un comando y un visor local que se abre en el navegador.*
 
-[Objetivos](#objetivos) · [Primeros pasos](#primeros-pasos) · [Arquitectura](#arquitectura) · [Hoja de ruta](#hoja-de-ruta) · [Contribuir](#contribuir)
+[Objetivos](#objetivos) · [Primeros pasos](#primeros-pasos) · [Visor](#visor) · [Arquitectura](#arquitectura) · [Hoja de ruta](#hoja-de-ruta) · [Contribuir](#contribuir)
 
 ---
 
@@ -17,7 +17,7 @@ La nota de conformidad y lo que falta del estándar están en [`docs/conformidad
 ## Objetivos
 
 - **Primero, dibujar bien los documentos normales.** En la arena, las páginas corrientes y los PDFs reales multiplican toda la nota.
-- **Servir para el uso diario, no solo para la arena.** El motor se diseña para que un visor pueda mostrar, buscar y copiar el contenido de cualquier PDF.
+- **Servir para el uso diario, no solo para la arena.** El motor conserva el texto de cada página, y el visor lo usa para buscar, seleccionar y copiar.
 - **Aguantar los ficheros hostiles** con un error limpio: sin caídas, cuelgues ni memoria disparada.
 - **Motor propio.** Sin MuPDF, PDFium ni pdf.js, y sin paquetes en ejecución. Bun pone el entorno y su Deflate.
 
@@ -40,7 +40,24 @@ dist/tartesopdf FICHERO.pdf LADO_PX PREFIJO PÁGINA [PÁGINA...]
 
 Escribe cada página en `PREFIJO_pN.ppm`, con `LADO_PX` píxeles en su lado mayor, e imprime una línea JSON por paso. El ejecutable lleva dentro las fuentes de sustitución, así que no necesita nada más.
 
-Cada página tiene un plazo de 38 segundos, y de hasta 84 si se le van en evaluar funciones PostScript; si se agota, se escribe lo dibujado hasta entonces. El motivo está en el [ADR 0008](docs/adr/0008-funciones-larguisimas.md).
+Cada página tiene un plazo de 84 segundos y el proceso entero, de 86; si se agota, se escribe lo dibujado hasta entonces. El motivo está en el [ADR 0010](docs/adr/0010-un-solo-plazo-por-pagina.md).
+
+## Visor
+
+El visor es todavía un prototipo. Se ejecuta con Bun desde el repositorio, sin compilar nada:
+
+```bash
+bun viewer/main.ts
+```
+
+El comando imprime una dirección `http://127.0.0.1:<puerto>/#token=…`. Ábrela completa en el navegador, porque el token es la clave de acceso, y arrastra un PDF a la página o pulsa **Abrir PDF**. `Ctrl+C` lo cierra. El documento no sale de tu equipo.
+
+- **Lectura:** desplazamiento continuo, zoom y ajuste a la anchura. También con `Ctrl` o `Cmd` y `+`, `-`, `0` o la rueda del ratón; las flechas izquierda y derecha cambian de página.
+- **Búsqueda** en todo el documento, con las coincidencias resaltadas. `Intro` va a la siguiente y `Mayús+Intro`, a la anterior.
+- **Selección y copia** del texto en orden de lectura, también en páginas con columnas.
+- **Índice y enlaces** internos y web; los enlaces web piden confirmación antes de abrirse.
+
+Admite documentos de hasta 64 MiB y 10.000 páginas. El resto de límites y su funcionamiento están en [`docs/visor.md`](docs/visor.md).
 
 ## Arquitectura
 
@@ -51,6 +68,8 @@ cli ──► render ──► content ──► cos ──► filters
            │          └──────► wasm
            └──► raster ──────► wasm
 ```
+
+El visor vive en `viewer/`, fuera del motor, y lo usa directamente, sin pasar por el comando; el diseño está en el [ADR 0007](docs/adr/0007-visor-local-en-navegador.md).
 
 Cada módulo tiene una sola responsabilidad, descrita en [`AGENTS.md`](AGENTS.md#arquitectura), y un test vigila qué puede importar cada uno. Las decisiones se registran en [`docs/adr/`](docs/adr/).
 

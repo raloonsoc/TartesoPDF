@@ -8,7 +8,7 @@ import {
 } from '../render/open-document.ts';
 import type { RenderPageResult } from '../render/render-page.ts';
 import { parseArguments, type RenderRequest, UsageError } from './arguments.ts';
-import { pageDeadlines } from './page-deadline.ts';
+import { pageDeadline } from './page-deadline.ts';
 import { writePpm } from './ppm.ts';
 import { type ArenaEvent, serializeEvent } from './protocol.ts';
 
@@ -72,7 +72,7 @@ function renderRequestedPage(document: OpenedDocument, request: RenderRequest, n
   const start = performance.now();
   let rendered: RenderPageResult;
   try {
-    rendered = document.renderPage(n - 1, request.longSidePixels, pageDeadlines(start));
+    rendered = document.renderPage(n - 1, request.longSidePixels, pageDeadline(start));
   } catch (error) {
     if (error instanceof PageError) {
       emit({ paso: 'pagina', n, error: error.message });

@@ -95,7 +95,7 @@ test.skipIf(NEEDS_CORES)(
   30_000,
 );
 
-test('un hilo no alarga por su cuenta el plazo que le da el principal', async () => {
+test('un hilo respeta el plazo que le da el principal', async () => {
   const side = 2000;
   const status = new SharedArrayBuffer(statusBytes(1));
   const job: PageJob = {
@@ -105,7 +105,7 @@ test('un hilo no alarga por su cuenta el plazo que le da el principal', async ()
     documentLimits: {},
     cachedFonts: 0,
     kernels: new Map(),
-    pageLimits: { maxFunctionMilliseconds: 60_000 },
+    pageLimits: { maxMilliseconds: 60_000 },
     deadline: sharedNow() + WORKER_MILLISECONDS,
     stripeIndex: 0,
     stripeCount: 1,
