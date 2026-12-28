@@ -15,7 +15,7 @@ export type FeatureRouteContext = {
 
 export type FeatureRouteHandler = (
   context: FeatureRouteContext,
-) => Response | Promise<Response> | undefined;
+) => Response | Promise<Response | undefined> | undefined;
 
 export class ViewerServerError extends Error {
   override readonly name = 'ViewerServerError';

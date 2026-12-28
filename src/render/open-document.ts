@@ -13,7 +13,7 @@ import { type ParallelOptions, shareDrawing, type SharedDrawing } from './shared
 export type OpenedDocument = {
   readonly pageCount: number;
   renderPage(index: number, longSidePixels: number, limits?: PageLimits): RenderPageResult;
-  pageText(index: number): PageText;
+  pageText(index: number, maxGlyphs?: number): PageText;
 };
 
 export type OpenOptions = DocumentLimits & {
@@ -62,8 +62,8 @@ export function openDocument(bytes: Uint8Array, options: OpenOptions = {}): Open
       if (drawn.abandoned) fonts = createFontCache(document);
       return drawn.result;
     },
-    pageText(index: number): PageText {
-      return readIndexedPageText(document, pages, index, fonts, options.page);
+    pageText(index: number, maxGlyphs?: number): PageText {
+      return readIndexedPageText(document, pages, index, fonts, options.page, maxGlyphs);
     },
   };
 }
@@ -214,11 +214,14 @@ function readIndexedPageText(
   index: number,
   fonts: FontCache,
   limits: PageLimits | undefined,
+  maxGlyphs?: number,
 ): PageText {
   const budget = new PageBudget(limits);
   const page = pageForIndex(document, pages, index, budget);
   try {
-    return readPageText(document, page, fonts, budget);
+    return maxGlyphs === undefined
+      ? readPageText(document, page, fonts, budget)
+      : readPageText(document, page, fonts, budget, maxGlyphs);
   } catch (error) {
     if (error instanceof PdfError || error instanceof RasterError) {
       throw new PageError(error.message, { cause: error });

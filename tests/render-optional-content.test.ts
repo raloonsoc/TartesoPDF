@@ -48,7 +48,9 @@ test('lo oculto actualiza el estado gráfico y la posición del texto', () => {
       [12, '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>'],
     ],
   });
-  expect(openPage(spec).pageText(0).glyphs).toEqual([{ text: 'C', x: 22, y: 50, width: 6 }]);
+  expect(openPage(spec).pageText(0).glyphs).toEqual([
+    { text: 'C', x: 22, y: 50, width: 6, height: 10, angle: 0 },
+  ]);
 });
 
 test('las marcas abiertas dentro de un formulario se cierran con él', () => {

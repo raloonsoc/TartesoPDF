@@ -44,8 +44,6 @@ async function loadOperations(): Promise<void> {
   }
 }
 
-await loadOperations();
-
 function ensureDocument(request: WorkerRequest): OpenedDocument {
   const existing = documents.get(request.docId);
   if (existing !== undefined) return existing;
@@ -126,9 +124,7 @@ function serializeError(error: unknown): WorkerErrorData {
   return { name: 'Error', message: 'Error desconocido en el trabajador' };
 }
 
-self.onmessage = (event) => {
-  const data: unknown = event.data;
-  if (!isWorkerRequest(data)) return;
+function handleMessage(data: WorkerRequest): void {
   try {
     const result = handleRequest(data);
     const response: WorkerResponse = { id: data.id, ok: true, result };
@@ -137,7 +133,25 @@ self.onmessage = (event) => {
     const response: WorkerResponse = { id: data.id, ok: false, error: serializeError(error) };
     self.postMessage(response);
   }
+}
+
+let operationsReady = false;
+const pendingRequests: WorkerRequest[] = [];
+
+self.onmessage = (event) => {
+  const data: unknown = event.data;
+  if (!isWorkerRequest(data)) return;
+  if (!operationsReady) {
+    pendingRequests.push(data);
+    return;
+  }
+  handleMessage(data);
 };
+
+await loadOperations();
+operationsReady = true;
+for (const request of pendingRequests) handleMessage(request);
+pendingRequests.length = 0;
 
 function isWorkerRequest(value: unknown): value is WorkerRequest {
   if (typeof value !== 'object' || value === null) return false;

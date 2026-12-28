@@ -138,8 +138,8 @@ test('/Widths se mide en el espacio de /FontMatrix', () => {
   const font = type3Font('', '10', '0.1 0 0 0.1 0 0');
   const page = glyphPage('10 0 d0', 'BT /T 20 Tf 5 5 Td (AA) Tj ET', {}, font);
   expect(openPage(page).pageText(0).glyphs).toEqual([
-    { text: 'A', x: 5, y: 5, width: 20 },
-    { text: 'A', x: 25, y: 5, width: 20 },
+    { text: 'A', x: 5, y: 5, width: 20, height: 20, angle: 0 },
+    { text: 'A', x: 25, y: 5, width: 20, height: 20, angle: 0 },
   ]);
 });
 

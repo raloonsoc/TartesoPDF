@@ -25,6 +25,22 @@ export type WorkerRenderResult = {
   readonly problemCount: number;
 };
 
+export type WorkerTextGlyph = {
+  readonly text: string | null;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly angle: number;
+};
+
+export const MAX_TEXT_GLYPHS = 100_000;
+export const MAX_TEXT_CHUNK_BYTES = 256 * 1024;
+
+export type WorkerTextChunk = {
+  readonly body: string;
+};
+
 export type WorkerErrorData = {
   readonly name: string;
   readonly message: string;
@@ -84,6 +100,12 @@ function isRectangle(value: unknown): value is Rectangle {
 
 function isRotation(value: unknown): value is Rotation {
   return value === 0 || value === 90 || value === 180 || value === 270;
+}
+
+export function isWorkerTextChunk(value: unknown): value is WorkerTextChunk {
+  return (
+    typeof value === 'object' && value !== null && 'body' in value && typeof value.body === 'string'
+  );
 }
 
 export function isWorkerRenderResult(value: unknown): value is WorkerRenderResult {

@@ -28,8 +28,8 @@ describe('campos de texto', () => {
     const spec = { widget: textField() };
     expect(inked(renderField(spec), 10, 10, 90, 30)).toBeGreaterThan(10);
     expect(glyphsOf(spec)).toEqual([
-      { text: 'A', x: 12, y: 17, width: 6 },
-      { text: 'B', x: 18, y: 17, width: 6 },
+      { text: 'A', x: 12, y: 17, width: 6, height: 10, angle: 0 },
+      { text: 'B', x: 18, y: 17, width: 6, height: 10, angle: 0 },
     ]);
     expect(renderField(spec).problems).toEqual([]);
   });
