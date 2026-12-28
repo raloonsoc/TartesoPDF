@@ -73,11 +73,12 @@ function readEncoding(
 }
 
 function openRows(
-  { data, pace, reportDamage }: PacedStream,
+  { data, pace, announce, reportDamage }: PacedStream,
   { compressed, plan }: Encoding,
   rowBytes: number,
   height: number,
 ): ImageRows {
+  announce(rowBytes * height);
   const bytes = compressed
     ? asPdfFailure(() => openInflateStream(data, () => pace(0)))
     : openBytes(data);

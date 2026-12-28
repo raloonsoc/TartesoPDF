@@ -1,8 +1,9 @@
-import { availableParallelism } from 'node:os';
+import { availableParallelism, totalmem } from 'node:os';
 import { Worker } from 'node:worker_threads';
 import type { PageLimits } from '../cos/budget.ts';
 import type { DocumentLimits } from '../cos/document.ts';
 import {
+  ABORT_SLOT,
   FAILED_SLOT,
   FINISHED_SLOT,
   HEARTBEAT_SLOT,
@@ -15,16 +16,14 @@ import {
   STARTED_SLOT,
   STATUS_BYTES,
 } from './page-job.ts';
+import { planWorkers, residentCeiling } from './worker-plan.ts';
 
-const START_AFTER_MILLISECONDS = 150;
-const DEFAULT_MAX_WORKERS = 3;
-const MIN_USEFUL_WORKERS = 2;
+const START_AFTER_MILLISECONDS = 3000;
 const WORKER_START_TIMEOUT_MILLISECONDS = 1000;
 const WORKER_STALL_TIMEOUT_MILLISECONDS = 5000;
 const DELIVERY_MARGIN_MILLISECONDS = 500;
+const WORKER_SHUTDOWN_TIMEOUT_MILLISECONDS = 200;
 const WAIT_SLICE_MILLISECONDS = 50;
-const MAX_RESIDENT_BYTES = 1536 * 1024 * 1024;
-const WORKER_BASE_BYTES = 64 * 1024 * 1024;
 const MAX_SHARED_DOCUMENT_BYTES = 256 * 1024 * 1024;
 const MAX_REDECODED_BYTES = 32 * 1024 * 1024;
 const CHANNELS = 4;
@@ -38,6 +37,7 @@ export type ParallelOptions = {
   readonly workerSpecifier?: string;
   readonly startTimeoutMilliseconds?: number;
   readonly stallTimeoutMilliseconds?: number;
+  readonly shutdownTimeoutMilliseconds?: number;
 };
 
 export type SharedPage = {
@@ -49,7 +49,7 @@ export type SharedPage = {
   readonly documentLimits: DocumentLimits;
   readonly pageLimits: PageLimits;
   readonly remainingMilliseconds: () => number;
-  readonly decodedBytes: () => number;
+  readonly redecodedBytes: () => number;
 };
 
 export type SharedResult = PageReport & {
@@ -92,10 +92,10 @@ export function shareDrawing(page: SharedPage, options: ParallelOptions): Shared
 }
 
 function drawWithWorkers(page: SharedPage, options: ParallelOptions): SharedResult | undefined {
-  const maxResidentBytes = options.maxResidentBytes ?? MAX_RESIDENT_BYTES;
+  const maxResidentBytes = options.maxResidentBytes ?? residentCeiling(totalmem());
   const remaining = page.remainingMilliseconds();
   if (remaining < 2 * DELIVERY_MARGIN_MILLISECONDS) return undefined;
-  if (page.decodedBytes() > MAX_REDECODED_BYTES) return undefined;
+  if (page.redecodedBytes() > MAX_REDECODED_BYTES) return undefined;
   const count = workerCount(page, options, maxResidentBytes);
   if (count === 0) return undefined;
   const team = startTeam(page, options, count, remaining - DELIVERY_MARGIN_MILLISECONDS);
@@ -105,8 +105,21 @@ function drawWithWorkers(page: SharedPage, options: ParallelOptions): SharedResu
       ? collect(team)
       : undefined;
   } finally {
-    for (const worker of team.workers) void worker.terminate();
+    stopTeam(team.workers, team.status, options);
   }
+}
+
+function stopTeam(workers: readonly Worker[], status: Int32Array, options: ParallelOptions): void {
+  Atomics.store(status, ABORT_SLOT, 1);
+  const timeout = options.shutdownTimeoutMilliseconds ?? WORKER_SHUTDOWN_TIMEOUT_MILLISECONDS;
+  const deadline = performance.now() + timeout;
+  for (;;) {
+    const finished = Atomics.load(status, FINISHED_SLOT);
+    const left = deadline - performance.now();
+    if (finished >= Atomics.load(status, STARTED_SLOT) || left <= 0) break;
+    Atomics.wait(status, FINISHED_SLOT, finished, left);
+  }
+  for (const worker of workers) void worker.terminate();
 }
 
 function waitForTeam(
@@ -156,11 +169,13 @@ function collect(team: Team): SharedResult | undefined {
 
 function workerCount(page: SharedPage, options: ParallelOptions, maxResidentBytes: number): number {
   if (page.bytes.length > MAX_SHARED_DOCUMENT_BYTES) return 0;
-  const wanted = options.maxWorkers ?? Math.min(DEFAULT_MAX_WORKERS, availableParallelism() - 1);
-  const bytesPerWorker = WORKER_BASE_BYTES + page.width * page.height * CHANNELS;
-  const affordable = Math.floor((maxResidentBytes - process.memoryUsage.rss()) / bytesPerWorker);
-  const count = Math.min(wanted, affordable);
-  return count >= MIN_USEFUL_WORKERS ? count : 0;
+  return planWorkers({
+    cores: availableParallelism(),
+    residentBytes: process.memoryUsage.rss(),
+    ceilingBytes: maxResidentBytes,
+    surfaceBytes: page.width * page.height * CHANNELS,
+    wanted: options.maxWorkers,
+  });
 }
 
 function startTeam(
@@ -191,7 +206,7 @@ function startTeam(
     };
     const worker = startWorker(specifier, job);
     if (worker === undefined) {
-      for (const started of workers) void started.terminate();
+      stopTeam(workers, new Int32Array(status), options);
       return undefined;
     }
     workers.push(worker);

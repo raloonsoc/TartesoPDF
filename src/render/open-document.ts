@@ -150,7 +150,7 @@ function renderIndexedPage(
           documentLimits: documentLimitsOf(options),
           pageLimits: options.page ?? {},
           remainingMilliseconds: () => budget.remainingMilliseconds,
-          decodedBytes: () => budget.consumedDecodedBytes,
+          redecodedBytes: () => budget.redecodedBytes,
         },
         options.parallel ?? {},
       );

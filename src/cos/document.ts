@@ -40,6 +40,7 @@ const MISSING_OBJECT: ResolvedObject = { value: null, objectNumber: undefined };
 export type PacedStream = {
   readonly data: Uint8Array;
   readonly pace: (units: number) => void;
+  readonly announce: (length: number) => void;
   readonly reportDamage: ((message: string) => void) | undefined;
 };
 
@@ -251,6 +252,7 @@ export class CosDocument {
     return {
       data: this.readEncodedStream(stream),
       pace: (units) => paceForPage(this.pageBudget, units),
+      announce: (length) => this.pageBudget?.noteStreamedBytes(length),
       reportDamage: this.damageHandler(),
     };
   }

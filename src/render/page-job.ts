@@ -6,7 +6,8 @@ export const FAILED_SLOT = 1;
 export const STARTED_SLOT = 2;
 export const HEARTBEAT_SLOT = 3;
 export const PARTIAL_SLOT = 4;
-export const STATUS_BYTES = 5 * Int32Array.BYTES_PER_ELEMENT;
+export const ABORT_SLOT = 5;
+export const STATUS_BYTES = 6 * Int32Array.BYTES_PER_ELEMENT;
 export const REPORT_BYTES = 64 * 1024;
 export const REPORT_HEADER_BYTES = Int32Array.BYTES_PER_ELEMENT;
 

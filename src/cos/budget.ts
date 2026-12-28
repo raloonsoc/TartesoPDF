@@ -48,6 +48,7 @@ export class BudgetExhaustedError extends Error {
 export class PageBudget {
   private decodedBytes: number;
   private readonly decodedBytesLimit: number;
+  private streamedBytes = 0;
   private work: number;
   private workUntilClockCheck = WORK_PER_CLOCK_CHECK;
   private readonly now: () => number;
@@ -76,8 +77,8 @@ export class PageBudget {
     this.checkDeadline();
   };
 
-  get consumedDecodedBytes(): number {
-    return this.decodedBytesLimit - this.decodedBytes;
+  get redecodedBytes(): number {
+    return this.decodedBytesLimit - this.decodedBytes + this.streamedBytes;
   }
 
   get remainingMilliseconds(): number {
@@ -86,6 +87,10 @@ export class PageBudget {
 
   watch(isSuperseded: () => boolean): void {
     this.isSuperseded = isSuperseded;
+  }
+
+  noteStreamedBytes(length: number): void {
+    this.streamedBytes += length;
   }
 
   chargeDecodedBytes(length: number): void {

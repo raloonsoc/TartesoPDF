@@ -1,8 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { openDocument } from '../../src/render/open-document.ts';
 import { buildCorpus } from '../cold/corpus.ts';
 import { bandedRows, compressed, imagePdf } from '../huge-image-fixtures.ts';
 import { heavyPdf } from '../parallel-fixtures.ts';
@@ -19,11 +18,20 @@ const HUGE_WIDTH = 17_000;
 const HUGE_HEIGHT = 16_000;
 const HUGE_GRAYS = [40, 200];
 const RGB_CHANNELS = 3;
-const RGBA_CHANNELS = 4;
-const HEAVY_SHAPES = 400;
-const HEAVY_SIDE = 2000;
 const MIN_PARALLEL_CORES = 3;
-const MIN_CPU_PER_WALL = 1.2;
+const PROBE_SHAPES = 60;
+const PARALLEL_PROBE = `
+import { readFileSync, writeSync } from 'node:fs';
+import { openDocument } from './render/open-document.ts';
+
+const bytes = readFileSync(process.argv[2] ?? '');
+const alone = openDocument(bytes, { parallel: false }).renderPage(0, 500);
+const shared = openDocument(bytes, {
+  parallel: { startAfterMilliseconds: 0, startTimeoutMilliseconds: 20_000 },
+}).renderPage(0, 500);
+const same = Buffer.from(alone.surface.pixels).equals(Buffer.from(shared.surface.pixels));
+writeSync(1, shared.workers > 1 && same ? 'repartida e idéntica\\n' : \`workers \${shared.workers}\\n\`);
+`;
 const MAX_HEADER_BYTES = 32;
 const directory = mkdtempSync(join(tmpdir(), 'tartesopdf-binario-'));
 
@@ -111,27 +119,35 @@ describe('binario compilado', () => {
   );
 
   test.skipIf(availableParallelism() < MIN_PARALLEL_CORES)(
-    'reparte una página pesada entre varios núcleos sin cambiar el dibujo',
+    'arranca dentro del binario el worker incluido y dibuja lo mismo',
     () => {
-      const bytes = heavyPdf(HEAVY_SHAPES);
-      const file = join(directory, 'pesada.pdf');
-      const prefix = join(directory, 'pesada');
-      writeFileSync(file, bytes);
-      const alone = openDocument(bytes, { parallel: false }).renderPage(0, HEAVY_SIDE).surface;
-
-      const started = performance.now();
-      const child = Bun.spawnSync({
-        cmd: [...BINARY, file, String(HEAVY_SIDE), prefix, '1'],
+      const sources = join(directory, 'fuentes');
+      cpSync(join(ROOT, 'src'), sources, { recursive: true });
+      writeFileSync(join(sources, 'probe.ts'), PARALLEL_PROBE);
+      const file = join(directory, 'repartida.pdf');
+      writeFileSync(file, heavyPdf(PROBE_SHAPES));
+      const probe = join(directory, 'probe');
+      const build = Bun.spawnSync({
+        cmd: [
+          process.execPath,
+          'build',
+          '--compile',
+          '--minify',
+          '--bytecode',
+          '--format=esm',
+          '--outfile',
+          probe,
+          join(sources, 'probe.ts'),
+          join(sources, 'render/page-worker.ts'),
+        ],
         timeout: RUN_LIMIT_MILLISECONDS,
       });
-      const wallMilliseconds = performance.now() - started;
+      expect(build.exitCode).toBe(0);
 
-      expect(child.exitCode).toBe(0);
-      const cpuMilliseconds = Number(child.resourceUsage?.cpuTime.total ?? 0) / 1000;
-      expect(cpuMilliseconds / wallMilliseconds).toBeGreaterThan(MIN_CPU_PER_WALL);
-      const ppm = readFileSync(`${prefix}_p1.ppm`);
-      const rgb = alone.pixels.filter((_, index) => index % RGBA_CHANNELS !== RGB_CHANNELS);
-      expect(ppm.subarray(ppm.length - rgb.length).equals(Buffer.from(rgb))).toBe(true);
+      const child = Bun.spawnSync({ cmd: [probe, file], timeout: RUN_LIMIT_MILLISECONDS });
+
+      expect(child.stderr.toString()).toBe('');
+      expect(child.stdout.toString()).toBe('repartida e idéntica\n');
     },
     TEST_LIMIT_MILLISECONDS,
   );

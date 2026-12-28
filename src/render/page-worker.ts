@@ -4,6 +4,7 @@ import { PageBudget } from '../cos/budget.ts';
 import { paintsRow, type Surface } from '../raster/surface.ts';
 import { readDocument } from './open-document.ts';
 import {
+  ABORT_SLOT,
   FAILED_SLOT,
   FINISHED_SLOT,
   HEARTBEAT_SLOT,
@@ -18,13 +19,32 @@ import { renderPage } from './render-page.ts';
 
 const CHANNELS = 4;
 
+function openUnlessAborted(
+  job: PageJob,
+  isAborted: () => boolean,
+): ReturnType<typeof readDocument> | undefined {
+  try {
+    return readDocument(job.bytes, {
+      ...job.documentLimits,
+      now: () => performance.now() + (isAborted() ? Number.MAX_SAFE_INTEGER : 0),
+    });
+  } catch (error) {
+    if (isAborted()) return undefined;
+    throw error;
+  }
+}
+
 function drawStripes(job: PageJob): boolean {
-  const { document, pages } = readDocument(job.bytes, job.documentLimits);
-  const budget = new PageBudget(job.pageLimits);
   const status = new Int32Array(job.status);
+  const isAborted = () => Atomics.load(status, ABORT_SLOT) !== 0;
+  if (isAborted()) return false;
+  const opened = openUnlessAborted(job, isAborted);
+  if (opened === undefined) return false;
+  const { document, pages } = opened;
+  const budget = new PageBudget(job.pageLimits);
   budget.watch(() => {
     Atomics.add(status, HEARTBEAT_SLOT, 1);
-    return false;
+    return isAborted();
   });
   const page = document.withPageBudget(budget, () => pages.page(job.pageIndex));
   if (page === undefined || page.kind === 'broken') return false;
