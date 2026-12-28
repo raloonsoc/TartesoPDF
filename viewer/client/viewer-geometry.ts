@@ -1,4 +1,4 @@
-import type { PageLayout, StripLayout } from './layout.ts';
+import { type PageLayout, STAGE_PADDING, type StripLayout } from './layout.ts';
 import type { PageGeometry } from './page-geometry.ts';
 import { displayPointToPage, pagePointToDisplay } from './page-geometry.ts';
 import type { PagePoint } from './viewer-types.ts';
@@ -11,11 +11,7 @@ export type ZoomAnchor = {
   readonly offsetY: number;
 };
 
-export function findPageAtContent(
-  layout: StripLayout,
-  x: number,
-  y: number,
-): PageLayout | undefined {
+function firstPageEndingAt(layout: StripLayout, y: number): PageLayout | undefined {
   const pages = layout.pages;
   let low = 0;
   let high = pages.length;
@@ -26,7 +22,15 @@ export function findPageAtContent(
     if (page.top + page.height < y) low = middle + 1;
     else high = middle;
   }
-  const candidate = pages[low];
+  return pages[low];
+}
+
+export function findPageAtContent(
+  layout: StripLayout,
+  x: number,
+  y: number,
+): PageLayout | undefined {
+  const candidate = firstPageEndingAt(layout, y);
   if (candidate === undefined) return undefined;
   if (y < candidate.top || y > candidate.top + candidate.height) return undefined;
   if (x < candidate.left || x > candidate.left + candidate.width) return undefined;
@@ -42,7 +46,7 @@ export function captureAnchor(
   const rect = stage.getBoundingClientRect();
   const contentX = stage.scrollLeft + (clientX - rect.left);
   const contentY = stage.scrollTop + (clientY - rect.top);
-  const page = findPageAtContent(layout, contentX, contentY);
+  const page = firstPageEndingAt(layout, contentY);
   if (page === undefined) return undefined;
   return {
     page: page.index,
@@ -74,6 +78,14 @@ export function centerPoint(stage: ViewerElement): {
     clientX: rect.left + stage.clientWidth / 2,
     clientY: rect.top + stage.clientHeight / 2,
   };
+}
+
+export function readingStartPoint(stage: ViewerElement): {
+  readonly clientX: number;
+  readonly clientY: number;
+} {
+  const { top } = stage.getBoundingClientRect();
+  return { clientX: centerPoint(stage).clientX, clientY: top + STAGE_PADDING };
 }
 
 export function pagePointToCss(

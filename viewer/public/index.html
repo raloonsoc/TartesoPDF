@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="/styles/panel.css" />
     <link rel="stylesheet" href="/styles/pages.css" />
     <link rel="stylesheet" href="/styles/rail.css" />
+    <link rel="stylesheet" href="/styles/fullscreen.css" />
     <link rel="stylesheet" href="/styles/welcome.css" />
     <link rel="stylesheet" href="/styles/search.css" />
     <link rel="stylesheet" href="/styles/links.css" />
@@ -28,6 +29,7 @@
       <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14" /></symbol>
       <symbol id="icon-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
       <symbol id="icon-tone" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 18a6 6 0 0 0 0-12v12z" /></symbol>
+      <symbol id="icon-fullscreen" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3" /></symbol>
       <symbol id="icon-folder" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" /></symbol>
     </svg>
     <div id="app" class="app">
@@ -121,6 +123,7 @@
                 <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-value="night">Noche<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
               </div>
             </div>
+            <button id="fullscreen-toggle" class="icon-button" type="button" aria-pressed="false" aria-label="Pantalla completa" title="Pantalla completa (F)"><svg class="icon" aria-hidden="true"><use href="#icon-fullscreen" /></svg></button>
             <button id="open-other" class="icon-button" type="button" aria-label="Abrir otro PDF" title="Abrir otro PDF"><svg class="icon" aria-hidden="true"><use href="#icon-folder" /></svg></button>
           </div>
           <section id="stage" class="stage" tabindex="-1" aria-label="Páginas del documento">

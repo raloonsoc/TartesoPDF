@@ -24,6 +24,7 @@ import {
   centerPoint,
   clientPointToPagePoint,
   pagePointToCss,
+  readingStartPoint,
   restoreAnchor,
 } from './viewer-geometry.ts';
 import type { LayoutState, PageMetrics, PagePoint, ScrollAlignment } from './viewer-types.ts';
@@ -392,7 +393,7 @@ export class DocumentView {
 
   resize(): void {
     if (this.documentInfo === undefined || this.currentLayout === undefined) return;
-    this.refit(this.currentPage);
+    this.refit(this.currentPage, readingStartPoint(this.stage));
   }
 
   private viewport(): Viewport {
@@ -411,9 +412,9 @@ export class DocumentView {
     this.refit(this.clampPage(page));
   }
 
-  private refit(page: number): void {
+  private refit(page: number, anchor = centerPoint(this.stage)): void {
     this.zoom = this.fittedZoom(this.geometry.sizeFor(page));
-    this.rebuildLayout(centerPoint(this.stage));
+    this.rebuildLayout(anchor);
     if (this.fitMode === 'page') this.scrollToPage(page);
   }
 

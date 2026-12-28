@@ -9,6 +9,7 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 - El panel del visor enseña las páginas en miniatura, y un carril junto a la lectura muestra los capítulos y por cuál vas.
 - La búsqueda del visor lista cada resultado con el texto que lo rodea y su página, y los marca en el carril.
 - Puedes ir a una página escribiendo su número y cambiar el tono del papel: blanco, piedra o noche.
+- El visor tiene un modo de pantalla completa, con un botón o la tecla `F`, que deja solo las páginas.
 
 ### Cambiado
 
@@ -17,6 +18,7 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 ### Corregido
 
 - El visor indica la página correcta al saltar a ella; con algunos tamaños marcaba la anterior.
+- Al abrir o cerrar el panel del visor, o al cambiar el tamaño de la ventana, la parte de arriba de lo que lees se queda en su sitio.
 
 ## [0.1.0] - 2026-12-28
 

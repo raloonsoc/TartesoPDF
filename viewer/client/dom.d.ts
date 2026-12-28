@@ -41,6 +41,8 @@ interface ViewerEvent {
   readonly ctrlKey: boolean;
   readonly metaKey: boolean;
   readonly shiftKey: boolean;
+  readonly altKey: boolean;
+  readonly repeat: boolean;
   readonly key: string;
   readonly deltaY: number;
   readonly deltaMode: number;
@@ -118,6 +120,7 @@ interface ViewerElement {
   contains(other: ViewerElement | null): boolean;
   setPointerCapture(pointerId: number): void;
   releasePointerCapture(pointerId: number): void;
+  requestFullscreen(): Promise<void>;
 }
 
 interface ViewerElementList {
@@ -174,6 +177,9 @@ interface ViewerDocument {
   readonly body: ViewerElement;
   readonly documentElement: ViewerElement;
   readonly activeElement: ViewerElement | null;
+  readonly fullscreenEnabled: boolean;
+  readonly fullscreenElement: ViewerElement | null;
+  exitFullscreen(): Promise<void>;
 }
 
 interface ViewerWindow {
