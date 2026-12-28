@@ -6,7 +6,7 @@ import { PdfError, PdfStreamLimitError } from '../cos/pdf-error.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
 
 const MAX_CONTENT_BYTES = 64 * 1024 * 1024;
-const MAX_STREAMED_CONTENT_BYTES = 2 ** 32;
+export const MAX_STREAMED_CONTENT_BYTES = 2 ** 32;
 const CONTENT_STREAM_WORK = 64;
 const STREAM_SEPARATOR = 0x20;
 const SEPARATOR_BYTES = Uint8Array.of(STREAM_SEPARATOR);
@@ -75,8 +75,6 @@ function openChunkedContent(
 ): ContentSource {
   let next = 0;
   let current: ContentSource | undefined;
-  let total = 0;
-  let ended = false;
   const close = (): void => {
     current?.close();
     current = undefined;
@@ -92,7 +90,7 @@ function openChunkedContent(
   return {
     close,
     read(target) {
-      while (!ended) {
+      for (;;) {
         if (current === undefined) {
           if (!openNext()) break;
           continue;
@@ -103,15 +101,41 @@ function openChunkedContent(
           target[0] = STREAM_SEPARATOR;
           return SEPARATOR_BYTES.length;
         }
-        total += length;
-        if (total <= MAX_STREAMED_CONTENT_BYTES) return length;
-        ended = true;
-        addProblem(
-          recorder,
-          `Los content streams de la página superan el tope de ${MAX_STREAMED_CONTENT_BYTES} bytes`,
-        );
+        return length;
       }
       return 0;
+    },
+  };
+}
+
+export type StreamedBytes = {
+  readonly limit: number;
+  remaining: number;
+};
+
+export function limitContent(
+  source: ContentSource,
+  streamed: StreamedBytes,
+  recorder: ProblemRecorder,
+): ContentSource {
+  let ended = false;
+  return {
+    close: () => source.close(),
+    read(target) {
+      if (ended) return 0;
+      const length = source.read(target.subarray(0, streamed.remaining + 1));
+      if (length <= streamed.remaining) {
+        streamed.remaining -= length;
+        return length;
+      }
+      ended = true;
+      const allowed = streamed.remaining;
+      streamed.remaining = 0;
+      addProblem(
+        recorder,
+        `El contenido leído por partes supera el tope de ${streamed.limit} bytes`,
+      );
+      return allowed;
     },
   };
 }

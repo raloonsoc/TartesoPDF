@@ -6,7 +6,13 @@ import type { PdfStream } from '../cos/objects.ts';
 import type { Page } from '../cos/page-tree.ts';
 import { drawAnnotations, readAnnotations } from './annotations.ts';
 import { COLOR_HANDLERS } from './color-operators.ts';
-import { type PageContent, readPageContent } from './content-stream.ts';
+import {
+  type PageContent,
+  readPageContent,
+  limitContent,
+  MAX_STREAMED_CONTENT_BYTES,
+  type StreamedBytes,
+} from './content-stream.ts';
 import { applyInitialColorSpace } from './default-color-spaces.ts';
 import type { DrawTarget, Color } from './draw-target.ts';
 import { type FontCache, createFontCache } from './font-cache.ts';
@@ -57,6 +63,7 @@ export type InterpretOptions = {
   readonly drawImages?: boolean;
   readonly budget?: PageBudget;
   readonly maxGlyphs?: number;
+  readonly maxStreamedBytes?: number;
 };
 
 const PATTERN_WORK = 1024;
@@ -106,6 +113,7 @@ export function interpretPage(
     colorLocked: false,
     retainsInlineImages: false,
     maxGlyphs: options?.maxGlyphs ?? MAX_GLYPHS_PER_PAGE,
+    streamed: streamedBytes(options?.maxStreamedBytes),
     lockedColorProblemReported: false,
     interpretContent: () => {},
     interpretChunked: () => {},
@@ -157,6 +165,10 @@ function runPageContent(context: InterpreterContext, content: PageContent): void
   }
 }
 
+function streamedBytes(limit = MAX_STREAMED_CONTENT_BYTES): StreamedBytes {
+  return { limit, remaining: limit };
+}
+
 function attachExecutors(context: InterpreterContext): void {
   context.runOperator = (operator, operands) => {
     dispatch(context, operator, operands);
@@ -172,7 +184,7 @@ function attachExecutors(context: InterpreterContext): void {
   };
   context.interpretChunked = (source) => {
     readChunkedOperators({
-      source,
+      source: limitContent(source, context.streamed, context.recorder),
       recorder: context.recorder,
       consume: context.runOperator,
       budget: context.operatorBudget,
@@ -304,6 +316,7 @@ export function interpretTilingPattern(
     colorLocked: pattern.paintType === 2,
     retainsInlineImages: false,
     maxGlyphs: runtime.maxGlyphs,
+    streamed: streamedBytes(),
     lockedColorProblemReported: false,
     interpretContent: () => {},
     interpretChunked: () => {},

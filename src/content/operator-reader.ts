@@ -28,7 +28,7 @@ const WINDOW_BYTES = 1024 * 1024;
 const MAX_WINDOW_BYTES = 64 * 1024 * 1024;
 const LOOKAHEAD_BYTES = 64 * 1024;
 const INLINE_IMAGE_BYTES = 256 * 1024;
-const INLINE_IMAGE_TAIL_BYTES = 512;
+const TAIL_BYTES = 512;
 
 export type OperatorConsumer = (operator: string, operands: readonly Operand[]) => void;
 
@@ -236,8 +236,14 @@ function readWindow(reading: Reading, tokenizer: ContentTokenizer, final: boolea
         if (operator === 'BI') {
           if (!final && length - lexer.position < INLINE_IMAGE_BYTES) return rewind();
           clearRing(ring);
-          const image = readInlineImage(tokenizer, recorder, reading.inlineImages);
-          if (!final && lexer.position > length - INLINE_IMAGE_TAIL_BYTES) return rewind();
+          const { inlineImages } = reading;
+          const { measureBudget, unvalidatedFrom } = inlineImages;
+          const partial = !final && (resume > 0 || length < MAX_WINDOW_BYTES);
+          const image = readInlineImage(tokenizer, recorder, inlineImages, partial);
+          if (image === 'incomplete' || (partial && lexer.position > length - TAIL_BYTES)) {
+            Object.assign(inlineImages, { measureBudget, unvalidatedFrom });
+            return rewind();
+          }
           budget.remaining -= 1;
           chargeContent(OPERATOR_WORK);
           if (image !== undefined) {

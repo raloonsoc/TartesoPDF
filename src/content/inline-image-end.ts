@@ -22,6 +22,7 @@ const UNKNOWN_IMAGE_BYTES = 1024 * 1024;
 const DEFAULT_BITS_PER_COMPONENT = 8;
 const LOOKAHEAD_BYTES = 256;
 const LOOKAHEAD_TOKENS = 16;
+const TAIL_BYTES = 512;
 
 const E_BYTE = 0x45;
 const I_BYTE = 0x49;
@@ -54,12 +55,14 @@ type DataExtent = {
 export type InlineDataLocation =
   | ({ readonly kind: 'found' } & DataExtent)
   | { readonly kind: 'missing' }
+  | { readonly kind: 'incomplete' }
   | { readonly kind: 'exhausted' };
 
 type Measurement =
   | { readonly kind: 'measured'; readonly lengths: readonly (number | undefined)[] }
   | { readonly kind: 'unmeasurable' }
   | { readonly kind: 'damaged' }
+  | { readonly kind: 'incomplete' }
   | { readonly kind: 'exhausted' };
 
 export function locateInlineData(
@@ -67,14 +70,25 @@ export function locateInlineData(
   separator: number,
   dictionary: PdfDictionary,
   reader: InlineImageReader,
+  partial: boolean,
 ): InlineDataLocation {
   const starts = dataStarts(bytes, separator);
-  const measurement = measure(bytes, starts, dictionary, reader);
-  if (measurement.kind === 'exhausted') return { kind: 'exhausted' };
-  const measured =
-    measurement.kind === 'measured' ? chooseExtent(bytes, starts, measurement.lengths) : undefined;
-  const extent = measured ?? searchedExtent(bytes, starts[0] ?? separator, reader);
-  return extent === undefined ? { kind: 'missing' } : { kind: 'found', ...extent };
+  const measurement = measure(bytes, starts, dictionary, reader, partial);
+  if (measurement.kind === 'exhausted' || measurement.kind === 'incomplete') return measurement;
+  if (measurement.kind === 'measured') {
+    const measured = chooseExtent(bytes, starts, measurement.lengths);
+    if (measured !== undefined) return { kind: 'found', ...measured };
+    if (partial && !fits(bytes, starts, measurement.lengths)) return { kind: 'incomplete' };
+  }
+  return searchedExtent(bytes, starts[0] ?? separator, reader, partial);
+}
+
+function fits(
+  bytes: Uint8Array,
+  starts: readonly number[],
+  lengths: readonly (number | undefined)[],
+): boolean {
+  return starts.every((start, index) => start + (lengths[index] ?? 0) + TAIL_BYTES <= bytes.length);
 }
 
 function dataStarts(bytes: Uint8Array, separator: number): readonly number[] {
@@ -89,6 +103,7 @@ function measure(
   starts: readonly number[],
   dictionary: PdfDictionary,
   reader: InlineImageReader,
+  partial: boolean,
 ): Measurement {
   const declared = dictionary.entries.get('Length');
   if (isCount(declared)) return { kind: 'measured', lengths: starts.map(() => declared) };
@@ -98,7 +113,7 @@ function measure(
     if (length === undefined) return { kind: 'unmeasurable' };
     return { kind: 'measured', lengths: starts.map(() => length) };
   }
-  return measureFiltered(bytes, starts, filter, dictionary, reader);
+  return measureFiltered(bytes, starts, filter, dictionary, reader, partial);
 }
 
 function measureFiltered(
@@ -107,6 +122,7 @@ function measureFiltered(
   filter: PdfObject,
   dictionary: PdfDictionary,
   reader: InlineImageReader,
+  partial: boolean,
 ): Measurement {
   const name = firstItem(filter);
   if (name === null || typeof name !== 'object' || name.kind !== 'name') {
@@ -135,6 +151,10 @@ function measureFiltered(
     return findEncodedEnd(data, name.value, options, (object) => object, limit);
   });
   const damaged = lengths.every((length) => length === undefined);
+  if (damaged && partial && (starts[0] ?? 0) + limit > bytes.length) {
+    reader.charge?.(bytes.length - (starts[0] ?? 0));
+    return { kind: 'incomplete' };
+  }
   const measured = damaged ? limit : Math.min(needed, limit);
   reader.measureBudget -= measured;
   reader.charge?.(measured);
@@ -203,7 +223,8 @@ function searchedExtent(
   bytes: Uint8Array,
   dataStart: number,
   reader: InlineImageReader,
-): DataExtent | undefined {
+  partial: boolean,
+): InlineDataLocation {
   const validate = dataStart < reader.unvalidatedFrom;
   let fallback: DataExtent | undefined;
   let marker = bytes.indexOf(E_BYTE, dataStart);
@@ -213,13 +234,14 @@ function searchedExtent(
     if (after !== undefined && separated) {
       const extent = { dataStart, dataEnd: trimLineEnding(bytes, dataStart, marker), after };
       fallback ??= extent;
-      if (!validate) return fallback;
-      if (looksLikeContent(bytes, after)) return extent;
+      if (!validate) return { kind: 'found', ...fallback };
+      if (looksLikeContent(bytes, after)) return { kind: 'found', ...extent };
     }
     marker = bytes.indexOf(E_BYTE, marker + 1);
   }
+  if (partial) return { kind: 'incomplete' };
   reader.unvalidatedFrom = Math.min(reader.unvalidatedFrom, dataStart);
-  return fallback;
+  return fallback === undefined ? { kind: 'missing' } : { kind: 'found', ...fallback };
 }
 
 function endOfImage(bytes: Uint8Array, marker: number): number | undefined {

@@ -35,7 +35,8 @@ export function readInlineImage(
   tokenizer: ContentTokenizer,
   recorder: ProblemRecorder,
   reader: InlineImageReader,
-): InlineImage | undefined {
+  partial: boolean,
+): InlineImage | 'incomplete' | undefined {
   const entries = readEntries(tokenizer, recorder);
   if (entries === undefined) {
     addProblem(recorder, 'Imagen en línea sin ID');
@@ -43,7 +44,8 @@ export function readInlineImage(
   }
   const dictionary: PdfDictionary = { kind: 'dictionary', entries };
   const { bytes, lexer } = tokenizer;
-  const location = locateInlineData(bytes, lexer.position, dictionary, reader);
+  const location = locateInlineData(bytes, lexer.position, dictionary, reader, partial);
+  if (location.kind === 'incomplete') return 'incomplete';
   if (location.kind !== 'found') {
     lexer.position = bytes.length;
     addProblem(

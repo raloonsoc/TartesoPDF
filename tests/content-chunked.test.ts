@@ -17,6 +17,7 @@ import { runEngine } from './engine-run.ts';
 import { encodeAscii85 } from './filter-fixtures.ts';
 import { buildClassicPdf, type PdfFixture } from './pdf-builder.ts';
 
+const MAX_WHOLE_FILTER_BYTES = 256 * 1024 * 1024;
 const WHOLE_CONTENT_BYTES = 64 * 1024 * 1024;
 const OVER_THE_WHOLE = WHOLE_CONTENT_BYTES + 1024 * 1024;
 const encoder = new TextEncoder();
@@ -98,9 +99,72 @@ describe('Lectura por partes', () => {
   });
 });
 
+describe('Imágenes en línea partidas por la ventana', () => {
+  test('no acepta un EI interior mientras la imagen no cabe en lo leído', () => {
+    const size = 1024 * 1024;
+    const data = ' EI Q %'.padEnd(size, 'x');
+    const content = `BI /W 8192 /H 1024 /IM true ID ${data} EI\n0 0 1 1 re f`;
+    const expected = wholeReading(content);
+
+    const actual = chunkedReading(content, size, false);
+
+    expect(actual.consumed.map(([operator]) => operator)).toEqual(['BI', 're', 'f']);
+    expect(actual.consumed).toEqual(expected.consumed);
+    expect(actual.problems).toEqual(expected.problems);
+  });
+});
+
 describe('Contenido mayor que lo que se lee entero', () => {
   const padding = `${' '.repeat(1022)}n\n`.repeat(OVER_THE_WHOLE / 1024);
   const content = `0 0 1 1 re f\n${padding}5 5 10 10 re f`;
+
+  test('decenas de miles de streams vacíos no agotan el presupuesto', () => {
+    const { recording, report } = interpretContent({
+      contents: [padding, ...new Array<string>(40_000).fill(''), '5 5 10 10 re f'],
+    });
+
+    expect(report.completion).toEqual({ kind: 'complete' });
+    expect(recording.fills).toHaveLength(1);
+  }, 30_000);
+
+  test('lee por partes un Flate cuyos parámetros no piden predictor', () => {
+    const huge = new Uint8Array(MAX_WHOLE_FILTER_BYTES + 1).fill(0x20);
+    huge.set(encoder.encode('5 5 10 10 re f'), huge.length - 14);
+    const data = deflateSync(huge, { level: 1 });
+
+    for (const parameters of ['<< >>', '<< /Predictor 1 /Columns 7 >>', '[ null ]']) {
+      const { recording, report } = interpretContent({
+        contents: { dictionary: `/Filter [ /FlateDecode ] /DecodeParms ${parameters}`, data },
+      });
+
+      expect(report.problems).toEqual([]);
+      expect(recording.fills).toHaveLength(1);
+    }
+  }, 60_000);
+
+  test('el tope de lo leído por partes vale también para los Form XObject', () => {
+    const form = {
+      dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 100 100] /Filter /FlateDecode',
+      data: deflateSync(content, { level: 1 }),
+    };
+    for (const options of [
+      { contents: content },
+      {
+        contents: '/Fm Do',
+        resources: '<< /XObject << /Fm 4 0 R >> >>',
+        extraObjects: [[4, form]] as const,
+      },
+    ]) {
+      const { recording, report } = interpretContent(options, undefined, {
+        maxStreamedBytes: 1024 * 1024,
+      });
+
+      expect(recording.fills).toHaveLength(1);
+      expect(report.problems).toEqual([
+        'El contenido leído por partes supera el tope de 1048576 bytes',
+      ]);
+    }
+  }, 30_000);
 
   test('pasa por cientos de megabytes de comentarios sin ningún operador', () => {
     const comments = `%${'x'.repeat(1022)}\n`.repeat(OVER_THE_WHOLE / 1024);
