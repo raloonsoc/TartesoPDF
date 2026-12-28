@@ -72,3 +72,4 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 - Dibuja las imágenes grandes aunque su hilo de descompresión no responda: a los 2 s sigue sin él.
 - Dibuja glifos que faltaban: CFF con operandos de más o escaladas por Font DICT, Type 1 con `/Subrs` repetidas, el glifo 0 cuando el fichero lo elige, fuentes con la suma de comprobación dañada, OpenType CFF direccionadas por Unicode y el cirílico y el latín de una Arial compuesta sin incrustar.
 - Las líneas con guiones mucho más finos que un píxel se pintan con su proporción de tinta, contando los remates, sin generar guion a guion y sin agotar el plazo de la página.
+- Una página que estrecha el recorte miles de veces seguidas lo conserva entero: la máscara se ajusta en su sitio en lugar de reservar una nueva cada vez, así que ya no agota su memoria ni deja de pintar a media página.

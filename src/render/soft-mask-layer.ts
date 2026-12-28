@@ -6,15 +6,15 @@ import {
   createSurface,
   createTransparentSurface,
   paintsRow,
-  stripedLike,
   type Surface,
+  stripedLike,
 } from '../raster/surface.ts';
 import {
   chargeTransparencyBudget,
   type TransparencyBudget,
   validateTransparencyLayer,
 } from '../raster/transparency.ts';
-import { releaseObjectScope } from './object-scope.ts';
+import type { DetachedPaint, DetachedPainter } from './frame-paint.ts';
 import {
   chargeLayerWork,
   clampUnit,
@@ -32,12 +32,13 @@ const LUMINANCE_BLUE = 0.11;
 export function createSoftMask(
   frames: TargetState['frames'],
   state: SharedRenderState,
-  createMaskState: (surface: Surface, originX: number, originY: number) => TargetState,
+  paintDetached: DetachedPainter,
   paintMask: (target: DrawTarget) => void,
   options: SoftMaskOptions,
 ): SoftMaskHandle {
   const frame = frames[frames.length - 1];
-  if (frame === undefined || frame.surface === undefined) return storeEmptyMask(state);
+  if (frame === undefined || frame.canvas === undefined) return storeEmptyMask(state);
+  const { extent } = frame.canvas;
   const bounds = options.bounds;
   if (
     !Number.isFinite(bounds.left) ||
@@ -47,8 +48,8 @@ export function createSoftMask(
   ) {
     throw new PdfError('Los límites de la máscara suave no son finitos');
   }
-  const frameRight = frame.originX + frame.surface.width;
-  const frameBottom = frame.originY + frame.surface.height;
+  const frameRight = frame.originX + extent.width;
+  const frameBottom = frame.originY + extent.height;
   const left = Math.max(frame.originX, Math.floor(bounds.left));
   const top = Math.max(frame.originY, Math.floor(bounds.top));
   const right = Math.min(frameRight, Math.ceil(bounds.right));
@@ -69,20 +70,16 @@ export function createSoftMask(
   } catch (error) {
     throw rasterFailure(error, 'No se pudo crear la máscara suave');
   }
-  maskSurface = stripedLike(frame.surface, maskSurface, top - frame.originY);
-  const maskTargetState = createMaskState(maskSurface, left, top);
+  maskSurface = stripedLike(extent, maskSurface, top - frame.originY);
+  let painted: DetachedPaint;
   try {
-    paintMask(maskTargetState.target);
+    painted = paintDetached(maskSurface, left, top, paintMask);
   } catch (error) {
     throw rasterFailure(error, 'No se pudo dibujar la máscara suave');
-  } finally {
-    for (const painted of maskTargetState.frames) {
-      releaseObjectScope(painted.object, state.backdropBudget);
-    }
   }
-  const clip = maskTargetState.frames[0]?.clip;
+  const { clip } = painted;
   const values = new Float32Array(width * height);
-  const pixels = maskSurface.pixels;
+  const pixels = painted.surface.pixels;
   for (let y = 0; y < height; y++) {
     if (!paintsRow(maskSurface, y)) continue;
     for (let x = 0; x < width; x++) {

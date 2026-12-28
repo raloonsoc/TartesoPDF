@@ -1,6 +1,6 @@
 import type { Clip } from './clip-region.ts';
 import { RasterError } from './raster-error.ts';
-import type { Surface } from './surface.ts';
+import type { SurfaceSize } from './surface.ts';
 
 export type ImageFormat = 'rgb' | 'rgba-premultiplied' | 'stencil';
 
@@ -65,7 +65,7 @@ export function imageChannels(image: RasterImage): ImageChannels {
 }
 
 export function deviceBounds(
-  surface: Surface,
+  surface: SurfaceSize,
   width: number,
   height: number,
   matrix: RasterMatrix,

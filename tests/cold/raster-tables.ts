@@ -23,7 +23,17 @@ const AREAS = {
   aplanado: ['flatten', 'path', 'simplify'],
   'formas diminutas': ['tiny', 'speck', 'speck-area', 'thin-stroke'],
   'trazos y guiones': ['stroke', 'dash', 'dash-pattern', 'dash-runs', 'outline', 'shape'],
-  recorte: ['clip', 'clip-region'],
+  recorte: [
+    'clip',
+    'clip-bounds',
+    'clip-budget',
+    'clip-extents',
+    'clip-flood',
+    'clip-mask',
+    'clip-narrow',
+    'clip-rectangle',
+    'clip-region',
+  ],
   imágenes: [
     'draw-image',
     'draw-image-aligned',

@@ -7,13 +7,13 @@ import type {
 import type { Matrix } from '../content/matrix.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import type { BlendMode as RasterBlendMode } from '../raster/blend.ts';
-import { type ClipBudget, createClipBudget } from '../raster/clip.ts';
+import { type ClipBudget, createClipBudget } from '../raster/clip-budget.ts';
 import type { Clip } from '../raster/clip-region.ts';
 import type { KnockoutBackdrop, PaintOptions, RasterSoftMask } from '../raster/composite.ts';
 import type { WorkCharge } from '../raster/coverage.ts';
 import type { BackdropBudget, ObjectBackdrop } from '../raster/object-backdrop.ts';
 import { RasterError } from '../raster/raster-error.ts';
-import { stripedLike, type Surface } from '../raster/surface.ts';
+import { type Surface, stripedLike } from '../raster/surface.ts';
 import {
   allocateShapeMask,
   allocateTransparencyLayer,
@@ -24,18 +24,20 @@ import {
   type TransparencyBudget,
   validateTransparencyLayer,
 } from '../raster/transparency.ts';
+import { Canvas } from './canvas.ts';
 import { translateClip } from './group-clip.ts';
 import {
   createObjectScope,
-  objectBackdrop,
   type ObjectScope,
+  objectBackdrop,
   releaseObjectScope,
 } from './object-scope.ts';
 import { createPaintSourceCache, type PaintSourceCache } from './paint-source.ts';
 
 export type ClipFrame = {
   readonly clip: Clip | undefined;
-  remainingMaskBytes: number;
+  readonly ownsClipMask: boolean;
+  readonly scope: number;
 };
 
 export type FrameGroup = {
@@ -47,10 +49,11 @@ export type FrameGroup = {
 };
 
 export type Frame = {
-  readonly surface: Surface | undefined;
+  readonly canvas: Canvas | undefined;
   readonly originX: number;
   readonly originY: number;
   clip: Clip | undefined;
+  ownsClipMask: boolean;
   readonly clipStack: ClipFrame[];
   readonly knockout: KnockoutBackdrop | undefined;
   readonly shape: Uint8ClampedArray | undefined;
@@ -116,10 +119,11 @@ export function createSharedRenderState(
 
 export function createRootFrame(surface: Surface, originX: number, originY: number): Frame {
   return {
-    surface,
+    canvas: new Canvas(surface),
     originX,
     originY,
     clip: undefined,
+    ownsClipMask: false,
     clipStack: [],
     knockout: undefined,
     shape: undefined,
@@ -187,7 +191,7 @@ export function beginTransparencyGroup(
   }
   const opacity = clampUnit(request.alpha);
   const blendMode = request.blendMode;
-  if (parent.surface === undefined) {
+  if (parent.canvas === undefined) {
     frames.push(createEmptyGroupFrame(request, opacity, blendMode));
     return;
   }
@@ -202,8 +206,8 @@ export function beginTransparencyGroup(
   }
   let left = Math.max(parent.originX, Math.floor(bounds.left));
   let top = Math.max(parent.originY, Math.floor(bounds.top));
-  let right = Math.min(parent.originX + parent.surface.width, Math.ceil(bounds.right));
-  let bottom = Math.min(parent.originY + parent.surface.height, Math.ceil(bounds.bottom));
+  let right = Math.min(parent.originX + parent.canvas.extent.width, Math.ceil(bounds.right));
+  let bottom = Math.min(parent.originY + parent.canvas.extent.height, Math.ceil(bounds.bottom));
   if (parent.clip !== undefined) {
     left = Math.max(left, parent.clip.left + parent.originX);
     top = Math.max(top, parent.clip.top + parent.originY);
@@ -216,7 +220,8 @@ export function beginTransparencyGroup(
   }
   const width = right - left;
   const height = bottom - top;
-  const parentBackdrop = parent.knockout === undefined ? parent.surface : parent.knockout.surface;
+  const parentBackdrop =
+    parent.knockout === undefined ? parent.canvas.surface() : parent.knockout.surface;
   let layer: Surface;
   let shape: Uint8ClampedArray | undefined;
   let coverage: Uint8ClampedArray | undefined;
@@ -268,10 +273,11 @@ export function beginTransparencyGroup(
     height,
   });
   frames.push({
-    surface: stripedLike(parent.surface, layer, top - parent.originY),
+    canvas: new Canvas(stripedLike(parent.canvas.extent, layer, top - parent.originY), shape),
     originX: left,
     originY: top,
     clip,
+    ownsClipMask: false,
     clipStack: [],
     knockout: knockoutEnabled ? { surface: knockoutBackdrop } : undefined,
     shape,
@@ -293,7 +299,7 @@ export function endTransparencyGroup(frames: Frame[], state: SharedRenderState):
   const parent = frames[frames.length - 1];
   if (child === undefined || parent === undefined) return;
   releaseObjectScope(child.object, state.backdropBudget);
-  if (child.surface === undefined || parent.surface === undefined || child.group === undefined) {
+  if (child.canvas === undefined || parent.canvas === undefined || child.group === undefined) {
     return;
   }
   const group = child.group;
@@ -302,10 +308,10 @@ export function endTransparencyGroup(frames: Frame[], state: SharedRenderState):
   const destinationTop = child.originY - parent.originY;
   try {
     compositeTransparencyLayer(
-      parent.surface,
+      parent.canvas.surface(),
       destinationLeft,
       destinationTop,
-      child.surface,
+      child.canvas.surface(),
       {
         isolated: group.isolated,
         opacity: group.opacity,
@@ -321,6 +327,8 @@ export function endTransparencyGroup(frames: Frame[], state: SharedRenderState):
     );
   } catch (error) {
     throw rasterFailure(error, 'No se pudo componer el grupo de transparencia');
+  } finally {
+    child.canvas.release(state.clipBudget);
   }
 }
 
@@ -359,10 +367,11 @@ function createEmptyGroupFrame(
   blendMode: ContentBlendMode,
 ): Frame {
   return {
-    surface: undefined,
+    canvas: undefined,
     originX: 0,
     originY: 0,
     clip: undefined,
+    ownsClipMask: false,
     clipStack: [],
     knockout: undefined,
     shape: undefined,
@@ -379,14 +388,9 @@ function createEmptyGroupFrame(
 }
 
 function frameBackdrop(state: SharedRenderState, frame: Frame): ObjectBackdrop | undefined {
-  const surface = frame.surface;
-  if (surface === undefined) return undefined;
-  const backdrop = objectBackdrop(
-    frame.object,
-    surface.width,
-    surface.height,
-    state.backdropBudget,
-  );
+  const extent = frame.canvas?.extent;
+  if (extent === undefined) return undefined;
+  const backdrop = objectBackdrop(frame.object, extent.width, extent.height, state.backdropBudget);
   if (backdrop !== 'unavailable') return backdrop;
   state.reportDegradation();
   return undefined;
