@@ -193,6 +193,14 @@ export function flattenPath(
   return subpaths;
 }
 
+let chordedCurves = false;
+
+export function takeCurveDegradation(): boolean {
+  const degraded = chordedCurves;
+  chordedCurves = false;
+  return degraded;
+}
+
 type Expansion = {
   left: number;
   readonly charge: ((extra: number) => void) | undefined;
@@ -200,6 +208,7 @@ type Expansion = {
 
 function expand(expansion: Expansion, wanted: number): number {
   const count = Math.max(1, Math.min(wanted, expansion.left));
+  if (count < wanted) chordedCurves = true;
   expansion.left -= count;
   expansion.charge?.(count - 1);
   return count;

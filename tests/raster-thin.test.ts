@@ -170,3 +170,36 @@ test('la mancha sigue aceptando huecos y piezas separadas', () => {
   expect(fillSpeck(surface, separate, { ...IDENTITY, e: 2, f: 2 }, BLACK)).toBe(true);
   expect(fillSpeck(surface, holed, { ...IDENTITY, e: 5, f: 5 }, BLACK)).toBe(true);
 });
+
+test('la mancha no acepta contornos que se cruzan sin que lo delaten sus vértices', () => {
+  const plus = [rectangle(0, 0.01, 1, 0.49), rectangle(0.01, 0, 0.49, 1)];
+  const curved = path(
+    [
+      PathVerb.move,
+      PathVerb.cubic,
+      PathVerb.close,
+      PathVerb.move,
+      PathVerb.line,
+      PathVerb.line,
+      PathVerb.line,
+      PathVerb.close,
+    ],
+    [0, 0, 0, 1, 1, 1, 1, 0, ...rectangle(0.08, 0.42, 0.11, 0.49)],
+  );
+  const loop = path([PathVerb.move, PathVerb.cubic, PathVerb.close], [0, 0, 1, 1, 0, 1, 1, 0]);
+  const shapes = [
+    polygons(...plus),
+    polygons(rectangle(0, 0.01, 1, 0.49), rectangle(0.01, 0, 0.49, 1, true)),
+    curved,
+    loop,
+  ];
+
+  for (const [index, shape] of shapes.entries()) {
+    const surface = createSurface(SIZE, SIZE, WHITE);
+
+    expect([index, fillSpeck(surface, shape, { ...IDENTITY, e: 3, f: 3 }, BLACK)]).toEqual([
+      index,
+      false,
+    ]);
+  }
+});

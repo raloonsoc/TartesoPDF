@@ -316,7 +316,7 @@ export function interpretTilingPattern(
     colorLocked: pattern.paintType === 2,
     retainsInlineImages: false,
     maxGlyphs: runtime.maxGlyphs,
-    streamed: streamedBytes(),
+    streamed: runtime.streamed,
     lockedColorProblemReported: false,
     interpretContent: () => {},
     interpretChunked: () => {},

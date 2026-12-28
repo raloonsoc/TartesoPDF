@@ -9,11 +9,15 @@ import {
   readContentOperators,
 } from '../src/content/operator-reader.ts';
 import type { Operand } from '../src/content/operand-parser.ts';
+import { interpretPage } from '../src/content/interpreter.ts';
+import { IDENTITY } from '../src/content/matrix.ts';
 import { PathVerb } from '../src/content/path.ts';
 import { createPathState } from '../src/content/path-builder.ts';
 import { createProblemRecorder } from '../src/content/problem-report.ts';
 import { bytesSource } from '../src/cos/content-source.ts';
-import { interpretContent } from './content-fixtures.ts';
+import { createSurface } from '../src/raster/surface.ts';
+import { createRasterTarget } from '../src/render/raster-target.ts';
+import { buildContentPage, interpretContent } from './content-fixtures.ts';
 import { runEngine } from './engine-run.ts';
 import { encodeAscii85 } from './filter-fixtures.ts';
 import { buildClassicPdf, type PdfFixture } from './pdf-builder.ts';
@@ -174,6 +178,39 @@ describe('Contenido mayor que lo que se lee entero', () => {
         'El contenido leído por partes supera el tope de 1048576 bytes',
       ]);
     }
+  }, 30_000);
+
+  test('el tope de lo leído por partes vale también dentro de un patrón', () => {
+    const { document, page } = buildContentPage({
+      contents: '/Pattern cs /P scn 0 0 100 100 re f',
+      resources: '<< /Pattern << /P 4 0 R >> >>',
+      extraObjects: [
+        [
+          4,
+          {
+            dictionary:
+              '/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 100 100] /XStep 100 /YStep 100 /Resources << /XObject << /Fm 5 0 R >> >>',
+            data: new TextEncoder().encode('/Fm Do'),
+          },
+        ],
+        [
+          5,
+          {
+            dictionary: '/Type /XObject /Subtype /Form /BBox [0 0 100 100] /Filter /FlateDecode',
+            data: deflateSync(content, { level: 1 }),
+          },
+        ],
+      ],
+    });
+    const target = createRasterTarget(createSurface(100, 100, { red: 255, green: 255, blue: 255 }));
+
+    const report = interpretPage(document, page, IDENTITY, target, undefined, {
+      maxStreamedBytes: 1024 * 1024,
+    });
+
+    expect(report.problems).toEqual([
+      'El contenido leído por partes supera el tope de 1048576 bytes',
+    ]);
   }, 30_000);
 
   test('pasa por cientos de megabytes de comentarios sin ningún operador', () => {
