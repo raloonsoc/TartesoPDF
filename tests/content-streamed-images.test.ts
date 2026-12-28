@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import type { DrawImage } from '../src/content/draw-target.ts';
 import { createStreamedImage } from '../src/content/image-stream.ts';
 import {
@@ -9,6 +9,7 @@ import {
 import { CosDocument } from '../src/cos/document.ts';
 import type { PdfDictionary } from '../src/cos/objects.ts';
 import { compressed, imagePdf, pngFiltered, tiffFiltered } from './huge-image-fixtures.ts';
+import { neverStartingThreads, restoreThreads } from './inflate-thread-fixtures.ts';
 
 const WIDTH = 37;
 const HEIGHT = 23;
@@ -76,6 +77,20 @@ const SIZE = `/Width ${WIDTH} /Height ${HEIGHT}`;
 const PREDICTED = `/Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors 3 /Columns ${WIDTH} >>`;
 
 describe('imagen descomprimida por filas', () => {
+  afterEach(restoreThreads);
+
+  test('si su hilo nunca responde, no cambia ningún píxel', () => {
+    neverStartingThreads();
+    const data = samples(WIDTH * 3);
+
+    const rows = expectSameRows(
+      `${SIZE} /ColorSpace /DeviceRGB /BitsPerComponent 8 ${PREDICTED}`,
+      compressed(pngFiltered(data, WIDTH * 3, 3)),
+    );
+
+    expect(rows).toEqual([...data]);
+  });
+
   test('entrega el gris tal como se construyó', () => {
     const data = samples(WIDTH);
 

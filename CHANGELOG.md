@@ -62,3 +62,4 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 - Un objeto roto se analiza una sola vez: una página que lo pide miles de veces ya no se cuelga, y los árboles de páginas con millones de referencias ausentes o repetidas dejan de gastar gigabytes.
 - Coloca el texto vertical en su sitio: el vector de origen de `/W2` y `/DW2` se aplicaba con el signo invertido.
 - Abre y dibuja ficheros con errores corrientes: una tabla xref numerada desde 1, una subsección mayor que `/Size`, objetos sin `endobj`, con el número pegado a él o con un desplazamiento algo desviado, y operadores o números mal escritos dentro de un array de `TJ`.
+- Dibuja las imágenes grandes aunque su hilo de descompresión no responda: a los 2 s sigue sin él.

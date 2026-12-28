@@ -45,16 +45,23 @@ type HuffmanTable = {
   readonly bits: number;
 };
 
-type BlockTables = {
+export type BlockTables = {
   readonly literals: HuffmanTable;
   readonly distances: HuffmanTable;
 };
 
-class BrokenDeflate extends Error {
+type BlockOutput = {
+  readonly length: number;
+  push(byte: number): void;
+  append(bytes: Uint8Array): void;
+  repeatFrom(start: number, count: number): void;
+};
+
+export class BrokenDeflate extends Error {
   override readonly name = 'BrokenDeflate';
 }
 
-class Meter {
+export class Meter {
   private units = 0;
   private position = 0;
 
@@ -78,7 +85,7 @@ class Meter {
   }
 }
 
-class BitReader {
+export class BitReader {
   position = 0;
   private buffer = 0;
   private count = 0;
@@ -140,7 +147,7 @@ export function inflatePartial(
   return { output: output.finish(), flushed };
 }
 
-function readZlibBody(data: Uint8Array): Uint8Array {
+export function readZlibBody(data: Uint8Array): Uint8Array {
   const method = data[0] ?? 0;
   const flags = data[1] ?? 0;
   if (
@@ -159,25 +166,31 @@ function readBlocks(reader: BitReader, output: OutputBuffer, meter: Meter): bool
   let flushed = false;
   while (!reader.exhausted) {
     const final = reader.read(1) === 1;
-    const type = reader.read(2);
+    const tables = readBlockTables(reader, reader.read(2), meter);
     flushed = false;
-    if (type === STORED_BLOCK) {
-      flushed = readStoredBlock(reader, output) === 0;
-    } else if (type === FIXED_BLOCK) {
-      fixed ??= fixedTables();
-      readCompressedBlock(reader, output, fixed, meter);
-    } else if (type === DYNAMIC_BLOCK) {
-      readCompressedBlock(reader, output, readDynamicTables(reader, meter), meter);
-    } else {
-      throw new BrokenDeflate();
-    }
+    if (tables === undefined) flushed = readStoredBlock(reader, output) === 0;
+    else readCompressedBlock(reader, output, tables, meter, Number.POSITIVE_INFINITY);
     meter.consume(reader.position, 1);
     if (final) return false;
   }
   return flushed;
 }
 
-function readStoredBlock(reader: BitReader, output: OutputBuffer): number {
+export function readBlockTables(
+  reader: BitReader,
+  type: number,
+  meter: Meter,
+): BlockTables | undefined {
+  if (type === STORED_BLOCK) return undefined;
+  if (type === FIXED_BLOCK) {
+    fixed ??= fixedTables();
+    return fixed;
+  }
+  if (type === DYNAMIC_BLOCK) return readDynamicTables(reader, meter);
+  throw new BrokenDeflate();
+}
+
+export function readStoredBlock(reader: BitReader, output: BlockOutput): number {
   const header = reader.takeBytes(4);
   const length = (header[0] ?? 0) | ((header[1] ?? 0) << 8);
   const complement = (header[2] ?? 0) | ((header[3] ?? 0) << 8);
@@ -188,16 +201,17 @@ function readStoredBlock(reader: BitReader, output: OutputBuffer): number {
   return length;
 }
 
-function readCompressedBlock(
+export function readCompressedBlock(
   reader: BitReader,
-  output: OutputBuffer,
+  output: BlockOutput,
   tables: BlockTables,
   meter: Meter,
-): void {
-  for (let symbols = 1; ; symbols += 1) {
+  pauseAt: number,
+): boolean {
+  for (let symbols = 1; output.length < pauseAt; symbols += 1) {
     if (symbols % SYMBOLS_PER_METER === 0) meter.consume(reader.position);
     const symbol = decodeSymbol(reader, tables.literals);
-    if (symbol === END_OF_BLOCK) return;
+    if (symbol === END_OF_BLOCK) return true;
     if (symbol < END_OF_BLOCK) {
       output.push(symbol);
       continue;
@@ -209,6 +223,7 @@ function readCompressedBlock(
     if (distance > output.length) throw new BrokenDeflate();
     output.repeatFrom(output.length - distance, length);
   }
+  return false;
 }
 
 function readExtended(
