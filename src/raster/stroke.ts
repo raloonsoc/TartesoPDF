@@ -2,10 +2,11 @@ import type { Clip } from './clip-region.ts';
 import type { PaintOptions } from './composite.ts';
 import type { WorkCharge } from './coverage.ts';
 import { dashSubpaths } from './dash.ts';
+import { FULL_INK } from './dash-pattern.ts';
 import { fillPath } from './fill.ts';
 import { fillPathWithSource } from './fill-source.ts';
 import type { PixelSource } from './paint-source.ts';
-import { FLATTEN_TOLERANCE_PX, flattenPath } from './flatten.ts';
+import { FLATTEN_TOLERANCE_PX, flattenPath, type Subpath } from './flatten.ts';
 import { buildOutline, transformSubpaths } from './outline.ts';
 import { type Matrix, type Path, transformPath } from './path.ts';
 import { RasterError } from './raster-error.ts';
@@ -53,28 +54,43 @@ export function strokePath(
   const flattened = flattenPath(path, tolerance);
   const simplifyTolerance = SIMPLIFY_TOLERANCE_PX / safeScale;
   const { lengths, phase } = style.dash;
-  const capReach = style.cap === 'butt' ? 0 : style.width;
-  const subpaths = dashSubpaths(flattened, lengths, phase, safeScale, capReach).map((subpath) =>
-    simplifySubpath(subpath, simplifyTolerance),
-  );
+  const dashStroke = { lengths, phase, cap: style.cap, width: style.width };
   const hairline = style.width === 0;
   const halfWidth = hairline ? HAIRLINE_HALF_WIDTH : style.width / 2;
   const radiusPx = hairline ? HAIRLINE_HALF_WIDTH : halfWidth * scale;
-  const source = hairline ? transformSubpaths(subpaths, matrix) : subpaths;
-  const outline = buildOutline(source, halfWidth, style, radiusPx);
-  if (outline.verbs.length === 0) return;
-  charge?.(outline.verbs.length * OUTLINE_VERB_WORK);
 
-  const outlinePath: Path = {
-    verbs: Uint8Array.from(outline.verbs),
-    points: Float64Array.from(outline.points),
+  const paintLayer = (layer: readonly Subpath[], layerPaint: PaintOptions | undefined): void => {
+    const subpaths = layer.map((subpath) => simplifySubpath(subpath, simplifyTolerance));
+    const source = hairline ? transformSubpaths(subpaths, matrix) : subpaths;
+    const outline = buildOutline(source, halfWidth, style, radiusPx);
+    if (outline.verbs.length === 0) return;
+    charge?.(outline.verbs.length * OUTLINE_VERB_WORK);
+
+    const outlinePath: Path = {
+      verbs: Uint8Array.from(outline.verbs),
+      points: Float64Array.from(outline.points),
+    };
+    const devicePath = hairline ? outlinePath : transformPath(outlinePath, matrix);
+    if (paintSource !== undefined) {
+      fillPathWithSource(surface, devicePath, 'nonzero', paintSource, clip, layerPaint, charge);
+      return;
+    }
+    fillPath(surface, devicePath, 'nonzero', color, clip, layerPaint, charge);
   };
-  const devicePath = hairline ? outlinePath : transformPath(outlinePath, matrix);
-  if (paintSource !== undefined) {
-    fillPathWithSource(surface, devicePath, 'nonzero', paintSource, clip, paint, charge);
-    return;
+
+  for (const [level, layer] of dashSubpaths(flattened, dashStroke, matrix)) {
+    paintLayer(layer, level === FULL_INK ? paint : fadedPaint(paint, level / FULL_INK));
   }
-  fillPath(surface, devicePath, 'nonzero', color, clip, paint, charge);
+}
+
+function fadedPaint(paint: PaintOptions | undefined, ink: number): PaintOptions {
+  const base = paint ?? {
+    opacity: 1,
+    blendMode: 'normal',
+    softMask: undefined,
+    knockout: undefined,
+  };
+  return { ...base, opacity: base.opacity * ink };
 }
 
 function matrixMaxScale(matrix: Matrix): number {
