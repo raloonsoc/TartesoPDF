@@ -105,12 +105,12 @@ function randomClip(random: Random, width: number, height: number): Clip | undef
 function randomPaint(random: Random, pixels: number): PaintOptions | undefined {
   const kind = random();
   if (kind < 0.4) return undefined;
-  const simple = {
+  const simple: PaintOptions = {
     opacity: 1,
     blendMode: 'normal',
     softMask: undefined,
     knockout: undefined,
-  } as const;
+  };
   if (kind < 0.5) return simple;
   if (kind < 0.65) return { ...simple, shape: new Uint8ClampedArray(pixels) };
   if (kind < 0.7) return { ...simple, coverageMask: new Uint8ClampedArray(pixels) };
@@ -351,5 +351,11 @@ describe('papel bajo la página', () => {
     expect([...surface.pixels.slice(0, 4)]).toEqual([1, 2, 3, MAX]);
     expect([...surface.pixels.slice(39 * CHANNELS)]).toEqual([9, 8, 7, MAX]);
     expect(new Uint8Array(buffer)[0]).toBe(0);
+  });
+
+  test('redondea los canales del papel que no son enteros', () => {
+    const surface = createTransparentSurface(1, 1);
+    compositeOverPaper(surface, { red: 1.75, green: 2.9, blue: 3.5 });
+    expect([...surface.pixels]).toEqual([2, 3, 4, MAX]);
   });
 });

@@ -1,5 +1,5 @@
 const CHANNELS = 4;
-const PROBE = new Uint8Array(CHANNELS);
+const PROBE = new Uint8ClampedArray(CHANNELS);
 const PROBE_WORD = new Int32Array(PROBE.buffer);
 const VIEWS = new WeakMap<Uint8ClampedArray, Int32Array>();
 
