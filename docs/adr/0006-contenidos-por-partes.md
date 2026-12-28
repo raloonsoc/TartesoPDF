@@ -12,8 +12,9 @@ Un plano de CAD puede traer más de 1 GB de contenido y cien millones de operado
 Los contenidos de hasta 64 MiB siguen como antes: se descomprimen enteros. Cuando los streams de `/Contents`, o un Form XObject, pasan de ahí, `content` los pide a `cos` como una fuente de bytes (`read(destino)` y `close()`) y los interpreta con una ventana de 1 MiB que avanza.
 
 - La ventana solo se consume hasta el último operador completo. Si un operador, una cadena, una imagen en línea o un comentario llega al final de la ventana sin terminar, se descarta lo leído de él, se rellena la ventana y se vuelve a analizar. La ventana se duplica si no basta, hasta 64 MiB.
+- Entre dos streams de `/Contents` se inserta un espacio. ISO 32000-1 (7.8.2) solo permite partir el contenido entre tokens, así que no se unen los tokens que un fichero haya cortado por la mitad.
 - `cos` entrega por partes el último filtro Flate sin predictor. Los filtros anteriores (ASCII85, por ejemplo) se descomprimen enteros, con el tope de 256 MiB, así que su memoria la limita el fichero y no lo que se infla. Más de 32 KiB comprimidos se inflan en el hilo del ADR 0002, con su mismo relevo; menos, en el hilo principal con el inflador reanudable.
-- Lo leído por partes no gasta el presupuesto de bytes descomprimidos de la página, que limita memoria: lo limitan el trabajo, el plazo y un tope propio de 4 GiB, unas cuatro veces el mayor contenido medido.
+- Lo leído por partes no gasta el presupuesto de bytes descomprimidos de la página, que limita memoria: lo limitan el trabajo, el plazo y un tope propio de 4 GiB por página, común a `/Contents` y a los Form XObjects, unas cuatro veces el mayor contenido medido.
 - En esta vía, `m`, `l`, `c`, `h`, `re`, `S` y `f` con sus operandos exactos se analizan sin crear tokens ni operandos. Cualquier otra cosa vuelve al analizador general.
 
 ## Consecuencias
@@ -29,7 +30,7 @@ Los contenidos de hasta 64 MiB siguen como antes: se descomprimen enteros. Cuand
 Los mismos contenidos llegan con decenas de millones de figuras, trazos y glifos menores que un píxel. `raster` los pinta sin construir contornos ni aristas:
 
 - un polígono convexo o un trazo recto que quepa en un píxel de ancho y alto, por el área que cubre en cada píxel, con los mismos píxeles que el camino general;
-- un glifo o un relleno curvo de ese tamaño, por el área exacta de su contorno, repartida entre los píxeles que toca, que es una aproximación;
+- un glifo o un relleno curvo de ese tamaño, por el área que cubren sus subtrazados con `nonzero`, repartida entre los píxeles que toca, que es una aproximación; si se cruzan o su anidamiento es ambiguo, va al camino general;
 - un trazo de más de 100.000 verbos y menos de 1/16 px de ancho, sumando su cobertura en un búfer y componiendo una vez.
 
 Las dos primeras solo actúan a partir de los 100.000 pintados de una página: un documento corriente se dibuja exactamente como antes.
