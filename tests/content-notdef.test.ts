@@ -33,26 +33,51 @@ function composite(descendant: Partial<Type0DescendantSpec>, codes: string): rea
 }
 
 describe('glifo 0 de una fuente TrueType simple', () => {
-  test('dibuja un código con ancho que la fuente no asigna a otro glifo', () => {
-    expect(showSimple(simpleFont(), text('(AB)')).drawn).toEqual([true, true]);
+  const named = { encoding: '/WinAnsiEncoding' };
+  const mapped = (code: string, target: string) => `
+1 begincodespacerange <00> <FF> endcodespacerange
+1 beginbfchar
+<${code}> <${target}>
+endbfchar
+`;
+
+  test('dibuja una letra con ancho que la fuente no asigna a otro glifo', () => {
+    const shown = showSimple(simpleFont(named), text('(AB)'));
+    expect(shown.drawn).toEqual([true, true]);
+    expect(shown.text).toBe('AB');
   });
 
   test('dibuja un código de espacio cuando /ToUnicode dice que es una letra', () => {
-    const toUnicode = `
-1 begincodespacerange <00> <FF> endcodespacerange
-1 beginbfchar
-<20> <00E4>
-endbfchar
-`;
-    expect(showSimple(simpleFont({ toUnicode }), text('( )')).drawn).toEqual([true]);
+    const shown = showSimple(simpleFont({ toUnicode: mapped('20', '00E4') }), text('( )'));
+    expect(shown.drawn).toEqual([true]);
+    expect(shown.text).toBe('ä');
   });
 
-  test('no dibuja un espacio, un salto de línea, un ancho nulo ni /.notdef', () => {
-    expect(showSimple(simpleFont(), text('( \\n)')).drawn).toEqual([false, false]);
-    expect(showSimple(simpleFont({ widths: { 66: 0 } }), text('(B)')).drawn).toEqual([false]);
-    expect(showSimple(simpleFont({ omitWidths: true }), text('(B)')).drawn).toEqual([false]);
-    const named = simpleFont({ encoding: '<< /Differences [66 /.notdef] >>' });
-    expect(showSimple(named, text('(B)')).drawn).toEqual([false]);
+  test('no dibuja los espacios ni los controles según la codificación efectiva', () => {
+    const differences = simpleFont({ encoding: '<< /Differences [66 /space] >>' });
+    expect(showSimple(differences, text('(B)')).drawn).toEqual([false]);
+    const macRoman = simpleFont({ encoding: '/MacRomanEncoding' });
+    expect(showSimple(macRoman, text('<CA>')).drawn).toEqual([false]);
+    expect(showSimple(simpleFont(named), text('( \\n)')).drawn).toEqual([false, false]);
+    expect(showSimple(macRoman, text('<0001>')).drawn).toEqual([false, false]);
+    expect(showSimple(simpleFont(), text('<0001>')).drawn).toEqual([false, false]);
+    const control = simpleFont({ ...named, toUnicode: mapped('42', '0001') });
+    expect(showSimple(control, text('(B)')).drawn).toEqual([false]);
+  });
+
+  test('ante la duda deja el hueco', () => {
+    expect(showSimple(simpleFont(), text('(B)')).drawn).toEqual([false]);
+    const unknown = simpleFont({ encoding: '<< /Differences [66 /g77] >>' });
+    expect(showSimple(unknown, text('(B)')).drawn).toEqual([false]);
+  });
+
+  test('no dibuja un ancho nulo ni /.notdef', () => {
+    const narrow = simpleFont({ ...named, widths: { 66: 0 } });
+    expect(showSimple(narrow, text('(B)')).drawn).toEqual([false]);
+    const absent = simpleFont({ ...named, omitWidths: true });
+    expect(showSimple(absent, text('(B)')).drawn).toEqual([false]);
+    const notdef = simpleFont({ encoding: '<< /Differences [66 /.notdef] >>' });
+    expect(showSimple(notdef, text('(B)')).drawn).toEqual([false]);
   });
 });
 
@@ -113,5 +138,25 @@ endbfchar
         '<0000>',
       ),
     ).toEqual([false]);
+  });
+});
+
+describe('código que el CMap no asigna', () => {
+  const cmap = `
+1 begincodespacerange <00> <FF> endcodespacerange
+1 begincidchar
+<41> 1
+endcidchar
+`;
+
+  test('no dibuja el glifo 0', () => {
+    const shown = showType0(
+      {
+        encoding: { data: cmap },
+        descendant: { subtype: 'CIDFontType2', program: { entry: 'FontFile2', bytes: PROGRAM } },
+      },
+      text('<4142>'),
+    );
+    expect(shown.drawn).toEqual([true, false]);
   });
 });

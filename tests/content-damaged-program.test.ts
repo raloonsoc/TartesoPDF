@@ -4,6 +4,7 @@ import { createRecordingTarget } from './content-fixtures.ts';
 import { text } from './damaged-font-fixtures.ts';
 import { buildTextPdf, interpretTextPdf, SQUARE_GLYPH } from './text-fixtures.ts';
 import { buildTrueTypeFont } from './truetype-builder.ts';
+import { buildType0Pdf } from './type0-fixtures.ts';
 
 const PROGRAM = buildTrueTypeFont({
   glyphs: [SQUARE_GLYPH, SQUARE_GLYPH],
@@ -82,5 +83,55 @@ endcmap
 
   test('se rechaza cuando no llega', () => {
     expect(unicode(complete.replace('endcmap', ''))).not.toBe('Z');
+  });
+
+  test('un endcmap dentro de un comentario no prueba nada', () => {
+    expect(unicode(complete.replace('endcmap', '% endcmap'))).not.toBe('Z');
+  });
+
+  test('una fuente compuesta lo trata igual y las dos avisan del daño', () => {
+    const composite = complete.replace('<00> <FF>', '<0000> <FFFF>').replace('<41>', '<0001>');
+    function shown(cmap: string) {
+      const recording = createRecordingTarget();
+      const bytes = buildType0Pdf({
+        fonts: [
+          {
+            encoding: 'Identity-H',
+            toUnicode: {
+              dictionary: '/Filter /FlateDecode',
+              data: withWrongChecksum(new TextEncoder().encode(cmap)),
+            },
+            descendant: {
+              subtype: 'CIDFontType2',
+              program: { entry: 'FontFile2', bytes: PROGRAM },
+            },
+          },
+        ],
+        content: text('<0001>'),
+      });
+      const { report } = interpretTextPdf(bytes, recording.target);
+      const unicode = recording.runs[0]?.font.unicode(1, 2);
+      return { unicode, problems: report.problems.join() };
+    }
+    expect(shown(composite).unicode).toBe('Z');
+    expect(shown(composite).problems).toContain('/ToUnicode');
+    expect(shown(composite.replace('endcmap', '')).unicode).toBeUndefined();
+    const simple = createRecordingTarget();
+    const bytes = buildTextPdf({
+      fonts: [
+        {
+          subtype: 'TrueType',
+          programBytes: PROGRAM,
+          toUnicode: {
+            dictionary: '/Filter /FlateDecode',
+            data: withWrongChecksum(new TextEncoder().encode(complete)),
+          },
+        },
+      ],
+      content: text('(A)'),
+    });
+    const { report } = interpretTextPdf(bytes, simple.target);
+    expect(simple.runs[0]?.font.unicode(65, 1)).toBe('Z');
+    expect(report.problems.join()).toContain('/ToUnicode');
   });
 });

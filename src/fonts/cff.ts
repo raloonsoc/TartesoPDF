@@ -15,7 +15,8 @@ import {
   requireReadable,
   tolerate,
 } from './cff-index.ts';
-import { matrixUnits, readMatrixScale } from './cff-matrix.ts';
+import { glyphTransform, readFontMatrix, scaledMatrix } from './cff-matrix.ts';
+import { type FontTransform, transformOutline } from './font-transform.ts';
 import { type CffFontDict, createPrivateReader, DAMAGED_FONT_DICT } from './cff-private.ts';
 import { baseEncoding } from './encodings.ts';
 import { BrokenCharstringError, FontError } from './font-error.ts';
@@ -51,7 +52,7 @@ type CffData = {
   readonly codeToGlyph: () => Int32Array;
   readonly cidToGlyph: ReadonlyMap<number, number> | undefined;
   readonly unitsPerEm: number;
-  readonly glyphScales: readonly number[];
+  readonly transforms: readonly (FontTransform | undefined)[];
   readonly damage: readonly string[];
   readonly reliableNames: boolean;
   readonly reliableEncoding: boolean;
@@ -101,7 +102,7 @@ function parseCffData(bytes: Uint8Array): CffData {
   if (charStrings.every((charstring) => charstring.length === 0)) {
     throw new FontError('La fuente CFF no tiene ningún contorno legible');
   }
-  const topScale = readMatrixScale(top);
+  const topMatrix = readFontMatrix(top);
   const readPrivate = createPrivateReader(bytes, damage);
   const charsetOffset = dictNumber(top, TOP_CHARSET) ?? 0;
   if (isCidKeyed) {
@@ -132,7 +133,8 @@ function parseCffData(bytes: Uint8Array): CffData {
       if (!cidToGlyph.has(cid)) cidToGlyph.set(cid, glyph);
     }
     const unencoded = new Int32Array(BYTE_LIMIT);
-    const unitsPerEm = matrixUnits(topScale, fonts[fdSelect[0] ?? 0]?.matrixScale);
+    const matrices = fonts.map((font) => scaledMatrix(topMatrix, font.matrix));
+    const unitsPerEm = (matrices[fdSelect[0] ?? 0] ?? scaledMatrix(topMatrix, undefined)).units;
     return {
       charStrings,
       fonts,
@@ -142,7 +144,7 @@ function parseCffData(bytes: Uint8Array): CffData {
       codeToGlyph: () => unencoded,
       cidToGlyph,
       unitsPerEm,
-      glyphScales: fonts.map((font) => unitsPerEm / matrixUnits(topScale, font.matrixScale)),
+      transforms: matrices.map((matrix) => glyphTransform(matrix, unitsPerEm)),
       damage,
       reliableNames: true,
       reliableEncoding: true,
@@ -173,6 +175,7 @@ function parseCffData(bytes: Uint8Array): CffData {
       return readCffEncoding(bytes, 0, charStrings.length, charset);
     },
   );
+  const scaled = scaledMatrix(topMatrix, undefined);
   return {
     charStrings,
     fonts: [readPrivate(top)],
@@ -181,8 +184,8 @@ function parseCffData(bytes: Uint8Array): CffData {
     charset,
     codeToGlyph,
     cidToGlyph: undefined,
-    unitsPerEm: matrixUnits(topScale, undefined),
-    glyphScales: [1],
+    unitsPerEm: scaled.units,
+    transforms: [glyphTransform(scaled, scaled.units)],
     damage,
     reliableNames,
     reliableEncoding,
@@ -202,17 +205,24 @@ export function parseCff(bytes: Uint8Array): OutlineFont {
     return data.charset?.glyphForName(name);
   }
 
-  function glyphScale(glyph: number): number {
-    return data.glyphScales[data.fdSelect?.[glyph] ?? 0] ?? 1;
+  const transformed = new Map<number, GlyphResult>();
+
+  function glyphTransformOf(glyph: number): FontTransform | undefined {
+    return data.transforms[data.fdSelect?.[glyph] ?? 0];
   }
 
-  function scaled(result: GlyphResult, factor: number): GlyphResult {
-    if (factor === 1) return result;
-    const { verbs, points } = result.outline;
-    return {
-      outline: { verbs, points: points.map((value) => value * factor) },
-      advanceWidth: result.advanceWidth * factor,
+  function placedGlyph(glyph: number): GlyphResult {
+    const transform = glyphTransformOf(glyph);
+    if (transform === undefined) return runGlyph(glyph, 0);
+    const cached = transformed.get(glyph);
+    if (cached !== undefined) return cached;
+    const result = runGlyph(glyph, 0);
+    const placed = {
+      outline: transformOutline(result.outline, transform),
+      advanceWidth: result.advanceWidth * transform[0],
     };
+    transformed.set(glyph, placed);
+    return placed;
   }
 
   function runGlyph(glyph: number, depth: number): GlyphResult {
@@ -251,9 +261,8 @@ export function parseCff(bytes: Uint8Array): OutlineFont {
       if (result.outline.verbs.length > MAX_OUTLINE_VERBS) {
         throw new FontError('El contorno CFF supera el tope de operadores');
       }
-      const sized = scaled(result, glyphScale(glyph));
-      cache.set(glyph, sized);
-      return sized;
+      cache.set(glyph, result);
+      return result;
     } finally {
       activeGlyphs.delete(glyph);
     }
@@ -297,15 +306,17 @@ export function parseCff(bytes: Uint8Array): OutlineFont {
       const fontDict = data.fonts[data.fdSelect?.[glyph] ?? 0];
       if (fontDict?.reliableWidths === false) throw new FontError('Los anchos CFF no son fiables');
       try {
-        return runGlyph(glyph, 0).advanceWidth;
+        return placedGlyph(glyph).advanceWidth;
       } catch (error) {
-        if (error instanceof BrokenCharstringError) return error.advanceWidth * glyphScale(glyph);
+        if (error instanceof BrokenCharstringError) {
+          return error.advanceWidth * (glyphTransformOf(glyph)?.[0] ?? 1);
+        }
         throw error;
       }
     },
     outline(glyph: number): Outline {
       if (!glyphIsValid(glyph)) return EMPTY_OUTLINE;
-      return runGlyph(glyph, 0).outline;
+      return placedGlyph(glyph).outline;
     },
   };
 }

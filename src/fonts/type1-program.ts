@@ -1,3 +1,4 @@
+import { type FontTransform, parseTransform } from './font-transform.ts';
 import { baseEncoding } from './encodings.ts';
 import { FontError } from './font-error.ts';
 import {
@@ -28,8 +29,6 @@ export type Type1Program = {
   readonly transform: FontTransform | undefined;
 };
 
-export type FontTransform = readonly [number, number, number, number, number, number];
-
 const MAX_GLYPHS = 65_535;
 
 const MAX_SUBRS = 65_535;
@@ -47,8 +46,6 @@ const MAX_UNITS_PER_EM = 16_384;
 const BYTE_COUNT = 256;
 
 const MAX_LINEAR_TERM = 4;
-
-const IDENTITY_TOLERANCE = 1e-3;
 
 const EMPTY_BYTES = new Uint8Array(0);
 
@@ -212,21 +209,6 @@ function declaredUnitsPerEm(matrix: readonly number[]): number | undefined {
   return units;
 }
 
-function parseTransform(matrix: readonly number[], unitsPerEm: number): FontTransform | undefined {
-  const [a, b, c, d, e, f] = matrix.map((value) => value * unitsPerEm);
-  if (a === undefined || b === undefined || c === undefined) return undefined;
-  if (d === undefined || e === undefined || f === undefined) return undefined;
-  const linear = [a, b, c, d];
-  if (!linear.every((value) => Math.abs(value) <= MAX_LINEAR_TERM)) return undefined;
-  if (!(Math.abs(e) <= unitsPerEm && Math.abs(f) <= unitsPerEm)) return undefined;
-  if (!(Math.abs(a * d - b * c) > IDENTITY_TOLERANCE)) return undefined;
-  const identity = [1, 0, 0, 1, 0, 0];
-  const unchanged = [a, b, c, d, e, f].every(
-    (value, index) => Math.abs(value - (identity[index] ?? 0)) <= IDENTITY_TOLERANCE,
-  );
-  return unchanged ? undefined : [a, b, c, d, e, f];
-}
-
 export function readType1Program(input: Uint8Array): Type1Program {
   if (input.length > MAX_PROGRAM_BYTES) {
     throw new FontError('El programa Type 1 supera el tamaño máximo');
@@ -314,6 +296,7 @@ export function readType1Program(input: Uint8Array): Type1Program {
     encodingNames,
     codeToGlyph,
     unitsPerEm,
-    transform: declared === undefined ? undefined : parseTransform(state.matrix, declared),
+    transform:
+      declared === undefined ? undefined : parseTransform(state.matrix, declared, MAX_LINEAR_TERM),
   };
 }

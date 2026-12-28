@@ -54,6 +54,7 @@ describe('nombres de glifo con el índice en la fuente TrueType', () => {
   test('sin ese acuerdo manda el cmap de la fuente', () => {
     expect(corners({ name: 'g2' })).toBe(4);
     expect(corners({ name: 'g2', toUnicode: toUnicode('0041') })).toBe(4);
+    expect(corners({ name: 'g2', toUnicode: toUnicode('5F000041') })).toBe(4);
     expect(corners({ name: 'g7', toUnicode: toUnicode('5F00') })).toBe(4);
     expect(corners({ name: 'glyph2', toUnicode: toUnicode('5F00') })).toBe(4);
   });

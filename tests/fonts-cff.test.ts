@@ -565,3 +565,22 @@ describe('Charstrings Type 2', () => {
     expect(() => type2(cffProgram([1, 0, cffOp(12, true), cffOp(14)]))).toThrow(FontError);
   });
 });
+
+describe('seac con una FontMatrix inclinada', () => {
+  test('transforma la base y el acento una sola vez', () => {
+    const font = parseCff(
+      buildCff({
+        glyphs: [
+          { name: '.notdef', charstring: EMPTY },
+          { name: 'A', charstring: SQUARE },
+          { name: 'grave', charstring: TRIANGLE },
+          { name: 'Agrave', charstring: cffProgram([0, 0, 65, 193, cffOp(14)]) },
+        ],
+        matrix: [0.001, 0, 0.0005, 0.001, 0, 0],
+      }),
+    );
+    const points = [...font.outline(3).points];
+    expect(points.slice(0, 8)).toEqual([...font.outline(1).points]);
+    expect(points.slice(4, 6)).toEqual([750, 500]);
+  });
+});

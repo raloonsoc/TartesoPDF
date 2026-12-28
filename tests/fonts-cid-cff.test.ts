@@ -146,3 +146,36 @@ describe('FontMatrix de una CFF CID-keyed', () => {
     expect(emWidths({ dicts: [undefined] })).toEqual([1, 1, 1, 1]);
   });
 });
+
+describe('FontMatrix completa', () => {
+  const BOX = cffProgram([800, 0, 0, cffOp(21), 1000, 0, cffOp(5), 0, 1000, cffOp(5), cffOp(14)]);
+
+  function box(options: { top?: readonly number[]; dict?: readonly number[] }) {
+    const font = parseCff(
+      buildCidCff({
+        glyphs: [EMPTY, BOX],
+        cids: [0, 1],
+        fdSelect: [0, 0],
+        ...(options.top === undefined ? {} : { topMatrixScale: options.top }),
+        fontDicts: [options.dict === undefined ? {} : { matrixScale: options.dict }],
+      }),
+    );
+    const em = (value: number) => Math.round((value / font.unitsPerEm) * 1000) / 1000;
+    return { points: [...font.outline(1).points].map(em), advance: em(font.advanceWidth(1)) };
+  }
+
+  const narrow = { points: [0, 0, 0.5, 0, 0.5, 1], advance: 0.4 };
+
+  test('cada eje lleva su escala, con la del Top DICT o sin ella', () => {
+    const top = [0.001, 0, 0, 0.001, 0, 0];
+    expect(box({ top, dict: [0.5, 0, 0, 1, 0, 0] })).toEqual(narrow);
+    expect(box({ dict: [0.5, 0, 0, 1, 0, 0] })).toEqual(narrow);
+    expect(box({ dict: [0.0005, 0, 0, 0.001, 0, 0] })).toEqual(narrow);
+  });
+
+  test('la inclinación y el desplazamiento del Font DICT se aplican', () => {
+    const slanted = box({ dict: [0.001, 0, 0.0002, 0.001, 0.1, 0] });
+    expect(slanted.points).toEqual([0.1, 0, 1.1, 0, 1.3, 1]);
+    expect(slanted.advance).toBe(0.8);
+  });
+});

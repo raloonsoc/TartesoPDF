@@ -1,5 +1,5 @@
 import { type CffDict, parseDict, parseIndex, readU16, requireOffset } from './cff-index.ts';
-import { readMatrixScale } from './cff-matrix.ts';
+import { readFontMatrix } from './cff-matrix.ts';
 import type { CffFontDict, PrivateReader } from './cff-private.ts';
 import { FontError } from './font-error.ts';
 
@@ -86,6 +86,6 @@ export function readCidFontDicts(
   }
   return fdArray.map((entry) => {
     const fontDict = parseDict(entry, damage);
-    return { ...readPrivate(fontDict), matrixScale: readMatrixScale(fontDict) };
+    return { ...readPrivate(fontDict), matrix: readFontMatrix(fontDict) };
   });
 }

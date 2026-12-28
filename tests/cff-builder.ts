@@ -19,6 +19,7 @@ export type BuildCffOptions = {
   readonly defaultWidthX?: number;
   readonly nominalWidthX?: number;
   readonly charsetFormat?: 0 | 1 | 2;
+  readonly matrix?: readonly number[];
 };
 
 const STANDARD_STRINGS = CFF_STANDARD_STRINGS_DATA.trim().split(/\s+/);
@@ -129,9 +130,10 @@ function realNumber(value: number): number[] {
   return bytes;
 }
 
-function fontMatrix(scale: number | undefined): number[] {
-  if (scale === undefined) return [];
-  return [scale, 0, 0, scale, 0, 0].flatMap(realNumber).concat(12, 7);
+function fontMatrix(matrix: number | readonly number[] | undefined): number[] {
+  if (matrix === undefined) return [];
+  const terms = typeof matrix === 'number' ? [matrix, 0, 0, matrix, 0, 0] : matrix;
+  return terms.flatMap(realNumber).concat(12, 7);
 }
 
 function encodeDict(entries: readonly (readonly [number, readonly number[]])[]): Uint8Array {
@@ -224,11 +226,11 @@ export type CidCffFontDictSpec = {
   readonly localSubrs?: readonly Uint8Array[];
   readonly defaultWidthX?: number;
   readonly nominalWidthX?: number;
-  readonly matrixScale?: number;
+  readonly matrixScale?: number | readonly number[];
 };
 
 export type BuildCidCffOptions = {
-  readonly topMatrixScale?: number;
+  readonly topMatrixScale?: number | readonly number[];
   readonly glyphs: readonly Uint8Array[];
   readonly cids: readonly number[];
   readonly fdSelect: readonly number[];
@@ -439,7 +441,8 @@ export function buildCff(options: BuildCffOptions): Uint8Array {
     [16, [encodingValue]],
     [18, [privateDict.length, 0]],
   ];
-  const topLengthProbe = encodeIndex([encodeDict(topEntries(0))]);
+  const matrix = Uint8Array.from(fontMatrix(options.matrix));
+  const topLengthProbe = encodeIndex([concat([encodeDict(topEntries(0)), matrix])]);
   const fixedBefore =
     4 + nameIndex.length + topLengthProbe.length + stringIndex.length + globalSubrs.length;
   const charStringsOffset = fixedBefore;
@@ -454,7 +457,7 @@ export function buildCff(options: BuildCffOptions): Uint8Array {
     [16, [encodingValue]],
     [18, [privateDict.length, privateOffset]],
   ]);
-  const topIndex = encodeIndex([topDict]);
+  const topIndex = encodeIndex([concat([topDict, matrix])]);
   if (topIndex.length !== topLengthProbe.length) {
     throw new Error('El Top DICT CFF de prueba cambió de tamaño');
   }

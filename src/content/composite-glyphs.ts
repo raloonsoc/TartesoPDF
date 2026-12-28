@@ -1,6 +1,6 @@
 import type { FontProgram } from '../fonts/font-program.ts';
 import { cmapSource } from '../fonts/simple-outline.ts';
-import { glyphForUnicodeCodePoint } from '../fonts/simple-truetype.ts';
+import { glyphForUnicodeCodePoint, singleCodePoint } from '../fonts/simple-truetype.ts';
 import type { CidMetrics } from './cid-metrics.ts';
 import type { CidTextSource } from './cid-text.ts';
 import type { CidToGidMap } from './cid-to-gid-map.ts';
@@ -10,6 +10,7 @@ const SAMPLED_CIDS = 512;
 const UNLISTED_CID = 0xffff;
 const WIDTH_TOLERANCE = 0.0015;
 const MIN_MATCHED_WIDTHS = 16;
+const DECIDING_WIDTHS = 32;
 const MAX_MISMATCHED_SHARE = 0.05;
 const MAX_DIRECT_SHARE = 0.5;
 
@@ -17,7 +18,7 @@ type OutlineProgram = Extract<FontProgram, { kind: 'outline' }>;
 
 export type CompositeGlyphsOptions = {
   readonly cidToGidMap: CidToGidMap;
-  readonly texts: CidTextSource;
+  readonly texts: Pick<CidTextSource, 'mappedText'>;
   readonly metrics: CidMetrics;
   readonly cidFor: (code: number, length: number) => number;
   readonly advance: (program: FontProgram, glyph: number) => number | undefined;
@@ -40,28 +41,36 @@ export class CompositeGlyphs {
   }
 
   private unicodeGlyph(program: OutlineProgram, code: number, length: number): number | undefined {
-    const codePoint = this.options.texts.mappedText(code, length)?.codePointAt(0);
+    const codePoint = singleCodePoint(this.options.texts.mappedText(code, length));
     if (codePoint === undefined) return undefined;
-    return glyphForUnicodeCodePoint(cmapSource(program.font, program.cmaps), codePoint);
+    const source = cmapSource(program.font, program.cmaps);
+    return glyphForUnicodeCodePoint(source, codePoint) || undefined;
   }
 
   private widthsFollowUnicode(program: OutlineProgram): boolean {
     if (program.cmaps.length === 0) return false;
     const { metrics, cidFor, advance } = this.options;
     const unlisted = metrics.horizontalWidth(UNLISTED_CID);
-    const fits = (glyph: number, declared: number) =>
-      Math.abs((advance(program, glyph) ?? Number.NaN) - declared) <= WIDTH_TOLERANCE;
+    const fits = (glyph: number, declared: number) => {
+      const natural = program.advances?.(glyph) ?? advance(program, glyph) ?? Number.NaN;
+      return Math.abs(natural - declared) <= WIDTH_TOLERANCE;
+    };
     let matched = 0;
     let mismatched = 0;
     let direct = 0;
-    for (let cid = 1; cid <= SAMPLED_CIDS; cid++) {
+    const decided = () =>
+      matched + mismatched >= DECIDING_WIDTHS ||
+      mismatched > DECIDING_WIDTHS * MAX_MISMATCHED_SHARE ||
+      direct >= DECIDING_WIDTHS * MAX_DIRECT_SHARE;
+    for (let cid = 1; cid <= SAMPLED_CIDS && !decided(); cid++) {
       const declared = metrics.horizontalWidth(cid);
       if (declared === unlisted || cidFor(cid, CODE_LENGTH) !== cid) continue;
       const glyph = this.unicodeGlyph(program, cid, CODE_LENGTH);
-      if (glyph === undefined || glyph === 0) continue;
-      if (fits(glyph, declared)) matched++;
+      if (glyph === undefined) continue;
+      const followsUnicode = fits(glyph, declared);
+      if (followsUnicode) matched++;
       else mismatched++;
-      if (fits(cid, declared)) direct++;
+      if (glyph === cid ? followsUnicode : fits(cid, declared)) direct++;
     }
     return (
       matched >= MIN_MATCHED_WIDTHS &&

@@ -23,12 +23,8 @@ import type { Path } from './path.ts';
 import { GlyphProblems } from './glyph-problems.ts';
 import { PictographOutlines } from './pictograph-outline.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
-import { readProvenStream } from './proven-stream.ts';
+import { closesCharacterMap, readProvenStream } from './proven-stream.ts';
 import type { Type3Program } from './type3-font.ts';
-
-function endsCharacterMap(bytes: Uint8Array): boolean {
-  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).includes('endcmap');
-}
 
 export type DecodedCode = {
   code: number;
@@ -265,11 +261,14 @@ class SimpleFont implements PdfFont {
   }
 
   private showsNotdef(program: FontProgram, code: number): boolean {
-    if (program.kind !== 'truetype') return false;
     const { widths, encoding } = this.options;
-    if (!widths.present || (widths.widths[code] ?? 0) <= 0) return false;
-    if (encoding.names?.[code] === '.notdef') return false;
-    return !isBlankText(this.mappedText(code) ?? String.fromCharCode(code));
+    if (program.kind !== 'truetype' || !widths.present) return false;
+    const name = encoding.names?.[code];
+    if ((widths.widths[code] ?? 0) <= 0 || name === '.notdef') return false;
+    const named = name === undefined ? undefined : unicodeForGlyphName(name);
+    const mapped = this.mappedText(code);
+    if (isBlankText(named) || isBlankText(mapped)) return false;
+    return (mapped ?? named) !== undefined;
   }
 
   private fallbackOutline(code: number, substitute: Substitute): Path | undefined {
@@ -361,7 +360,16 @@ class SimpleFont implements PdfFont {
       if (value === null || typeof value !== 'object' || value.kind !== 'stream') {
         throw new FontError('El /ToUnicode no es un stream');
       }
-      const { bytes } = readProvenStream(this.options.document, value, endsCharacterMap);
+      const { bytes, recovered } = readProvenStream(
+        this.options.document,
+        value,
+        closesCharacterMap,
+      );
+      if (recovered) {
+        this.options.reporter.report(
+          `El /ToUnicode de la fuente /${this.options.name} está dañado: su stream falla la comprobación`,
+        );
+      }
       const result = parseToUnicodeMap(bytes);
       this.toUnicodeMap = result.map;
       if (result.error !== undefined) {

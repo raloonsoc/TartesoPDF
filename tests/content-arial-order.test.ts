@@ -5,7 +5,7 @@ import { interpretTextPdf } from './text-fixtures.ts';
 import { buildType0Pdf } from './type0-fixtures.ts';
 
 const ARIAL_WIDTHS =
-  '3 [278 278 355 556] 36 [667 667 722 722 667 611] 589 [635] 602 [556 573 531 365]';
+  '3 [278 278 355 556] 36 [667 667 722 722 667 611] 589 [635] 602 [556 573 531 365 583 556 669 458]';
 const CODES = '<024D025D00030024>';
 
 function show(options: { name?: string; widths?: string; encoding?: string; map?: boolean }) {
@@ -55,5 +55,20 @@ describe('Arial compuesta sin programa ni /ToUnicode', () => {
   test('solo vale para Arial con los CID tomados como glifos', () => {
     expect(show({ name: 'Verdana' }).drawn).toEqual([false, false, false, false]);
     expect(show({ map: true }).drawn).toEqual([false, false, false, false]);
+  });
+});
+
+describe('prueba del orden de Arial en cada tramo', () => {
+  const latin = '3 [278 278 355 556] 36 [667 667 722 722]';
+
+  test('un ancho declarado igual a /DW también cuenta y desmiente', () => {
+    const shown = show({ widths: `${latin} 589 [1000] 605 [1000]` });
+    expect(shown.drawn).toEqual([false, false, false, false]);
+  });
+
+  test('un tramo sin prueba propia no se usa', () => {
+    const shown = show({ widths: latin });
+    expect(shown.drawn).toEqual([false, false, false, true]);
+    expect(shown.unicode).toBe(' A');
   });
 });

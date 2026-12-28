@@ -6,7 +6,7 @@ import { cjkStyleFromNames } from '../fonts/cjk-style.ts';
 import { emboldeningFor } from '../fonts/cjk-weight.ts';
 import { type PictographFont, resolvePictographs } from '../fonts/pictographs.ts';
 import { resolveStandardFallback, type UnicodeFallbackFont } from '../fonts/standard-fonts.ts';
-import { arialOrderText, isArialName, provesArialOrder } from './arial-order.ts';
+import { isArialName, provenArialOrder } from './arial-order.ts';
 import type { CidMetrics } from './cid-metrics.ts';
 import type { CidTextSource } from './cid-text.ts';
 
@@ -49,8 +49,9 @@ export function resolveCompositeSubstitute(
   if (glyphOrderKept && !readable && !embedded && collection === undefined) {
     if (names.some(isArialName)) {
       const arial = resolveByText({ ...options, readable: true });
-      if (arial.fallback !== undefined && provesArialOrder(arial.fallback, metrics)) {
-        options.texts.useGlyphOrder(arialOrderText);
+      const order = arial.fallback && provenArialOrder(arial.fallback, metrics);
+      if (order !== undefined) {
+        options.texts.useGlyphOrder(order);
         return { ...arial, unresolved: true };
       }
     }

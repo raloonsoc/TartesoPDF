@@ -6,6 +6,7 @@ import { type CidCollection, cidCollectionFor, loadCidUnicode } from '../fonts/c
 import { FontError } from '../fonts/font-error.ts';
 import { type ToUnicodeMap, parseToUnicodeMap } from '../fonts/to-unicode-map.ts';
 import type { FontProblemReporter } from './simple-font.ts';
+import { closesCharacterMap, readProvenStream } from './proven-stream.ts';
 
 const UNICODE_CMAP = /^Uni.*-(UCS2|UTF16)-/;
 const BMP_CODE_LENGTH = 2;
@@ -126,7 +127,13 @@ export class CidTextSource {
       if (value === null || typeof value !== 'object' || value.kind !== 'stream') {
         throw new FontError('El /ToUnicode no es un stream');
       }
-      const result = parseToUnicodeMap(document.readRetainedStream(value));
+      const { bytes, recovered } = readProvenStream(document, value, closesCharacterMap);
+      if (recovered) {
+        this.options.reporter.report(
+          `El /ToUnicode de la fuente /${this.options.name} está dañado: su stream falla la comprobación`,
+        );
+      }
+      const result = parseToUnicodeMap(bytes);
       this.toUnicodeMap = result.map;
       if (result.error !== undefined) this.report('/ToUnicode', result.error);
     } catch (error) {

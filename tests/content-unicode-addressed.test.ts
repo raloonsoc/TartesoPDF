@@ -13,7 +13,8 @@ const inked = (glyph: number) => glyph > 20;
 function charstring(glyph: number): Uint8Array {
   const width = advances[glyph] ?? 0;
   if (!inked(glyph)) return cffProgram([width, cffOp(14)]);
-  return cffProgram([width, 0, 0, cffOp(21), 500, 0, cffOp(5), 0, 500, cffOp(5), cffOp(14)]);
+  const side = glyph * 10;
+  return cffProgram([width, 0, 0, cffOp(21), side, 0, cffOp(5), 0, side, cffOp(5), cffOp(14)]);
 }
 
 const PROGRAM = buildTrueTypeFont({
@@ -75,5 +76,40 @@ describe('OpenType CFF sin CID propios', () => {
   test('toma el CID como glifo cuando /W no lo desmiente', () => {
     expect(drawn(advances.slice(1, 21))).toBe(false);
     expect(drawn(advances.slice(21, 29))).toBe(false);
+  });
+});
+
+describe('un CID sin camino Unicode en una OpenType CFF direccionada por Unicode', () => {
+  function shown(destination: string) {
+    const recording = createRecordingTarget();
+    const bytes = buildType0Pdf({
+      fonts: [
+        {
+          encoding: 'Identity-H',
+          toUnicode: TO_UNICODE.replace('endcmap', `1 beginbfchar <001E> ${destination} endbfchar`),
+          descendant: {
+            subtype: 'CIDFontType0',
+            program: { entry: 'FontFile3', bytes: PROGRAM },
+            cidFontExtra: `/W [1 [${advances.slice(21, 40).join(' ')}]]`,
+          },
+        },
+      ],
+      content: text('<001E>'),
+    });
+    interpretTextPdf(bytes, recording.target);
+    const font = recording.runs[0]?.font;
+    return { side: (font?.outline(30, 2)?.points[2] ?? 0) * 1000, unicode: font?.unicode(30, 2) };
+  }
+
+  test('usa el CID cuando el carácter no está en el cmap', () => {
+    const result = shown('<4E00>');
+    expect(result.side).toBeCloseTo(300);
+    expect(result.unicode).toBe('一');
+  });
+
+  test('usa el CID cuando /ToUnicode da varios caracteres', () => {
+    const result = shown('<00410042>');
+    expect(result.side).toBeCloseTo(300);
+    expect(result.unicode).toBe('AB');
   });
 });

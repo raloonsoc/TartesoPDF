@@ -47,7 +47,7 @@ Wingdings, Webdings y Marlett tienen su propia tabla (véase [Símbolos de Windo
 
 ## Arial compuesta sin programa
 
-Una Type 0 con `Identity-H` o `Identity-V`, sin programa, sin `/ToUnicode` y con un descendiente `CIDFontType2` llamado Arial solo da números de glifo. Se leen como el ASCII imprimible (glifos 3 a 97) y el alfabeto ruso de la A a la я (570 a 633) únicamente si `/W` lo demuestra: todos los anchos declarados en esos dos tramos coinciden con los de la sustituta, hay al menos ocho y al menos cuatro distintos. Si no, no se adivina nada. Los demás glifos quedan vacíos.
+Una Type 0 con `Identity-H` o `Identity-V`, sin programa, sin `/ToUnicode` y con un descendiente `CIDFontType2` llamado Arial solo da números de glifo. Se leen como el ASCII imprimible (glifos 3 a 97) y el alfabeto ruso de la A a la я (570 a 633) únicamente si `/W` lo demuestra. Cada tramo se prueba por separado: necesita al menos ocho anchos declarados y cuatro distintos que coincidan con los de la sustituta, y un ancho declarado igual a `/DW` cuenta como los demás. Un solo ancho declarado que no coincida descarta los dos tramos. Si no hay prueba, no se adivina nada. Los demás glifos quedan vacíos.
 
 ## Ajuste horizontal
 

@@ -249,10 +249,13 @@ class CompositeFont implements PdfFont {
       return this.computeFallbackOutline(code, length, program.substitute);
     }
     const glyph = this.glyphs.glyphFor(program, code, length);
-    if (glyph === undefined || (glyph === 0 && isBlankText(this.unicode(code, length)))) {
-      return undefined;
-    }
+    if (glyph === undefined || (glyph === 0 && !this.showsNotdef(code, length))) return undefined;
     return this.embedded.outline(program, glyph);
+  }
+
+  private showsNotdef(code: number, length: number): boolean {
+    if (this.encoding.cidFor(code, length) === undefined) return false;
+    return !isBlankText(this.unicode(code, length));
   }
 
   private reportMissing(key: number, text: string): void {

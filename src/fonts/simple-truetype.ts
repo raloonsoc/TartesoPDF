@@ -176,9 +176,15 @@ export function glyphForIndexName(
   if (digits === undefined) return undefined;
   const index = Number(digits);
   if (index === 0) return undefined;
-  const codePoint = text()?.codePointAt(0);
+  const codePoint = singleCodePoint(text());
   if (codePoint === undefined) return undefined;
   return glyphForUnicodeCodePoint(font, codePoint) === index ? index : undefined;
+}
+
+export function singleCodePoint(text: string | undefined): number | undefined {
+  const codePoint = text?.codePointAt(0);
+  if (codePoint === undefined || String.fromCodePoint(codePoint) !== text) return undefined;
+  return codePoint;
 }
 
 export function glyphForCode(
