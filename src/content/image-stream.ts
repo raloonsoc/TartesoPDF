@@ -2,7 +2,7 @@ import type { CosDocument } from '../cos/document.ts';
 import { findImageRows, type ImageRows } from '../cos/image-rows.ts';
 import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import { MAX_DECODED_STREAM_BYTES } from '../cos/stream-data.ts';
-import { unpackRow, unpackWideRow } from '../images/samples.ts';
+import { checkRowSamples, unpackRow, unpackWideRow } from '../images/samples.ts';
 import { unpackStencilRow } from '../images/stencil.ts';
 import { type ColorSpace, defaultDecode, withoutIccIdentity } from './color-space.ts';
 import { declaredComponentCount } from './color-component-count.ts';
@@ -46,6 +46,7 @@ export function createStreamedImage(
     (key) => document.resolve(dictionary.entries.get(key) ?? null) !== null,
   );
   if (hasMask) return undefined;
+  checkRowSamples(size.width, components);
   if (stencil) return streamedStencil(document, stream, layout);
   const space = readSpace(document, dictionary, resources);
   if (space === undefined || space.components !== components) return undefined;

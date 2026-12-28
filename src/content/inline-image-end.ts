@@ -9,7 +9,7 @@ import { ImageError } from '../images/image-error.ts';
 import {
   MAX_BITS_PER_COMPONENT,
   MAX_IMAGE_COMPONENTS,
-  MAX_IMAGE_DIMENSION,
+  MAX_DECLARED_IMAGE_DIMENSION,
   MAX_IMAGE_PIXELS,
 } from '../images/image-limits.ts';
 import { createContentTokenizer, nextContentToken } from './content-tokenizer.ts';
@@ -184,7 +184,8 @@ function imageBytes(dictionary: PdfDictionary, components: InlineComponents): nu
   const width = entries.get('Width');
   const height = entries.get('Height');
   if (!isCount(width) || !isCount(height)) return undefined;
-  if (width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION) return undefined;
+  if (width > MAX_DECLARED_IMAGE_DIMENSION || height > MAX_DECLARED_IMAGE_DIMENSION)
+    return undefined;
   if (width * height > MAX_IMAGE_PIXELS) return undefined;
   if (entries.get('ImageMask') === true) return Math.ceil(width / 8) * height;
   const bits = entries.get('BitsPerComponent') ?? DEFAULT_BITS_PER_COMPONENT;

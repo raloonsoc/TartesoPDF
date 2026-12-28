@@ -139,14 +139,14 @@ describe('bordes repetidos', () => {
 describe('memoria de los recortes', () => {
   test('lo que la caché conserva cuenta aunque Q haya cerrado su estado', () => {
     const clip = '.5 0 1023 1024 re W n ';
-    const { problems } = render(1024, `q ${clip}Q ${`q ${clip}`.repeat(17)}${'Q '.repeat(17)}`);
+    const { problems } = render(1024, `q ${clip}Q ${`q ${clip}`.repeat(65)}${'Q '.repeat(65)}`);
 
     expect(problems.join()).toContain('presupuesto de memoria de recortes');
   });
 
   test('una máscara descartada devuelve lo que reservó', () => {
     const clip = '0 0 m 1024 0 l 1024 1024 l 512 1024 l 0 1024 l h W n ';
-    const { problems } = render(1024, clip.repeat(17));
+    const { problems } = render(1024, clip.repeat(65));
 
     expect(problems).toEqual([]);
   });

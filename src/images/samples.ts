@@ -1,9 +1,10 @@
 import { ImageError } from './image-error.ts';
 import {
   MAX_BITS_PER_COMPONENT,
+  MAX_DECLARED_IMAGE_DIMENSION,
   MAX_IMAGE_COMPONENTS,
-  MAX_IMAGE_DIMENSION,
   MAX_IMAGE_PIXELS,
+  MAX_IMAGE_ROW_SAMPLES,
 } from './image-limits.ts';
 
 export type SampleOptions = {
@@ -140,9 +141,16 @@ function measureRowSize(
   ) {
     throw new ImageError(`Número de componentes no admitido: ${components}`);
   }
+  checkRowSamples(width, components);
   const rowBits = width * components * bitsPerComponent;
   if (!Number.isSafeInteger(rowBits)) throw new ImageError('Ancho de fila de imagen desbordado');
   return Math.ceil(rowBits / BITS_PER_BYTE);
+}
+
+export function checkRowSamples(width: number, components: number): void {
+  if (width * components > MAX_IMAGE_ROW_SAMPLES) {
+    throw new ImageError(`La imagen supera el tope de ${MAX_IMAGE_ROW_SAMPLES} muestras por fila`);
+  }
 }
 
 function validateDimensions(width: number, height: number): void {
@@ -155,8 +163,8 @@ function validateDimensions(width: number, height: number): void {
     throw new ImageError(`Dimensiones de imagen no válidas: ${width} × ${height}`);
   }
   if (
-    width > MAX_IMAGE_DIMENSION ||
-    height > MAX_IMAGE_DIMENSION ||
+    width > MAX_DECLARED_IMAGE_DIMENSION ||
+    height > MAX_DECLARED_IMAGE_DIMENSION ||
     width * height > MAX_IMAGE_PIXELS
   ) {
     throw new ImageError(`La imagen supera los límites admitidos: ${width} × ${height}`);

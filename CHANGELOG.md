@@ -61,6 +61,7 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 
 ### Corregido
 
+- Se dibuja contenido válido que antes se descartaba: funciones muestreadas de hasta 32 entradas y 16 777 216 muestras, imágenes sin JPEG, JPX, CCITT ni JBIG2 con lados de hasta 16 777 216, y muchos más recortes apilados en una página.
 - Dibuja imágenes, máscaras y colores que se perdían: un JPEG secuencial con la banda espectral mal declarada, una `/Mask` gris sin `/ImageMask`, que se lee como opacidad, una máscara de luminosidad con un `/BC` de otro número de componentes y un `/DeviceN` cuya función tiene un intervalo de `/Domain` sin longitud.
 - Los colores e imágenes CMYK sin perfil se parecen a los de la tinta impresa, como en otros lectores: un magenta oscuro ya no sale fucsia ni el negro puro, del todo negro ([cómo se calculan](docs/cmyk.md)).
 - Los degradados cuya función declara un `/Domain` mayor que 1 llegan a su color final.

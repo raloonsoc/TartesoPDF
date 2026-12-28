@@ -1,5 +1,5 @@
 import { ImageError } from './image-error.ts';
-import { MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS } from './image-limits.ts';
+import { MAX_DECLARED_IMAGE_DIMENSION, MAX_IMAGE_PIXELS } from './image-limits.ts';
 
 const BITS_PER_BYTE = 8;
 const HIGH_BIT = 0x80;
@@ -20,8 +20,8 @@ export function unpackStencil(
     !Number.isInteger(height) ||
     width < 1 ||
     height < 1 ||
-    width > MAX_IMAGE_DIMENSION ||
-    height > MAX_IMAGE_DIMENSION ||
+    width > MAX_DECLARED_IMAGE_DIMENSION ||
+    height > MAX_DECLARED_IMAGE_DIMENSION ||
     width * height > MAX_IMAGE_PIXELS
   ) {
     throw new ImageError(`Dimensiones de máscara no válidas: ${width} × ${height}`);

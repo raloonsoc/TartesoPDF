@@ -2,6 +2,8 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfStream } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { decodeCcittSamples } from '../images/ccitt.ts';
+import { ImageError } from '../images/image-error.ts';
+import { MAX_IMAGE_DIMENSION } from '../images/image-limits.ts';
 import { decodeJbig2 } from '../images/jbig2.ts';
 
 type ImageData =
@@ -25,6 +27,11 @@ export function readImageData(
   const { damaged } = image;
   if (image.kind === 'decoded') {
     return { kind: 'decoded', data: image.data, damaged, problem: undefined };
+  }
+  if (width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION) {
+    throw new ImageError(
+      `CCITTFaxDecode y JBIG2Decode no admiten lados mayores que ${MAX_IMAGE_DIMENSION}: ${width} × ${height}`,
+    );
   }
   const chargeWork = (units: number) => document.chargeWork(units);
   if (image.kind === 'jbig2') {
