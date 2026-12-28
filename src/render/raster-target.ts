@@ -4,7 +4,8 @@ import { BudgetExhaustedError } from '../cos/budget.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { intersectPathClip } from '../raster/clip.ts';
 import { closeClipScope, openClipScope } from '../raster/clip-budget.ts';
-import { floodPaint, floodsClip } from '../raster/clip-flood.ts';
+import { floodsClip } from '../raster/clip-flood.ts';
+import { isPlainPaint } from '../raster/composite.ts';
 import { createBackdropBudget } from '../raster/object-backdrop.ts';
 import { emptyClip, isEmptyClip } from '../raster/clip-region.ts';
 import type { WorkCharge } from '../raster/coverage.ts';
@@ -153,7 +154,7 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
         const devicePath = transformPath(path, localMatrix);
         if (
           source === undefined &&
-          floodPaint(options) &&
+          isPlainPaint(options) &&
           floodsClip(devicePath, frame.clip) &&
           canvas.flood(frame.clip, color, state.clipBudget, state.charge)
         ) {

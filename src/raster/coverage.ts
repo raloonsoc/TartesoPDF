@@ -2,10 +2,10 @@ import { type Clip, clipCoverageAt } from './clip-region.ts';
 import { compositePixel, type PaintOptions } from './composite.ts';
 import type { Edges } from './edge-list.ts';
 import { acquireKernel, releaseKernel, type WorkCharge } from './kernel.ts';
+import { paintSolidSpan, type SolidInk, solidInk } from './solid-span.ts';
 import type { Color, Stripes, Surface } from './surface.ts';
 
 const MAX_CHANNEL = 255;
-const CHANNELS = 4;
 
 export type { WorkCharge };
 
@@ -49,9 +49,21 @@ export function fillSink(
   clip?: Clip,
   paint?: PaintOptions,
 ): CoverageSink {
+  const solid = solidInk(surface, color, paint);
   return {
     writeRow(row, rowArea, rowCover, startColumn, endColumn) {
-      writeFillRow(surface, row, rowArea, rowCover, color, startColumn, endColumn, clip, paint);
+      writeFillRow(
+        surface,
+        row,
+        rowArea,
+        rowCover,
+        color,
+        startColumn,
+        endColumn,
+        solid,
+        clip,
+        paint,
+      );
     },
   };
 }
@@ -89,6 +101,7 @@ function writeFillRow(
   color: Color,
   startColumn: number,
   endColumn: number,
+  solid: SolidInk | undefined,
   clip: Clip | undefined,
   paint: PaintOptions | undefined,
 ): void {
@@ -97,20 +110,17 @@ function writeFillRow(
   const sourceRed = color.red / MAX_CHANNEL;
   const sourceGreen = color.green / MAX_CHANNEL;
   const sourceBlue = color.blue / MAX_CHANNEL;
-  const opaque = paint === undefined && clip?.mask === undefined;
-  const pixels = surface.pixels;
-  const rowStart = row * surface.width;
   for (let column = startColumn; column < endColumn; column++) {
     running += rowCover[column] ?? 0;
     const coverage = running + (rowArea[column] ?? 0);
-    if (coverage <= 0) continue;
-    if (coverage >= 1 && opaque) {
-      if (clip !== undefined && (column < clip.left || column >= clip.right)) continue;
-      const offset = (rowStart + column) * CHANNELS;
-      pixels[offset] = color.red;
-      pixels[offset + 1] = color.green;
-      pixels[offset + 2] = color.blue;
-      pixels[offset + 3] = MAX_CHANNEL;
+    if (coverage <= 0) {
+      if (running <= 0) column = constantEnd(rowArea, rowCover, column + 1, endColumn) - 1;
+      continue;
+    }
+    if (coverage >= 1 && solid !== undefined) {
+      const end = running >= 1 ? constantEnd(rowArea, rowCover, column + 1, endColumn) : column + 1;
+      paintSolidSpan(solid, row, column, end, clip);
+      column = end - 1;
       continue;
     }
     if (clip !== undefined && (column < clip.left || column >= clip.right)) continue;
@@ -133,4 +143,15 @@ function writeFillRow(
       Math.min(coverage, 1),
     );
   }
+}
+
+function constantEnd(
+  rowArea: Float64Array,
+  rowCover: Float64Array,
+  from: number,
+  to: number,
+): number {
+  let end = from;
+  while (end < to && rowCover[end] === 0 && rowArea[end] === 0) end++;
+  return end;
 }

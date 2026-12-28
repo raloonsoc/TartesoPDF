@@ -6,7 +6,7 @@ import {
   type ObjectBackdrop,
   recallBackdrop,
 } from './object-backdrop.ts';
-import { type Color, paintsRow, type Surface } from './surface.ts';
+import type { Surface } from './surface.ts';
 
 export type RasterSoftMask = {
   readonly left: number;
@@ -141,6 +141,18 @@ export function compositePixel(
   );
 }
 
+export function isPlainPaint(paint: PaintOptions | undefined): boolean {
+  if (paint === undefined) return true;
+  return (
+    paint.opacity >= 1 &&
+    paint.blendMode === 'normal' &&
+    paint.softMask === undefined &&
+    paint.knockout === undefined &&
+    paint.object === undefined &&
+    paint.coverageMask === undefined
+  );
+}
+
 export function compositePremultipliedPixel(
   surface: Surface,
   x: number,
@@ -176,49 +188,6 @@ export function softMaskValue(mask: RasterSoftMask, x: number, y: number): numbe
   const value = mask.values[index];
   if (value === undefined) return 0;
   return clampUnit(value);
-}
-
-export function compositeOverPaper(surface: Surface, paper: Color): void {
-  const pixels = surface.pixels;
-  const paperRed = paper.red;
-  const paperGreen = paper.green;
-  const paperBlue = paper.blue;
-  const rowLength = surface.width * CHANNELS;
-  for (let row = 0; row < surface.height; row++) {
-    if (!paintsRow(surface, row)) continue;
-    compositeRowOverPaper(pixels, row * rowLength, rowLength, paperRed, paperGreen, paperBlue);
-  }
-}
-
-function compositeRowOverPaper(
-  pixels: Uint8ClampedArray,
-  start: number,
-  length: number,
-  paperRed: number,
-  paperGreen: number,
-  paperBlue: number,
-): void {
-  for (let offset = start; offset < start + length; offset += CHANNELS) {
-    const alphaByte = pixels[offset + 3] ?? 0;
-    if (alphaByte === MAX_CHANNEL) continue;
-    if (alphaByte === 0) {
-      pixels[offset] = paperRed;
-      pixels[offset + 1] = paperGreen;
-      pixels[offset + 2] = paperBlue;
-      pixels[offset + 3] = MAX_CHANNEL;
-      continue;
-    }
-    const alpha = alphaByte / MAX_CHANNEL;
-    const inverse = 1 - alpha;
-    pixels[offset] = clampByte(Math.round((pixels[offset] ?? 0) * alpha + paperRed * inverse));
-    pixels[offset + 1] = clampByte(
-      Math.round((pixels[offset + 1] ?? 0) * alpha + paperGreen * inverse),
-    );
-    pixels[offset + 2] = clampByte(
-      Math.round((pixels[offset + 2] ?? 0) * alpha + paperBlue * inverse),
-    );
-    pixels[offset + 3] = MAX_CHANNEL;
-  }
 }
 
 function compositeNormalFast(
