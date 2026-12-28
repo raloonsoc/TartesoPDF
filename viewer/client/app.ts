@@ -4,8 +4,13 @@ import { createDocumentOpener, validateUploadFile } from './document-open.ts';
 import { DocumentSession } from './document-session.ts';
 import { DocumentView } from './document-view.ts';
 import { isAbortError, messageOf, needElement } from './dom.ts';
+import { createDestinationNavigator } from './link-destination.ts';
+import { createPageControl } from './page-control.ts';
+import { createPanelTabs } from './panel-tabs.ts';
+import { bindPaperTone } from './paper-tone.ts';
 import { bindSessionLifecycle } from './session-lifecycle.ts';
 import { createSidePanel } from './side-panel.ts';
+import { createToast } from './toast.ts';
 import { bindViewerInput } from './viewer-input.ts';
 import type { Viewer } from './viewer-types.ts';
 import { bindZoomMenu } from './zoom-menu.ts';
@@ -33,9 +38,6 @@ export function startApp(api: ViewerApi): Viewer {
   const zoomOut = needElement('zoom-out');
   const zoomIn = needElement('zoom-in');
   const zoomValue = needElement('zoom-value');
-  const prevPage = needElement('prev-page');
-  const nextPage = needElement('next-page');
-  const pageInfo = needElement('page-info');
   const documentName = needElement('document-name');
 
   needElement('welcome-open').addEventListener('click', () => fileInput.click());
@@ -44,6 +46,16 @@ export function startApp(api: ViewerApi): Viewer {
 
   const session = new DocumentSession(api);
   bindSessionLifecycle(session);
+  const pageControl = createPageControl(
+    {
+      input: needElement('page-input'),
+      total: needElement('page-total'),
+      previous: needElement('prev-page'),
+      next: needElement('next-page'),
+      stage,
+    },
+    (page) => view.scrollToPage(page),
+  );
   const view = new DocumentView({
     session,
     stage,
@@ -52,9 +64,7 @@ export function startApp(api: ViewerApi): Viewer {
     welcome,
     welcomeStatus: needElement('welcome-status'),
     documentName,
-    pageInfo,
-    prevPage,
-    nextPage,
+    showCurrentPage: (page, pageCount) => pageControl.show(page, pageCount),
     zoomValue,
     status: needElement('status'),
     alert: needElement('alert'),
@@ -69,6 +79,16 @@ export function startApp(api: ViewerApi): Viewer {
     },
     () => view.resize(),
   );
+
+  const tabs = createPanelTabs({
+    tabList: needElement('panel-tabs'),
+    pagesTab: needElement('pages-tab'),
+    pagesPanel: needElement('pages-panel'),
+    outlineTab: needElement('outline-tab'),
+    outlinePanel: needElement('outline-panel'),
+    results: needElement('search-results'),
+  });
+  const notify = createToast(needElement('toast'));
 
   const replaceDocument = createDocumentOpener(api);
   let generation = 0;
@@ -120,6 +140,11 @@ export function startApp(api: ViewerApi): Viewer {
 
   const viewer: Viewer = {
     panel,
+    tabs,
+    notify,
+    navigateTo(destination) {
+      navigator.navigateTo(destination);
+    },
     request(path, signal) {
       return session.request(path, signal);
     },
@@ -137,6 +162,15 @@ export function startApp(api: ViewerApi): Viewer {
     },
     getVisiblePages() {
       return view.getVisiblePages();
+    },
+    getCurrentPage() {
+      return view.getCurrentPage();
+    },
+    renderPage(page, side, signal) {
+      return session.renderPage(page, side, signal);
+    },
+    whenReadingIdle() {
+      return view.whenReadingIdle();
     },
     getPageMetrics(page) {
       return view.getPageMetrics(page);
@@ -194,8 +228,13 @@ export function startApp(api: ViewerApi): Viewer {
     },
   };
 
+  const navigator = createDestinationNavigator(viewer, () => panel.closeIfCovering());
+  view.onDocument(() => navigator.reset());
+  view.onPageMounted(() => navigator.resume());
+  view.onLayout(() => navigator.resume());
+
   bindViewerInput(
-    { fileInput, app, stage, prevPage, nextPage, zoomOut, zoomIn },
+    { fileInput, app, stage, zoomOut, zoomIn },
     {
       openFile(file) {
         void openFile(file);
@@ -232,6 +271,12 @@ export function startApp(api: ViewerApi): Viewer {
       setZoom: (zoom) => view.setZoom(zoom),
     },
   );
+
+  bindPaperTone({
+    button: needElement('tone-toggle'),
+    menu: needElement('tone-menu'),
+    strip,
+  });
 
   readyViewer = viewer;
   for (const listener of readyListeners.splice(0)) listener(viewer);

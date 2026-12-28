@@ -49,9 +49,7 @@ export type DocumentViewOptions = {
   readonly welcome: ViewerElement;
   readonly welcomeStatus: ViewerElement;
   readonly documentName: ViewerElement;
-  readonly pageInfo: ViewerElement;
-  readonly prevPage: ViewerElement;
-  readonly nextPage: ViewerElement;
+  readonly showCurrentPage: (page: number, pageCount: number) => void;
   readonly zoomValue: ViewerElement;
   readonly status: ViewerElement;
   readonly alert: ViewerElement;
@@ -81,9 +79,7 @@ export class DocumentView {
   private readonly welcome: ViewerElement;
   private readonly welcomeStatus: ViewerElement;
   private readonly documentName: ViewerElement;
-  private readonly pageInfo: ViewerElement;
-  private readonly prevPage: ViewerElement;
-  private readonly nextPage: ViewerElement;
+  private readonly showCurrentPage: (page: number, pageCount: number) => void;
   private readonly zoomValue: ViewerElement;
   private readonly status: ViewerElement;
   private readonly alert: ViewerElement;
@@ -98,9 +94,7 @@ export class DocumentView {
     this.welcome = options.welcome;
     this.welcomeStatus = options.welcomeStatus;
     this.documentName = options.documentName;
-    this.pageInfo = options.pageInfo;
-    this.prevPage = options.prevPage;
-    this.nextPage = options.nextPage;
+    this.showCurrentPage = options.showCurrentPage;
     this.zoomValue = options.zoomValue;
     this.status = options.status;
     this.alert = options.alert;
@@ -150,6 +144,10 @@ export class DocumentView {
 
   getVisiblePages(): readonly number[] {
     return [...this.currentVisible];
+  }
+
+  whenReadingIdle(): Promise<void> {
+    return this.currentScheduler?.whenIdle() ?? Promise.resolve();
   }
 
   getPageMetrics(page: number): PageMetrics | undefined {
@@ -451,15 +449,9 @@ export class DocumentView {
   }
 
   private updatePageIndicator(): void {
-    if (this.documentInfo === undefined || this.currentLayout === undefined) {
-      this.pageInfo.textContent = '—';
-      return;
-    }
-    const selected = currentPageForScroll(this.currentLayout, this.stage.scrollTop);
-    this.currentPage = selected;
-    this.pageInfo.textContent = `${selected + 1} de ${this.documentInfo.pageCount}`;
-    this.prevPage.disabled = selected <= 0;
-    this.nextPage.disabled = selected >= this.documentInfo.pageCount - 1;
+    if (this.documentInfo === undefined || this.currentLayout === undefined) return;
+    this.currentPage = currentPageForScroll(this.currentLayout, this.stage.scrollTop);
+    this.showCurrentPage(this.currentPage, this.documentInfo.pageCount);
   }
 
   private rebuildLayout(

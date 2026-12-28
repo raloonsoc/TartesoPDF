@@ -136,6 +136,7 @@ interface ViewerContext2D {
   lineWidth: number;
   font: string;
   textBaseline: string;
+  imageSmoothingQuality: 'low' | 'medium' | 'high';
 }
 
 interface ViewerCanvas extends ViewerElement {

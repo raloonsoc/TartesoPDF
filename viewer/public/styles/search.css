@@ -40,6 +40,48 @@
   flex: 1;
 }
 
+.search-results {
+  border-top: 1px solid var(--visor-panel-line);
+}
+
+.search-results-list {
+  display: grid;
+  gap: 2px;
+  padding: 8px;
+}
+
+.search-results-list:empty {
+  display: none;
+}
+
+.search-result {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 8px;
+  border-radius: 8px;
+  line-height: 20px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.search-result:hover {
+  background: var(--visor-panel-hover);
+}
+
+.search-result:focus-visible {
+  outline-offset: -2px;
+}
+
+.search-result[aria-current] {
+  background: var(--visor-panel-line);
+}
+
+.search-result strong {
+  color: var(--visor-stone);
+  font-weight: 500;
+}
+
 .search-highlights {
   position: absolute;
   inset: 0;

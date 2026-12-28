@@ -1,6 +1,8 @@
-import type { DocumentSummary } from './api.ts';
+import type { DocumentSummary, RenderedPage } from './api.ts';
 import type { FitMode, PageLayout, StripLayout } from './layout.ts';
+import type { LinkDestination } from './links-model.ts';
 import type { PageElementInfo } from './page-view.ts';
+import type { PanelTabs } from './panel-tabs.ts';
 import type { PageGeometry } from './page-geometry.ts';
 import type { SidePanel } from './side-panel.ts';
 
@@ -23,12 +25,18 @@ export type ScrollAlignment = 'center' | 'top-left';
 
 export type Viewer = {
   readonly panel: SidePanel;
+  readonly tabs: PanelTabs;
+  notify(message: string): void;
+  navigateTo(destination: LinkDestination): void;
   request(path: string, signal?: AbortSignal): Promise<Response>;
   getDocument(): DocumentSummary | undefined;
   getLayout(): StripLayout | undefined;
   getZoom(): number;
   getFitMode(): FitMode;
   getVisiblePages(): readonly number[];
+  getCurrentPage(): number;
+  renderPage(page: number, side: number, signal: AbortSignal): Promise<RenderedPage>;
+  whenReadingIdle(): Promise<void>;
   getPageMetrics(page: number): PageMetrics | undefined;
   getPageGeometry(page: number): PageGeometry;
   hasPageGeometry(page: number): boolean;

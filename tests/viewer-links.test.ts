@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { openDocument, PageError } from '../src/render/open-document.ts';
-import { applyLinkDestination } from '../viewer/client/links-feature.ts';
+import { applyLinkDestination } from '../viewer/client/link-destination.ts';
 import {
   activateLink,
   type LinkDestination,

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { currentOutlineIndex } from '../viewer/client/outline-view.ts';
+import { currentOutlineIndex, readingLine } from '../viewer/client/outline-view.ts';
 import { panelCoversReading } from '../viewer/client/side-panel.ts';
 import { checkedZoomOption } from '../viewer/client/zoom-menu.ts';
 import { createViewerServer } from '../viewer/server.ts';
@@ -108,6 +108,16 @@ describe('navegación de la interfaz del visor', () => {
   test('un índice desordenado o sin destino marca el apartado más cercano por encima', () => {
     expect(currentOutlineIndex([undefined, 2000, 100, 900], 1000)).toBe(3);
     expect(currentOutlineIndex([undefined, undefined], 1000)).toBeUndefined();
+  });
+
+  test('al llegar arriba de una página marca el título que se ve, no la sección anterior', () => {
+    const offsets = [0, 7100];
+    expect(currentOutlineIndex(offsets, readingLine(offsets, 7000, 740))).toBe(1);
+  });
+
+  test('al saltar a un apartado marca ese aunque el siguiente quede muy cerca', () => {
+    const offsets = [0, 7016, 7100];
+    expect(currentOutlineIndex(offsets, readingLine(offsets, 7000, 740))).toBe(1);
   });
 
   test('entre un capítulo y su primer apartado en el mismo punto marca el capítulo', () => {
