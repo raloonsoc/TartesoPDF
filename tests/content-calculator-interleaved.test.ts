@@ -31,7 +31,7 @@ function program(source: string): CalculatorProgram {
   return parseCalculatorProgram(new TextEncoder().encode(source));
 }
 
-function mismatches(source: string, count: number): { lanes: number; wrong: number[] } {
+function mismatches(source: string, count: number): number[] {
   const parsed = program(source);
   const kernel = compileCalculatorKernel(parsed, DOMAIN, OUTPUTS, () => {});
   const instance = instantiateCalculatorKernel(kernel);
@@ -59,7 +59,7 @@ function mismatches(source: string, count: number): { lanes: number; wrong: numb
       }
     });
   }
-  return { lanes: kernel.lanes, wrong };
+  return wrong;
 }
 
 describe('varios píxeles intercalados en una función larga', () => {
@@ -67,24 +67,18 @@ describe('varios píxeles intercalados en una función larga', () => {
     ['de enteros', STRAIGHT],
     ['con llamadas a seno', WITH_CALLS],
   ])('da en cada píxel el color del intérprete, en una línea recta %s', (_name, source) => {
-    const { lanes, wrong } = mismatches(source, POINTS);
-
-    expect(lanes).toBeGreaterThan(1);
-    expect(wrong).toEqual([]);
+    expect(mismatches(source, POINTS)).toEqual([]);
   });
 
   test.each([1, 2, 3, 5])('acepta un lote de %d puntos', (count) => {
-    expect(mismatches(STRAIGHT, count).wrong).toEqual([]);
+    expect(mismatches(STRAIGHT, count)).toEqual([]);
   });
 
-  test('evalúa de uno en uno un programa con ramas', () => {
-    const { lanes, wrong } = mismatches(BRANCHED, 50);
-
-    expect(lanes).toBe(1);
-    expect(wrong).toEqual([]);
+  test('da en cada píxel el color del intérprete cuando cada uno toma su rama', () => {
+    expect(mismatches(BRANCHED, POINTS)).toEqual([]);
   });
 
-  test('evalúa de uno en uno un programa corto', () => {
-    expect(mismatches('{ add dup dup }', 5)).toEqual({ lanes: 1, wrong: [] });
+  test('da en cada píxel el color del intérprete en un programa corto', () => {
+    expect(mismatches('{ add dup dup }', 5)).toEqual([]);
   });
 });

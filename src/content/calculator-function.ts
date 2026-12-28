@@ -1,7 +1,6 @@
 import type { CosDocument } from '../cos/document.ts';
 import type { PdfStream } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
-import { WasmError } from '../wasm/wasm-error.ts';
 import { UncompilableError } from './calculator-graph.ts';
 import {
   type CalculatorInstance,
@@ -32,7 +31,7 @@ const STEPS_PER_CHARGE = 1 << 12;
 const STEP_WORK = 16;
 const COMPILATION_WORK = 16;
 const WORK_PER_DEADLINE_CHECK = 1 << 12;
-export const COMPILATION_THRESHOLD = 1 << 17;
+const COMPILATION_THRESHOLD = 1 << 15;
 
 type Shape = {
   readonly domain: Float64Array;
@@ -126,12 +125,7 @@ function tryCompile(
 }
 
 function isRefusal(error: unknown): boolean {
-  return (
-    error instanceof UncompilableError ||
-    error instanceof WasmError ||
-    error instanceof WebAssembly.CompileError ||
-    error instanceof RangeError
-  );
+  return error instanceof UncompilableError || error instanceof RangeError;
 }
 
 function executor(

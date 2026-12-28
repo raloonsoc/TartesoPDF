@@ -116,9 +116,10 @@ describe('el plazo de la página y la función compilada', () => {
 
   test('da la página por incompleta si el plazo vence durante el último lote', () => {
     let now = 0;
-    const slowRun = (memory: WebAssembly.Memory, run: (count: number) => void) => ({
+    const slowRun = (memory: WebAssembly.Memory, reset: unknown, run: (count: number) => void) => ({
       exports: {
         memory,
+        reset,
         run: (count: number) => {
           run(count);
           now = 1000;
@@ -129,11 +130,11 @@ describe('el plazo de la página y la función compilada', () => {
     let instances = 0;
     function SlowInstance(...parameters: ConstructorParameters<typeof Instance>) {
       instances += 1;
-      const { memory, run } = new Instance(...parameters).exports;
+      const { memory, reset, run } = new Instance(...parameters).exports;
       if (typeof run !== 'function' || !(memory instanceof WebAssembly.Memory)) {
         throw new TypeError('módulo inesperado');
       }
-      return slowRun(memory, (count) => run(count));
+      return slowRun(memory, reset, (count) => run(count));
     }
     Reflect.set(WebAssembly, 'Instance', SlowInstance);
     try {

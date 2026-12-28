@@ -1,6 +1,5 @@
 import { type Branch, type Graph, Node, operandsOf } from './calculator-graph.ts';
 import { Opcode } from './calculator-program.ts';
-import { reprOf } from './calculator-writer.ts';
 
 const MAX_COMPARED_NODES = 64;
 const MIN_RUN_BRANCHES = 8;
@@ -71,9 +70,6 @@ function extend(
     const phis = branch.phis.filter((phi) => live[phi] === 1);
     const replaced = phis.map((phi) => graph.right[phi] ?? -1);
     if (!replaced.every((holder) => holders.has(holder))) break;
-    if (phis.some((phi, index) => reprOf(graph, phi) !== reprOf(graph, replaced[index] ?? -1))) {
-      break;
-    }
     if (new Set(replaced).size !== replaced.length) break;
     phis.forEach((phi, index) => {
       const holder = replaced[index] ?? -1;

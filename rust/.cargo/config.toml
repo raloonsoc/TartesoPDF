@@ -4,6 +4,7 @@ target = "wasm32-unknown-unknown"
 [target.wasm32-unknown-unknown]
 rustflags = [
   "-Ctarget-feature=+simd128",
+  "-Cllvm-args=-disable-lsr",
   "-Clink-arg=--stack-first",
   "-Clink-arg=-zstack-size=65536",
   "-Clink-arg=--export=__heap_base",

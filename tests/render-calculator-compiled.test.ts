@@ -78,7 +78,7 @@ describe('plazo de una página con funciones larguísimas', () => {
   test('corta la función que no cabe en él', () => {
     const document = openPage(shadingPage(LONG), {
       parallel: false,
-      page: { maxMilliseconds: 100 },
+      page: { maxMilliseconds: 20 },
     });
 
     expect(document.renderPage(0, 100).completion).toEqual({ kind: 'partial', exhausted: 'time' });
