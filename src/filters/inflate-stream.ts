@@ -212,7 +212,8 @@ export function openInflateStream(data: Uint8Array, pace: () => void): InflateSt
         lastSign = performance.now();
         continue;
       }
-      if (performance.now() - lastSign >= MAX_SILENCE_MILLISECONDS) {
+      const quiet = Atomics.load(control, EVENTS) === events;
+      if (quiet && performance.now() - lastSign >= MAX_SILENCE_MILLISECONDS) {
         silent = true;
         return undefined;
       }

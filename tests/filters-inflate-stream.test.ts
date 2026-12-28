@@ -1,11 +1,13 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { constants, deflateSync } from 'node:zlib';
 import { openInflateStream } from '../src/filters/inflate-stream.ts';
 import {
+  type FakeThread,
   lateStartingThreads,
   neverStartingThreads,
   restoreThreads,
   stallingThreads,
+  unstoppableLateThreads,
 } from './inflate-thread-fixtures.ts';
 
 const BYTES = 9 * 1024 * 1024;
@@ -69,6 +71,19 @@ describe('descompresión Flate por trozos', () => {
 const GIVE_UP_CEILING_MILLISECONDS = 5_000;
 const LATE_MILLISECONDS = 3_000;
 const WINDOW_BYTES = 32_768;
+const SLOT_BYTES = 256 * 1024;
+const EVENTS = 0;
+const PRODUCED = 1;
+const SHORT_DELAY_MILLISECONDS = 300;
+const MAIN_PAUSE_MILLISECONDS = 2_500;
+
+function control(thread: FakeThread | undefined): Int32Array {
+  return new Int32Array(thread?.shared ?? new ArrayBuffer(8));
+}
+
+function pause(milliseconds: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
+}
 
 function repetitive(): Uint8Array {
   const data = new Uint8Array(BYTES);
@@ -102,36 +117,93 @@ describe('descompresión sin el hilo que no responde', () => {
   });
 
   test.each([
-    ['antes de entregar el primer byte', 0],
-    ['a mitad de la imagen', 3],
+    ['antes de publicar el primer hueco', 0],
+    ['tras publicar tres huecos', 3],
+    ['tras dar la vuelta al anillo', 20],
   ])(
     'si el hilo se para %s, no repite ni pierde bytes',
     (_name, chunks) => {
-      stallingThreads(chunks);
+      const threads = stallingThreads(chunks);
       const start = performance.now();
 
       const output = drain(data, 100_003);
 
       expect(Buffer.compare(output, original)).toBe(0);
       expect(performance.now() - start).toBeLessThan(GIVE_UP_CEILING_MILLISECONDS);
+      expect(control(threads[0])[EVENTS]).toBeGreaterThan(0);
+      expect(control(threads[0])[PRODUCED]).toBe(chunks);
     },
     30_000,
   );
 
+  test('si el hilo se para con un hueco leído en parte, sigue por el byte siguiente', () => {
+    const threads = stallingThreads(1);
+    const stream = openInflateStream(data, () => {});
+    const output = new Uint8Array(BYTES);
+    const first = SLOT_BYTES / 4;
+
+    expect(stream.read(output.subarray(0, first))).toBe(first);
+    pause(MAIN_PAUSE_MILLISECONDS);
+    expect(stream.read(output.subarray(first))).toBe(BYTES - first);
+    stream.close();
+
+    expect(Buffer.compare(output, original)).toBe(0);
+    expect(control(threads[0])[PRODUCED]).toBe(1);
+  }, 30_000);
+
+  test('un hilo que tarda poco en arrancar no se abandona', () => {
+    const threads = lateStartingThreads(SHORT_DELAY_MILLISECONDS);
+    const stream = openInflateStream(data, () => {});
+    const output = new Uint8Array(BYTES);
+
+    expect(stream.read(output)).toBe(BYTES);
+    expect(threads[0]?.terminated).toBe(0);
+    stream.close();
+
+    expect(Buffer.compare(output, original)).toBe(0);
+    expect(control(threads[0])[PRODUCED]).toBeGreaterThan(0);
+  });
+
+  test('si el principal se detiene, no abandona un hilo que ya ha contestado', () => {
+    const threads = lateStartingThreads(SHORT_DELAY_MILLISECONDS);
+    const wait = Atomics.wait;
+    let paused = false;
+    const spy = spyOn(Atomics, 'wait').mockImplementation((array, index, value, timeout) => {
+      const result = wait(new Int32Array(array.buffer), index, Number(value), timeout);
+      if (result === 'timed-out' && !paused) {
+        paused = true;
+        pause(MAIN_PAUSE_MILLISECONDS);
+      }
+      return result;
+    });
+    const stream = openInflateStream(data, () => {});
+    const output = new Uint8Array(BYTES);
+
+    try {
+      expect(stream.read(output)).toBe(BYTES);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(paused).toBe(true);
+    expect(threads[0]?.terminated).toBe(0);
+    stream.close();
+    expect(Buffer.compare(output, original)).toBe(0);
+  }, 30_000);
+
   test('un hilo que despierta tarde no escribe nada ni se queda vivo', async () => {
-    const threads = lateStartingThreads(LATE_MILLISECONDS);
+    const threads = unstoppableLateThreads(LATE_MILLISECONDS);
     const stream = openInflateStream(data, () => {});
     const output = new Uint8Array(BYTES);
 
     expect(stream.read(output)).toBe(BYTES);
     const [thread] = threads;
     expect(thread?.terminated).toBe(1);
-    const left = new Uint8Array(thread?.shared ?? new ArrayBuffer(0)).slice();
+    const left = control(thread).slice();
     await thread?.closed;
     stream.close();
 
     expect(Buffer.compare(output, original)).toBe(0);
-    expect(new Uint8Array(thread?.shared ?? new ArrayBuffer(0))).toEqual(left);
+    expect(control(thread)).toEqual(left);
   }, 30_000);
 
   test('con el stream truncado entrega lo mismo que el hilo', () => {
