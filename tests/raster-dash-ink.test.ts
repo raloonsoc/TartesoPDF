@@ -318,3 +318,20 @@ describe('avanzar la fase por un tramo denso', () => {
     expect(skipLength(pattern, 2, 0, 16)).toEqual({ index: 2, remaining: 0 });
   });
 });
+
+test('en una superficie por franjas los guiones finos solo se pintan en las filas propias', () => {
+  const dashes = style([0.001, 0.003], 'butt', 40);
+  const path = polyline([0, 32], [40, 32]);
+  const whole = stroke(path, dashes, IDENTITY, 40, 64);
+  const striped: Surface = {
+    ...createSurface(40, 64, WHITE),
+    stripes: { index: 1, count: 2, offset: 0 },
+  };
+
+  strokePath(striped, path, dashes, IDENTITY, BLACK);
+
+  expect(ink(striped, 20, 24)).toBe(ink(whole, 20, 24));
+  expect(ink(striped, 20, 24)).toBeGreaterThan(0);
+  expect(ink(whole, 20, 40)).toBeGreaterThan(0);
+  expect(ink(striped, 20, 40)).toBe(0);
+});

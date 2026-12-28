@@ -40,7 +40,7 @@ export function fillInked(
 function beginRows(
   kernel: RasterKernel,
   path: Path,
-  { width, height }: Surface,
+  { width, height, stripes }: Surface,
   top: number,
   bottom: number,
   charge: WorkCharge | undefined,
@@ -48,7 +48,7 @@ function beginRows(
   const edges = buildPathEdges(path, height);
   if (edges.count === 0) return false;
   kernel.charge = charge;
-  return kernel.begin(edges, false, width, height, top, bottom);
+  return kernel.begin(edges, false, width, height, top, bottom, stripes);
 }
 
 function weighRow(

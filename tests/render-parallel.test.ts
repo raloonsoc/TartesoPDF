@@ -280,6 +280,20 @@ describe('dibujo repartido entre varios núcleos', () => {
     expect(firstDifference(silent.surface.pixels, alone.surface.pixels)).toBe(-1);
   });
 
+  test.skipIf(NEEDS_CORES)('dibuja igual repartida una página con guiones finísimos', () => {
+    let lines = '0.2 0.3 0.7 RG [0.001 0.003] 0 d 9 w ';
+    for (let index = 0; index < 40; index++) {
+      lines += `0 ${index * 9} m 300 ${400 - index * 7} l S `;
+    }
+    const bytes = buildTextPdf({ fonts: [], content: lines });
+    const alone = render(bytes, ALONE, 700);
+
+    const shared = render(bytes, SHARED, 700);
+
+    expect(shared.workers).toBe(TEAM);
+    expect(firstDifference(shared.surface.pixels, alone.surface.pixels)).toBe(-1);
+  });
+
   test.skipIf(NEEDS_CORES)('reparte a mitad de la página y dibuja lo mismo', () => {
     const bytes = heavyPdf(150);
     const alone = render(bytes, ALONE, 700);
