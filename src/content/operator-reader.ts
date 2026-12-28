@@ -181,6 +181,7 @@ function readWindow(reading: Reading, tokenizer: ContentTokenizer, final: boolea
   const { recorder, consume, budget, ring, operands } = reading;
   const { length } = tokenizer.bytes;
   const { lexer } = tokenizer;
+  const resumable = !final || reading.sink !== undefined;
   const refillFrom = final ? Number.POSITIVE_INFINITY : length - LOOKAHEAD_BYTES;
   let resume = 0;
   let problems = recorder.problems.length;
@@ -213,7 +214,7 @@ function readWindow(reading: Reading, tokenizer: ContentTokenizer, final: boolea
     }
   };
 
-  skipPathRuns();
+  if (resumable) skipPathRuns();
   for (;;) {
     const kind = nextContentToken(tokenizer);
     if (!final && isCutShort(kind, lexer.position, length)) return rewind();
@@ -257,6 +258,7 @@ function readWindow(reading: Reading, tokenizer: ContentTokenizer, final: boolea
           clearRing(ring);
           consume(operator, operands);
         }
+        if (!resumable) continue;
         resume = lexer.position;
         problems = recorder.problems.length;
         problemCount = recorder.problemCount;
