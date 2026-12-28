@@ -72,7 +72,7 @@ export function strokeTiny(
   if (!(radius <= MAX_EXTENT_PX)) return false;
   const dx = x1 - x0;
   const dy = y1 - y0;
-  const length = Math.hypot(dx, dy);
+  const length = Math.sqrt(dx * dx + dy * dy);
   if (!Number.isFinite(length)) return false;
   vertices = 0;
   if (length === 0) {
@@ -127,11 +127,16 @@ function addHalfCircle(
   radius: number,
 ): void {
   const segments = Math.max(1, Math.ceil(circleSides(radius) / 2));
-  const start = Math.atan2(fromY, fromX);
   const step = -Math.PI / segments;
+  const turnX = Math.cos(step);
+  const turnY = Math.sin(step);
+  let x = fromX;
+  let y = fromY;
   for (let index = 1; index < segments; index++) {
-    const angle = start + step * index;
-    addVertex(centerX + halfWidth * Math.cos(angle), centerY + halfWidth * Math.sin(angle));
+    const turned = x * turnX - y * turnY;
+    y = x * turnY + y * turnX;
+    x = turned;
+    addVertex(centerX + halfWidth * x, centerY + halfWidth * y);
   }
 }
 

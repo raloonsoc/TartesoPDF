@@ -107,7 +107,7 @@ function addSegment(
 ): void {
   const dx = x1 - x0;
   const dy = y1 - y0;
-  const length = Math.hypot(dx, dy);
+  const length = Math.sqrt(dx * dx + dy * dy);
   if (!Number.isFinite(length)) return;
   if (length === 0) {
     if (dot > 0) deposit(canvas, Math.floor(x0), Math.floor(y0), dot);
