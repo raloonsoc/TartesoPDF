@@ -44,11 +44,15 @@ const AREAS = {
     'clip-mask',
     'clip-narrow',
     'clip-rectangle',
+    'rectangle-mask',
     'clip-region',
   ],
   imágenes: [
     'draw-image',
     'draw-image-aligned',
+    'aligned-lines',
+    'image-module',
+    'line-memory',
     'draw-image-covered',
     'draw-image-general',
     'image-cell-area',
@@ -60,7 +64,7 @@ const AREAS = {
     'reduce-covered',
     'reduce-plane',
   ],
-  transparencia: ['transparency', 'object-backdrop'],
+  transparencia: ['transparency', 'layer-module', 'object-backdrop'],
   'mallas y otros': ['mesh', 'mesh-canvas', 'paint-source', 'raster-error'],
 } as const;
 

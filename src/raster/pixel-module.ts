@@ -14,18 +14,29 @@ const MAX_COORDINATES = MAX_VERBS * 6;
 const POINTS_ADDRESS = VERBS_ADDRESS + MAX_VERBS;
 const MASK_ADDRESS = 448 * 1024;
 const MAX_MASK_CELLS = 1 << 16;
-const SURFACE_ADDRESS = 704 * 1024;
+export const SURFACE_ADDRESS = 704 * 1024;
 const CHANNELS = 4;
 
-type Fill = (...values: number[]) => number;
+type Operation = (...values: number[]) => number;
 
-type PixelMemory = {
+export type PixelOperations = {
+  readonly fill: Operation;
+  readonly paper: Operation;
+  readonly resample: Operation;
+  readonly accumulate: Operation;
+  readonly blend: Operation;
+  readonly blendColors: Operation;
+  readonly blendBytes: Operation;
+  readonly mergeBytes: Operation;
+};
+
+export type PixelMemory = {
   readonly memory: WebAssembly.Memory;
   readonly verbs: Uint8Array;
   readonly points: Float64Array;
   readonly mask: Float32Array;
   clip: Clip | undefined;
-  fill: Fill | undefined;
+  operations: PixelOperations | undefined;
 };
 
 const memories = new WeakMap<Uint8ClampedArray, PixelMemory>();
@@ -47,9 +58,18 @@ export function createModulePixels(width: number, height: number): Uint8ClampedA
     points: new Float64Array(memory.buffer, POINTS_ADDRESS, MAX_COORDINATES),
     mask: new Float32Array(memory.buffer, MASK_ADDRESS, MAX_MASK_CELLS),
     clip: undefined,
-    fill: undefined,
+    operations: undefined,
   });
   return pixels;
+}
+
+export function pixelMemory(surface: Surface): PixelMemory | undefined {
+  return memories.get(surface.pixels);
+}
+
+export function pixelOperations(target: PixelMemory): PixelOperations {
+  target.operations ??= instantiate(target);
+  return target.operations;
 }
 
 export function fillInModule(
@@ -64,14 +84,13 @@ export function fillInModule(
   const { verbs, points } = path;
   if (verbs.length > MAX_VERBS || points.length > MAX_COORDINATES) return false;
   if (!blendsPlainly(paint)) return false;
-  const target = memories.get(surface.pixels);
+  const target = pixelMemory(surface);
   if (target === undefined) return false;
-  target.fill ??= instantiate(target);
   target.clip = clip;
   target.verbs.set(verbs);
   target.points.set(points);
   const { stripes } = surface;
-  const work = target.fill(
+  const work = pixelOperations(target).fill(
     verbs.length,
     points.length,
     matrix.a,
@@ -98,7 +117,7 @@ export function fillInModule(
   return true;
 }
 
-function blendsPlainly(paint: PaintOptions | undefined): boolean {
+export function blendsPlainly(paint: PaintOptions | undefined): boolean {
   if (paint === undefined) return true;
   return (
     paint.opacity > 0 &&
@@ -129,18 +148,32 @@ function copyMask(
   }
 }
 
-function instantiate(target: PixelMemory): Fill {
+function instantiate(target: PixelMemory): PixelOperations {
   compiled ??= new WebAssembly.Module(Uint8Array.fromBase64(PIXEL_CODE));
-  const { fill } = new WebAssembly.Instance(compiled, {
+  const { exports } = new WebAssembly.Instance(compiled, {
     env: {
       memory: target.memory,
       mask: (left: number, top: number, right: number, bottom: number) => {
         copyMask(target, left, top, right, bottom);
       },
     },
-  }).exports;
-  if (typeof fill !== 'function') {
+  });
+  return {
+    fill: operation(exports, 'fill'),
+    paper: operation(exports, 'paper'),
+    resample: operation(exports, 'resample'),
+    accumulate: operation(exports, 'accumulate'),
+    blend: operation(exports, 'blend'),
+    blendColors: operation(exports, 'blend_colors'),
+    blendBytes: operation(exports, 'blend_bytes'),
+    mergeBytes: operation(exports, 'merge_bytes'),
+  };
+}
+
+function operation(exports: Readonly<Record<string, unknown>>, name: string): Operation {
+  const exported = exports[name];
+  if (typeof exported !== 'function') {
     throw new RasterError('El módulo de píxeles no exporta lo que se esperaba');
   }
-  return fill as Fill;
+  return exported as Operation;
 }

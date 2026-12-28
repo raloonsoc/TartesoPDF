@@ -1,14 +1,20 @@
+use crate::image::Span;
+use core::arch::wasm32::v128;
 use core::slice;
 
 pub const MAX_VERBS: usize = 1024;
 pub const MAX_COORDINATES: usize = MAX_VERBS * 6;
 pub const MAX_CELLS: usize = 1 << 16;
+pub const MIN_COVERAGE: f32 = 1e-4;
+pub const SOURCE_PADDING: usize = 4;
 
 const VERBS_ADDRESS: usize = 128 * 1024;
 const POINTS_ADDRESS: usize = VERBS_ADDRESS + MAX_VERBS;
 const CELLS_ADDRESS: usize = POINTS_ADDRESS + MAX_COORDINATES * 8;
 const MASK_ADDRESS: usize = 448 * 1024;
 const SURFACE_ADDRESS: usize = 704 * 1024;
+const IMAGE_ADDRESS: usize = 192 * 1024;
+const IMAGE_CELL_BYTES: usize = 3 * size_of::<v128>() + size_of::<Span>() + size_of::<f32>();
 
 const _: () = assert!(CELLS_ADDRESS + MAX_CELLS * 4 <= MASK_ADDRESS);
 const _: () = assert!(MASK_ADDRESS + MAX_CELLS * 4 <= SURFACE_ADDRESS);
@@ -36,4 +42,39 @@ pub fn mask(count: usize) -> &'static [f32] {
 pub fn surface(pixels: usize) -> &'static mut [u32] {
     assert!(pixels <= (core::arch::wasm32::memory_size(0) * 65536 - SURFACE_ADDRESS) / 4);
     unsafe { slice::from_raw_parts_mut(SURFACE_ADDRESS as *mut u32, pixels) }
+}
+
+pub struct ImageLines {
+    pub total: &'static mut [v128],
+    pub slots: [&'static mut [v128]; 2],
+    pub spans: &'static [Span],
+    pub weights: &'static [f32],
+    pub source: &'static [u8],
+}
+
+pub fn image_lines(count: usize, source_bytes: usize) -> ImageLines {
+    let source_length = source_bytes + SOURCE_PADDING;
+    assert!(count <= MAX_CELLS && source_bytes <= SURFACE_ADDRESS);
+    assert!(IMAGE_ADDRESS + count * IMAGE_CELL_BYTES + source_length <= SURFACE_ADDRESS);
+    let row = count * size_of::<v128>();
+    let spans = IMAGE_ADDRESS + 3 * row;
+    let weights = spans + count * size_of::<Span>();
+    let source = weights + count * size_of::<f32>();
+    unsafe {
+        ImageLines {
+            total: slice::from_raw_parts_mut(IMAGE_ADDRESS as *mut v128, count),
+            slots: [
+                slice::from_raw_parts_mut((IMAGE_ADDRESS + row) as *mut v128, count),
+                slice::from_raw_parts_mut((IMAGE_ADDRESS + 2 * row) as *mut v128, count),
+            ],
+            spans: slice::from_raw_parts(spans as *const Span, count),
+            weights: slice::from_raw_parts(weights as *const f32, count),
+            source: slice::from_raw_parts(source as *const u8, source_length),
+        }
+    }
+}
+
+pub fn row_bytes(count: usize) -> &'static [u32] {
+    let lines = image_lines(count, count * size_of::<u32>());
+    unsafe { slice::from_raw_parts(lines.source.as_ptr().cast(), count) }
 }

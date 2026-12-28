@@ -52,6 +52,7 @@ export function fillSink(
   const solid = solidInk(surface, color, paint);
   return {
     writeRow(row, rowArea, rowCover, startColumn, endColumn) {
+      if (clip !== undefined && (row < clip.top || row >= clip.bottom)) return;
       writeFillRow(
         surface,
         row,
@@ -105,7 +106,6 @@ function writeFillRow(
   clip: Clip | undefined,
   paint: PaintOptions | undefined,
 ): void {
-  if (clip !== undefined && (row < clip.top || row >= clip.bottom)) return;
   let running = 0;
   const sourceRed = color.red / MAX_CHANNEL;
   const sourceGreen = color.green / MAX_CHANNEL;
@@ -145,7 +145,7 @@ function writeFillRow(
   }
 }
 
-function constantEnd(
+export function constantEnd(
   rowArea: Float64Array,
   rowCover: Float64Array,
   from: number,

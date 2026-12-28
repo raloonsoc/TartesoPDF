@@ -4,11 +4,17 @@ mod area;
 mod blend;
 mod contours;
 mod float;
+mod image;
 mod layout;
 mod outline;
+mod paper;
+mod row;
+mod stripes;
 
 use blend::{Ink, Target};
+use image::Line;
 use outline::Matrix;
+use stripes::Stripes;
 
 const REJECTED: i32 = -1;
 const CELLS_PER_WORK_UNIT: usize = 16;
@@ -66,11 +72,128 @@ pub extern "C" fn fill(
         top,
         right,
         bottom,
-        stripe_index,
-        stripe_count,
-        stripe_offset,
+        stripes: Stripes {
+            index: stripe_index,
+            count: stripe_count,
+            offset: stripe_offset,
+        },
         masked: masked != 0,
     };
     blend::paint(&target, cells, &bounds, &Ink::new(color, opacity));
     (segments + bounds.rows + cells.len() / CELLS_PER_WORK_UNIT) as i32
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn paper(
+    width: usize,
+    height: usize,
+    color: u32,
+    stripe_index: i32,
+    stripe_count: i32,
+    stripe_offset: i32,
+) {
+    let stripes = Stripes {
+        index: stripe_index,
+        count: stripe_count,
+        offset: stripe_offset,
+    };
+    paper::compose(width, height, color, &stripes);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn resample(count: usize, source_bytes: usize, channels: usize, slot: usize) {
+    image::resample(
+        &mut layout::image_lines(count, source_bytes),
+        channels,
+        slot,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn accumulate(count: usize, slot: usize, weight: f32, begins: i32) {
+    image::accumulate(
+        &mut layout::image_lines(count, 0),
+        slot,
+        weight,
+        begins != 0,
+    );
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn blend(
+    count: usize,
+    channels: usize,
+    surface_pixels: usize,
+    start: usize,
+    step: usize,
+    coverage: f32,
+    opacity: f32,
+    masked: i32,
+    color: u32,
+) {
+    let line = Line {
+        start,
+        step,
+        coverage,
+        opacity,
+        masked: masked != 0,
+    };
+    image::blend(
+        &layout::image_lines(count, 0),
+        layout::surface(surface_pixels),
+        channels,
+        &line,
+        color,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn blend_colors(
+    capacity: usize,
+    count: usize,
+    surface_pixels: usize,
+    start: usize,
+    opacity: f32,
+) {
+    let lines = layout::image_lines(capacity, 0);
+    let target = &mut layout::surface(surface_pixels)[start..start + count];
+    row::blend_colors(target, lines.total, lines.weights, opacity);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn blend_bytes(
+    capacity: usize,
+    count: usize,
+    surface_pixels: usize,
+    start: usize,
+    opacity: f32,
+    masked: i32,
+) {
+    let weights = layout::image_lines(capacity, 0).weights;
+    let target = &mut layout::surface(surface_pixels)[start..start + count];
+    row::blend_bytes(
+        target,
+        layout::row_bytes(capacity),
+        (masked != 0).then_some(weights),
+        opacity,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn merge_bytes(
+    count: usize,
+    surface_pixels: usize,
+    start: usize,
+    opacity: f32,
+    masked: i32,
+) {
+    let weights = layout::image_lines(count, 0).weights;
+    let target = &mut layout::surface(surface_pixels)[start..start + count];
+    row::merge_bytes(
+        target,
+        layout::row_bytes(count),
+        (masked != 0).then_some(weights),
+        opacity,
+    );
 }

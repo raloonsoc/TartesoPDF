@@ -1,3 +1,4 @@
+import { pixelMemory, pixelOperations } from './pixel-module.ts';
 import { packWord, pixelWords } from './pixel-words.ts';
 import { type Color, paintsRow, type Surface } from './surface.ts';
 
@@ -7,6 +8,7 @@ const ALPHA_WORD = packWord(0, 0, 0, MAX_CHANNEL);
 
 export function compositeOverPaper(surface: Surface, paper: Color): void {
   const { pixels, width } = surface;
+  if (composeInModule(surface, paper)) return;
   const words = pixelWords(pixels);
   const rowLength = width * CHANNELS;
   for (let row = 0; row < surface.height; row++) {
@@ -17,6 +19,22 @@ export function compositeOverPaper(surface: Surface, paper: Color): void {
     }
     compositeWordsOverPaper(pixels, words, row * width, width, paper);
   }
+}
+
+function composeInModule(surface: Surface, { red, green, blue }: Color): boolean {
+  const target = pixelMemory(surface);
+  if (target === undefined) return false;
+  if (!Number.isInteger(red) || !Number.isInteger(green) || !Number.isInteger(blue)) return false;
+  const { width, height, stripes } = surface;
+  pixelOperations(target).paper(
+    width,
+    height,
+    packWord(red, green, blue, 0),
+    stripes?.index ?? 0,
+    stripes?.count ?? 1,
+    stripes?.offset ?? 0,
+  );
+  return true;
 }
 
 function compositeWordsOverPaper(

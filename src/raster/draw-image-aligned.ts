@@ -1,5 +1,12 @@
 import type { WorkCharge } from './coverage.ts';
-import { type Clip, clipCoverageAt } from './clip-region.ts';
+import {
+  type AlignedDrawing,
+  type AxisAlignedLayout,
+  createScriptLines,
+  type InnerSpans,
+  type LineSlot,
+} from './aligned-lines.ts';
+import type { Clip } from './clip-region.ts';
 import type { PaintOptions } from './composite.ts';
 import {
   checkImageWork,
@@ -8,24 +15,13 @@ import {
   imageChannels,
   imageExtent,
 } from './image-draw-types.ts';
-import { blendPixel, resampleAlignedRow, type StencilInk } from './image-draw-pixels.ts';
+import type { StencilInk } from './image-draw-pixels.ts';
+import { createModuleLines } from './image-module.ts';
 import { RasterError } from './raster-error.ts';
 import { paintsRow, type Surface } from './surface.ts';
 
 const CHANNELS = 4;
 const EDGE_EPSILON = 1e-9;
-
-type AxisAlignedLayout = {
-  readonly innerLow: number;
-  readonly outerLow: number;
-  readonly innerHigh: number;
-  readonly outerHigh: number;
-  readonly swapped: boolean;
-  readonly innerSlope: number;
-  readonly innerIntercept: number;
-  readonly outerSlope: number;
-  readonly outerIntercept: number;
-};
 
 export function drawAligned(
   surface: Surface,
@@ -46,30 +42,22 @@ export function drawAligned(
   const outerLineCount = layout.outerHigh - layout.outerLow;
   if (innerCount <= 0 || outerLineCount <= 0) return;
   checkImageWork(alignedWork(width, height, innerCount, outerLineCount));
-  const innerStart = new Float64Array(innerCount);
-  const innerEnd = new Float64Array(innerCount);
-  const innerPixelStart = new Int32Array(innerCount);
-  const innerPixelEnd = new Int32Array(innerCount);
-  const innerCoverage = new Float64Array(innerCount);
-  prepareInnerIntervals(
+  const spans = prepareSpans(layout, innerCount, extent.left, extent.left + extent.width);
+  const drawing: AlignedDrawing = {
+    surface,
     layout,
-    extent.left,
-    extent.left + extent.width,
-    innerStart,
-    innerEnd,
-    innerPixelStart,
-    innerPixelEnd,
-    innerCoverage,
-  );
-  const channels = imageChannels(image);
+    spans,
+    sourceWidth: width,
+    channels: imageChannels(image),
+    clip,
+    paint,
+    ink,
+  };
+  const lines = createModuleLines(drawing) ?? createScriptLines(drawing);
   const iterator = image.rows();
-  const accumulator = new Float32Array(innerCount * CHANNELS);
-  const bufferA = new Float32Array(innerCount * CHANNELS);
-  const bufferB = new Float32Array(innerCount * CHANNELS);
-  let scratch = bufferA;
   let nextSourceRow = 0;
   let sharedIndex = -1;
-  let sharedRow: Float32Array | null = null;
+  let sharedSlot: LineSlot = 0;
   const descending = layout.outerSlope < 0;
   let neededRows = 0;
   for (let step = 0; step < outerLineCount; step++) {
@@ -93,7 +81,6 @@ export function drawAligned(
     }
     if (sharedIndex >= 0 && sharedIndex < firstRow) {
       sharedIndex = -1;
-      sharedRow = null;
     }
     while (nextSourceRow < firstRow) {
       if (sharedIndex === nextSourceRow) {
@@ -105,18 +92,14 @@ export function drawAligned(
       if (skipped.done) throw new RasterError('La imagen no entrega todas sus filas');
       nextSourceRow += 1;
     }
-    accumulator.fill(0);
     charge?.(3 * innerCount * CHANNELS);
-    let lastRowData: Float32Array | null = null;
+    let begins = true;
     for (let rowIndex = firstRow; rowIndex <= lastRow; rowIndex++) {
       const overlap = Math.min(rowIndex + 1, clippedHigh) - Math.max(rowIndex, clippedLow);
       if (overlap <= 0) continue;
       const weight = overlap / verticalLength;
       charge?.(width + 4 * innerCount + innerCount * CHANNELS);
-      let resampled: Float32Array;
-      if (rowIndex === sharedIndex && sharedRow !== null) {
-        resampled = sharedRow;
-      } else {
+      if (rowIndex !== sharedIndex) {
         if (rowIndex < nextSourceRow) {
           throw new RasterError('Faltan filas de imagen para dibujar');
         }
@@ -128,49 +111,14 @@ export function drawAligned(
         const next = iterator.next();
         if (next.done) throw new RasterError('La imagen no entrega todas sus filas');
         nextSourceRow += 1;
-        let target = scratch;
-        if (target === sharedRow) target = sharedRow === bufferA ? bufferB : bufferA;
-        resampleAlignedRow(
-          next.value,
-          width,
-          channels,
-          innerStart,
-          innerEnd,
-          innerPixelStart,
-          innerPixelEnd,
-          innerCount,
-          target,
-        );
-        resampled = target;
+        sharedSlot = sharedSlot === 0 ? 1 : 0;
+        lines.resample(next.value, sharedSlot);
+        sharedIndex = rowIndex;
       }
-      for (let index = 0; index < accumulator.length; index++) {
-        accumulator[index] = (accumulator[index] ?? 0) + (resampled[index] ?? 0) * weight;
-      }
-      if (rowIndex === lastRow) lastRowData = resampled;
+      lines.accumulate(sharedSlot, weight, begins);
+      begins = false;
     }
-    if (lastRowData !== null) {
-      const previousShared = sharedRow;
-      sharedIndex = lastRow;
-      sharedRow = lastRowData;
-      if (lastRowData !== previousShared) {
-        scratch = lastRowData === bufferA ? bufferB : bufferA;
-      }
-    } else {
-      sharedIndex = -1;
-      sharedRow = null;
-    }
-    writeAccumulatedLine(
-      surface,
-      layout,
-      outerCoordinate,
-      innerCount,
-      innerCoverage,
-      outerCoverage,
-      accumulator,
-      clip,
-      paint,
-      ink,
-    );
+    if (!begins) lines.write(outerCoordinate, outerCoverage);
   }
   while (nextSourceRow < neededRows) {
     charge?.(width);
@@ -234,75 +182,37 @@ function createLayout(
   };
 }
 
-function prepareInnerIntervals(
+function prepareSpans(
   layout: AxisAlignedLayout,
+  count: number,
   from: number,
   to: number,
-  innerStart: Float64Array,
-  innerEnd: Float64Array,
-  innerPixelStart: Int32Array,
-  innerPixelEnd: Int32Array,
-  innerCoverage: Float64Array,
-): void {
-  const innerCount = layout.innerHigh - layout.innerLow;
-  for (let index = 0; index < innerCount; index++) {
-    const coordinate = layout.innerLow + index;
-    const first = layout.innerSlope * coordinate + layout.innerIntercept;
-    const second = layout.innerSlope * (coordinate + 1) + layout.innerIntercept;
+): InnerSpans {
+  const spans: InnerSpans = {
+    count,
+    start: new Float64Array(count),
+    end: new Float64Array(count),
+    pixelStart: new Int32Array(count),
+    pixelEnd: new Int32Array(count),
+    coverage: new Float64Array(count),
+  };
+  const { start, end, pixelStart, pixelEnd, coverage } = spans;
+  const { innerLow, innerSlope, innerIntercept } = layout;
+  for (let index = 0; index < count; index++) {
+    const coordinate = innerLow + index;
+    const first = innerSlope * coordinate + innerIntercept;
+    const second = innerSlope * (coordinate + 1) + innerIntercept;
     const low = Math.min(first, second);
     const high = Math.max(first, second);
     const fullLength = high - low;
     const clippedLow = Math.max(from, low);
     const clippedHigh = Math.min(to, high);
-    if (clippedHigh - clippedLow <= EDGE_EPSILON || fullLength <= 0) {
-      innerCoverage[index] = 0;
-      continue;
-    }
-    innerStart[index] = clippedLow;
-    innerEnd[index] = clippedHigh;
-    innerPixelStart[index] = Math.floor(clippedLow);
-    innerPixelEnd[index] = Math.ceil(clippedHigh);
-    innerCoverage[index] = (clippedHigh - clippedLow) / fullLength;
+    if (clippedHigh - clippedLow <= EDGE_EPSILON || fullLength <= 0) continue;
+    start[index] = clippedLow;
+    end[index] = clippedHigh;
+    pixelStart[index] = Math.floor(clippedLow);
+    pixelEnd[index] = Math.ceil(clippedHigh);
+    coverage[index] = (clippedHigh - clippedLow) / fullLength;
   }
-}
-
-function writeAccumulatedLine(
-  surface: Surface,
-  layout: AxisAlignedLayout,
-  outerCoordinate: number,
-  innerCount: number,
-  innerCoverage: Float64Array,
-  outerCoverage: number,
-  accumulator: Float32Array,
-  clip: Clip | undefined,
-  paint: PaintOptions | undefined,
-  ink: StencilInk | undefined,
-): void {
-  for (let index = 0; index < innerCount; index++) {
-    const inner = innerCoverage[index] ?? 0;
-    if (inner <= 0) continue;
-    const offset = index * CHANNELS;
-    const innerCoordinate = layout.innerLow + index;
-    const x = layout.swapped ? outerCoordinate : innerCoordinate;
-    const y = layout.swapped ? innerCoordinate : outerCoordinate;
-    if (layout.swapped && !paintsRow(surface, y)) continue;
-    let coverage = inner * outerCoverage;
-    if (clip !== undefined) {
-      const clipValue = clipCoverageAt(clip, x, y);
-      if (clipValue <= 0) continue;
-      coverage *= clipValue;
-    }
-    blendPixel(
-      surface,
-      x,
-      y,
-      accumulator[offset] ?? 0,
-      accumulator[offset + 1] ?? 0,
-      accumulator[offset + 2] ?? 0,
-      accumulator[offset + 3] ?? 0,
-      coverage,
-      paint,
-      ink,
-    );
-  }
+  return spans;
 }

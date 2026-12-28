@@ -129,11 +129,10 @@ describe('el plazo de la página y la función compilada', () => {
     const Instance = WebAssembly.Instance;
     let instances = 0;
     function SlowInstance(...parameters: ConstructorParameters<typeof Instance>) {
+      const instance = new Instance(...parameters);
+      const { memory, reset, run } = instance.exports;
+      if (typeof run !== 'function' || !(memory instanceof WebAssembly.Memory)) return instance;
       instances += 1;
-      const { memory, reset, run } = new Instance(...parameters).exports;
-      if (typeof run !== 'function' || !(memory instanceof WebAssembly.Memory)) {
-        throw new TypeError('módulo inesperado');
-      }
       return slowRun(memory, reset, (count) => run(count));
     }
     Reflect.set(WebAssembly, 'Instance', SlowInstance);

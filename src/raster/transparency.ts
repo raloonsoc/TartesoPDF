@@ -6,6 +6,7 @@ import {
   type RasterSoftMask,
   softMaskValue,
 } from './composite.ts';
+import { composeLayerInModule } from './layer-module.ts';
 import { RasterError } from './raster-error.ts';
 import { createTransparentSurface, paintsRow, type Surface } from './surface.ts';
 
@@ -135,6 +136,7 @@ export function compositeTransparencyLayer(
 ): void {
   if (layer.width <= 0 || layer.height <= 0) return;
   chargeTransparencyBudget(budget, 0, layer.width * layer.height);
+  if (composeLayerInModule(destination, destinationLeft, destinationTop, layer, options)) return;
   if (options.isolated) {
     compositeIsolatedLayer(destination, destinationLeft, destinationTop, layer, options);
   } else {

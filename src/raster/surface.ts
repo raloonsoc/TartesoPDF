@@ -25,26 +25,30 @@ export type SurfaceSize = Pick<Surface, 'width' | 'height'>;
 export const STRIPE_SHIFT = 4;
 
 const MAX_SURFACE_PIXELS = 1 << 26;
+const MIN_MODULE_PIXELS = 1 << 18;
 const CHANNELS = 4;
 const MAX_CHANNEL = 255;
 
 export function createSurface(width: number, height: number, background: Color): Surface {
   validateDimensions(width, height);
   validateColor(background);
-  const pixels = new Uint8ClampedArray(width * height * CHANNELS);
-  for (let index = 0; index < pixels.length; index += CHANNELS) {
-    pixels[index] = background.red;
-    pixels[index + 1] = background.green;
-    pixels[index + 2] = background.blue;
-    pixels[index + 3] = MAX_CHANNEL;
+  const pixels = transparentPixels(width, height);
+  pixels.set([background.red, background.green, background.blue, MAX_CHANNEL]);
+  for (let filled = CHANNELS; filled < pixels.length; filled *= 2) {
+    pixels.copyWithin(filled, 0, filled);
   }
   return { width, height, pixels, stripes: undefined };
 }
 
 export function createTransparentSurface(width: number, height: number): Surface {
   validateDimensions(width, height);
-  const pixels = new Uint8ClampedArray(width * height * CHANNELS);
-  return { width, height, pixels, stripes: undefined };
+  return { width, height, pixels: transparentPixels(width, height), stripes: undefined };
+}
+
+function transparentPixels(width: number, height: number): Uint8ClampedArray {
+  return width * height >= MIN_MODULE_PIXELS
+    ? createModulePixels(width, height)
+    : new Uint8ClampedArray(width * height * CHANNELS);
 }
 
 export function createPageSurface(width: number, height: number): Surface {

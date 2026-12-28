@@ -230,7 +230,7 @@ describe('trabajadores del motor del visor', () => {
   test('atiende una petición mientras otro trabajador dibuja una página pesada', async () => {
     const server = await createViewerServer({ token: 'token-de-prueba' });
     try {
-      const id = await openSlowDocument(server, buildSlowAndFastPdf());
+      const id = await openSlowDocument(server, buildSlowAndFastPdf(200_000));
       let heavyFinished = false;
       const heavyPromise = fetch(`${server.origin}/api/documents/${id}/pages/0?side=1600`, {
         headers: headers(server.token),

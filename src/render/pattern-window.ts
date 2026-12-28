@@ -7,13 +7,12 @@ import type { PixelWindow } from '../raster/mesh.ts';
 import type { PixelSource } from '../raster/paint-source.ts';
 import { createTransparentSurface } from '../raster/surface.ts';
 import type { TilePainter } from './frame-paint.ts';
+import { createWindowSource } from './tile-source.ts';
 
 const PATTERN_CELL_WORK = 1024;
 const PATTERN_ROW_WORK = 64;
 const WINDOW_PIXEL_WORK = 4;
 const STEP_TOLERANCE = 1e-9;
-const CHANNELS = 4;
-const MAX_CHANNEL = 255;
 
 export function createWindowPixelSource(
   source: TilingPaintSource,
@@ -39,24 +38,7 @@ export function createWindowPixelSource(
   paintTile(surface, (target) => {
     opaque = paintPatternCells(source, localMatrix, inverse, window, target, charge);
   });
-  const pixels = surface.pixels;
-  const { left, top } = window;
-  const cells: PixelSource = {
-    sample(x, y, out) {
-      const column = Math.floor(x) - left;
-      const row = Math.floor(y) - top;
-      if (column < 0 || row < 0 || column >= width || row >= height) {
-        out.fill(0);
-        return;
-      }
-      const offset = (row * width + column) * CHANNELS;
-      out[0] = (pixels[offset] ?? 0) / MAX_CHANNEL;
-      out[1] = (pixels[offset + 1] ?? 0) / MAX_CHANNEL;
-      out[2] = (pixels[offset + 2] ?? 0) / MAX_CHANNEL;
-      out[3] = (pixels[offset + 3] ?? 0) / MAX_CHANNEL;
-    },
-  };
-  return { cells, opaque };
+  return { cells: createWindowSource(surface, window), opaque };
 }
 
 function paintPatternCells(

@@ -1,12 +1,12 @@
-use crate::layout;
+use crate::layout::{self, MIN_COVERAGE};
 use crate::outline::Bounds;
+use crate::stripes::Stripes;
 use core::arch::wasm32::*;
 
-const MIN_COVERAGE: f32 = 1e-4;
 const FULL_COVERAGE: f32 = 1.0 - 1e-4;
 const OPAQUE: u32 = 0xff00_0000;
 const MAX_CHANNEL: f32 = 255.0;
-const STRIPE_SHIFT: i32 = 4;
+const LANES: usize = 4;
 
 #[link(wasm_import_module = "env")]
 unsafe extern "C" {
@@ -20,17 +20,8 @@ pub struct Target {
     pub top: i32,
     pub right: i32,
     pub bottom: i32,
-    pub stripe_index: i32,
-    pub stripe_count: i32,
-    pub stripe_offset: i32,
+    pub stripes: Stripes,
     pub masked: bool,
-}
-
-impl Target {
-    fn paints(&self, row: i32) -> bool {
-        self.stripe_count <= 1
-            || ((row + self.stripe_offset) >> STRIPE_SHIFT) % self.stripe_count == self.stripe_index
-    }
 }
 
 pub struct Ink {
@@ -48,7 +39,44 @@ impl Ink {
         }
     }
 
-    fn over(&self, backdrop: u32, coverage: f32) -> u32 {
+    pub fn sampled(values: v128, opacity: f32) -> Self {
+        let channels = f32x4_replace_lane::<3>(values, MAX_CHANNEL);
+        Self {
+            color: packed(channels) & !OPAQUE,
+            channels,
+            opacity,
+        }
+    }
+
+    fn cover(&self, pixel: &mut u32, coverage: f32) {
+        if coverage > MIN_COVERAGE {
+            *pixel = self.over(*pixel, coverage);
+        }
+    }
+
+    pub fn paint(&self, pixels: &mut [u32], coverages: &[f32]) {
+        let (blocks, rest) = pixels.as_chunks_mut::<LANES>();
+        let (cells, last) = coverages.as_chunks::<LANES>();
+        for (block, cells) in blocks.iter_mut().zip(cells) {
+            let coverage = unsafe { v128_load(cells.as_ptr().cast()) };
+            if !v128_any_true(f32x4_gt(coverage, f32x4_splat(MIN_COVERAGE))) {
+                continue;
+            }
+            if self.opacity >= 1.0 && u32x4_all_true(f32x4_ge(coverage, f32x4_splat(FULL_COVERAGE)))
+            {
+                block.fill(self.color | OPAQUE);
+                continue;
+            }
+            for (pixel, coverage) in block.iter_mut().zip(cells) {
+                self.cover(pixel, *coverage);
+            }
+        }
+        for (pixel, coverage) in rest.iter_mut().zip(last) {
+            self.cover(pixel, *coverage);
+        }
+    }
+
+    pub fn over(&self, backdrop: u32, coverage: f32) -> u32 {
         let alpha = coverage * self.opacity;
         if alpha >= FULL_COVERAGE {
             return self.color | OPAQUE;
@@ -76,12 +104,12 @@ impl Ink {
     }
 }
 
-fn channels(color: u32) -> v128 {
+pub fn channels(color: u32) -> v128 {
     let bytes = u32x4_splat(color);
     f32x4_convert_u32x4(u32x4_extend_low_u16x8(u16x8_extend_low_u8x16(bytes)))
 }
 
-fn packed(values: v128) -> u32 {
+pub fn packed(values: v128) -> u32 {
     let rounded = i32x4_trunc_sat_f32x4(f32x4_add(values, f32x4_splat(0.5)));
     let words = i16x8_narrow_i32x4(rounded, rounded);
     u32x4_extract_lane::<0>(u8x16_narrow_i16x8(words, words))
@@ -113,16 +141,11 @@ pub fn paint(target: &Target, cells: &mut [f32], bounds: &Bounds, ink: &Ink) {
     let surface = layout::surface(target.width * target.height);
     for (index, line) in visible.chunks_exact(bounds.stride).enumerate() {
         let row = top + index as i32;
-        if !target.paints(row) {
+        if !target.stripes.paints(row) {
             continue;
         }
         let start = row as usize * target.width + left as usize;
-        let pixels = &mut surface[start..start + to - from];
-        for (pixel, coverage) in pixels.iter_mut().zip(&line[from..to]) {
-            if *coverage > MIN_COVERAGE {
-                *pixel = ink.over(*pixel, *coverage);
-            }
-        }
+        ink.paint(&mut surface[start..start + to - from], &line[from..to]);
     }
 }
 

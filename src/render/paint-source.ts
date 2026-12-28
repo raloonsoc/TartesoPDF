@@ -18,6 +18,7 @@ import { createTransparentSurface, type Stripes, type Surface } from '../raster/
 import type { TilePainter } from './frame-paint.ts';
 import { createMeshCache, createMeshPixelSource, type MeshCache } from './mesh-source.ts';
 import { createWindowPixelSource } from './pattern-window.ts';
+import { createTileSource } from './tile-source.ts';
 import { transferPixels } from './transfer-source.ts';
 
 const MAX_PATTERN_TILE_DIMENSION = 2048;
@@ -227,35 +228,13 @@ function createTilingPixelSource(
     tile = { surface, opaque };
     tiles.set(key, tile);
   }
-  const tileSurface = tile.surface;
-  const tileScaleX = width / pattern.xStep;
-  const tileScaleY = height / pattern.yStep;
-  const xStep = pattern.xStep;
-  const yStep = pattern.yStep;
-  const originU = pattern.bbox.left;
-  const originV = pattern.bbox.bottom;
-  const cells: PixelSource = {
-    sample(x, y, out) {
-      const u = inverse.a * x + inverse.c * y + inverse.e;
-      const v = inverse.b * x + inverse.d * y + inverse.f;
-      const relativeU = u - originU;
-      const cellU = relativeU - Math.floor(relativeU / xStep) * xStep;
-      const relativeV = v - originV;
-      const cellV = relativeV - Math.floor(relativeV / yStep) * yStep;
-      let tileX = Math.floor(cellU * tileScaleX);
-      if (tileX < 0) tileX = 0;
-      else if (tileX >= width) tileX = width - 1;
-      let tileY = Math.floor((yStep - cellV) * tileScaleY);
-      if (tileY < 0) tileY = 0;
-      else if (tileY >= height) tileY = height - 1;
-      const offset = (tileY * width + tileX) * 4;
-      const pixels = tileSurface.pixels;
-      out[0] = (pixels[offset] ?? 0) / 255;
-      out[1] = (pixels[offset + 1] ?? 0) / 255;
-      out[2] = (pixels[offset + 2] ?? 0) / 255;
-      out[3] = (pixels[offset + 3] ?? 0) / 255;
-    },
-  };
+  const cells = createTileSource(tile.surface, {
+    inverse,
+    originU: pattern.bbox.left,
+    originV: pattern.bbox.bottom,
+    xStep: pattern.xStep,
+    yStep: pattern.yStep,
+  });
   return paintedWith(source, cells, tile.opaque);
 }
 

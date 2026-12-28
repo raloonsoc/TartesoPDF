@@ -21,13 +21,14 @@ import {
   isNearInteger,
   type Rectangle,
 } from './clip-rectangle.ts';
-import { type Clip, clipCoverageAt, emptyClip } from './clip-region.ts';
+import { type Clip, emptyClip } from './clip-region.ts';
 import { type CoverageSink, rasterizeEdges } from './coverage.ts';
 import type { Edges } from './edge-list.ts';
 import { buildPathEdges } from './edges.ts';
 import type { FillRule } from './fill.ts';
 import type { Path } from './path.ts';
 import { RasterError } from './raster-error.ts';
+import { writeRectangleMask } from './rectangle-mask.ts';
 import type { SurfaceSize } from './surface.ts';
 
 export const MAX_CLIP_PATH_SEGMENTS = 1 << 23;
@@ -197,33 +198,18 @@ function intersectRectangleClip(
   const width = bounds.right - bounds.left;
   const height = bounds.bottom - bounds.top;
   const mask = allocateMask(width, height, width * height, budget);
+  writeRectangleMask(mask, bounds, rectangle, base);
+  return maskedClip(bounds, mask, budget);
+}
+
+function maskedClip(bounds: Bounds, mask: Float32Array, budget: ClipBudget | undefined): Clip {
   let anyCoverage = false;
   let fullCoverage = true;
-  for (let row = bounds.top; row < bounds.bottom; row++) {
-    const overlapY = Math.min(bottom, row + 1) - Math.max(top, row);
-    for (let column = bounds.left; column < bounds.right; column++) {
-      if (overlapY <= 0) {
-        fullCoverage = false;
-        continue;
-      }
-      const overlapX = Math.min(right, column + 1) - Math.max(left, column);
-      if (overlapX <= 0) {
-        fullCoverage = false;
-        continue;
-      }
-      let coverage = overlapX * overlapY;
-      if (coverage > 1) coverage = 1;
-      if (base !== undefined && base.mask !== undefined) {
-        coverage *= clipCoverageAt(base, column, row);
-      }
-      if (coverage <= 0) {
-        fullCoverage = false;
-        continue;
-      }
-      if (coverage < 1) fullCoverage = false;
-      anyCoverage = true;
-      mask[(row - bounds.top) * width + (column - bounds.left)] = coverage;
-    }
+  for (let index = 0; index < mask.length; index++) {
+    const value = mask[index] ?? 0;
+    if (value > 0) anyCoverage = true;
+    if (value < 1) fullCoverage = false;
+    if (anyCoverage && !fullCoverage) break;
   }
   return keptClip(finishMaskedClip(bounds, mask, anyCoverage, fullCoverage), mask, budget);
 }
@@ -311,13 +297,5 @@ function intersectEdgesClip(
     releaseMask(budget, mask);
     throw error;
   }
-  let anyCoverage = false;
-  let fullCoverage = true;
-  for (let index = 0; index < mask.length; index++) {
-    const value = mask[index] ?? 0;
-    if (value > 0) anyCoverage = true;
-    if (value < 1) fullCoverage = false;
-    if (anyCoverage && !fullCoverage) break;
-  }
-  return keptClip(finishMaskedClip(bounds, mask, anyCoverage, fullCoverage), mask, budget);
+  return maskedClip(bounds, mask, budget);
 }
