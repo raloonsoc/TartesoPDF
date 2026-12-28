@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { transferImage } from '../src/content/transfer.ts';
 import { openDocument } from '../src/render/open-document.ts';
-import { compressed, imagePdf } from './huge-image-fixtures.ts';
+import { bandedRows, compressed, imagePdf } from './huge-image-fixtures.ts';
+import { neverStartingThreads } from './inflate-thread-fixtures.ts';
 import { profileStream, rgbProfile } from './icc-builder.ts';
 
 const SIDE = 10_000;
@@ -74,15 +75,19 @@ process.getBuiltinModule = (name) => {
     expect(performance.now() - start).toBeLessThan(5_000);
   });
 
-  test('si no responde, cuesta la imagen y no la página', () => {
-    const silent = URL.createObjectURL(new Blob([''], { type: 'text/javascript' }));
-    globalThis.Worker = class extends RealWorker {
-      constructor() {
-        super(silent);
-      }
-    };
+  test('si no responde, la imagen se dibuja igual', () => {
+    neverStartingThreads();
+    const bytes = imagePdf({
+      dictionary: `/Width 17000 /Height 16000 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode`,
+      data: compressed(bandedRows(17_000, 16_000, [0, 85, 170, 255])),
+    });
 
-    expectOnlyTheImageLost('no responde');
+    const result = openDocument(bytes).renderPage(0, 100);
+
+    expect(result.problems).toEqual([]);
+    expect([10, 35, 60, 85].map((row) => result.surface.pixels[(row * 100 + 50) * 4])).toEqual([
+      0, 85, 170, 255,
+    ]);
   }, 30_000);
 });
 

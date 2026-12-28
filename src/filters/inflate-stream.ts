@@ -1,4 +1,5 @@
 import { FilterError } from './filter-error.ts';
+import { createInflateChunks } from './inflate-chunks.ts';
 import type { ByteSource } from './predictor-rows.ts';
 
 const INPUT_BYTES = 256 * 1024;
@@ -6,7 +7,7 @@ const CHUNK_BYTES = 256 * 1024;
 const SLOT_BYTES = 256 * 1024;
 const SLOTS = 16;
 const WAIT_SLICE_MILLISECONDS = 50;
-const MAX_STALL_MILLISECONDS = 10_000;
+const MAX_SILENCE_MILLISECONDS = 2_000;
 
 const EVENTS = 0;
 const PRODUCED = 1;
@@ -76,6 +77,7 @@ function inflateWorker(protocol: typeof PROTOCOL): void {
         }
       };
     const start = guarded(() => {
+      if (stopped()) return;
       const zlib = process.getBuiltinModule('node:zlib');
       const inflate = zlib.createInflate({
         finishFlush: zlib.constants.Z_SYNC_FLUSH,
@@ -145,6 +147,9 @@ export function openInflateStream(data: Uint8Array, pace: () => void): InflateSt
   let current: Uint8Array | undefined;
   let offset = 0;
   let closed = false;
+  let silent = false;
+  let delivered = 0;
+  let fallback: ByteSource | undefined;
 
   const serveInput = () => {
     if (Atomics.load(control, INPUT_WANTED) === 0) return;
@@ -163,8 +168,32 @@ export function openInflateStream(data: Uint8Array, pace: () => void): InflateSt
     Atomics.notify(control, CONSUMED);
   };
 
+  const stop = () => {
+    if (closed) return;
+    closed = true;
+    Atomics.store(control, STOPPED, 1);
+    Atomics.add(control, CONSUMED, 1);
+    Atomics.notify(control, CONSUMED);
+    Atomics.store(control, INPUT_WANTED, 0);
+    Atomics.notify(control, INPUT_WANTED);
+    worker.terminate();
+  };
+
+  const takeOver = (): ByteSource => {
+    stop();
+    const source = createInflateChunks(data, pace);
+    const repeated = new Uint8Array(Math.min(SLOT_BYTES, delivered));
+    for (let left = delivered; left > 0; ) {
+      pace();
+      const length = source.read(repeated.subarray(0, left));
+      if (length === 0) break;
+      left -= length;
+    }
+    return source;
+  };
+
   const takeSlot = (): Uint8Array | undefined => {
-    let stalled = 0;
+    let lastSign = performance.now();
     for (;;) {
       const events = Atomics.load(control, EVENTS);
       serveInput();
@@ -180,42 +209,43 @@ export function openInflateStream(data: Uint8Array, pace: () => void): InflateSt
       if (finished) return undefined;
       pace();
       if (Atomics.wait(control, EVENTS, events, WAIT_SLICE_MILLISECONDS) !== 'timed-out') {
-        stalled = 0;
+        lastSign = performance.now();
         continue;
       }
-      stalled += WAIT_SLICE_MILLISECONDS;
-      if (stalled >= MAX_STALL_MILLISECONDS) {
-        throw new FilterError('El hilo de descompresión no responde');
+      const quiet = Atomics.load(control, EVENTS) === events;
+      if (quiet && performance.now() - lastSign >= MAX_SILENCE_MILLISECONDS) {
+        silent = true;
+        return undefined;
       }
     }
   };
 
+  const readSlots = (target: Uint8Array): number => {
+    let written = 0;
+    while (written < target.length) {
+      if (current === undefined) {
+        current = takeSlot();
+        offset = 0;
+        if (current === undefined) break;
+      }
+      const length = Math.min(target.length - written, current.length - offset);
+      target.set(current.subarray(offset, offset + length), written);
+      offset += length;
+      written += length;
+      delivered += length;
+      if (offset === current.length) release();
+    }
+    return written;
+  };
+
   return {
     read(target: Uint8Array): number {
-      let written = 0;
-      while (written < target.length) {
-        if (current === undefined) {
-          current = takeSlot();
-          offset = 0;
-          if (current === undefined) break;
-        }
-        const length = Math.min(target.length - written, current.length - offset);
-        target.set(current.subarray(offset, offset + length), written);
-        offset += length;
-        written += length;
-        if (offset === current.length) release();
-      }
-      return written;
+      if (fallback !== undefined) return fallback.read(target);
+      const written = readSlots(target);
+      if (!silent) return written;
+      fallback = takeOver();
+      return written + fallback.read(target.subarray(written));
     },
-    close(): void {
-      if (closed) return;
-      closed = true;
-      Atomics.store(control, STOPPED, 1);
-      Atomics.add(control, CONSUMED, 1);
-      Atomics.notify(control, CONSUMED);
-      Atomics.store(control, INPUT_WANTED, 0);
-      Atomics.notify(control, INPUT_WANTED);
-      worker.terminate();
-    },
+    close: stop,
   };
 }
