@@ -1,10 +1,11 @@
 import type { CosDocument } from '../cos/document.ts';
-import type { PdfObject } from '../cos/objects.ts';
+import type { PdfObject, PdfStream } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { FontError } from '../fonts/font-error.ts';
 import { type FontProgram, parseFontProgram } from '../fonts/font-program.ts';
 import type { Outline } from '../fonts/outline.ts';
 import type { Path } from './path.ts';
+import { readProvenStream } from './proven-stream.ts';
 import type { FontProblemReporter } from './simple-font.ts';
 
 export type EmbeddedProgramOptions<Substitute> = {
@@ -26,6 +27,10 @@ export function scaleOutline(unitsPerEm: number, outline: Outline): Path | undef
     points[index] = (outline.points[index] ?? 0) * scale;
   }
   return { verbs: outline.verbs, points };
+}
+
+function declaredLength(document: CosDocument, stream: PdfStream, bytes: Uint8Array): boolean {
+  return document.resolve(stream.dictionary.entries.get('Length1') ?? null) === bytes.length;
 }
 
 export class EmbeddedProgram<Substitute> {
@@ -91,8 +96,12 @@ export class EmbeddedProgram<Substitute> {
       if (stream === null || typeof stream !== 'object' || stream.kind !== 'stream') {
         throw new FontError('El programa de fuente incrustado no es un stream');
       }
-      const program = parseFontProgram(document.readRetainedStream(stream));
-      const damage = program.kind === 'outline' ? program.font.damage[0] : undefined;
+      const { bytes, recovered } = readProvenStream(document, stream, (candidate) =>
+        declaredLength(document, stream, candidate),
+      );
+      const program = parseFontProgram(bytes);
+      const glyphDamage = program.kind === 'outline' ? program.font.damage[0] : undefined;
+      const damage = recovered ? 'su stream falla la comprobación' : glyphDamage;
       if (damage !== undefined) {
         this.programIssue = `El programa de la fuente /${name} está dañado: ${damage}`;
       }

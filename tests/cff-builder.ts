@@ -19,6 +19,7 @@ export type BuildCffOptions = {
   readonly defaultWidthX?: number;
   readonly nominalWidthX?: number;
   readonly charsetFormat?: 0 | 1 | 2;
+  readonly matrix?: readonly number[];
 };
 
 const STANDARD_STRINGS = CFF_STANDARD_STRINGS_DATA.trim().split(/\s+/);
@@ -114,6 +115,27 @@ function longInt(value: number): Uint8Array {
   );
 }
 
+function realNumber(value: number): number[] {
+  const nibbles = [...String(value)].map((digit) => {
+    if (digit === '.') return 0xa;
+    if (digit === '-') return 0xe;
+    return Number(digit);
+  });
+  nibbles.push(0xf);
+  if (nibbles.length % 2 === 1) nibbles.push(0xf);
+  const bytes = [30];
+  for (let index = 0; index < nibbles.length; index += 2) {
+    bytes.push(((nibbles[index] ?? 0) << 4) | (nibbles[index + 1] ?? 0));
+  }
+  return bytes;
+}
+
+function fontMatrix(matrix: number | readonly number[] | undefined): number[] {
+  if (matrix === undefined) return [];
+  const terms = typeof matrix === 'number' ? [matrix, 0, 0, matrix, 0, 0] : matrix;
+  return terms.flatMap(realNumber).concat(12, 7);
+}
+
 function encodeDict(entries: readonly (readonly [number, readonly number[]])[]): Uint8Array {
   const parts: number[] = [];
   for (const [operator, operands] of entries) {
@@ -204,9 +226,11 @@ export type CidCffFontDictSpec = {
   readonly localSubrs?: readonly Uint8Array[];
   readonly defaultWidthX?: number;
   readonly nominalWidthX?: number;
+  readonly matrixScale?: number | readonly number[];
 };
 
 export type BuildCidCffOptions = {
+  readonly topMatrixScale?: number | readonly number[];
   readonly glyphs: readonly Uint8Array[];
   readonly cids: readonly number[];
   readonly fdSelect: readonly number[];
@@ -286,13 +310,17 @@ export function buildCidCff(options: BuildCidCffOptions): Uint8Array {
   const charset = encodeCharset(options.cids, options.charsetFormat ?? 0);
   const fdSelect = encodeFdSelect(options.fdSelect, options.fdSelectFormat ?? 0, glyphCount);
 
+  const topMatrix = Uint8Array.from(fontMatrix(options.topMatrixScale));
   const topPlaceholder = encodeIndex([
-    encodeDict([
-      [1230, [0, 0, 0]],
-      [17, [0]],
-      [15, [0]],
-      [1236, [0]],
-      [1237, [0]],
+    concat([
+      encodeDict([
+        [1230, [0, 0, 0]],
+        [17, [0]],
+        [15, [0]],
+        [1236, [0]],
+        [1237, [0]],
+      ]),
+      topMatrix,
     ]),
   ]);
   const charStringsOffset =
@@ -300,7 +328,9 @@ export function buildCidCff(options: BuildCidCffOptions): Uint8Array {
   const charsetOffset = charStringsOffset + charStrings.length;
   const fdSelectOffset = charsetOffset + charset.length;
   const fdArrayOffset = fdSelectOffset + fdSelect.length;
-  const fontDictPlaceholders = options.fontDicts.map(() => encodeDict([[18, [0, 0]]]));
+  const fontDictPlaceholders = options.fontDicts.map((fontDict) =>
+    concat([encodeDict([[18, [0, 0]]]), Uint8Array.from(fontMatrix(fontDict.matrixScale))]),
+  );
   const fdArrayPlaceholder = encodeIndex(fontDictPlaceholders);
   let privateCursor = fdArrayOffset + fdArrayPlaceholder.length;
   const privateBlocks: Uint8Array[] = [];
@@ -323,7 +353,12 @@ export function buildCidCff(options: BuildCidCffOptions): Uint8Array {
       throw new Error('El Private DICT CFF de prueba cambió de tamaño');
     }
     const privateSize = privateDict.length + localSubrs.length;
-    fontDictEntries.push(encodeDict([[18, [privateSize, privateCursor]]]));
+    fontDictEntries.push(
+      concat([
+        encodeDict([[18, [privateSize, privateCursor]]]),
+        Uint8Array.from(fontMatrix(fontDict.matrixScale)),
+      ]),
+    );
     privateBlocks.push(concat([privateDict, localSubrs]));
     privateCursor += privateSize;
   }
@@ -338,7 +373,7 @@ export function buildCidCff(options: BuildCidCffOptions): Uint8Array {
     [1236, [fdArrayOffset]],
     [1237, [fdSelectOffset]],
   ]);
-  const topIndex = encodeIndex([topDict]);
+  const topIndex = encodeIndex([concat([topDict, topMatrix])]);
   if (topIndex.length !== topPlaceholder.length) {
     throw new Error('El Top DICT CFF CID de prueba cambió de tamaño');
   }
@@ -406,7 +441,8 @@ export function buildCff(options: BuildCffOptions): Uint8Array {
     [16, [encodingValue]],
     [18, [privateDict.length, 0]],
   ];
-  const topLengthProbe = encodeIndex([encodeDict(topEntries(0))]);
+  const matrix = Uint8Array.from(fontMatrix(options.matrix));
+  const topLengthProbe = encodeIndex([concat([encodeDict(topEntries(0)), matrix])]);
   const fixedBefore =
     4 + nameIndex.length + topLengthProbe.length + stringIndex.length + globalSubrs.length;
   const charStringsOffset = fixedBefore;
@@ -421,7 +457,7 @@ export function buildCff(options: BuildCffOptions): Uint8Array {
     [16, [encodingValue]],
     [18, [privateDict.length, privateOffset]],
   ]);
-  const topIndex = encodeIndex([topDict]);
+  const topIndex = encodeIndex([concat([topDict, matrix])]);
   if (topIndex.length !== topLengthProbe.length) {
     throw new Error('El Top DICT CFF de prueba cambió de tamaño');
   }

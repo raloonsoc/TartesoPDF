@@ -1,3 +1,4 @@
+import type { FontTransform } from './font-transform.ts';
 import { baseEncoding } from './encodings.ts';
 import { FontError } from './font-error.ts';
 import {
@@ -28,8 +29,6 @@ export type Type1Program = {
   readonly transform: FontTransform | undefined;
 };
 
-export type FontTransform = readonly [number, number, number, number, number, number];
-
 const MAX_GLYPHS = 65_535;
 
 const MAX_SUBRS = 65_535;
@@ -56,6 +55,7 @@ type RawEntry = {
   readonly ciphertext: Uint8Array;
   readonly index?: number;
   readonly name?: string;
+  readonly array?: number;
 };
 
 type ParseState = {
@@ -70,6 +70,7 @@ type ParseState = {
   lastNumber: number | undefined;
   previousNumber: number | undefined;
   readonly rawSubrs: RawEntry[];
+  subrArray: number;
   readonly rawCharStrings: RawEntry[];
   totalCipherBytes: number;
   readonly recent: Token[];
@@ -115,6 +116,7 @@ function handleToken(state: ParseState, token: Token): void {
       state.lenIV = Number.NaN;
     } else if (token.value === 'Subrs') {
       state.mode = 'subrs';
+      state.subrArray++;
       state.inEncoding = false;
     } else if (token.value === 'CharStrings') {
       state.mode = 'charstrings';
@@ -186,7 +188,7 @@ function parsePostScript(bytes: Uint8Array, limit: number, state: ParseState): v
         }
         if (state.rawSubrs.length >= MAX_SUBRS)
           throw new FontError('Demasiadas subrutinas en la fuente Type 1');
-        state.rawSubrs.push({ ciphertext, index });
+        state.rawSubrs.push({ ciphertext, index, array: state.subrArray });
       } else if (state.mode === 'charstrings') {
         const name = state.lastName;
         if (name === '') continue;
@@ -252,6 +254,7 @@ export function readType1Program(input: Uint8Array): Type1Program {
     lastNumber: undefined,
     previousNumber: undefined,
     rawSubrs: [],
+    subrArray: 0,
     rawCharStrings: [],
     totalCipherBytes: 0,
     recent: [],
@@ -271,8 +274,11 @@ export function readType1Program(input: Uint8Array): Type1Program {
     throw new FontError('La fuente Type 1 no contiene CharStrings');
   }
   const subrs: Uint8Array[] = Array.from({ length: maxSubrIndex + 1 }, () => EMPTY_BYTES);
+  const definedIn: (number | undefined)[] = [];
   for (const entry of state.rawSubrs) {
     if (entry.index === undefined) continue;
+    definedIn[entry.index] ??= entry.array;
+    if (definedIn[entry.index] !== entry.array) continue;
     subrs[entry.index] = decryptCharstring(entry.ciphertext, lenIV);
   }
   const glyphNames: string[] = [];

@@ -32,3 +32,9 @@ function pdfDocCharacter(byte: number): string {
   const high = PDF_DOC_HIGH[byte - PDF_DOC_HIGH_START];
   return low ?? high ?? String.fromCharCode(byte);
 }
+
+const BLANK_TEXT = /^[\s\p{Cc}\p{Cf}]*$/u;
+
+export function isBlankText(text: string | undefined): boolean {
+  return text !== undefined && BLANK_TEXT.test(text);
+}

@@ -45,6 +45,10 @@ Una fuente cuyo nombre no está en las tablas se dibuja con Liberation Mono si `
 
 Wingdings, Webdings y Marlett tienen su propia tabla (véase [Símbolos de Windows](#símbolos-de-windows)): dibujarlas con letras mostraría otro contenido. Una Type0 de fuera de las colecciones CJK necesita `/ToUnicode`.
 
+## Arial compuesta sin programa
+
+Una Type 0 con `Identity-H` o `Identity-V`, sin programa, sin `/ToUnicode` y con un descendiente `CIDFontType2` llamado Arial solo da números de glifo. Se leen como el ASCII imprimible (glifos 3 a 97) y el alfabeto ruso de la A a la я (570 a 633) únicamente si `/W` lo demuestra. Cada tramo se prueba por separado: necesita al menos ocho anchos declarados y cuatro distintos que coincidan con los de la sustituta, y un ancho declarado igual a `/DW` cuenta como los demás. Un solo ancho declarado que no coincida descarta los dos tramos. Si no hay prueba, no se adivina nada. Los demás glifos quedan vacíos.
+
 ## Ajuste horizontal
 
 Los avances salen siempre de `/Widths`, `/W` y `/DW`. Si el avance del PDF es menor que el natural del glifo sustituto, el contorno se estrecha en esa proporción, como mucho a la mitad, para que las letras no se solapen. Nunca se ensancha, porque deformaría el texto. Las diferencias de hasta un 1 % no se ajustan y, en fuentes simples sin `/Widths`, solo se ajusta XITS a los avances estándar.

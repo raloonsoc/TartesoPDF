@@ -10,12 +10,13 @@ import { parseCidMetrics, type CidMetrics } from './cid-metrics.ts';
 import { CidTextSource, readCidCollection } from './cid-text.ts';
 import { createCidToGidMap, type CidToGidMap } from './cid-to-gid-map.ts';
 import { loadCompositeEncoding } from './composite-encoding.ts';
+import { CompositeGlyphs } from './composite-glyphs.ts';
 import { resolveCompositeSubstitute } from './composite-substitute.ts';
 import { EmbeddedProgram } from './embedded-program.ts';
 import { GlyphProblems } from './glyph-problems.ts';
 import { PictographOutlines } from './pictograph-outline.ts';
 import { substituteOutline } from './substitute-outline.ts';
-import type { FontProgram } from '../fonts/font-program.ts';
+import { isBlankText } from './text-string.ts';
 import type { Path } from './path.ts';
 import type { FontProblemReporter, PdfFont, VerticalMetrics } from './simple-font.ts';
 
@@ -123,7 +124,7 @@ class CompositeFont implements PdfFont {
   private readonly metrics: CidMetrics;
   private readonly reporter: FontProblemReporter;
   private readonly embedded: EmbeddedProgram<UnicodeFallbackFont> | undefined;
-  private readonly cidToGidMap: CidToGidMap;
+  private readonly glyphs: CompositeGlyphs;
   private readonly fallback: UnicodeFallbackFont | undefined;
   private readonly texts: CidTextSource;
   private readonly pictographs: PictographOutlines | undefined;
@@ -155,13 +156,19 @@ class CompositeFont implements PdfFont {
         substitute: options.substitute,
       });
     }
-    this.cidToGidMap = options.cidToGidMap;
     this.fallback = options.fallback;
     this.texts = options.texts;
     this.problems = new GlyphProblems(options.reporter);
     if (options.pictographs !== undefined) {
       this.pictographs = new PictographOutlines(options.pictographs, options.name, this.problems);
     }
+    this.glyphs = new CompositeGlyphs({
+      cidToGidMap: options.cidToGidMap,
+      texts: options.texts,
+      metrics: options.metrics,
+      cidFor: (code, length) => this.cidFor(code, length),
+      advance: (program, glyph) => this.embedded?.advance(program, glyph),
+    });
     this.vertical = options.encoding.wMode;
   }
 
@@ -241,17 +248,14 @@ class CompositeFont implements PdfFont {
     if (program.kind === 'substitute') {
       return this.computeFallbackOutline(code, length, program.substitute);
     }
-    const glyph = this.glyphForCid(program, this.cidFor(code, length));
-    if (glyph === 0) return undefined;
+    const glyph = this.glyphs.glyphFor(program, code, length);
+    if (glyph === undefined || (glyph === 0 && !this.showsNotdef(code, length))) return undefined;
     return this.embedded.outline(program, glyph);
   }
 
-  private glyphForCid(program: FontProgram, cid: number): number {
-    if (program.kind === 'truetype' || this.cidToGidMap.remaps()) {
-      return this.cidToGidMap.glyphForCid(cid);
-    }
-    if (program.font.isCidKeyed) return program.font.glyphForCid(cid) ?? 0;
-    return cid;
+  private showsNotdef(code: number, length: number): boolean {
+    if (this.encoding.cidFor(code, length) === undefined) return false;
+    return !isBlankText(this.unicode(code, length));
   }
 
   private reportMissing(key: number, text: string): void {
@@ -355,6 +359,12 @@ export function createCompositeFont(
       embedded: programObject !== undefined,
       readable: toUnicodeObject !== undefined,
       texts,
+      metrics,
+      glyphOrderKept:
+        encoding.name?.startsWith('Identity-') === true &&
+        subtype === CIDFONT_TYPE2 &&
+        (!descendant.entries.has('CIDToGIDMap') ||
+          readEntryName(document, descendant, 'CIDToGIDMap') === 'Identity'),
     });
     if (unresolved) {
       issues.push(

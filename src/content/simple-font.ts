@@ -7,16 +7,23 @@ import type { FontProgram } from '../fonts/font-program.ts';
 import { unicodeForGlyphName } from '../fonts/glyph-names.ts';
 import type { PictographFont } from '../fonts/pictographs.ts';
 import { cmapSource, glyphForOutlineCode } from '../fonts/simple-outline.ts';
-import { glyphForCode, type SimpleEncoding, unicodeThroughCmap } from '../fonts/simple-truetype.ts';
+import {
+  glyphForCode,
+  glyphForIndexName,
+  type SimpleEncoding,
+  unicodeThroughCmap,
+} from '../fonts/simple-truetype.ts';
 import type { FallbackGlyph, StandardFallbackFont } from '../fonts/standard-fonts.ts';
 import { type ToUnicodeMap, parseToUnicodeMap } from '../fonts/to-unicode-map.ts';
 import { EmbeddedProgram } from './embedded-program.ts';
 import { substituteOutline } from './substitute-outline.ts';
+import { isBlankText } from './text-string.ts';
 import type { ParsedWidths } from './font-widths.ts';
 import type { Path } from './path.ts';
 import { GlyphProblems } from './glyph-problems.ts';
 import { PictographOutlines } from './pictograph-outline.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
+import { closesCharacterMap, readProvenStream } from './proven-stream.ts';
 import type { Type3Program } from './type3-font.ts';
 
 export type DecodedCode = {
@@ -249,8 +256,19 @@ class SimpleFont implements PdfFont {
     if (program === undefined) return undefined;
     if (program.kind === 'substitute') return this.fallbackOutline(code, program.substitute);
     const glyph = this.glyphFor(program, code);
-    if (glyph === 0) return undefined;
+    if (glyph === 0 && !this.showsNotdef(program, code)) return undefined;
     return this.embedded.outline(program, glyph);
+  }
+
+  private showsNotdef(program: FontProgram, code: number): boolean {
+    const { widths, encoding } = this.options;
+    if (program.kind !== 'truetype' || !widths.present) return false;
+    const name = encoding.names?.[code];
+    if ((widths.widths[code] ?? 0) <= 0 || name === '.notdef') return false;
+    const named = name === undefined ? undefined : unicodeForGlyphName(name);
+    const mapped = this.mappedText(code);
+    if (isBlankText(named) || isBlankText(mapped)) return false;
+    return (mapped ?? named) !== undefined;
   }
 
   private fallbackOutline(code: number, substitute: Substitute): Path | undefined {
@@ -280,7 +298,10 @@ class SimpleFont implements PdfFont {
     if (cached !== undefined) return cached;
     let glyph: number;
     if (program.kind === 'truetype') {
-      glyph = glyphForCode(program.font, this.options.encoding, code);
+      const { encoding } = this.options;
+      glyph =
+        glyphForIndexName(program.font, encoding, code, () => this.mappedText(code)) ??
+        glyphForCode(program.font, encoding, code);
     } else {
       glyph = glyphForOutlineCode(
         program.font,
@@ -339,7 +360,16 @@ class SimpleFont implements PdfFont {
       if (value === null || typeof value !== 'object' || value.kind !== 'stream') {
         throw new FontError('El /ToUnicode no es un stream');
       }
-      const bytes = this.options.document.readRetainedStream(value);
+      const { bytes, recovered } = readProvenStream(
+        this.options.document,
+        value,
+        closesCharacterMap,
+      );
+      if (recovered) {
+        this.options.reporter.report(
+          `El /ToUnicode de la fuente /${this.options.name} está dañado: su stream falla la comprobación`,
+        );
+      }
       const result = parseToUnicodeMap(bytes);
       this.toUnicodeMap = result.map;
       if (result.error !== undefined) {

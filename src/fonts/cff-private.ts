@@ -1,3 +1,4 @@
+import type { FontMatrix } from './cff-matrix.ts';
 import {
   type CffDict,
   dictNumber,
@@ -18,6 +19,7 @@ export type CffFontDict = {
   readonly reliableWidths: boolean;
   readonly defaultWidthX: number;
   readonly nominalWidthX: number;
+  readonly matrix?: FontMatrix | undefined;
 };
 
 export type PrivateReader = (top: CffDict) => CffFontDict;

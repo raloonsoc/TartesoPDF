@@ -19,6 +19,7 @@ const PLATFORM_UNICODE = 0;
 const SYMBOL_PUA_CODES = [0xf000, 0xf100, 0xf200] as const;
 const FIRST_CODE_POINT_LENGTH = 1;
 const SURROGATE_BLOCK = 0x10000;
+const INDEX_NAME = /^g([0-9]{1,5})$/;
 
 let macRomanCodes: ReadonlyMap<string, number> | undefined;
 
@@ -163,6 +164,27 @@ export function unicodeThroughCmap(
     }
   }
   return undefined;
+}
+
+export function glyphForIndexName(
+  font: CmapGlyphSource,
+  encoding: SimpleEncoding,
+  code: number,
+  text: () => string | undefined,
+): number | undefined {
+  const digits = INDEX_NAME.exec(encoding.names?.[code] ?? '')?.[1];
+  if (digits === undefined) return undefined;
+  const index = Number(digits);
+  if (index === 0) return undefined;
+  const codePoint = singleCodePoint(text());
+  if (codePoint === undefined) return undefined;
+  return glyphForUnicodeCodePoint(font, codePoint) === index ? index : undefined;
+}
+
+export function singleCodePoint(text: string | undefined): number | undefined {
+  const codePoint = text?.codePointAt(0);
+  if (codePoint === undefined || String.fromCodePoint(codePoint) !== text) return undefined;
+  return codePoint;
 }
 
 export function glyphForCode(

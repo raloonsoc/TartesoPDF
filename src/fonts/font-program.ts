@@ -1,3 +1,4 @@
+import { ByteReader } from './byte-reader.ts';
 import { parseCff } from './cff.ts';
 import { type CmapTable, parseCmap } from './cmap.ts';
 import { FontError } from './font-error.ts';
@@ -9,12 +10,18 @@ import { parseType1 } from './type1.ts';
 
 export type FontProgram =
   | { readonly kind: 'truetype'; readonly font: TrueTypeFont }
-  | { readonly kind: 'outline'; readonly font: OutlineFont; readonly cmaps: readonly CmapTable[] };
+  | {
+      readonly kind: 'outline';
+      readonly font: OutlineFont;
+      readonly cmaps: readonly CmapTable[];
+      readonly advances?: AdvanceWidths | undefined;
+    };
 
 const CFF_MAJOR = 1;
 const CFF_MIN_HEADER_SIZE = 4;
 const CFF_MAX_OFF_SIZE = 4;
 const PFB_MARKER = 0x80;
+const HEAD_UNITS_PER_EM_OFFSET = 18;
 
 function hasCffSignature(bytes: Uint8Array): boolean {
   const [major, , headerSize = 0, offSize = 0] = bytes;
@@ -58,7 +65,21 @@ function parseSfntProgram(bytes: Uint8Array): FontProgram {
   const font = metrics === undefined ? parsed : withFallbackAdvances(parsed, metrics);
   const cmap = tables.get('cmap');
   const cmaps = cmap === undefined ? [] : parseCmap(cmap, font.glyphCount);
-  return { kind: 'outline', font, cmaps };
+  return { kind: 'outline', font, cmaps, advances: emAdvances(tables.get('head'), metrics) };
+}
+
+function emAdvances(
+  head: Uint8Array | undefined,
+  metrics: AdvanceWidths | undefined,
+): AdvanceWidths | undefined {
+  if (head === undefined || metrics === undefined) return undefined;
+  if (head.length < HEAD_UNITS_PER_EM_OFFSET + 2) return undefined;
+  const unitsPerEm = new ByteReader(head).u16At(HEAD_UNITS_PER_EM_OFFSET);
+  if (unitsPerEm === 0) return undefined;
+  return (glyph) => {
+    const advance = metrics(glyph);
+    return advance === undefined ? undefined : advance / unitsPerEm;
+  };
 }
 
 export function parseFontProgram(bytes: Uint8Array): FontProgram {

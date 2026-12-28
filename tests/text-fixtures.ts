@@ -72,6 +72,7 @@ export type EmbeddedFontSpec = {
   readonly cmaps?: readonly TestCmap[];
   readonly post?: TestPost;
   readonly programBytes?: Uint8Array;
+  readonly programDictionary?: string;
   readonly programEntry?: ProgramEntry;
   readonly encoding?: string | null;
   readonly firstChar?: number;
@@ -175,7 +176,10 @@ function addFontObjects(
     if (spec.descriptorExtra !== undefined) descriptorParts.push(spec.descriptorExtra);
     if (entry !== undefined) {
       const fileObject = base + 2;
-      objects.set(fileObject, { dictionary: '', data: programBytesFor(spec, entry) });
+      objects.set(fileObject, {
+        dictionary: spec.programDictionary ?? '',
+        data: programBytesFor(spec, entry),
+      });
       descriptorParts.push(`/${entry} ${fileObject} 0 R`);
     }
     objects.set(base + 1, `<< ${descriptorParts.join(' ')} >>`);

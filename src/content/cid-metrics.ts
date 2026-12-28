@@ -18,6 +18,7 @@ export type VerticalMetricsOut = {
 
 export type CidMetrics = {
   horizontalWidth(cid: number): number;
+  declaresWidth(cid: number): boolean;
   verticalMetrics(cid: number, out: VerticalMetricsOut): void;
 };
 
@@ -256,6 +257,8 @@ export function parseCidMetrics(document: CosDocument, dictionary: PdfDictionary
 
   return {
     horizontalWidth,
+    declaresWidth: (cid) =>
+      horizontal.singles.has(cid) || lookupRangeIndex(horizontalRanges, cid) !== undefined,
     verticalMetrics(cid, out): void {
       const single = vertical.singles.get(cid);
       const range = lookupRangeIndex(verticalRanges, cid);
