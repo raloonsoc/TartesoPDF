@@ -19,6 +19,8 @@ export type Surface = {
   readonly stripes?: Stripes | undefined;
 };
 
+export type SurfaceSize = Pick<Surface, 'width' | 'height'>;
+
 export const STRIPE_SHIFT = 4;
 
 const MAX_SURFACE_PIXELS = 1 << 26;
@@ -49,7 +51,11 @@ export function paintsRow(surface: Pick<Surface, 'stripes'>, row: number): boole
   return ((row + stripes.offset) >> STRIPE_SHIFT) % stripes.count === stripes.index;
 }
 
-export function stripedLike(parent: Surface, surface: Surface, top: number): Surface {
+export function stripedLike(
+  parent: Pick<Surface, 'stripes'>,
+  surface: Surface,
+  top: number,
+): Surface {
   const stripes = parent.stripes;
   if (stripes === undefined) return surface;
   return { ...surface, stripes: { ...stripes, offset: stripes.offset + top } };

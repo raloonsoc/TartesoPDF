@@ -1,9 +1,12 @@
 import type { Matrix } from '../content/matrix.ts';
 import type { Clip } from '../raster/clip-region.ts';
 import type { PixelWindow } from '../raster/mesh.ts';
-import type { Surface } from '../raster/surface.ts';
+import type { SurfaceExtent } from './canvas.ts';
 
-export function paintBounds(surface: Surface | undefined, clip: Clip | undefined): PixelWindow {
+export function paintBounds(
+  surface: SurfaceExtent | undefined,
+  clip: Clip | undefined,
+): PixelWindow {
   return {
     left: Math.max(0, clip?.left ?? 0),
     top: Math.max(0, clip?.top ?? 0),

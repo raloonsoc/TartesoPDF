@@ -3,6 +3,7 @@ import type { Matrix } from '../content/matrix.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { ImageError } from '../images/image-error.ts';
 import { intersectPathClip } from '../raster/clip.ts';
+import { closeClipScope, openClipScope } from '../raster/clip-budget.ts';
 import { type Clip, isEmptyClip } from '../raster/clip-region.ts';
 import { drawImage as drawRasterImage } from '../raster/draw-image.ts';
 import {
@@ -14,7 +15,7 @@ import {
 import { type Path, PathVerb, transformPath } from '../raster/path.ts';
 import { RasterError } from '../raster/raster-error.ts';
 import { reduceImage } from '../raster/reduce-plane.ts';
-import type { Surface } from '../raster/surface.ts';
+import type { SurfaceExtent } from './canvas.ts';
 import { paintArea, type TilePainter } from './frame-paint.ts';
 import { imageRegion, paintBounds } from './paint-region.ts';
 import { createStencilInk } from './paint-source.ts';
@@ -35,9 +36,10 @@ export function drawFrameImage(
   paint?: PaintState,
   stencil?: StencilPaint,
 ): void {
-  if (frame.surface === undefined || isEmptyClip(frame.clip)) return;
-  if (needsReduction(frame.surface, frame, image, matrix)) {
-    const reduced = reduceForFrame(state, frame.surface, frame, image, matrix);
+  if (frame.canvas === undefined || isEmptyClip(frame.clip)) return;
+  const { extent } = frame.canvas;
+  if (needsReduction(extent, frame, image, matrix)) {
+    const reduced = reduceForFrame(state, extent, frame, image, matrix);
     drawFittedImage(state, frame, paintTile, reduced.image, reduced.matrix, paint, stencil);
     return;
   }
@@ -53,11 +55,12 @@ function drawFittedImage(
   paint?: PaintState,
   stencil?: StencilPaint,
 ): void {
-  if (frame.surface === undefined) return;
+  const { canvas } = frame;
+  if (canvas === undefined) return;
   const { shownRows } = image;
   if (shownRows !== undefined) {
     if (shownRows <= 0) return;
-    const { remainingMaskBytes } = state.clipBudget;
+    const scope = openClipScope(state.clipBudget);
     try {
       const clip = clipShownRows(state, frame, image, shownRows, matrix);
       const whole = { ...image, shownRows: undefined };
@@ -65,12 +68,12 @@ function drawFittedImage(
         drawFittedImage(state, { ...frame, clip }, paintTile, whole, matrix, paint, stencil);
       }
     } finally {
-      state.clipBudget.remainingMaskBytes = remainingMaskBytes;
+      closeClipScope(state.clipBudget, scope);
     }
     return;
   }
   const localMatrix = translateMatrix(matrix, frame.originX, frame.originY);
-  const covered = imageRegion(paintBounds(frame.surface, frame.clip), image, localMatrix);
+  const covered = imageRegion(paintBounds(canvas.extent, frame.clip), image, localMatrix);
   const options = resolvePaintOptions(
     state,
     frame,
@@ -90,7 +93,15 @@ function drawFittedImage(
             paintTile,
             paintArea(state, frame, () => covered),
           );
-    drawRasterImage(frame.surface, image, localMatrix, state.charge, frame.clip, options, ink);
+    drawRasterImage(
+      canvas.surface(state.charge),
+      image,
+      localMatrix,
+      state.charge,
+      frame.clip,
+      options,
+      ink,
+    );
   } catch (error) {
     if (
       error instanceof RasterError &&
@@ -109,7 +120,12 @@ function drawFittedImage(
   }
 }
 
-function needsReduction(surface: Surface, frame: Frame, image: DrawImage, matrix: Matrix): boolean {
+function needsReduction(
+  surface: SurfaceExtent,
+  frame: Frame,
+  image: DrawImage,
+  matrix: Matrix,
+): boolean {
   if (image.coverage !== undefined || image.extent !== undefined) return false;
   const localMatrix = translateMatrix(matrix, frame.originX, frame.originY);
   if (image.oversized === true) return imageIsVisible(surface, image, localMatrix, frame.clip);
@@ -118,7 +134,7 @@ function needsReduction(surface: Surface, frame: Frame, image: DrawImage, matrix
 
 function reduceForFrame(
   state: SharedRenderState,
-  surface: Surface,
+  surface: SurfaceExtent,
   frame: Frame,
   image: DrawImage,
   matrix: Matrix,
@@ -162,7 +178,7 @@ function clipShownRows(
   shownRows: number,
   matrix: Matrix,
 ): Clip | undefined {
-  if (frame.surface === undefined) return frame.clip;
+  if (frame.canvas === undefined) return frame.clip;
   const band: Path = {
     verbs: Uint8Array.of(
       PathVerb.move,
@@ -185,7 +201,13 @@ function clipShownRows(
   try {
     const localMatrix = translateMatrix(matrix, frame.originX, frame.originY);
     const devicePath = transformPath(band, localMatrix);
-    return intersectPathClip(frame.surface, frame.clip, devicePath, 'nonzero', state.clipBudget);
+    return intersectPathClip(
+      frame.canvas.extent,
+      frame.clip,
+      devicePath,
+      'nonzero',
+      state.clipBudget,
+    ).clip;
   } catch (error) {
     throw rasterFailure(error, 'No se pudo recortar la imagen truncada');
   }

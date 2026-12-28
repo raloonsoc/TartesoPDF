@@ -9,7 +9,7 @@ import {
   type RasterImage,
   type RasterMatrix,
 } from './image-draw-types.ts';
-import type { Surface } from './surface.ts';
+import type { SurfaceSize } from './surface.ts';
 
 const AXIS_TOLERANCE = 1e-9;
 const DETAIL_SAMPLES_PER_PIXEL = [2, 1, 0.75, 0.5, 0.25, 0.125] as const;
@@ -20,7 +20,7 @@ export type ImageSize = {
 };
 
 export function imageIsVisible(
-  surface: Surface,
+  surface: SurfaceSize,
   { width, height }: RasterImage,
   matrix: RasterMatrix,
   clip?: Clip,
@@ -30,7 +30,7 @@ export function imageIsVisible(
 }
 
 export function imageDrawFits(
-  surface: Surface,
+  surface: SurfaceSize,
   image: RasterImage,
   matrix: RasterMatrix,
   clip?: Clip,
@@ -64,7 +64,7 @@ export function imageDrawFits(
 }
 
 export function reducedImageSize(
-  surface: Surface,
+  surface: SurfaceSize,
   image: RasterImage,
   matrix: RasterMatrix,
   clip?: Clip,

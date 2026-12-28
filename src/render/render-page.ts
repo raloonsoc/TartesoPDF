@@ -57,9 +57,10 @@ export function renderPage(
   takeCurveDegradation();
   const report = interpretPage(document, page, geometry.matrix, target, fonts, { budget });
   if (takeCurveDegradation()) degradations.push(CHORDED_CURVES);
-  compositeOverPaper(surface, WHITE);
+  const drawn = target.finish();
+  compositeOverPaper(drawn, WHITE);
   return {
-    surface,
+    surface: drawn,
     widthPoints: geometry.widthPoints,
     heightPoints: geometry.heightPoints,
     problems: [...report.problems, ...degradations],

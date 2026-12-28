@@ -22,8 +22,8 @@ export function paintFrameShading(
   source: ShadingPaintSource,
   paint?: PaintState,
 ): void {
-  if (frame.surface === undefined || isEmptyClip(frame.clip)) return;
-  const surface = frame.surface;
+  if (frame.canvas === undefined || isEmptyClip(frame.clip)) return;
+  const surface = frame.canvas.surface(state.charge);
   const clip = frame.clip;
   const bounds = paintBounds(surface, clip);
   if (bounds.left >= bounds.right || bounds.top >= bounds.bottom) return;

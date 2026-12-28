@@ -27,7 +27,8 @@ export function showGlyphRun(
   paintTile: TilePainter,
   run: GlyphRun,
 ): void {
-  if (frame.surface === undefined || isEmptyClip(frame.clip)) return;
+  const { canvas } = frame;
+  if (canvas === undefined || isEmptyClip(frame.clip)) return;
   if (
     run.fill === undefined &&
     run.stroke === undefined &&
@@ -81,7 +82,9 @@ export function showGlyphRun(
         const deviceX = speck.e * matrix.a + speck.f * matrix.c + matrix.e;
         speck.f = speck.e * matrix.b + speck.f * matrix.d + matrix.f;
         speck.e = deviceX;
-        if (fillSpeck(frame.surface, outline, speck, fillColor, frame.clip, fillPaint)) {
+        if (
+          fillSpeck(canvas.surface(state.charge), outline, speck, fillColor, frame.clip, fillPaint)
+        ) {
           state.charge(SPECK_WORK);
           continue;
         }
@@ -102,7 +105,7 @@ export function showGlyphRun(
           const deviceOutline = transformPath(outline, pixelMatrix);
           if (fillSource !== undefined) {
             fillPathWithSource(
-              frame.surface,
+              canvas.surface(state.charge),
               deviceOutline,
               'nonzero',
               fillSource,
@@ -112,7 +115,7 @@ export function showGlyphRun(
             );
           } else {
             fillRasterPath(
-              frame.surface,
+              canvas.surface(state.charge),
               deviceOutline,
               'nonzero',
               fillColor,
@@ -129,7 +132,7 @@ export function showGlyphRun(
         const userPath = transformPath(outline, glyphMatrix);
         try {
           strokeRasterPath(
-            frame.surface,
+            canvas.surface(state.charge),
             userPath,
             run.stroke.style,
             matrix,
