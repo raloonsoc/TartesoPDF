@@ -406,3 +406,59 @@ test('un ciclo al final de una cadena comprimida de miles de niveles termina', (
     new RegExp(`^El árbol de páginas repite el objeto ${CHAIN_FIRST_NODE}$`),
   );
 });
+
+test('indexOf distingue la generación de las referencias', () => {
+  const base = buildClassicPdf(
+    new Map([
+      [1, CATALOG],
+      [2, '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>'],
+      [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 200] >>'],
+      [4, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] >>'],
+    ]),
+    ROOT,
+  );
+  let text = new TextDecoder().decode(base);
+  const offset = text.indexOf('\n3 0 obj\n') + 1;
+  text = text.replace('\n3 0 obj\n', '\n3 1 obj\n');
+  text = text.replace('/Kids [3 0 R 4 0 R]', '/Kids [3 1 R 4 0 R]');
+  const entry = `${String(offset).padStart(10, '0')} 00000 n `;
+  const entryIndex = text.indexOf(entry);
+  text =
+    text.slice(0, entryIndex) +
+    entry.replace('00000 n', '00001 n') +
+    text.slice(entryIndex + entry.length);
+  const document = CosDocument.open(new TextEncoder().encode(text));
+  const tree = readPageTree(document);
+  expect(tree.pageCount).toBe(2);
+  expect(tree.indexOf({ kind: 'reference', objectNumber: 3, generation: 1 })).toBe(0);
+  expect(tree.indexOf({ kind: 'reference', objectNumber: 3, generation: 0 })).toBeUndefined();
+  expect(tree.indexOf({ kind: 'reference', objectNumber: 4, generation: 0 })).toBe(1);
+  expect(tree.page(0)?.kind).toBe('page');
+});
+
+test('indexOf limita la tabla densa y usa un mapa para referencias dispersas', () => {
+  const count = 250_003;
+  const kids = Array.from({ length: count - 3 }, () => '3 0 R').join(' ');
+  const tree = readPageTree(
+    CosDocument.open(
+      buildClassicPdf(
+        new Map([
+          [1, CATALOG],
+          [2, `<< /Type /Pages /Kids [${kids} 4 0 R 3 1 R 8000000 0 R] /Count ${count} >>`],
+          [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 200] >>'],
+          [4, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] >>'],
+        ]),
+        ROOT,
+      ),
+    ),
+  );
+  expect(tree.pageCount).toBe(count);
+  expect(tree.indexOf({ kind: 'reference', objectNumber: 3, generation: 0 })).toBe(count - 4);
+  expect(tree.indexOf({ kind: 'reference', objectNumber: 4, generation: 0 })).toBe(count - 3);
+  expect(tree.indexOf({ kind: 'reference', objectNumber: 3, generation: 1 })).toBe(count - 2);
+  expect(tree.indexOf({ kind: 'reference', objectNumber: 8_000_000, generation: 0 })).toBe(
+    count - 1,
+  );
+  expect(tree.indexOf({ kind: 'reference', objectNumber: 5, generation: 0 })).toBeUndefined();
+  expect(tree.page(count - 3)?.kind).toBe('page');
+});

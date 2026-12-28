@@ -132,6 +132,9 @@ export function startApp(api: ViewerApi): Viewer {
     getPageGeometry(page) {
       return view.getPageGeometry(page);
     },
+    hasPageGeometry(page) {
+      return view.hasPageGeometry(page);
+    },
     getPageElement(page) {
       return view.getPageElement(page);
     },
@@ -144,14 +147,17 @@ export function startApp(api: ViewerApi): Viewer {
     zoomBy(factor, anchor) {
       view.setZoom(view.getZoom() * factor, anchor);
     },
-    fitWidth() {
-      view.fitWidth();
+    fitWidth(page) {
+      view.fitWidth(page);
+    },
+    fitPage(page) {
+      view.fitPage(page);
     },
     scrollToPage(page) {
       view.scrollToPage(page);
     },
-    scrollToPagePoint(page, xPoints, yPoints) {
-      view.scrollToPagePoint(page, xPoints, yPoints);
+    scrollToPagePoint(page, xPoints, yPoints, alignment) {
+      view.scrollToPagePoint(page, xPoints, yPoints, alignment);
     },
     toPageCss(page, xPoints, yPoints) {
       return view.toPageCss(page, xPoints, yPoints);

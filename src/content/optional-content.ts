@@ -21,6 +21,11 @@ export type OptionalContent = {
   configuration: Configuration | undefined;
 };
 
+export type OptionalContentContext = Pick<
+  InterpreterContext,
+  'document' | 'recorder' | 'optionalContent'
+>;
+
 type Term = boolean | 'ignored' | undefined;
 
 export function createOptionalContent(): OptionalContent {
@@ -50,7 +55,7 @@ export function isStreamVisible(context: InterpreterContext, stream: PdfStream):
   return content === undefined || isContentVisible(context, content);
 }
 
-export function isContentVisible(context: InterpreterContext, content: PdfDictionary): boolean {
+export function isContentVisible(context: OptionalContentContext, content: PdfDictionary): boolean {
   const { document } = context;
   context.optionalContent.configuration ??= readConfiguration(context);
   const { configuration } = context.optionalContent;
@@ -175,7 +180,7 @@ function readGroups(document: CosDocument, entry: PdfObject | undefined): PdfDic
   return groups;
 }
 
-function readConfiguration(context: InterpreterContext): Configuration {
+function readConfiguration(context: OptionalContentContext): Configuration {
   const off = new Set<PdfDictionary>();
   let intents: readonly string[] = [DEFAULT_INTENT];
   try {

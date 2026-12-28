@@ -53,6 +53,19 @@ export function fitWidthZoom(
   return clampZoom(available / baseWidth);
 }
 
+export function fitPageZoom(
+  viewportWidth: number,
+  viewportHeight: number,
+  size: PageSize,
+  padding = STAGE_PADDING * 2,
+): number {
+  const availableWidth = Math.max(64, viewportWidth - padding);
+  const availableHeight = Math.max(64, viewportHeight - padding);
+  const baseWidth = Math.max(1, size.widthPoints * CSS_PX_PER_POINT);
+  const baseHeight = Math.max(1, size.heightPoints * CSS_PX_PER_POINT);
+  return clampZoom(Math.min(availableWidth / baseWidth, availableHeight / baseHeight));
+}
+
 export function zoomForArrivedGeometry(
   fitWidthMode: boolean,
   viewportWidth: number,
