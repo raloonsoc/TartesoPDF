@@ -27,7 +27,7 @@ function readDomainEntry(
   for (let index = 0; index < inputCount; index++) {
     const low = numbers[2 * index] ?? 0;
     const high = numbers[2 * index + 1] ?? 0;
-    if (!(high > low)) {
+    if (!(high >= low)) {
       throw new PdfError(`Intervalo inválido en /Domain de la ${what}`);
     }
     domain[2 * index] = low;

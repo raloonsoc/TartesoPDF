@@ -36,6 +36,9 @@ export function readImageMasks(
   }
   const maskEntry = dictionary.entries.get('Mask');
   if (maskEntry === undefined || isColorKey(document, maskEntry)) return undefined;
+  if (isOneBitGrayImage(document, maskEntry)) {
+    return readSoftMask(document, baseStream, maskEntry, baseComponents, resources, budget);
+  }
   const stencil = readStencilMask(document, baseStream, maskEntry, budget);
   return { ...stencil, matte: undefined, declared: stencil };
 }
@@ -170,6 +173,18 @@ function readStencilMask(
   const { width, height } = stencil;
   const problem = stencil.problem ?? '/Mask de imagen: se ignora su /SMask';
   return { width, height, problem, rows: () => stencil.rows() };
+}
+
+function isOneBitGrayImage(document: CosDocument, entry: PdfObject): boolean {
+  const stream = document.resolve(entry);
+  if (stream === null || typeof stream !== 'object' || stream.kind !== 'stream') return false;
+  if (isStencilImage(document, stream.dictionary)) return false;
+  const bits = stream.dictionary.entries.get('BitsPerComponent');
+  if (bits === undefined || document.resolve(bits) !== 1) return false;
+  const space = stream.dictionary.entries.get('ColorSpace');
+  if (space === undefined) return false;
+  const colorSpace = resolveColorSpace(document, undefined, space, false);
+  return colorSpace.kind === 'supported' && isGray(colorSpace.space);
 }
 
 function resolveMaskStream(

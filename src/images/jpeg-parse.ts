@@ -378,22 +378,12 @@ function validateScanParameters(
   approximationHigh: number,
   approximationLow: number,
 ): void {
+  if (!frame.progressive) return;
   if (spectralStart > spectralEnd || spectralEnd > 63) {
     throw new ImageError('Banda espectral de JPEG inválida');
   }
   if (approximationHigh > MAX_APPROXIMATION || approximationLow > MAX_APPROXIMATION) {
     throw new ImageError('Aproximación progresiva de JPEG inválida');
-  }
-  if (!frame.progressive) {
-    if (
-      spectralStart !== 0 ||
-      spectralEnd !== 63 ||
-      approximationHigh !== 0 ||
-      approximationLow !== 0
-    ) {
-      throw new ImageError('Scan secuencial JPEG inválido');
-    }
-    return;
   }
   if (spectralStart === 0 && spectralEnd !== 0) {
     throw new ImageError('Scan DC progresivo con banda espectral inválida');
