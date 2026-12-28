@@ -159,3 +159,14 @@ test('avisa también cuando deniega un stream de objetos', () => {
   );
   expect(document.retentionDenied).toBe(true);
 });
+
+test('dice cuánto tiempo le queda a la página, sin bajar de cero', () => {
+  let now = 5;
+  const budget = new PageBudget({ maxMilliseconds: 10, now: () => now });
+
+  expect(budget.remainingMilliseconds).toBe(10);
+  now = 9;
+  expect(budget.remainingMilliseconds).toBe(6);
+  now = 20;
+  expect(budget.remainingMilliseconds).toBe(0);
+});

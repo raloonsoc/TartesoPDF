@@ -40,7 +40,7 @@ dist/tartesopdf FICHERO.pdf LADO_PX PREFIJO PÁGINA [PÁGINA...]
 
 Escribe cada página en `PREFIJO_pN.ppm`, con `LADO_PX` píxeles en su lado mayor, e imprime una línea JSON por paso. El ejecutable lleva dentro las fuentes de sustitución, así que no necesita nada más.
 
-Cada página tiene un plazo de 84 segundos y el proceso entero, de 86; si se agota, se escribe lo dibujado hasta entonces. El motivo está en el [ADR 0010](docs/adr/0010-un-solo-plazo-por-pagina.md).
+Cada página tiene un plazo de 84 segundos. Las de un mismo proceso se reparten 86 y, cuando se acaban, a cada una de las que falten le queda 1. Si el plazo se agota, se escribe lo dibujado hasta entonces. El motivo está en el [ADR 0010](docs/adr/0010-un-solo-plazo-por-pagina.md).
 
 ## Visor
 
