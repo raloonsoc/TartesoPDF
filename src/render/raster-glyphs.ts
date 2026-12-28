@@ -56,11 +56,7 @@ export function showGlyphRun(
   const strokePaint = resolvePaint(run.strokeAlpha ?? 1);
   const onlyFills =
     run.fill !== undefined && run.fillSource === undefined && run.stroke === undefined;
-  const em = multiply(
-    { a: fontSize * horizontalScale, b: 0, c: 0, d: fontSize, e: 0, f: 0 },
-    multiply(textMatrix, matrix),
-  );
-  const speck = { a: em.a, b: em.b, c: em.c, d: em.d, e: 0, f: 0 };
+  let speck: Record<keyof Matrix, number> | undefined;
   try {
     for (let index = 0; index < codes.length; index++) {
       const code = codes[index];
@@ -73,6 +69,12 @@ export function showGlyphRun(
       if (countPaint(state) && onlyFills) {
         const x = offset;
         const y = rise + yOffset;
+        speck ??= {
+          ...multiply(
+            { a: fontSize * horizontalScale, b: 0, c: 0, d: fontSize, e: 0, f: 0 },
+            multiply(textMatrix, matrix),
+          ),
+        };
         speck.e = x * textMatrix.a + y * textMatrix.c + textMatrix.e;
         speck.f = x * textMatrix.b + y * textMatrix.d + textMatrix.f;
         const deviceX = speck.e * matrix.a + speck.f * matrix.c + matrix.e;
