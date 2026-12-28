@@ -1,3 +1,4 @@
+import { latin1, readShortInteger } from './byte-text.ts';
 import { PdfError } from './pdf-error.ts';
 
 export type Token =
@@ -11,7 +12,6 @@ export type Token =
   | { kind: 'dictionary-close' }
   | { kind: 'end' };
 
-const CHUNK_SIZE = 4096;
 const NUMBER_PATTERN = /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/;
 const END_OF_OBJECT = 'endobj';
 const MAX_LINE_ENDING_BYTES_BEFORE_OBJECT = 4;
@@ -125,14 +125,6 @@ class StringBytes {
   }
 }
 
-function latin1(bytes: Uint8Array, start: number, end: number): string {
-  let value = '';
-  for (let offset = start; offset < end; offset += CHUNK_SIZE) {
-    value += String.fromCharCode(...bytes.subarray(offset, Math.min(end, offset + CHUNK_SIZE)));
-  }
-  return value;
-}
-
 export class Lexer {
   private start = 0;
 
@@ -194,7 +186,9 @@ export class Lexer {
     const start = this.position;
     while (isDigit(this.bytes[this.position])) this.position += 1;
     if (start === this.position || !isTokenBoundary(this.bytes[this.position])) return undefined;
-    const value = Number(latin1(this.bytes, start, this.position));
+    const value =
+      readShortInteger(this.bytes, start, this.position) ??
+      Number(latin1(this.bytes, start, this.position));
     return Number.isFinite(value) ? value : undefined;
   }
 
@@ -291,6 +285,8 @@ export class Lexer {
 
   private readRegularToken(): Token {
     this.scanWord();
+    const integer = readShortInteger(this.bytes, this.start, this.position);
+    if (integer !== undefined) return { kind: 'number', value: integer, isInteger: true };
     let value = latin1(this.bytes, this.start, this.position);
     if (!NUMBER_PATTERN.test(value)) {
       const glued = value.endsWith(END_OF_OBJECT) ? value.slice(0, -END_OF_OBJECT.length) : '';
