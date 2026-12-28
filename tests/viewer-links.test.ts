@@ -727,6 +727,14 @@ describe('política de enlaces y rutas del visor', () => {
     expect(zoom).toBe(2);
     expect(stage.scrollLeft).toBe(180);
     expect(stage.scrollTop).toBe(700);
+
+    applyLinkDestination(viewer, { pageIndex: 2, left: 42, top: undefined, zoom: undefined });
+    expect(stage.scrollLeft).toBe(42);
+    expect(stage.scrollTop).toBe(geometry.cropBox.top);
+    stage.scrollTop = 90;
+    applyLinkDestination(viewer, { pageIndex: 3, left: undefined, top: undefined, zoom: 2 });
+    expect(stage.scrollLeft).toBe(42);
+    expect(stage.scrollTop).toBe(0);
   });
 
   test('coloca los enlaces con CropBox, rotación y UserUnit', () => {

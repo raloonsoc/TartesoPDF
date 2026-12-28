@@ -183,22 +183,17 @@ export function applyLinkDestination(
   } else {
     const stage = viewer.getStage();
     const currentLeft = stage.scrollLeft;
-    const currentTop = stage.scrollTop;
     if (destination.zoom !== undefined && destination.zoom > 0) {
       viewer.setZoom(destination.zoom);
     }
     if (destination.left !== undefined || destination.top !== undefined) {
-      const x = destination.left ?? (cropBox.left + cropBox.right) / 2;
+      const x = destination.left ?? cropBox.left;
       const y = destination.top ?? cropBox.top;
       viewer.scrollToPagePoint(page, x, y, 'top-left');
-      if (destination.left === undefined) stage.scrollLeft = currentLeft;
-      if (destination.top === undefined) stage.scrollTop = currentTop;
-    } else if (destination.zoom !== undefined && destination.zoom > 0) {
-      stage.scrollLeft = currentLeft;
-      stage.scrollTop = currentTop;
     } else {
       viewer.scrollToPage(page);
     }
+    if (destination.left === undefined) stage.scrollLeft = currentLeft;
   }
 }
 
