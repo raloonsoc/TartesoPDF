@@ -366,7 +366,7 @@ test('dos referencias al mismo objeto bajo el mismo nodo dan la misma página', 
 
 const CHAIN_LEVELS = 20_000;
 const CHAIN_FIRST_NODE = 3;
-const CHAIN_DECODED_BYTES = 4 * 1024 * 1024;
+const CHAIN_DECODED_BYTES = 2 * 1024 * 1024;
 
 function compressedChain(deepestKids: string): Uint8Array {
   const objects = new Map([
@@ -392,16 +392,17 @@ test('una cadena comprimida de miles de niveles conserva los atributos y descomp
   const tree = readPageTree(document);
 
   expect(tree.pageCount).toBe(1);
-  expect(tree.page(0)).toMatchObject({
-    kind: 'page',
-    mediaBox: { left: 0, bottom: 0, right: 300, top: 400 },
-    rotation: 90,
-    resources: { entries: new Map([['ID', 2]]) },
-  });
+  const page = tree.page(0);
+  if (page?.kind !== 'page') throw new Error('La página no se pudo leer');
+  expect(page.mediaBox).toEqual({ left: 0, bottom: 0, right: 300, top: 400 });
+  expect(page.rotation).toBe(90);
+  expect(page.resources?.entries.get('ID')).toBe(2);
 });
 
 test('un ciclo al final de una cadena comprimida de miles de niveles termina', () => {
   const document = CosDocument.open(compressedChain(`${CHAIN_FIRST_NODE} 0 R`));
 
-  expect(() => readPageTree(document)).toThrow(`objeto ${CHAIN_FIRST_NODE}`);
+  expect(() => readPageTree(document)).toThrow(
+    new RegExp(`^El árbol de páginas repite el objeto ${CHAIN_FIRST_NODE}$`),
+  );
 });
