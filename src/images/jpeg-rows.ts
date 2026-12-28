@@ -1,4 +1,5 @@
 import { ImageError } from './image-error.ts';
+import { chooseChromaLayout, type ChromaLayout, convertYcc } from './jpeg-color.ts';
 import { BLOCK_SIDE } from './jpeg-coefficients.ts';
 import { idctBlock, idctReducedBlock } from './jpeg-idct.ts';
 import type { JpegScale } from './jpeg-scale.ts';
@@ -6,12 +7,7 @@ import { BLOCK_AREA } from './jpeg-scan-common.ts';
 import type { JpegFrame } from './jpeg-types.ts';
 
 const MAX_ROW_BUFFER_BYTES = 256 * 1024 * 1024;
-const CR_OFFSET = 128;
 const MAX_CHANNEL = 255;
-const RED_CR = 1.402;
-const GREEN_CB = 0.344136;
-const GREEN_CR = 0.714136;
-const BLUE_CB = 1.772;
 
 export type JpegRowBuffers = {
   readonly frame: JpegFrame;
@@ -87,12 +83,13 @@ export function* generateJpegRows(
   const horizontalMaps = createHorizontalMaps(frame, scale);
   const rowSpan = scale.points * frame.maxV;
   const rowOffsets = createRowOffsets(frame, scale, rowSpan);
+  const layout = chromaLayoutOf(horizontalMaps);
   for (let mcuRow = 0; mcuRow < frame.mcuRows; mcuRow++) {
     fillMcuRow(mcuRow);
     for (let localRow = 0; localRow < rowSpan; localRow++) {
       const globalRow = mcuRow * rowSpan + localRow;
       if (globalRow >= scale.height) return;
-      yield convertRow(frame, scale.width, buffers, localRow, horizontalMaps, rowOffsets);
+      yield convertRow(frame, scale.width, buffers, localRow, horizontalMaps, rowOffsets, layout);
     }
   }
 }
@@ -106,6 +103,12 @@ function createHorizontalMaps(frame: JpegFrame, scale: JpegScale): readonly Uint
     }
     return map;
   });
+}
+
+function chromaLayoutOf(maps: readonly Uint32Array[]): ChromaLayout | undefined {
+  const [luma, blue, red] = maps;
+  if (luma === undefined || blue === undefined || red === undefined) return undefined;
+  return chooseChromaLayout(luma, blue, red);
 }
 
 function createRowOffsets(
@@ -132,6 +135,7 @@ function convertRow(
   localRow: number,
   horizontalMaps: readonly Uint32Array[],
   rowOffsets: readonly Uint32Array[],
+  layout: ChromaLayout | undefined,
 ): Uint8Array {
   const count = frame.components.length;
   if (count === 1)
@@ -140,14 +144,16 @@ function convertRow(
     const output = new Uint8Array(width * 3);
     if (isRgbFrame(frame)) {
       convertRgbRow(width, output, buffers.buffers, horizontalMaps, rowOffsets, localRow);
-    } else {
-      convertYccRow(width, output, buffers.buffers, horizontalMaps, rowOffsets, localRow, 3);
+    } else if (layout !== undefined) {
+      convertYccRow(output, buffers.buffers, layout, rowOffsets, localRow, 3);
     }
     return output;
   }
   const output = new Uint8Array(width * 4);
-  if (frame.adobeTransform === 2) {
-    convertYccRow(width, output, buffers.buffers, horizontalMaps, rowOffsets, localRow, 4);
+  if (frame.adobeTransform === 2 && layout !== undefined) {
+    convertYccRow(output, buffers.buffers, layout, rowOffsets, localRow, 4);
+    const base = rowOffsets[3]?.[localRow] ?? 0;
+    complementWithBlack(output, buffers.buffers[3], horizontalMaps[3], base);
   } else {
     convertRaw4Row(width, output, buffers.buffers, horizontalMaps, rowOffsets, localRow);
   }
@@ -251,59 +257,40 @@ function convertRaw4Row(
 }
 
 function convertYccRow(
-  width: number,
   output: Uint8Array,
   buffers: readonly Uint8Array[],
-  maps: readonly Uint32Array[],
+  layout: ChromaLayout,
   rowOffsets: readonly Uint32Array[],
   localRow: number,
-  outputComponents: 3 | 4,
+  step: 3 | 4,
 ): void {
   const luma = buffers[0];
   const blueChroma = buffers[1];
   const redChroma = buffers[2];
-  const lumaMap = maps[0];
-  const blueMap = maps[1];
-  const redMap = maps[2];
-  if (
-    luma === undefined ||
-    blueChroma === undefined ||
-    redChroma === undefined ||
-    lumaMap === undefined ||
-    blueMap === undefined ||
-    redMap === undefined
-  ) {
-    return;
-  }
-  const lumaBase = rowOffsets[0]?.[localRow] ?? 0;
-  const blueBase = rowOffsets[1]?.[localRow] ?? 0;
-  const redBase = rowOffsets[2]?.[localRow] ?? 0;
-  const fourth = outputComponents === 4 ? buffers[3] : undefined;
-  const fourthMap = outputComponents === 4 ? maps[3] : undefined;
-  const fourthBase = outputComponents === 4 ? (rowOffsets[3]?.[localRow] ?? 0) : 0;
-  for (let x = 0; x < width; x++) {
-    const y = luma[lumaBase + (lumaMap[x] ?? 0)] ?? 0;
-    const cb = (blueChroma[blueBase + (blueMap[x] ?? 0)] ?? 0) - CR_OFFSET;
-    const cr = (redChroma[redBase + (redMap[x] ?? 0)] ?? 0) - CR_OFFSET;
-    const offset = x * outputComponents;
-    const red = clampByte(y + RED_CR * cr);
-    const green = clampByte(y - GREEN_CB * cb - GREEN_CR * cr);
-    const blue = clampByte(y + BLUE_CB * cb);
-    if (outputComponents === 3) {
-      output[offset] = red;
-      output[offset + 1] = green;
-      output[offset + 2] = blue;
-      continue;
-    }
-    output[offset] = MAX_CHANNEL - red;
-    output[offset + 1] = MAX_CHANNEL - green;
-    output[offset + 2] = MAX_CHANNEL - blue;
-    output[offset + 3] = fourth?.[fourthBase + (fourthMap?.[x] ?? 0)] ?? 0;
-  }
+  if (luma === undefined || blueChroma === undefined || redChroma === undefined) return;
+  convertYcc(
+    output,
+    step,
+    layout,
+    luma,
+    rowOffsets[0]?.[localRow] ?? 0,
+    blueChroma,
+    rowOffsets[1]?.[localRow] ?? 0,
+    redChroma,
+    rowOffsets[2]?.[localRow] ?? 0,
+  );
 }
 
-function clampByte(value: number): number {
-  if (value <= 0) return 0;
-  if (value >= MAX_CHANNEL) return MAX_CHANNEL;
-  return Math.round(value);
+function complementWithBlack(
+  output: Uint8Array,
+  black: Uint8Array | undefined,
+  blackMap: Uint32Array | undefined,
+  base: number,
+): void {
+  for (let offset = 0, x = 0; offset < output.length; offset += 4, x++) {
+    output[offset] = MAX_CHANNEL - (output[offset] ?? 0);
+    output[offset + 1] = MAX_CHANNEL - (output[offset + 1] ?? 0);
+    output[offset + 2] = MAX_CHANNEL - (output[offset + 2] ?? 0);
+    output[offset + 3] = black?.[base + (blackMap?.[x] ?? 0)] ?? 0;
+  }
 }
