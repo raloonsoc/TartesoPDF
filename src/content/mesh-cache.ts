@@ -39,6 +39,7 @@ export class MeshCache {
 }
 
 function retainedBytes(geometry: MeshGeometry): number {
+  if (geometry.kind === 'streamed') return 0;
   const indices = geometry.kind === 'triangles' ? geometry.indices.buffer.byteLength : 0;
   return geometry.points.buffer.byteLength + geometry.values.buffer.byteLength + indices;
 }

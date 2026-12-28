@@ -2,17 +2,17 @@ import {
   INVALID_MESH_FLAG,
   MeshBitReader,
   type MeshFormat,
-  type ParsedMesh,
+  type StoredMesh,
   TRUNCATED_MESH,
 } from './mesh-data.ts';
 
 export const MAX_MESH_PATCHES = 1 << 14;
 export const PATCH_POINT_VALUES = 32;
 
-const STREAM_TO_GRID = [0, 1, 2, 3, 7, 11, 15, 14, 13, 12, 8, 4, 5, 6, 10, 9];
-const BOUNDARY_POINTS = 12;
-const SHARED_POINTS = 4;
-const SHARED_COLORS = 2;
+export const STREAM_TO_GRID = [0, 1, 2, 3, 7, 11, 15, 14, 13, 12, 8, 4, 5, 6, 10, 9];
+export const BOUNDARY_POINTS = 12;
+export const SHARED_POINTS = 4;
+export const SHARED_COLORS = 2;
 const CORNERS = 4;
 const INTERIOR_TERMS: readonly (readonly [number, readonly number[]])[] = [
   [5, [0, 1, 4, 3, 12, 13, 7, 15]],
@@ -21,7 +21,7 @@ const INTERIOR_TERMS: readonly (readonly [number, readonly number[]])[] = [
   [10, [15, 14, 11, 12, 3, 2, 8, 0]],
 ];
 
-export function parsePatchMesh(data: Uint8Array, format: MeshFormat, tensor: boolean): ParsedMesh {
+export function parsePatchMesh(data: Uint8Array, format: MeshFormat, tensor: boolean): StoredMesh {
   const { components, bitsPerCoordinate, bitsPerComponent, bitsPerFlag } = format;
   const streamPoints = tensor ? STREAM_TO_GRID.length : BOUNDARY_POINTS;
   const stride = CORNERS * components;
@@ -61,6 +61,7 @@ export function parsePatchMesh(data: Uint8Array, format: MeshFormat, tensor: boo
     if (!tensor) deriveInterior(points, base);
     count++;
   }
+  const limited = count === MAX_MESH_PATCHES && reader.remainingBits() >= 8;
   if (problem === undefined && reader.remainingBits() >= 8) {
     problem =
       count === MAX_MESH_PATCHES
@@ -74,10 +75,10 @@ export function parsePatchMesh(data: Uint8Array, format: MeshFormat, tensor: boo
     values: values.slice(0, count * stride),
     count,
   };
-  return { geometry, problem };
+  return { geometry, problem, limited };
 }
 
-function shareEdge(
+export function shareEdge(
   points: Float64Array,
   values: Float32Array,
   patch: number,
@@ -102,7 +103,7 @@ function shareEdge(
   }
 }
 
-function deriveInterior(points: Float64Array, base: number): void {
+export function deriveInterior(points: Float64Array, base: number): void {
   for (const [target, terms] of INTERIOR_TERMS) {
     for (let axis = 0; axis < 2; axis++) {
       const at = (term: number): number => points[base + 2 * (terms[term] ?? 0) + axis] ?? 0;

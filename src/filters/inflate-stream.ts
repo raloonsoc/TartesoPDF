@@ -130,7 +130,29 @@ function startWorker(): Worker {
   }
 }
 
-export function openInflateStream(data: Uint8Array, pace: () => void): InflateStream {
+export type CompressedInput = {
+  read(target: Uint8Array): number;
+  whole(): Uint8Array;
+};
+
+function bytesInput(data: Uint8Array): CompressedInput {
+  let position = 0;
+  return {
+    read(target) {
+      const length = Math.min(target.length, data.length - position);
+      target.set(data.subarray(position, position + length));
+      position += length;
+      return length;
+    },
+    whole: () => data,
+  };
+}
+
+export function openInflateStream(
+  data: Uint8Array | CompressedInput,
+  pace: () => void,
+): InflateStream {
+  const compressed = data instanceof Uint8Array ? bytesInput(data) : data;
   const worker = startWorker();
   const shared = new SharedArrayBuffer(CONTROL_BYTES + INPUT_BYTES + SLOTS * SLOT_BYTES);
   const control = new Int32Array(shared, 0, CONTROL_BYTES / Int32Array.BYTES_PER_ELEMENT);
@@ -142,7 +164,6 @@ export function openInflateStream(data: Uint8Array, pace: () => void): InflateSt
   });
   worker.postMessage(shared);
 
-  let sent = 0;
   let consumed = 0;
   let current: Uint8Array | undefined;
   let offset = 0;
@@ -153,10 +174,7 @@ export function openInflateStream(data: Uint8Array, pace: () => void): InflateSt
 
   const serveInput = () => {
     if (Atomics.load(control, INPUT_WANTED) === 0) return;
-    const length = Math.min(INPUT_BYTES, data.length - sent);
-    input.set(data.subarray(sent, sent + length));
-    sent += length;
-    control[INPUT_LENGTH] = length;
+    control[INPUT_LENGTH] = compressed.read(input);
     Atomics.store(control, INPUT_WANTED, 0);
     Atomics.notify(control, INPUT_WANTED);
   };
@@ -181,7 +199,7 @@ export function openInflateStream(data: Uint8Array, pace: () => void): InflateSt
 
   const takeOver = (): ByteSource => {
     stop();
-    const source = createInflateChunks(data, pace);
+    const source = createInflateChunks(compressed.whole(), pace);
     const repeated = new Uint8Array(Math.min(SLOT_BYTES, delivered));
     for (let left = delivered; left > 0; ) {
       pace();

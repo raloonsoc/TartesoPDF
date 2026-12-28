@@ -27,7 +27,7 @@ Dibujar una página tiene dos partes. La interpretación (content streams, fuent
 - El reparto es solo para páginas muy largas. **Una página normal no gana nada con él**, y con un umbral de 3 s no crea ningún hilo.
 - Como mucho 8 workers, y nunca más que los núcleos disponibles menos uno. Con menos de 2 no se reparte.
 - Antes de arrancar se hace la cuenta de memoria: 256 MiB por worker más su superficie, sobre la memoria residente que ya ocupa el proceso. El tope es la cuarta parte de la memoria del equipo (`os.totalmem`), hasta 4 GiB. Si no caben todos, arrancan menos. Si se supera el tope durante la espera, se terminan.
-- Los ficheros de más de 256 MiB no se reparten, ni las páginas que a la hora de arrancar ya han descomprimido más de 32 MiB, contando las imágenes decodificadas enteras y las que se leen por filas: cada worker volvería a hacerlo.
+- Los ficheros de más de 256 MiB no se reparten, ni las páginas que a la hora de arrancar ya han descomprimido más de 32 MiB, contando las imágenes decodificadas enteras, las que se leen por filas y las mallas que se leen a trozos: cada worker volvería a hacerlo.
 - Se piden como mucho 8 workers, y un número que no sea entero no reparte.
 - Los presupuestos que duran lo que el documento no se reinician en los workers: cada uno recibe lo que le quedaba al hilo principal para conservar y descifrar al empezar la página, y cuántas fuentes tenía ya en la caché. El worker abre de cero, así que cobra todo lo que cobra el principal y además lo que este ya tenía cargado. Si se le deniega algo, o si sus fuentes sumadas a las del principal pasan del tope de 1024, falla y la página la termina el principal. Un documento que esté cerca de esos topes pierde el reparto.
 - Lo que gastan los workers no se descuenta del documento, porque se libera con ellos. Tras una página repartida, la siguiente dispone de más presupuesto que con un solo núcleo. Si el documento roza esos topes, puede conservar fuentes que en serie se habrían sustituido: sale igual que si se hubiera dibujado sin pasar antes por la página repartida. El resultado ya dependía del orden de las páginas.
@@ -90,5 +90,5 @@ Medidas con un umbral de 150 ms y 3 workers en un Apple M4 (4 núcleos de rendim
 - Mientras espera, el hilo principal no atiende eventos.
 - Un proceso que solo dibuja páginas de menos de 3 s no crea ningún hilo de dibujo.
 - Todo bucle nuevo que escriba píxeles en una superficie alineada con la página puede saltarse las filas ajenas con `paintsRow`. Si no lo hace, el dibujo sigue siendo correcto y solo se pierde velocidad.
-- Siguen haciéndose en todos los hilos la interpretación, la decodificación de imágenes, las máscaras de recorte, los mosaicos y las mallas.
+- Siguen haciéndose en todos los hilos la interpretación, la decodificación de imágenes, las máscaras de recorte, los mosaicos y las mallas. De las mallas que se leen a trozos, cada worker lee todos los triángulos pero solo calcula los píxeles de sus franjas.
 - El binario crece unos 2 MB por el segundo punto de entrada.

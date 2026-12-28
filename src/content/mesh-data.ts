@@ -6,7 +6,24 @@ export type MeshFormat = {
   readonly decode: Float64Array;
 };
 
-export type MeshGeometry =
+export type MeshBytes = {
+  read(target: Uint8Array): number;
+  close(): void;
+  fault(): string | undefined;
+  report(message: string): void;
+};
+
+export type StreamedMesh = {
+  readonly kind: 'streamed';
+  readonly type: 4 | 5 | 6 | 7;
+  readonly components: number;
+  readonly format: MeshFormat;
+  readonly verticesPerRow: number;
+  readonly palette: Float64Array | undefined;
+  open(): MeshBytes;
+};
+
+export type StoredMeshGeometry =
   | {
       readonly kind: 'triangles';
       readonly components: number;
@@ -22,10 +39,15 @@ export type MeshGeometry =
       readonly count: number;
     };
 
+export type MeshGeometry = StoredMeshGeometry | StreamedMesh;
+
 export type ParsedMesh = {
   readonly geometry: MeshGeometry;
   readonly problem: string | undefined;
+  readonly limited?: boolean;
 };
+
+export type StoredMesh = ParsedMesh & { readonly geometry: StoredMeshGeometry };
 
 export const TRUNCATED_MESH = 'Los datos de la malla están truncados';
 export const INVALID_MESH_FLAG = 'La malla tiene un flag no válido';
@@ -40,6 +62,10 @@ export class MeshBitReader {
 
   remainingBits(): number {
     return this.data.length * 8 - this.position;
+  }
+
+  seek(byte: number): void {
+    this.position = byte * 8;
   }
 
   align(): void {
@@ -71,6 +97,13 @@ export class MeshBitReader {
 
   private read(width: number): number {
     let value = 0;
+    if (width % 8 === 0 && this.position % 8 === 0) {
+      const end = this.position + width;
+      for (let at = this.position / 8; at < end / 8; at++)
+        value = value * 256 + (this.data[at] ?? 0);
+      this.position = end;
+      return value;
+    }
     let left = width;
     while (left > 0) {
       const used = this.position % 8;

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { Surface } from '../src/raster/surface.ts';
+import { encodeLzw } from './filter-fixtures.ts';
 import {
   bytesOf,
   meshDictionary,
@@ -22,6 +23,8 @@ function rgbAt(surface: Surface, x: number, y: number): number[] {
   return [...surface.pixels.subarray(offset, offset + 3)];
 }
 
+const LZW = { Filter: '/LZWDecode' };
+
 const TRIANGLE = [
   vertex(0, [10, 10], [255, 0, 0]),
   vertex(0, [90, 10], [255, 0, 0]),
@@ -40,11 +43,14 @@ test('una malla con parámetros no válidos cuesta solo esa malla', () => {
   expect(rgbAt(result.surface, 50, 50)).toEqual([255, 255, 255]);
 });
 
-test('un número de parches por encima del tope dibuja los admitidos y lo anota', () => {
+test('un número de parches por encima del tope que no se lee a trozos dibuja los admitidos', () => {
   const tiny = patch(0, rectangleBoundary(1, 1, 0), UV_COLORS);
   const records = [patch(0, rectangleBoundary(10, 10, 27), UV_COLORS)];
   for (let index = 0; index < 16_384; index++) records.push(tiny);
-  const result = renderMesh({ dictionary: meshDictionary(6), data: packRecords(records) });
+  const result = renderMesh({
+    dictionary: meshDictionary(6, LZW),
+    data: encodeLzw(packRecords(records)),
+  });
   expect(result.problemCount).toBe(1);
   expect(result.problems[0]).toContain('tope');
   const [red = 0, green = 0] = rgbAt(result.surface, 30, 70);
@@ -52,11 +58,14 @@ test('un número de parches por encima del tope dibuja los admitidos y lo anota'
   expect(Math.abs(green - 65)).toBeLessThanOrEqual(6);
 });
 
-test('un número de vértices por encima del tope dibuja los admitidos y lo anota', () => {
+test('un número de vértices por encima del tope que no se lee a trozos dibuja los admitidos', () => {
   const records = [...TRIANGLE];
   const filler = vertex(0, [1, 1], [0, 0, 0]);
   for (let index = 0; index < 1 << 18; index++) records.push(filler);
-  const result = renderMesh({ dictionary: meshDictionary(4), data: packRecords(records) });
+  const result = renderMesh({
+    dictionary: meshDictionary(4, LZW),
+    data: encodeLzw(packRecords(records)),
+  });
   expect(result.problemCount).toBe(1);
   expect(result.problems[0]).toContain('tope');
   expect(rgbAt(result.surface, 30, 30)).toEqual([255, 0, 0]);

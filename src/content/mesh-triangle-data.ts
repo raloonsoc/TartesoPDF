@@ -2,7 +2,7 @@ import {
   INVALID_MESH_FLAG,
   MeshBitReader,
   type MeshFormat,
-  type ParsedMesh,
+  type StoredMesh,
   TRUNCATED_MESH,
 } from './mesh-data.ts';
 
@@ -10,7 +10,7 @@ export const MAX_MESH_VERTICES = 1 << 18;
 
 const VERTEX_LIMIT = `La malla supera el tope de ${MAX_MESH_VERTICES} vértices`;
 
-export function parseFreeFormMesh(data: Uint8Array, format: MeshFormat): ParsedMesh {
+export function parseFreeFormMesh(data: Uint8Array, format: MeshFormat): StoredMesh {
   const { components } = format;
   const vertexBits =
     format.bitsPerFlag + 2 * format.bitsPerCoordinate + components * format.bitsPerComponent;
@@ -70,14 +70,14 @@ export function parseFreeFormMesh(data: Uint8Array, format: MeshFormat): ParsedM
     values: values.slice(0, count * components),
     indices: indices.slice(0, used),
   };
-  return { geometry, problem };
+  return { geometry, problem, limited: problem === VERTEX_LIMIT };
 }
 
 export function parseLatticeMesh(
   data: Uint8Array,
   format: MeshFormat,
   verticesPerRow: number,
-): ParsedMesh {
+): StoredMesh {
   const { components } = format;
   const vertexBits = 2 * format.bitsPerCoordinate + components * format.bitsPerComponent;
   const vertexBytes = Math.ceil(vertexBits / 8);
@@ -117,5 +117,5 @@ export function parseLatticeMesh(
     values: values.slice(0, drawn * components),
     indices,
   };
-  return { geometry, problem };
+  return { geometry, problem, limited };
 }

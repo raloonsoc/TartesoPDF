@@ -173,6 +173,10 @@ export class CosDocument {
     this.opening = false;
   }
 
+  get decryptsCryptFilter(): boolean {
+    return this.encryption !== undefined;
+  }
+
   chargeWork(units: number): void {
     this.pageBudget?.chargeWork(units);
   }
