@@ -5,7 +5,7 @@ import { buildClassicPdf, type PdfFixture } from './pdf-builder.ts';
 const encoder = new TextEncoder();
 const D65 = '/WhitePoint [0.9505 1 1.089]';
 const WHITE = [255, 255, 255];
-const RED = [255, 0, 0];
+const CMYK_RED = renderPixel('0 1 1 0 k 0 0 40 40 re f', '<< >>').color;
 
 function renderPixel(
   content: string,
@@ -35,8 +35,13 @@ const spot = '<< /FunctionType 2 /Domain [0 1] /N 1 /C0 [0 0 0 0] /C1 [0 1 1 0] 
 
 test.each([
   { name: 'Lab', space: `[/Lab << ${D65} >>]`, color: '50 40 30', expected: [191, 88, 70] },
-  { name: 'Separation', space: `[/Separation /R /DeviceCMYK ${spot}]`, color: '1', expected: RED },
-  { name: 'DeviceN', space: `[/DeviceN [/R] /DeviceCMYK ${spot}]`, color: '1', expected: RED },
+  {
+    name: 'Separation',
+    space: `[/Separation /R /DeviceCMYK ${spot}]`,
+    color: '1',
+    expected: CMYK_RED,
+  },
+  { name: 'DeviceN', space: `[/DeviceN [/R] /DeviceCMYK ${spot}]`, color: '1', expected: CMYK_RED },
   { name: 'None', space: `[/Separation /None /DeviceCMYK ${spot}]`, color: '1', expected: WHITE },
 ])('un sombreado en $name da el color calculado', ({ space, color, expected }) => {
   const result = renderPixel('/S sh', axial(space, color));

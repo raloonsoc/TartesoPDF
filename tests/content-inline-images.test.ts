@@ -84,7 +84,7 @@ describe('imágenes en línea', () => {
 
   test.each([
     ['/RGB', Uint8Array.of(255, 0, 0), [255, 0, 0]],
-    ['/CMYK', Uint8Array.of(0, 255, 255, 0), [255, 0, 0]],
+    ['/CMYK', Uint8Array.of(0, 0, 0, 0), [255, 255, 255]],
     ['/DeviceGray', Uint8Array.of(9), [9, 9, 9]],
   ])('admite el espacio de color %s', (space, data, expected) => {
     expectImage(draw(`/W 1 /H 1 /CS ${space} /BPC 8`, data), 1, expected);

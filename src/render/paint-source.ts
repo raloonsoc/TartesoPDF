@@ -151,7 +151,8 @@ function createTilingPixelSource(
   const pixels = width * height;
   const resources = pattern.resources ?? pattern.runtime.fallbackResources;
   const resourceKey = resources === undefined ? 0 : resourceId(cache, resources);
-  const key = tileKey(width, height, source.baseColor, resourceKey);
+  const inks = pattern.directCmyk ? 'directo' : 'imprenta';
+  const key = `${tileKey(width, height, source.baseColor, resourceKey)} ${inks}`;
   let tiles = cache.tiles.get(pattern.object);
   let tile = tiles?.get(key);
   const fitsTile =

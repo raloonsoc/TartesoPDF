@@ -1,10 +1,13 @@
 import { ImageError } from '../images/image-error.ts';
+import { writeCmykRgb, writeCmykRow } from './device-cmyk.ts';
 import type { ComponentRows } from './image-component-rows.ts';
 import type { ImageMaskSet } from './image-mask.ts';
 
 const MAX_COMPONENT_VALUE = 255;
 const CHANNELS = 3;
 const RGBA_CHANNELS = 4;
+const CMYK_COMPONENTS = 4;
+const converted = new Float64Array(CHANNELS);
 
 export type DeviceKind = 'gray' | 'rgb' | 'cmyk';
 
@@ -26,6 +29,10 @@ export function createRgbRows(
         return { done: false, value: row.subarray(0, width * CHANNELS) };
       }
       const output = new Uint8Array(width * CHANNELS);
+      if (space === 'cmyk' && components === CMYK_COMPONENTS) {
+        writeCmykRow(row, output, width);
+        return { done: false, value: output };
+      }
       for (let x = 0; x < width; x++) {
         const source = x * components;
         const destination = x * CHANNELS;
@@ -39,16 +46,9 @@ export function createRgbRows(
         const red = (row[source] ?? 0) / MAX_COMPONENT_VALUE;
         const green = (row[source + 1] ?? 0) / MAX_COMPONENT_VALUE;
         const blue = (row[source + 2] ?? 0) / MAX_COMPONENT_VALUE;
-        if (space === 'rgb') {
-          output[destination] = toByte(red);
-          output[destination + 1] = toByte(green);
-          output[destination + 2] = toByte(blue);
-          continue;
-        }
-        const black = (row[source + 3] ?? 0) / MAX_COMPONENT_VALUE;
-        output[destination] = toByte(1 - Math.min(1, red + black));
-        output[destination + 1] = toByte(1 - Math.min(1, green + black));
-        output[destination + 2] = toByte(1 - Math.min(1, blue + black));
+        output[destination] = toByte(red);
+        output[destination + 1] = toByte(green);
+        output[destination + 2] = toByte(blue);
       }
       return { done: false, value: output };
     },
@@ -104,9 +104,10 @@ export function createMaskedRows(
           const magenta = normalizedComponent(row, source, 1, matte, alpha);
           const yellow = normalizedComponent(row, source, 2, matte, alpha);
           const black = normalizedComponent(row, source, 3, matte, alpha);
-          red = 1 - Math.min(1, cyan + black);
-          green = 1 - Math.min(1, magenta + black);
-          blue = 1 - Math.min(1, yellow + black);
+          writeCmykRgb(cyan, magenta, yellow, black, converted);
+          red = converted[0] ?? 0;
+          green = converted[1] ?? 0;
+          blue = converted[2] ?? 0;
         }
         output[destination] = toByte(red * alpha);
         output[destination + 1] = toByte(green * alpha);

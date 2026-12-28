@@ -182,5 +182,7 @@ test('Do con una imagen CMYK y Decode invertido se convierte a RGB', () => {
   });
   expect(report.problemCount).toBe(0);
   const row = recording.images[0]?.image.rows().next();
-  expect([...(row?.value ?? [])]).toEqual([255, 255, 255, 0, 255, 255]);
+  const pixels = [...(row?.value ?? [])];
+  const cyan = interpretContent({ contents: '1 0 0 0 k 0 0 1 1 re f' }).recording.fills[0]?.color;
+  expect(pixels).toEqual([255, 255, 255, cyan?.red, cyan?.green, cyan?.blue]);
 });

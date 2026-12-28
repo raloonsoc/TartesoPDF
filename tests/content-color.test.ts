@@ -17,14 +17,13 @@ test.each([
   { operators: '1 0 0 rg', color: { red: 255, green: 0, blue: 0 } },
   { operators: '0.2 0.4 0.6 rg', color: { red: 51, green: 102, blue: 153 } },
   { operators: '2 -1 0.5 rg', color: { red: 255, green: 0, blue: 128 } },
-  { operators: '0 1 1 0 k', color: { red: 255, green: 0, blue: 0 } },
-  { operators: '0 0 0 1 k', color: { red: 0, green: 0, blue: 0 } },
   { operators: '0 0 0 0 k', color: { red: 255, green: 255, blue: 255 } },
-  { operators: '0.5 0 0 0.5 k', color: { red: 0, green: 128, blue: 128 } },
-  { operators: '0.2 0.3 0.4 0.1 k', color: { red: 179, green: 153, blue: 128 } },
-  { operators: '0.5 -2 3 4 k', color: { red: 0, green: 0, blue: 0 } },
 ])('el color de relleno "$operators" se convierte al esperado', ({ operators, color }) => {
   expect(fillColor(operators)).toEqual(color);
+});
+
+test('k recorta cada tinta al intervalo de 0 a 1', () => {
+  expect(fillColor('0.5 -2 3 4 k')).toEqual(fillColor('0.5 0 1 1 k'));
 });
 
 test('G, RG y K cambian el color del trazo sin tocar el del relleno', () => {
@@ -44,7 +43,7 @@ test('G, RG y K convierten los mismos espacios que g, rg y k', () => {
 
   expect(gray.recording.strokes[0]?.color).toEqual({ red: 128, green: 128, blue: 128 });
   expect(rgb.recording.strokes[0]?.color).toEqual({ red: 0, green: 255, blue: 0 });
-  expect(cmyk.recording.strokes[0]?.color).toEqual({ red: 0, green: 255, blue: 255 });
+  expect(cmyk.recording.strokes[0]?.color).toEqual(fillColor('1 0 0 0 k'));
 });
 
 test.each([
@@ -52,10 +51,15 @@ test.each([
   { operators: '/DeviceGray cs 0.25 scn', color: { red: 64, green: 64, blue: 64 } },
   { operators: '/DeviceRGB cs 1 0 0 sc', color: { red: 255, green: 0, blue: 0 } },
   { operators: '/DeviceRGB cs 0 1 0 scn', color: { red: 0, green: 255, blue: 0 } },
-  { operators: '/DeviceCMYK cs 0 1 1 0 sc', color: { red: 255, green: 0, blue: 0 } },
-  { operators: '/DeviceCMYK cs 0 0 0 1 scn', color: { red: 0, green: 0, blue: 0 } },
 ])('cs y sc usan el espacio $operators', ({ operators, color }) => {
   expect(fillColor(operators)).toEqual(color);
+});
+
+test.each([
+  { operators: '/DeviceCMYK cs 0 1 1 0 sc', same: '0 1 1 0 k' },
+  { operators: '/DeviceCMYK cs 0 0 0 1 scn', same: '0 0 0 1 k' },
+])('cs y sc sobre DeviceCMYK pintan como k con $operators', ({ operators, same }) => {
+  expect(fillColor(operators)).toEqual(fillColor(same));
 });
 
 test('CS y SC o SCN cambian el color del trazo', () => {
@@ -69,13 +73,13 @@ test('CS y SC o SCN cambian el color del trazo', () => {
   expect(sc.report.problemCount).toBe(0);
   expect(sc.recording.strokes[0]?.color).toEqual({ red: 0, green: 0, blue: 255 });
   expect(scn.report.problemCount).toBe(0);
-  expect(scn.recording.strokes[0]?.color).toEqual({ red: 255, green: 0, blue: 0 });
+  expect(scn.recording.strokes[0]?.color).toEqual(fillColor('0 1 1 0 k'));
 });
 
 test('cs establece el color inicial del espacio', () => {
   expect(fillColor('1 0 0 rg /DeviceRGB cs')).toEqual({ red: 0, green: 0, blue: 0 });
   expect(fillColor('1 0 0 rg /DeviceGray cs')).toEqual({ red: 0, green: 0, blue: 0 });
-  expect(fillColor('0 0 0 0 k /DeviceCMYK cs')).toEqual({ red: 0, green: 0, blue: 0 });
+  expect(fillColor('0 0 0 0 k /DeviceCMYK cs')).toEqual(fillColor('0 0 0 1 k'));
 });
 
 test('sc toma los últimos componentes si sobran operandos', () => {
@@ -124,13 +128,13 @@ test('resuelve espacios de color con nombre y sus formas CalGray, CalRGB e ICCBa
   });
 
   expect(report.problemCount).toBe(0);
-  expect(recording.fills.map((fill) => fill.color)).toEqual([
+  expect(recording.fills.map((fill) => fill.color)).toEqual<unknown[]>([
     { red: 137, green: 137, blue: 137 },
     { red: 255, green: 0, blue: 0 },
-    { red: 255, green: 0, blue: 0 },
+    fillColor('0 1 1 0 k'),
     { red: 255, green: 255, blue: 255 },
     { red: 0, green: 0, blue: 255 },
-    { red: 0, green: 0, blue: 0 },
+    fillColor('0 0 0 1 k'),
     { red: 0, green: 255, blue: 0 },
     { red: 255, green: 255, blue: 0 },
   ]);

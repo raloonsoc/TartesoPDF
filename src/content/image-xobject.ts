@@ -213,6 +213,7 @@ function requireSpace(
 
 function deviceKind(declared: ColorSpace): DeviceKind | undefined {
   const space = withoutIccIdentity(declared);
-  if (space.kind === 'gray' || space.kind === 'rgb' || space.kind === 'cmyk') return space.kind;
+  if (space.kind === 'gray' || space.kind === 'rgb') return space.kind;
+  if (space.kind === 'cmyk' && !space.direct) return space.kind;
   return undefined;
 }

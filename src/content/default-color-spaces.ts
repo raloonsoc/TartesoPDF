@@ -5,11 +5,12 @@ import {
   DEVICE_CMYK,
   DEVICE_GRAY,
   DEVICE_RGB,
+  DIRECT_CMYK,
   initialColor,
 } from './color-space.ts';
 import { resolveColorSpace } from './color-space-parse.ts';
 import type { GraphicsState } from './graphics-state.ts';
-import { pageScope } from './page-scope.ts';
+import { pageScope, usesDirectCmyk } from './page-scope.ts';
 
 export type DeviceName = 'DeviceGray' | 'DeviceRGB' | 'DeviceCMYK';
 
@@ -28,7 +29,8 @@ export function selectedDeviceSpace(
   resources: PdfDictionary | undefined,
   name: DeviceName,
 ): ColorSpace {
-  if (resources === undefined) return DEVICES[name];
+  const device = name === 'DeviceCMYK' && usesDirectCmyk(document) ? DIRECT_CMYK : DEVICES[name];
+  if (resources === undefined) return device;
   const scope = pageScope(document);
   let cache = caches.get(scope);
   if (cache === undefined) {
@@ -43,7 +45,7 @@ export function selectedDeviceSpace(
   let space = spaces[name];
   if (space === undefined) {
     const resolution = resolveColorSpace(document, resources, { kind: 'name', value: name });
-    space = resolution.kind === 'supported' ? resolution.space : DEVICES[name];
+    space = resolution.kind === 'supported' ? resolution.space : device;
     spaces[name] = space;
   }
   return space;
