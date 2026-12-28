@@ -65,6 +65,7 @@ export type PageLayout = {
 export type PageLayoutOptions = {
   readonly maxSearchChars?: number;
   readonly maxColumns?: number;
+  readonly search?: boolean;
 };
 
 export type SearchMatch = {
@@ -123,6 +124,7 @@ const MIN_LINE_HEIGHT = 4;
 const MAX_BOX_HEIGHT = 512;
 const MAX_HEIGHT_WIDTH_FACTOR = 16;
 const DESCENDER_FACTOR = 0.18;
+const MIN_COLUMN_LINES = 2;
 const MAX_MATCHES_PER_PAGE = 500;
 const MAX_COLUMNS = 64;
 const DEFAULT_MAX_SEARCH_CHARS = 100_000;
@@ -351,6 +353,94 @@ function hasSpaceBefore(
   return gap > threshold;
 }
 
+type CoverageEvent = {
+  readonly x: number;
+  readonly delta: number;
+};
+
+function lineRunEvents(line: WorkingLine, minGap: number, events: CoverageEvent[]): void {
+  let runStart: number | undefined;
+  let runEnd = Number.NEGATIVE_INFINITY;
+  for (const glyph of line.glyphs) {
+    const start = glyph.along;
+    const end = glyph.along + glyph.width;
+    if (runStart === undefined) {
+      runStart = start;
+      runEnd = end;
+    } else if (start - runEnd > minGap) {
+      if (runEnd > runStart) {
+        events.push({ x: runStart, delta: 1 });
+        events.push({ x: runEnd, delta: -1 });
+      }
+      runStart = start;
+      runEnd = end;
+    } else if (end > runEnd) {
+      runEnd = end;
+    }
+  }
+  if (runStart !== undefined && runEnd > runStart) {
+    events.push({ x: runStart, delta: 1 });
+    events.push({ x: runEnd, delta: -1 });
+  }
+}
+
+function findLineSupportCuts(
+  lines: readonly WorkingLine[],
+  minGap: number,
+  maxCuts: number,
+): number[] {
+  if (lines.length < MIN_COLUMN_LINES || maxCuts <= 0) return [];
+  const events: CoverageEvent[] = [];
+  for (const line of lines) lineRunEvents(line, minGap, events);
+  if (events.length === 0) return [];
+  events.sort((a, b) => a.x - b.x);
+  const segments: { readonly start: number; readonly end: number; readonly coverage: number }[] =
+    [];
+  let coverage = 0;
+  let index = 0;
+  let position = events[0]?.x ?? 0;
+  while (index < events.length) {
+    const x = events[index]?.x ?? position;
+    if (x > position) segments.push({ start: position, end: x, coverage });
+    while (index < events.length && (events[index]?.x ?? Number.NaN) === x) {
+      coverage += events[index]?.delta ?? 0;
+      index += 1;
+    }
+    position = x;
+  }
+  const cuts: number[] = [];
+  let segmentIndex = 0;
+  while (segmentIndex < segments.length) {
+    const segment = segments[segmentIndex];
+    if (segment === undefined || segment.coverage >= MIN_COLUMN_LINES) break;
+    segmentIndex += 1;
+  }
+  while (segmentIndex < segments.length) {
+    let next = segmentIndex + 1;
+    while (next < segments.length) {
+      const segment = segments[next];
+      if (segment === undefined || segment.coverage < MIN_COLUMN_LINES) break;
+      next += 1;
+    }
+    let lowEnd = next;
+    while (lowEnd < segments.length) {
+      const segment = segments[lowEnd];
+      if (segment === undefined || segment.coverage >= MIN_COLUMN_LINES) break;
+      lowEnd += 1;
+    }
+    if (lowEnd < segments.length) {
+      const first = segments[next];
+      const last = segments[lowEnd - 1];
+      if (first !== undefined && last !== undefined && last.end - first.start >= minGap) {
+        cuts.push((first.start + last.end) / 2);
+        if (cuts.length >= maxCuts) break;
+      }
+    }
+    segmentIndex = lowEnd;
+  }
+  return cuts;
+}
+
 function buildBlocks(
   working: readonly WorkingGlyph[],
   allLines: readonly WorkingLine[],
@@ -374,18 +464,37 @@ function buildBlocks(
   const overallSpan = overallRight - overallLeft;
   const spanningLines: WorkingLine[] = [];
   const bodyGlyphs: WorkingGlyph[] = [];
-  for (const line of allLines) {
-    const bounds = lineBounds(line);
-    const lineSpan = bounds.right - bounds.left;
-    const continuous = !lineHasInternalGap(line, minGap);
-    const spansBoth = continuous && lineSpan >= overallSpan * SPANNING_LINE_RATIO;
-    if (spansBoth && line.glyphs.length >= 2) {
-      spanningLines.push(line);
-    } else {
-      for (const glyph of line.glyphs) bodyGlyphs.push(glyph);
+  const maxCuts = Math.max(0, maxColumns - 1);
+  const supportCuts = findLineSupportCuts(allLines, minGap, maxCuts);
+  let cuts: number[];
+  if (supportCuts.length > 0) {
+    cuts = supportCuts;
+    for (const line of allLines) {
+      const bounds = lineBounds(line);
+      const continuous = !lineHasInternalGap(line, minGap);
+      const cutIndex = lowerBound(cuts, bounds.left);
+      const cut = cuts[cutIndex];
+      const crosses = cut !== undefined && cut <= bounds.right;
+      if (continuous && crosses) {
+        spanningLines.push(line);
+      } else {
+        for (const glyph of line.glyphs) bodyGlyphs.push(glyph);
+      }
     }
+  } else {
+    for (const line of allLines) {
+      const bounds = lineBounds(line);
+      const lineSpan = bounds.right - bounds.left;
+      const continuous = !lineHasInternalGap(line, minGap);
+      const spansBoth = continuous && lineSpan >= overallSpan * SPANNING_LINE_RATIO;
+      if (spansBoth && line.glyphs.length >= 2) {
+        spanningLines.push(line);
+      } else {
+        for (const glyph of line.glyphs) bodyGlyphs.push(glyph);
+      }
+    }
+    cuts = findColumnCuts(bodyGlyphs, minGap, maxCuts);
   }
-  const cuts = findColumnCuts(bodyGlyphs, minGap, Math.max(0, maxColumns - 1));
   if (cuts.length === 0) {
     return {
       blocks: [
@@ -433,10 +542,17 @@ function buildBlocks(
       lines: [line],
     });
   }
+  let columnTop = Number.NEGATIVE_INFINITY;
+  for (const block of blocks) {
+    if (block.kind === 'column') columnTop = Math.max(columnTop, block.top);
+  }
   blocks.sort((left, right) => {
-    if (Math.abs(right.top - left.top) > 0.0001) return right.top - left.top;
+    const leftTop = left.kind === 'column' ? columnTop : left.top;
+    const rightTop = right.kind === 'column' ? columnTop : right.top;
+    if (Math.abs(rightTop - leftTop) > 0.0001) return rightTop - leftTop;
     if (left.kind !== right.kind) return left.kind === 'full' ? -1 : 1;
     if (left.kind === 'column' && right.kind === 'column') {
+      if (Math.abs(left.left - right.left) > 0.0001) return left.left - right.left;
       return left.columnIndex - right.columnIndex;
     }
     return left.left - right.left;
@@ -478,14 +594,21 @@ function lineTokens(line: LayoutLine, budget: NormalizeBudget): NormalizedToken[
   );
 }
 
+export function buildSelectionLayout(
+  input: readonly PageGlyphInput[],
+  options: Omit<PageLayoutOptions, 'search'> = {},
+): PageLayout {
+  return buildPageLayout(input, { ...options, search: false });
+}
+
 export function buildPageLayout(
   input: readonly PageGlyphInput[],
   options: PageLayoutOptions = {},
 ): PageLayout {
-  const maxSearchChars = Math.max(
-    0,
-    Math.floor(options.maxSearchChars ?? DEFAULT_MAX_SEARCH_CHARS),
-  );
+  const includeSearch = options.search !== false;
+  const maxSearchChars = includeSearch
+    ? Math.max(0, Math.floor(options.maxSearchChars ?? DEFAULT_MAX_SEARCH_CHARS))
+    : 0;
   const maxColumns = Math.max(1, Math.floor(options.maxColumns ?? MAX_COLUMNS));
   const working = prepareGlyphs(input);
   const byAngle = new Map<number, WorkingGlyph[]>();
@@ -564,6 +687,16 @@ export function buildPageLayout(
         lineIndex += 1;
       }
     }
+  }
+  if (!includeSearch) {
+    return {
+      glyphs: layoutGlyphs,
+      lines,
+      columns,
+      searchText: '',
+      searchMap: [],
+      truncated: false,
+    };
   }
   const searchMap: (readonly GlyphCharRef[] | undefined)[] = [];
   let searchText = '';

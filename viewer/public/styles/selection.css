@@ -1,0 +1,75 @@
+.selection-highlights {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.selection-box {
+  position: absolute;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--bi-primary-500) 42%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--bi-primary-700) 28%, transparent);
+  mix-blend-mode: multiply;
+}
+
+.selection-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 54px;
+  z-index: 30;
+  display: flex;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 14px;
+  border: 1px solid var(--bi-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bi-surface) 96%, transparent);
+  color: var(--bi-text);
+  box-shadow: 0 10px 30px rgb(34 24 32 / 18%);
+  transform: translateX(-50%);
+  backdrop-filter: blur(10px);
+}
+
+.selection-bar-info {
+  font-size: 0.86rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.selection-copy {
+  padding: 7px 14px;
+  border: 1px solid var(--bi-primary);
+  border-radius: 999px;
+  background: var(--bi-primary);
+  color: var(--bi-on-primary);
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.selection-copy:hover {
+  border-color: var(--bi-primary-800);
+  background: var(--bi-primary-800);
+}
+
+.selection-copy:focus-visible {
+  outline: 2px solid var(--bi-focus);
+  outline-offset: 2px;
+}
+
+.selection-bar-hint {
+  padding-right: 4px;
+  color: var(--bi-text-muted);
+  font-size: 0.76rem;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .selection-copy {
+    transition: none;
+  }
+}
