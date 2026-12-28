@@ -1,13 +1,11 @@
 export type ViewerInputElements = {
   readonly fileInput: ViewerElement;
-  readonly dropzone: ViewerElement;
+  readonly app: ViewerElement;
   readonly stage: ViewerElement;
   readonly prevPage: ViewerElement;
   readonly nextPage: ViewerElement;
   readonly zoomOut: ViewerElement;
   readonly zoomIn: ViewerElement;
-  readonly zoomValue: ViewerElement;
-  readonly zoomFit: ViewerElement;
 };
 
 export type ViewerInputActions = {
@@ -15,7 +13,6 @@ export type ViewerInputActions = {
   zoomBy(factor: number, anchor?: { readonly clientX: number; readonly clientY: number }): void;
   resetZoom(): void;
   changePage(delta: number): void;
-  fitWidth(): void;
   scroll(): void;
   resize(): void;
 };
@@ -23,6 +20,10 @@ export type ViewerInputActions = {
 const RESIZE_DELAY_MS = 120;
 const ZOOM_STEP = 1.2;
 const WHEEL_ZOOM_FACTOR = 0.002;
+
+function carriesFiles(event: ViewerEvent): boolean {
+  return event.dataTransfer?.types.includes('Files') === true;
+}
 
 export function bindViewerInput(elements: ViewerInputElements, actions: ViewerInputActions): void {
   let scrollFrame = 0;
@@ -37,8 +38,6 @@ export function bindViewerInput(elements: ViewerInputElements, actions: ViewerIn
   elements.nextPage.addEventListener('click', () => actions.changePage(1));
   elements.zoomOut.addEventListener('click', () => actions.zoomBy(1 / ZOOM_STEP));
   elements.zoomIn.addEventListener('click', () => actions.zoomBy(ZOOM_STEP));
-  elements.zoomValue.addEventListener('click', () => actions.resetZoom());
-  elements.zoomFit.addEventListener('click', () => actions.fitWidth());
 
   elements.stage.addEventListener(
     'scroll',
@@ -63,17 +62,18 @@ export function bindViewerInput(elements: ViewerInputElements, actions: ViewerIn
     { passive: false },
   );
 
-  elements.stage.addEventListener('dragover', (event) => {
+  document.addEventListener('dragover', (event) => {
+    if (!carriesFiles(event)) return;
     event.preventDefault();
-    elements.dropzone.classList.add('is-dragging');
+    elements.app.classList.add('is-dragging');
   });
-  elements.stage.addEventListener('dragleave', (event) => {
-    event.preventDefault();
-    elements.dropzone.classList.remove('is-dragging');
+  document.addEventListener('dragleave', (event) => {
+    if (event.relatedTarget === null) elements.app.classList.remove('is-dragging');
   });
-  elements.stage.addEventListener('drop', (event) => {
+  document.addEventListener('drop', (event) => {
+    if (!carriesFiles(event)) return;
     event.preventDefault();
-    elements.dropzone.classList.remove('is-dragging');
+    elements.app.classList.remove('is-dragging');
     const file = event.dataTransfer?.files.item(0) ?? null;
     if (file !== null) actions.openFile(file);
   });

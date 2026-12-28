@@ -1,4 +1,5 @@
 import { type Viewer, whenViewerReady } from './app.ts';
+import { needElement } from './dom.ts';
 import {
   activateLink,
   type LinkDestination,
@@ -6,30 +7,22 @@ import {
   type LinkPoint,
   type LinkTarget,
   linkDisplayRect,
-  type OutlineEntryData,
   openExternalUrl,
   type PageLinksPayload,
   parseOutlinePayload,
   parsePageLinksPayload,
   planLinkAction,
 } from './links-model.ts';
+import { createOutlineView } from './outline-view.ts';
 import { displayPointToPage, type PageGeometry, pagePointToDisplay } from './page-geometry.ts';
 
-const MAX_RENDERED_OUTLINE = 2000;
 const MAX_PAGE_LINKS = 64;
 const TOAST_DURATION_MS = 2800;
-const MAX_OUTLINE_TITLE = 1024;
 const DESTINATION_MARGIN = 24;
+const CURRENT_SECTION_MARGIN = 24;
 
 function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError';
-}
-
-function installStyles(): void {
-  const link = document.createElement('link');
-  link.setAttribute('rel', 'stylesheet');
-  link.setAttribute('href', '/styles/links.css');
-  document.body.appendChild(link);
 }
 
 async function responseError(response: Response): Promise<Error> {
@@ -198,43 +191,11 @@ export function applyLinkDestination(
 }
 
 function initLinks(viewer: Viewer): void {
-  installStyles();
-  const toolbar = document.querySelector('.toolbar');
-  if (toolbar === null) return;
-
-  const toggle = document.createElement('button');
-  toggle.className = 'button links-toggle';
-  toggle.setAttribute('type', 'button');
-  toggle.setAttribute('aria-expanded', 'false');
-  toggle.setAttribute('aria-controls', 'outline-panel');
-  toggle.textContent = 'Índice';
-  toggle.hidden = true;
-  toolbar.appendChild(toggle);
-
-  const panel = document.createElement('aside');
-  panel.className = 'outline-panel';
-  panel.setAttribute('id', 'outline-panel');
-  panel.setAttribute('aria-label', 'Índice del documento');
-  panel.hidden = true;
-  const panelHeader = document.createElement('header');
-  panelHeader.className = 'outline-header';
-  const heading = document.createElement('h2');
-  heading.textContent = 'Índice';
-  const close = document.createElement('button');
-  close.className = 'outline-close';
-  close.setAttribute('type', 'button');
-  close.setAttribute('aria-label', 'Cerrar índice');
-  close.textContent = '×';
-  panelHeader.append(heading, close);
-  const nav = document.createElement('nav');
-  nav.className = 'outline-nav';
-  nav.setAttribute('aria-label', 'Secciones del documento');
-  const outlineStatus = document.createElement('p');
-  outlineStatus.className = 'outline-status';
-  outlineStatus.setAttribute('role', 'status');
-  outlineStatus.setAttribute('aria-live', 'polite');
-  panel.append(panelHeader, nav, outlineStatus);
-  document.body.appendChild(panel);
+  const reading = needElement('reading');
+  const outlineView = createOutlineView(
+    { nav: needElement('outline-nav'), status: needElement('outline-status') },
+    navigateTo,
+  );
 
   const backdrop = document.createElement('div');
   backdrop.className = 'link-dialog-backdrop';
@@ -273,14 +234,10 @@ function initLinks(viewer: Viewer): void {
   toast.setAttribute('role', 'status');
   toast.setAttribute('aria-live', 'polite');
   toast.hidden = true;
-  document.body.appendChild(toast);
+  reading.appendChild(toast);
 
   let docToken = 0;
   let activeDocumentId = '';
-  let outline: readonly OutlineEntryData[] = [];
-  let outlineTruncated = false;
-  let outlineLoading = false;
-  let outlineError = '';
   let outlineController: AbortController | undefined;
   let pageLinksController: AbortController | undefined;
   let confirmationUrl = '';
@@ -302,12 +259,6 @@ function initLinks(viewer: Viewer): void {
     }, TOAST_DURATION_MS);
   }
 
-  function openPanel(open: boolean): void {
-    panel.hidden = !open;
-    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-    toggle.classList.toggle('is-open', open);
-  }
-
   function closeConfirmation(): void {
     backdrop.hidden = true;
     confirmationUrl = '';
@@ -322,7 +273,7 @@ function initLinks(viewer: Viewer): void {
 
   function applyDestination(destination: LinkDestination): void {
     applyLinkDestination(viewer, destination);
-    if (window.innerWidth < 1080) openPanel(false);
+    viewer.panel.closeIfCovering();
   }
 
   function navigateTo(destination: LinkDestination): void {
@@ -340,7 +291,7 @@ function initLinks(viewer: Viewer): void {
     if (!viewer.hasPageGeometry(destination.pageIndex)) {
       pendingDestination = destination;
       viewer.scrollToPage(destination.pageIndex);
-      if (window.innerWidth < 1080) openPanel(false);
+      viewer.panel.closeIfCovering();
       return;
     }
     pendingDestination = undefined;
@@ -373,81 +324,28 @@ function initLinks(viewer: Viewer): void {
     if (plan.kind === 'ignored') showToast(plan.reason);
   }
 
-  function renderOutline(): void {
-    nav.textContent = '';
-    outlineStatus.hidden = true;
-    outlineStatus.textContent = '';
-    if (outlineLoading) {
-      outlineStatus.textContent = 'Cargando índice…';
-      outlineStatus.hidden = false;
-      return;
-    }
-    if (outlineError.length > 0) {
-      outlineStatus.textContent = outlineError;
-      outlineStatus.hidden = false;
-      return;
-    }
-    if (outline.length === 0) {
-      outlineStatus.textContent = outlineTruncated
-        ? 'El índice es demasiado grande para mostrarlo.'
-        : 'Este documento no tiene índice.';
-      outlineStatus.hidden = false;
-      return;
-    }
-    let rendered = 0;
-    let truncated = outlineTruncated;
-    const buildList = (entries: readonly OutlineEntryData[], depth: number): ViewerElement => {
-      const list = document.createElement('ul');
-      list.className = 'outline-list';
-      for (const entry of entries) {
-        if (rendered >= MAX_RENDERED_OUTLINE) {
-          truncated = true;
-          break;
-        }
-        rendered += 1;
-        const item = document.createElement('li');
-        item.className = 'outline-item';
-        const title = entry.title.slice(0, MAX_OUTLINE_TITLE).trim() || '(Sin título)';
-        const destination = entry.destination;
-        if (destination !== undefined) {
-          const button = document.createElement('button');
-          button.className = 'outline-link';
-          button.setAttribute('type', 'button');
-          button.textContent = title;
-          button.style.setProperty('--outline-depth', String(depth));
-          button.addEventListener('click', () => {
-            navigateTo(destination);
-          });
-          item.appendChild(button);
-        } else {
-          const label = document.createElement('span');
-          label.className = 'outline-label';
-          label.textContent = title;
-          label.style.setProperty('--outline-depth', String(depth));
-          item.appendChild(label);
-        }
-        if (entry.children.length > 0) {
-          item.appendChild(buildList(entry.children, depth + 1));
-        }
-        list.appendChild(item);
-      }
-      return list;
-    };
-    nav.appendChild(buildList(outline, 0));
-    if (truncated) {
-      outlineStatus.textContent = 'Se muestra solo una parte del índice.';
-      outlineStatus.hidden = false;
-    }
+  function measureOutline(): void {
+    const layout = viewer.getLayout();
+    outlineView.measure((destination) => {
+      const page = layout?.pages[destination.pageIndex];
+      if (page === undefined) return undefined;
+      if (destination.top === undefined) return page.top;
+      const left = destination.left ?? viewer.getPageGeometry(destination.pageIndex).cropBox.left;
+      const point = viewer.toPageCss(destination.pageIndex, left, destination.top);
+      return page.top + Math.max(0, point?.y ?? 0);
+    });
+    followOutline();
+  }
+
+  function followOutline(): void {
+    outlineView.follow(viewer.getStage().scrollTop + CURRENT_SECTION_MARGIN);
   }
 
   async function loadOutline(documentId: string, token: number): Promise<void> {
     outlineController?.abort();
     const controller = new AbortController();
     outlineController = controller;
-    outlineLoading = true;
-    outlineTruncated = false;
-    outlineError = '';
-    renderOutline();
+    outlineView.render({ kind: 'loading' });
     try {
       const response = await viewer.request(
         `/api/documents/${encodeURIComponent(documentId)}/outline`,
@@ -457,18 +355,11 @@ function initLinks(viewer: Viewer): void {
       const body: unknown = await response.json();
       if (token !== docToken || activeDocumentId !== documentId) return;
       const payload = parseOutlinePayload(body);
-      outline = payload.entries;
-      outlineTruncated = payload.truncated;
+      outlineView.render({ kind: 'ready', ...payload });
+      measureOutline();
     } catch (error) {
       if (isAbortError(error) || token !== docToken) return;
-      outline = [];
-      outlineTruncated = false;
-      outlineError = 'No se pudo leer el índice del documento.';
-    } finally {
-      if (token === docToken && activeDocumentId === documentId) {
-        outlineLoading = false;
-        renderOutline();
-      }
+      outlineView.render({ kind: 'failed' });
     }
   }
 
@@ -628,23 +519,15 @@ function initLinks(viewer: Viewer): void {
     mountedPages.clear();
     linksErrorShown = false;
     linksTruncatedShown = false;
-    outline = [];
-    outlineTruncated = false;
-    outlineLoading = false;
-    outlineError = '';
     pendingDestination = undefined;
     activeDocumentId = documentInfo?.id ?? '';
     closeConfirmation();
     if (documentInfo === undefined) {
-      toggle.hidden = true;
-      openPanel(false);
-      renderOutline();
+      outlineView.render({ kind: 'empty' });
       renderAllPageLinks();
       return;
     }
-    toggle.hidden = false;
     pageLinksController = new AbortController();
-    renderOutline();
     void loadOutline(documentInfo.id, token);
     for (const page of viewer.getVisiblePages()) {
       void ensurePageLinks(page).then((links) => {
@@ -654,12 +537,6 @@ function initLinks(viewer: Viewer): void {
     renderAllPageLinks();
   }
 
-  toggle.addEventListener('click', () => {
-    openPanel(panel.hidden);
-  });
-  close.addEventListener('click', () => {
-    openPanel(false);
-  });
   cancelButton.addEventListener('click', () => {
     closeConfirmation();
   });
@@ -691,8 +568,10 @@ function initLinks(viewer: Viewer): void {
   viewer.onPageUnmounted((page) => {
     mountedPages.delete(page);
   });
+  viewer.onScroll(followOutline);
   viewer.onLayout(() => {
     applyPendingDestination();
+    measureOutline();
     if (activeDocumentId.length > 0) {
       for (const page of viewer.getVisiblePages()) {
         void ensurePageLinks(page).then((links) => {

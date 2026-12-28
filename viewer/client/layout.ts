@@ -20,13 +20,21 @@ export type StripLayout = {
   readonly gap: number;
 };
 
+export type FitMode = 'width' | 'page' | 'none';
+
+export type Viewport = {
+  readonly width: number;
+  readonly height: number;
+};
+
 export const MIN_ZOOM = 0.25;
 export const MAX_ZOOM = 4;
 export const DEFAULT_ZOOM = 1;
 export const CSS_PX_PER_POINT = 96 / 72;
-export const PAGE_GAP = 18;
-export const STAGE_PADDING = 28;
+export const PAGE_GAP = 24;
+export const STAGE_PADDING = 24;
 export const PAGE_TOP_MARGIN = 16;
+const SCROLL_ROUNDING = 1;
 
 export function clampZoom(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_ZOOM;
@@ -66,13 +74,15 @@ export function fitPageZoom(
   return clampZoom(Math.min(availableWidth / baseWidth, availableHeight / baseHeight));
 }
 
-export function zoomForArrivedGeometry(
-  fitWidthMode: boolean,
-  viewportWidth: number,
-  pageWidthPoints: number,
+export function fitZoom(
+  mode: FitMode,
+  viewport: Viewport,
+  size: PageSize,
   currentZoom: number,
 ): number {
-  return fitWidthMode ? fitWidthZoom(viewportWidth, pageWidthPoints) : currentZoom;
+  if (mode === 'width') return fitWidthZoom(viewport.width, size.widthPoints);
+  if (mode === 'page') return fitPageZoom(viewport.width, viewport.height, size);
+  return currentZoom;
 }
 
 export function buildStripLayout(
@@ -165,7 +175,7 @@ export function currentPageForScroll(
 ): number {
   const pages = layout.pages;
   if (pages.length === 0) return 0;
-  const anchor = scrollTop + topMargin;
+  const anchor = scrollTop + topMargin + SCROLL_ROUNDING;
   let low = 0;
   let high = pages.length;
   while (low < high) {

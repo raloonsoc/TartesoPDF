@@ -4,6 +4,14 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 
 ## [Sin publicar]
 
+### Cambiado
+
+- El visor estrena interfaz: un panel lateral con la búsqueda y el índice, una sola barra de herramientas, pantalla de inicio propia, tema oscuro completo y las fuentes de la marca. El índice marca la sección que estás leyendo, el zoom tiene un menú con página completa y tamaños fijos, y puedes soltar un PDF en cualquier parte de la ventana.
+
+### Corregido
+
+- El visor indica la página correcta al saltar a ella; con algunos tamaños marcaba la anterior.
+
 ## [0.1.0] - 2026-12-28
 
 ### Añadido

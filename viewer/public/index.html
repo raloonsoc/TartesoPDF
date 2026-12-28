@@ -6,66 +6,105 @@
     <title>TartesoPDF · Lector local</title>
     <link rel="icon" href="/brand/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/brand/tokens.css" />
+    <link rel="stylesheet" href="/styles/fonts.css" />
     <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/styles/panel.css" />
+    <link rel="stylesheet" href="/styles/pages.css" />
+    <link rel="stylesheet" href="/styles/welcome.css" />
+    <link rel="stylesheet" href="/styles/search.css" />
+    <link rel="stylesheet" href="/styles/links.css" />
+    <link rel="stylesheet" href="/styles/selection.css" />
   </head>
   <body>
+    <svg class="icon-sheet" aria-hidden="true">
+      <symbol id="icon-panel" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M9 3v18" /></symbol>
+      <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.34-4.34" /></symbol>
+      <symbol id="icon-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" /></symbol>
+      <symbol id="icon-chevron-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6" /></symbol>
+      <symbol id="icon-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+      <symbol id="icon-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12" /></symbol>
+      <symbol id="icon-minus" viewBox="0 0 24 24"><path d="M5 12h14" /></symbol>
+      <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14" /></symbol>
+      <symbol id="icon-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
+      <symbol id="icon-folder" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" /></symbol>
+    </svg>
     <div id="app" class="app">
-      <header class="topbar">
-        <div class="brand">
-          <picture>
-            <source srcset="/brand/logo-dark.svg" media="(prefers-color-scheme: dark)" />
-            <img class="brand-logo" src="/brand/logo.svg" alt="TartesoPDF" />
-          </picture>
-          <span class="brand-badge">Lector local</span>
-        </div>
-        <div class="toolbar" role="toolbar" aria-label="Herramientas del documento">
-          <label class="button button-primary" for="file-input">Abrir PDF</label>
-          <input
-            id="file-input"
-            class="visually-hidden"
-            type="file"
-            accept="application/pdf,.pdf"
-          />
-          <div id="zoom-controls" class="toolbar-group" hidden>
-            <button id="zoom-out" class="button button-icon" type="button" aria-label="Reducir zoom" title="Reducir zoom">−</button>
-            <button id="zoom-value" class="zoom-value" type="button" title="Restablecer al 100 %">100 %</button>
-            <button id="zoom-in" class="button button-icon" type="button" aria-label="Aumentar zoom" title="Aumentar zoom">+</button>
-            <button id="zoom-fit" class="button" type="button" title="Ajustar la página a la anchura">Ajustar</button>
-          </div>
-          <div id="page-controls" class="toolbar-group" hidden>
-            <button id="prev-page" class="button" type="button">Anterior</button>
-            <span id="page-info" class="page-info" aria-live="polite">—</span>
-            <button id="next-page" class="button" type="button">Siguiente</button>
-          </div>
-        </div>
-      </header>
+      <input id="file-input" class="visually-hidden" type="file" accept="application/pdf,.pdf" tabindex="-1" aria-label="Elegir un PDF" />
 
-      <main id="stage" class="stage">
-        <div id="alert" class="alert" role="alert" hidden></div>
-        <section id="welcome" class="welcome">
-          <div class="welcome-card">
-            <img class="welcome-symbol" src="/brand/symbol.svg" alt="" aria-hidden="true" />
-            <p class="eyebrow">Tu lector de PDF de confianza</p>
-            <h1>Abre un documento y léelo en local</h1>
-            <p class="welcome-text">
-              El fichero se queda en este equipo: el motor lo dibuja aquí mismo, sin enviarlo a
-              ningún servidor externo.
-            </p>
-            <label class="dropzone" for="file-input" id="dropzone">
-              <strong>Arrastra un PDF aquí</strong>
-              <span>o pulsa para elegirlo desde tu equipo</span>
-            </label>
-          </div>
-        </section>
-        <div id="page-strip" class="page-strip" hidden></div>
+      <div id="alert" class="alert" role="alert" hidden>
+        <span id="alert-text"></span>
+        <button id="alert-close" class="icon-button" type="button" aria-label="Cerrar el aviso" title="Cerrar el aviso"><svg class="icon" aria-hidden="true"><use href="#icon-close" /></svg></button>
+      </div>
+
+      <main id="welcome" class="welcome">
+        <svg class="welcome-face" viewBox="16 2 85 97" aria-hidden="true"><path d="M34.67 69.62C38.78 72.419 43.65 73.767 48.79 73.957L47.93 77.63L48.64 81.9L49.98 88.31L50.51 81.72L49.62 77.63L50.598 73.976C56.006 73.895 61.15 72.555 65.46 69.62L65.46 79.41C65.46 84.75 70.27 87.95 78.28 91.42C69.38 95.96 59.59 97.66 50.07 97.66C40.54 97.66 30.75 95.96 21.85 91.42C29.86 87.95 34.67 84.75 34.67 79.41ZM44.28 2.87L57.81 2.87L65.82 10.88L65.82 36.87Q56.92 32.77 44.28 33.49ZM51.074 61.366C52.83 61.333 54.615 61.102 56.19 60.25C57.91 59.31 60.9 55.77 60.9 55.77C60.9 55.77 56.07 56.39 54.4 56.75C52.72 57.12 52.01 58.01 50.81 58.01C49.62 58.01 48.98 57.12 47.23 56.75C47.091 56.722 46.93 56.691 46.753 56.66L45.97 53.53L44.41 50.39L42.61 44.12L43.15 40.53L42.48 36.18L40.972 36.18C41.574 36.054 42.167 35.939 42.74 35.83C44.262 35.537 45.739 35.35 47.229 35.247C47.221 36.573 47.163 40.031 46.78 41.88C46.29 44.19 44.35 46.95 44.32 48.6C44.28 50.24 45.25 51.06 46.55 51.74C47.86 52.41 50.33 52.63 52.16 52.63C53.99 52.63 56.34 52.48 57.53 51.74C58.73 50.99 59.49 49.87 59.33 48.15C59.16 46.44 57.11 43.67 56.55 41.42C56.126 39.732 56.012 36.754 55.981 35.407C56.955 35.524 57.926 35.698 58.88 35.96C61.6 36.71 64.87 37.53 66.95 39.64C69.02 41.75 70.74 45.47 71.34 48.6C71.93 51.74 71.64 55.32 70.53 58.46C69.42 61.59 68.11 65.18 64.71 67.42C61.503 69.533 55.708 71.645 50.982 71.879L50.24 67.4L51.58 63.39ZM28.63 43.22C29.78 41.11 32.33 39.43 34.68 38.2C36.514 37.24 38.786 36.64 40.951 36.184L41.63 40.53L41.09 44.12L42.88 50.39L44.45 53.53L45.17 56.411C43.004 56.095 40.29 55.77 40.29 55.77C40.29 55.77 43.04 59.31 44.76 60.25C46.057 60.951 47.631 61.232 49.142 61.327L49.71 63.39L48.38 67.4L49.111 71.866C44.428 71.57 38.744 69.365 35.58 67.42C32.18 65.33 31.06 62.12 29.75 59.36C28.44 56.59 27.92 53.53 27.74 50.84C27.55 48.15 27.47 45.32 28.63 43.22ZM68.49 15.33L76.05 15.33L80.06 19.78L76.86 44.7L73.3 43.45L68.49 38.29ZM41.97 33.84L36.09 35.44L32.89 8.21L41.97 4.29ZM25.05 46.81C25.05 46.81 25.42 50.95 25.94 53.53C26.46 56.1 27.92 60.18 28.18 62.27C28.44 64.36 28.3 65.03 27.51 66.08C26.72 67.12 25.05 68.39 23.47 68.54C21.91 68.69 19.26 68.2 18.1 66.98C16.94 65.74 16.23 63.31 16.53 61.15C16.83 58.98 18.47 56.37 19.9 53.97C21.31 51.59 25.05 46.81 25.05 46.81ZM73.89 47.7C73.89 47.7 77.36 52.78 79.05 55.32C80.73 57.86 83.42 60.92 83.98 62.94C84.54 64.96 83.6 66.45 82.41 67.42C81.21 68.39 78.48 68.92 76.8 68.77C75.12 68.61 73.14 67.61 72.33 66.52C71.53 65.479 71.64 64.439 71.846 62.494C71.854 62.421 71.862 62.346 71.87 62.27C72.1 60.18 73.33 56.4 73.67 53.97C74.01 51.55 73.89 47.7 73.89 47.7ZM34.14 36.33L30.04 39L24.52 14.44L30.93 9.63ZM28.26 40.61L24.52 44.7L18.29 22.45L22.74 16.58ZM53.95 35.236C53.955 36.575 54.007 40.131 54.4 41.88C54.88 44.06 56.56 46.52 56.87 47.79C57.136 48.955 56.939 49.068 56.357 49.403C56.304 49.433 56.249 49.465 56.19 49.5C55.48 49.92 53.99 50.26 52.6 50.3C51.22 50.34 48.87 50.08 47.9 49.72C47.764 49.669 47.639 49.628 47.526 49.59C46.835 49.36 46.582 49.276 46.78 48.15C47.01 46.84 48.83 44.12 49.25 41.88C49.585 40.049 49.372 36.422 49.284 35.158C49.715 35.149 50.15 35.147 50.59 35.15C51.687 35.162 52.814 35.174 53.95 35.236Z" /></svg>
+        <img class="welcome-logo" src="/brand/logo-dark.svg" alt="TartesoPDF" />
+        <div class="welcome-text">
+          <h1>Abre un PDF</h1>
+          <p>Arrástralo a cualquier parte de la ventana o elígelo. El fichero no sale de este equipo.</p>
+          <button id="welcome-open" class="button button-stone" type="button">Elegir fichero</button>
+          <small id="welcome-status" role="status">PDF de hasta 64 MiB</small>
+        </div>
       </main>
 
-      <footer class="statusbar">
-        <span id="document-name" class="document-name">Ningún documento abierto</span>
-        <span id="status" class="status" role="status" aria-live="polite">
-          Elige un PDF para empezar
-        </span>
-      </footer>
+      <div id="reader" class="reader" hidden>
+        <aside id="panel" class="panel" aria-label="Navegación del documento">
+          <div class="panel-header">
+            <img src="/brand/logo-dark.svg" alt="TartesoPDF" />
+            <button id="panel-close" class="icon-button" type="button" aria-label="Ocultar el panel" title="Ocultar el panel"><svg class="icon" aria-hidden="true"><use href="#icon-chevron-left" /></svg></button>
+          </div>
+          <search>
+            <label class="search-field">
+              <svg class="icon" aria-hidden="true"><use href="#icon-search" /></svg>
+              <input id="search-input" class="search-input" type="text" enterkeyhint="search" placeholder="Buscar" aria-label="Buscar en el documento" autocomplete="off" spellcheck="false" />
+              <button id="search-clear" class="icon-button" type="button" aria-label="Borrar la búsqueda" title="Borrar la búsqueda" hidden><svg class="icon" aria-hidden="true"><use href="#icon-close" /></svg></button>
+            </label>
+            <div id="search-navigation" class="search-navigation" hidden>
+              <span id="search-count" aria-live="polite"></span>
+              <button id="search-previous" class="icon-button" type="button" aria-label="Resultado anterior" title="Resultado anterior (Mayús+Intro)"><svg class="icon" aria-hidden="true"><use href="#icon-chevron-up" /></svg></button>
+              <button id="search-next" class="icon-button" type="button" aria-label="Resultado siguiente" title="Resultado siguiente (Intro)"><svg class="icon" aria-hidden="true"><use href="#icon-chevron-down" /></svg></button>
+            </div>
+          </search>
+          <h2 class="panel-title">Índice</h2>
+          <nav id="outline-nav" class="outline-nav" aria-label="Índice del documento"></nav>
+          <p id="outline-status" class="outline-status" role="status" hidden></p>
+          <p id="status" class="panel-status" role="status"></p>
+        </aside>
+
+        <main id="reading" class="reading">
+          <div class="toolbar" role="toolbar" aria-label="Herramientas del documento">
+            <button id="panel-toggle" class="icon-button" type="button" aria-label="Panel lateral" title="Panel lateral" aria-controls="panel" aria-expanded="true"><svg class="icon" aria-hidden="true"><use href="#icon-panel" /></svg></button>
+            <span id="document-name" class="document-name"></span>
+            <div class="toolbar-controls">
+              <div class="toolbar-group">
+                <button id="prev-page" class="icon-button" type="button" aria-label="Página anterior" title="Página anterior"><svg class="icon" aria-hidden="true"><use href="#icon-chevron-up" /></svg></button>
+                <button id="next-page" class="icon-button" type="button" aria-label="Página siguiente" title="Página siguiente"><svg class="icon" aria-hidden="true"><use href="#icon-chevron-down" /></svg></button>
+                <span id="page-info" class="page-info"></span>
+              </div>
+              <div class="toolbar-group zoom">
+                <button id="zoom-out" class="icon-button" type="button" aria-label="Reducir" title="Reducir"><svg class="icon" aria-hidden="true"><use href="#icon-minus" /></svg></button>
+                <button id="zoom-value" class="zoom-value" type="button" aria-haspopup="menu" aria-expanded="false" title="Opciones de zoom">100 %</button>
+                <button id="zoom-in" class="icon-button" type="button" aria-label="Ampliar" title="Ampliar"><svg class="icon" aria-hidden="true"><use href="#icon-plus" /></svg></button>
+                <div id="zoom-menu" class="menu" role="menu" aria-label="Zoom" hidden>
+                  <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-zoom="width">Ajustar a la anchura<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
+                  <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-zoom="page">Página completa<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
+                  <hr />
+                  <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-zoom="50">50 %<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
+                  <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-zoom="75">75 %<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
+                  <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-zoom="100">100 %<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
+                  <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-zoom="125">125 %<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
+                  <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-zoom="150">150 %<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
+                  <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-zoom="200">200 %<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
+                </div>
+              </div>
+            </div>
+            <button id="open-other" class="icon-button" type="button" aria-label="Abrir otro PDF" title="Abrir otro PDF"><svg class="icon" aria-hidden="true"><use href="#icon-folder" /></svg></button>
+          </div>
+          <section id="stage" class="stage" tabindex="-1" aria-label="Páginas del documento">
+            <div id="page-strip" class="page-strip" hidden></div>
+          </section>
+        </main>
+      </div>
     </div>
     <script type="module" src="/app/main.ts"></script>
   </body>

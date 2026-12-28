@@ -1,0 +1,90 @@
+.stage {
+  position: relative;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.stage:focus-visible {
+  outline-offset: -2px;
+}
+
+.page-strip {
+  position: relative;
+  min-height: 100%;
+}
+
+.page {
+  position: absolute;
+  overflow: hidden;
+  background: #ffffff;
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 12%),
+    0 4px 16px rgb(0 0 0 / 6%);
+  user-select: none;
+}
+
+.page-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity var(--visor-fast) var(--visor-ease);
+}
+
+.page.is-rendered .page-canvas {
+  opacity: 1;
+}
+
+.page-state {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #746c72;
+  font:
+    600 3rem "Grenze",
+    Georgia,
+    serif;
+}
+
+.page.is-rendered .page-state {
+  display: none;
+}
+
+.page.has-error .page-state {
+  display: grid;
+  place-content: start center;
+  justify-items: center;
+  gap: 8px;
+  padding: 26% 32px 32px;
+  background: #ffffff;
+  color: #5c515a;
+  font: inherit;
+  text-align: center;
+}
+
+.page-state p {
+  max-width: 40ch;
+  margin: 0 0 12px;
+}
+
+.page-error-title {
+  color: #221820;
+  font:
+    600 1.75rem / 1.1 "Grenze",
+    Georgia,
+    serif;
+}
+
+.page-retry,
+.page-retry:hover {
+  background: #4a1a45;
+  color: #ffffff;
+}
+
+.page-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}

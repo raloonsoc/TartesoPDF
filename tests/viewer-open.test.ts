@@ -6,7 +6,7 @@ import {
   openDocumentReplacing,
   validateUploadFile,
 } from '../viewer/client/document-open.ts';
-import { fitWidthZoom, zoomForArrivedGeometry } from '../viewer/client/layout.ts';
+import { fitPageZoom, fitWidthZoom, fitZoom } from '../viewer/client/layout.ts';
 import { previewStatus, renderedStatus } from '../viewer/client/status.ts';
 import { createViewerServer } from '../viewer/server.ts';
 import { buildTwoPageColorsPdf } from './viewer-fixtures.ts';
@@ -263,10 +263,13 @@ describe('apertura y reemplazo de documentos del visor', () => {
 
   test('recalcula el ajuste al ancho al recibir la geometría real y no deja Abriendo', () => {
     const initial = fitWidthZoom(900, 595);
-    const adjusted = zoomForArrivedGeometry(true, 900, 900, initial);
+    const viewport = { width: 900, height: 700 };
+    const square = { widthPoints: 900, heightPoints: 900 };
+    const adjusted = fitZoom('width', viewport, square, initial);
     expect(adjusted).toBe(fitWidthZoom(900, 900));
     expect(adjusted).not.toBeCloseTo(initial);
-    expect(zoomForArrivedGeometry(false, 900, 900, 1.25)).toBe(1.25);
+    expect(fitZoom('page', viewport, square, initial)).toBe(fitPageZoom(900, 700, square));
+    expect(fitZoom('none', viewport, square, 1.25)).toBe(1.25);
     expect(previewStatus(0, 12)).toContain('Página 1 de 12');
     expect(previewStatus(0, 12)).not.toContain('Abriendo');
     expect(renderedStatus(0, 12, 123.45, false, 0)).toBe('Página 1 de 12 · 123,5 ms');

@@ -1,7 +1,8 @@
 import type { DocumentSummary } from './api.ts';
-import type { PageLayout, StripLayout } from './layout.ts';
+import type { FitMode, PageLayout, StripLayout } from './layout.ts';
 import type { PageElementInfo } from './page-view.ts';
 import type { PageGeometry } from './page-geometry.ts';
+import type { SidePanel } from './side-panel.ts';
 
 export type PageMetrics = PageLayout & {
   readonly zoom: number;
@@ -21,10 +22,12 @@ export type PagePoint = {
 export type ScrollAlignment = 'center' | 'top-left';
 
 export type Viewer = {
+  readonly panel: SidePanel;
   request(path: string, signal?: AbortSignal): Promise<Response>;
   getDocument(): DocumentSummary | undefined;
   getLayout(): StripLayout | undefined;
   getZoom(): number;
+  getFitMode(): FitMode;
   getVisiblePages(): readonly number[];
   getPageMetrics(page: number): PageMetrics | undefined;
   getPageGeometry(page: number): PageGeometry;
@@ -50,6 +53,7 @@ export type Viewer = {
   fromClientPoint(clientX: number, clientY: number): PagePoint | undefined;
   onDocument(listener: (document: DocumentSummary | undefined) => void): () => void;
   onLayout(listener: (state: LayoutState) => void): () => void;
+  onScroll(listener: () => void): () => void;
   onPageMounted(listener: (info: PageElementInfo) => void): () => void;
   onPageUnmounted(listener: (page: number) => void): () => void;
 };

@@ -173,6 +173,18 @@ describe('tira continua de páginas', () => {
     expect(visiblePageRange(tall, tall.contentHeight - 200, 200)).toContain(99);
   });
 
+  test('reconoce la página pedida aunque el navegador redondee el desplazamiento', () => {
+    const layout = buildStripLayout(
+      Array.from({ length: 8 }, () => A4),
+      1.21,
+      1008,
+    );
+    for (const [pageIndex, page] of layout.pages.entries()) {
+      const scrollTop = Math.floor(page.top - PAGE_TOP_MARGIN);
+      expect(currentPageForScroll(layout, scrollTop)).toBe(pageIndex);
+    }
+  });
+
   test('acota el zoom y calcula el ajuste al ancho', () => {
     expect(clampZoom(0.01)).toBe(MIN_ZOOM);
     expect(clampZoom(99)).toBe(MAX_ZOOM);
