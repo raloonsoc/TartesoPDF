@@ -4,6 +4,10 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 
 ## [Sin publicar]
 
+### Añadido
+
+- Abrir y dibujar PDF locales en el visor web con trabajadores y límites de recursos.
+
 ## [0.1.0] - 2026-12-28
 
 ### Añadido
