@@ -1,3 +1,4 @@
+import { createModulePixels } from './pixel-module.ts';
 import { RasterError } from './raster-error.ts';
 
 export type Color = {
@@ -43,6 +44,11 @@ export function createSurface(width: number, height: number, background: Color):
 export function createTransparentSurface(width: number, height: number): Surface {
   validateDimensions(width, height);
   return { width, height, pixels: new Uint8ClampedArray(width * height * CHANNELS) };
+}
+
+export function createPageSurface(width: number, height: number): Surface {
+  validateDimensions(width, height);
+  return { width, height, pixels: createModulePixels(width, height) };
 }
 
 export function paintsRow(surface: Pick<Surface, 'stripes'>, row: number): boolean {

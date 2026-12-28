@@ -1,0 +1,146 @@
+import type { Clip } from './clip-region.ts';
+import type { PaintOptions } from './composite.ts';
+import type { WorkCharge } from './kernel.ts';
+import type { Matrix, Path } from './path.ts';
+import { PIXEL_CODE } from './pixel-code.ts';
+import { packWord } from './pixel-words.ts';
+import { RasterError } from './raster-error.ts';
+import type { Color, Surface } from './surface.ts';
+
+const PAGE_BYTES = 65536;
+const VERBS_ADDRESS = 128 * 1024;
+const MAX_VERBS = 1024;
+const MAX_COORDINATES = MAX_VERBS * 6;
+const POINTS_ADDRESS = VERBS_ADDRESS + MAX_VERBS;
+const MASK_ADDRESS = 448 * 1024;
+const MAX_MASK_CELLS = 1 << 16;
+const SURFACE_ADDRESS = 704 * 1024;
+const CHANNELS = 4;
+
+type Fill = (...values: number[]) => number;
+
+type PixelMemory = {
+  readonly memory: WebAssembly.Memory;
+  readonly verbs: Uint8Array;
+  readonly points: Float64Array;
+  readonly mask: Float32Array;
+  clip: Clip | undefined;
+  fill: Fill | undefined;
+};
+
+const memories = new WeakMap<Uint8ClampedArray, PixelMemory>();
+let compiled: WebAssembly.Module | undefined;
+
+export function createModulePixels(width: number, height: number): Uint8ClampedArray {
+  const length = width * height * CHANNELS;
+  const pages = Math.ceil((SURFACE_ADDRESS + length) / PAGE_BYTES);
+  let memory: WebAssembly.Memory;
+  try {
+    memory = new WebAssembly.Memory({ initial: pages, maximum: pages });
+  } catch (error) {
+    throw new RasterError('No se pudo reservar la superficie de la página', { cause: error });
+  }
+  const pixels = new Uint8ClampedArray(memory.buffer, SURFACE_ADDRESS, length);
+  memories.set(pixels, {
+    memory,
+    verbs: new Uint8Array(memory.buffer, VERBS_ADDRESS, MAX_VERBS),
+    points: new Float64Array(memory.buffer, POINTS_ADDRESS, MAX_COORDINATES),
+    mask: new Float32Array(memory.buffer, MASK_ADDRESS, MAX_MASK_CELLS),
+    clip: undefined,
+    fill: undefined,
+  });
+  return pixels;
+}
+
+export function fillInModule(
+  surface: Surface,
+  path: Path,
+  matrix: Matrix,
+  color: Color,
+  clip: Clip | undefined,
+  paint: PaintOptions | undefined,
+  charge: WorkCharge | undefined,
+): boolean {
+  const { verbs, points } = path;
+  if (verbs.length > MAX_VERBS || points.length > MAX_COORDINATES) return false;
+  if (!blendsPlainly(paint)) return false;
+  const target = memories.get(surface.pixels);
+  if (target === undefined) return false;
+  target.fill ??= instantiate(target);
+  target.clip = clip;
+  target.verbs.set(verbs);
+  target.points.set(points);
+  const { stripes } = surface;
+  const work = target.fill(
+    verbs.length,
+    points.length,
+    matrix.a,
+    matrix.b,
+    matrix.c,
+    matrix.d,
+    matrix.e,
+    matrix.f,
+    packWord(color.red, color.green, color.blue, 0),
+    paint?.opacity ?? 1,
+    surface.width,
+    surface.height,
+    clip?.left ?? 0,
+    clip?.top ?? 0,
+    clip?.right ?? surface.width,
+    clip?.bottom ?? surface.height,
+    stripes?.index ?? 0,
+    stripes?.count ?? 1,
+    stripes?.offset ?? 0,
+    clip?.mask === undefined ? 0 : 1,
+  );
+  if (work < 0) return false;
+  charge?.(work);
+  return true;
+}
+
+function blendsPlainly(paint: PaintOptions | undefined): boolean {
+  if (paint === undefined) return true;
+  return (
+    paint.opacity > 0 &&
+    paint.opacity <= 1 &&
+    paint.blendMode === 'normal' &&
+    paint.softMask === undefined &&
+    paint.knockout === undefined &&
+    paint.object === undefined &&
+    paint.shape === undefined &&
+    paint.coverageMask === undefined
+  );
+}
+
+function copyMask(
+  target: PixelMemory,
+  left: number,
+  top: number,
+  right: number,
+  bottom: number,
+): void {
+  const { clip, mask } = target;
+  const source = clip?.mask;
+  if (clip === undefined || source === undefined) return;
+  let index = 0;
+  for (let row = top; row < bottom; row++) {
+    const start = (row - clip.maskTop) * clip.maskWidth - clip.maskLeft;
+    for (let column = left; column < right; column++) mask[index++] = source[start + column] ?? 0;
+  }
+}
+
+function instantiate(target: PixelMemory): Fill {
+  compiled ??= new WebAssembly.Module(Uint8Array.fromBase64(PIXEL_CODE));
+  const { fill } = new WebAssembly.Instance(compiled, {
+    env: {
+      memory: target.memory,
+      mask: (left: number, top: number, right: number, bottom: number) => {
+        copyMask(target, left, top, right, bottom);
+      },
+    },
+  }).exports;
+  if (typeof fill !== 'function') {
+    throw new RasterError('El módulo de píxeles no exporta lo que se esperaba');
+  }
+  return fill as Fill;
+}

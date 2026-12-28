@@ -26,6 +26,8 @@ const AREAS = {
     'fill-source',
     'inked-fill',
     'surface',
+    'pixel-code',
+    'pixel-module',
     'pixel-words',
     'solid-span',
     'paper',

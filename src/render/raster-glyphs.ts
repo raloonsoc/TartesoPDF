@@ -1,7 +1,7 @@
 import type { Color, GlyphRun } from '../content/draw-target.ts';
 import { type Matrix, multiply } from '../content/matrix.ts';
 import { isEmptyClip } from '../raster/clip-region.ts';
-import { fillPath as fillRasterPath } from '../raster/fill.ts';
+import { fillGlyph } from '../raster/fill.ts';
 import { fillPathWithSource } from '../raster/fill-source.ts';
 import { transformPath } from '../raster/path.ts';
 import { fillSpeck } from '../raster/speck.ts';
@@ -102,11 +102,10 @@ export function showGlyphRun(
       if (run.fill !== undefined || run.fillSource !== undefined) {
         const pixelMatrix = multiply(glyphMatrix, matrix);
         try {
-          const deviceOutline = transformPath(outline, pixelMatrix);
           if (fillSource !== undefined) {
             fillPathWithSource(
               canvas.surface(state.charge),
-              deviceOutline,
+              transformPath(outline, pixelMatrix),
               'nonzero',
               fillSource,
               frame.clip,
@@ -114,10 +113,10 @@ export function showGlyphRun(
               state.charge,
             );
           } else {
-            fillRasterPath(
+            fillGlyph(
               canvas.surface(state.charge),
-              deviceOutline,
-              'nonzero',
+              outline,
+              pixelMatrix,
               fillColor,
               frame.clip,
               fillPaint,

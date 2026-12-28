@@ -6,12 +6,7 @@ import type { CosDocument } from '../cos/document.ts';
 import type { Rectangle, Rotation } from '../cos/page-attributes.ts';
 import type { Page } from '../cos/page-tree.ts';
 import { compositeOverPaper } from '../raster/paper.ts';
-import {
-  type Color,
-  createTransparentSurface,
-  type Stripes,
-  type Surface,
-} from '../raster/surface.ts';
+import { type Color, createPageSurface, type Stripes, type Surface } from '../raster/surface.ts';
 import { computePageGeometry } from './page-geometry.ts';
 import { createRasterTarget } from './raster-target.ts';
 
@@ -46,7 +41,7 @@ export function renderPage(
   share?: PageShare,
 ): RenderPageResult {
   const geometry = computePageGeometry(page.cropBox, page.rotation, page.userUnit, longSidePixels);
-  const whole = createTransparentSurface(geometry.widthPixels, geometry.heightPixels);
+  const whole = createPageSurface(geometry.widthPixels, geometry.heightPixels);
   const surface = share?.stripes === undefined ? whole : { ...whole, stripes: share.stripes };
   const degradations: string[] = [];
   const target = createRasterTarget(

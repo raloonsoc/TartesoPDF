@@ -1,0 +1,11 @@
+[build]
+target = "wasm32-unknown-unknown"
+
+[target.wasm32-unknown-unknown]
+rustflags = [
+  "-Ctarget-feature=+simd128",
+  "-Clink-arg=--import-memory",
+  "-Clink-arg=--stack-first",
+  "-Clink-arg=-zstack-size=65536",
+  "-Clink-arg=--export=__heap_base",
+]

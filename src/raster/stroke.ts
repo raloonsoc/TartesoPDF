@@ -2,7 +2,7 @@ import type { Clip } from './clip-region.ts';
 import type { PaintOptions } from './composite.ts';
 import { fillSink, type WorkCharge } from './coverage.ts';
 import { dashSubpaths } from './dash.ts';
-import { fillPath } from './fill.ts';
+import { fillPathExactly } from './fill.ts';
 import { fillPathWithSource, sourceSink } from './fill-source.ts';
 import { fillInked } from './inked-fill.ts';
 import type { PixelSource } from './paint-source.ts';
@@ -99,7 +99,7 @@ export function strokePath(
       fillPathWithSource(surface, devicePath, 'nonzero', paintSource, clip, paint, charge);
       return;
     }
-    fillPath(surface, devicePath, 'nonzero', color, clip, paint, charge);
+    fillPathExactly(surface, devicePath, 'nonzero', color, clip, paint, charge);
   };
 
   const dashed = dashSubpaths(flattened, dashStroke, matrix, charge);
