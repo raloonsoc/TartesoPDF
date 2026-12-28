@@ -53,7 +53,7 @@ export type CalculatorProgram = {
 };
 
 export const MAX_CALCULATOR_BYTES = 8 * 1024 * 1024;
-const MAX_CALCULATOR_INSTRUCTIONS = 1 << 20;
+const MAX_CALCULATOR_INSTRUCTIONS = 1 << 21;
 const MAX_CALCULATOR_NESTING = 64;
 const MAX_INTEGER = 2 ** 31 - 1;
 const MAX_TOKEN_LENGTH = 32;

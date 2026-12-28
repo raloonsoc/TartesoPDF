@@ -584,9 +584,9 @@ test('buscar el final de imágenes en línea rotas carga trabajo', () => {
   expectFirstSquare(result);
 });
 
-test('las funciones de tipo 4 cargan los operadores que ejecutan', () => {
+test('las funciones de tipo 4 interpretadas cargan los operadores que ejecutan', () => {
   const program = stream(
-    `{ pop pop 0 ${'1 add '.repeat(1000)}pop 0.5 }`,
+    `{ pop cvi copy 0 ${'1 add '.repeat(1000)}pop 0.5 }`,
     '/FunctionType 4 /Domain [0 1 0 1] /Range [0 1]',
   );
   const shading =

@@ -1,6 +1,9 @@
 import type { PaintState, ShadingPaintSource } from '../content/draw-target.ts';
 import { clipCoverageAt, isEmptyClip } from '../raster/clip-region.ts';
-import { compositePixel } from '../raster/composite.ts';
+import { compositePixel, type PaintOptions } from '../raster/composite.ts';
+import type { PixelWindow } from '../raster/mesh.ts';
+import type { PixelSource } from '../raster/paint-source.ts';
+import type { Surface } from '../raster/surface.ts';
 import { paintArea } from './frame-paint.ts';
 import { paintBounds } from './paint-region.ts';
 import { createShadingFill } from './paint-source.ts';
@@ -39,31 +42,90 @@ export function paintFrameShading(
       state.paintSources,
       paintArea(state, frame, () => bounds),
     );
-    const sample = new Float64Array(4);
-    for (let row = area.top; row < area.bottom; row++) {
-      state.charge(Math.max(0, area.right - area.left) * SHADING_PIXEL_WORK);
-      for (let column = area.left; column < area.right; column++) {
-        let coverage = 1;
-        if (clip?.mask !== undefined) {
-          coverage = clipCoverageAt(clip, column, row);
-          if (coverage <= 0) continue;
-        }
-        pixels.sample(column + 0.5, row + 0.5, sample);
-        if (!((sample[3] ?? 0) > 0)) continue;
-        compositePixel(
-          surface,
-          column,
-          row,
-          sample[0] ?? 0,
-          sample[1] ?? 0,
-          sample[2] ?? 0,
-          sample[3] ?? 0,
-          coverage,
-          options,
-        );
-      }
-    }
+    const target: ShadingTarget = { state, surface, clip, area, options };
+    if (pixels.sampleSpan === undefined) paintByPixel(target, pixels);
+    else paintByRow(target, pixels.sampleSpan.bind(pixels));
   } catch (error) {
     throw rasterFailure(error, 'No se pudo pintar el sombreado');
+  }
+}
+
+type ShadingTarget = {
+  readonly state: SharedRenderState;
+  readonly surface: Surface;
+  readonly clip: Frame['clip'];
+  readonly area: PixelWindow;
+  readonly options: PaintOptions | undefined;
+};
+
+function paintByPixel(target: ShadingTarget, pixels: PixelSource): void {
+  const { state, surface, clip, area, options } = target;
+  const sample = new Float64Array(4);
+  for (let row = area.top; row < area.bottom; row++) {
+    state.charge(Math.max(0, area.right - area.left) * SHADING_PIXEL_WORK);
+    for (let column = area.left; column < area.right; column++) {
+      let coverage = 1;
+      if (clip?.mask !== undefined) {
+        coverage = clipCoverageAt(clip, column, row);
+        if (coverage <= 0) continue;
+      }
+      pixels.sample(column + 0.5, row + 0.5, sample);
+      if (!((sample[3] ?? 0) > 0)) continue;
+      compositePixel(
+        surface,
+        column,
+        row,
+        sample[0] ?? 0,
+        sample[1] ?? 0,
+        sample[2] ?? 0,
+        sample[3] ?? 0,
+        coverage,
+        options,
+      );
+    }
+  }
+}
+
+function paintByRow(
+  target: ShadingTarget,
+  sampleSpan: NonNullable<PixelSource['sampleSpan']>,
+): void {
+  const { state, surface, clip, area, options } = target;
+  const width = Math.max(0, area.right - area.left);
+  const points = new Float64Array(2 * width);
+  const columns = new Int32Array(width);
+  const coverages = new Float64Array(width);
+  const samples = new Float64Array(4 * width);
+  for (let row = area.top; row < area.bottom; row++) {
+    state.charge(width * SHADING_PIXEL_WORK);
+    let pending = 0;
+    for (let column = area.left; column < area.right; column++) {
+      let coverage = 1;
+      if (clip?.mask !== undefined) {
+        coverage = clipCoverageAt(clip, column, row);
+        if (coverage <= 0) continue;
+      }
+      points[2 * pending] = column + 0.5;
+      points[2 * pending + 1] = row + 0.5;
+      columns[pending] = column;
+      coverages[pending] = coverage;
+      pending++;
+    }
+    sampleSpan(points, pending, samples);
+    for (let index = 0; index < pending; index++) {
+      const alpha = samples[4 * index + 3] ?? 0;
+      if (!(alpha > 0)) continue;
+      compositePixel(
+        surface,
+        columns[index] ?? 0,
+        row,
+        samples[4 * index] ?? 0,
+        samples[4 * index + 1] ?? 0,
+        samples[4 * index + 2] ?? 0,
+        alpha,
+        coverages[index] ?? 0,
+        options,
+      );
+    }
   }
 }
