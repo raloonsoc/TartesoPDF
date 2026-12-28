@@ -3,7 +3,7 @@ import { compositePixel, type PaintOptions } from './composite.ts';
 import { type Matrix, type Path, PathVerb } from './path.ts';
 import { circleSides } from './shape.ts';
 import type { StrokeStyle } from './stroke.ts';
-import type { Color, Surface } from './surface.ts';
+import { type Color, paintsRow, type Surface } from './surface.ts';
 
 const MAX_CHANNEL = 255;
 const CHANNELS = 4;
@@ -261,6 +261,7 @@ export function cover(
 ): void {
   if (!(coverage > 0)) return;
   if (column < 0 || row < 0 || column >= surface.width || row >= surface.height) return;
+  if (!paintsRow(surface, row)) return;
   let effective = Math.min(coverage, 1);
   if (clip !== undefined) {
     if (column < clip.left || column >= clip.right || row < clip.top || row >= clip.bottom) return;

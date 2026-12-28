@@ -35,3 +35,7 @@ Los mismos contenidos llegan con decenas de millones de figuras, trazos y glifos
 - un trazo de más de 100.000 verbos y menos de 1/16 px de ancho, sumando su cobertura en un búfer y componiendo una vez.
 
 Las dos primeras solo actúan a partir de los 100.000 pintados de una página: un documento corriente se dibuja exactamente como antes.
+
+## Reparto entre núcleos
+
+Con el ADR 0005, cada worker lee el contenido por partes desde el principio con su propia ventana, su inflador, su cuenta de bytes leídos y su cuenta de pintados, así que los umbrales saltan en el mismo pintado en todos. Las formas diminutas y la máscara de los trazos enormes escriben solo en las franjas propias.

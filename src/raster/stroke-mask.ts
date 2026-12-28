@@ -34,6 +34,7 @@ export function fillAccumulated(
       rowStart,
       rowEnd,
       charge,
+      surface.stripes,
     );
   };
   faded((devicePath) => rasterize(devicePath, [whole]));
