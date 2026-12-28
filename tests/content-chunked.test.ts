@@ -324,3 +324,20 @@ describe('Memoria con contenidos enormes', () => {
     expect(large - small).toBeLessThan(MARGIN_BYTES);
   }, 60_000);
 });
+
+test('al completar el cupo de texto no interpreta trazados posteriores', () => {
+  const recorder = createProblemRecorder();
+  const path = createPathState(recorder);
+  const seen: string[] = [];
+  const consume = (operator: string) => {
+    seen.push(operator);
+  };
+  readChunkedOperators({
+    source: bytesSource(encoder.encode('q 0 0 m 20 20 l S Q '), () => {}),
+    recorder,
+    budget: createOperatorBudget(undefined, undefined, () => seen.length > 0),
+    consume,
+    sink: { path, paint: consume },
+  });
+  expect(seen).toEqual(['q']);
+});

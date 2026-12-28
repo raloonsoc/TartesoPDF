@@ -221,6 +221,45 @@ export function buildTextPdf(spec: TextPdfSpec): Uint8Array {
   return spec.finish === undefined ? buildClassicPdf(objects, '/Root 1 0 R') : spec.finish(objects);
 }
 
+const DENSE_FONT: EmbeddedFontSpec = {
+  name: 'DenseTextFont',
+  glyphs: [EMPTY_GLYPH, SQUARE_GLYPH, TRIANGLE_GLYPH, BAR_GLYPH],
+  advances: [500, 900, 800, 700],
+  cmaps: [
+    {
+      platform: 3,
+      encoding: 1,
+      format: 4,
+      mappings: [
+        [0x41, 1],
+        [0x42, 2],
+        [0x43, 3],
+      ],
+    },
+  ],
+  encoding: '/WinAnsiEncoding',
+  firstChar: 0,
+  lastChar: 255,
+  defaultWidth: 500,
+  widths: { 32: 250, 65: 500, 66: 300, 67: 200 },
+};
+
+export function buildDenseTextPdf(): Uint8Array {
+  const parts = ['BT /F1 1 Tf'];
+  let remaining = 49_991;
+  while (remaining > 0) {
+    const count = Math.min(200, remaining);
+    parts.push(`1 0 0 1 1 1 Tm (${'a'.repeat(count)}) Tj`);
+    remaining -= count;
+  }
+  parts.push('1 0 0 1 20 240 Tm /F1 14 Tf (hola mundo) Tj ET');
+  return buildTextPdf({
+    fonts: [DENSE_FONT],
+    content: parts.join('\n'),
+    mediaBox: '[0 0 300 400]',
+  });
+}
+
 export function openTextPage(bytes: Uint8Array): {
   readonly document: CosDocument;
   readonly page: Page;

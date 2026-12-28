@@ -114,7 +114,9 @@ test('el texto de una apariencia se puede buscar en su posición', () => {
     },
     appearance,
   );
-  expect(openPage(spec).pageText(0).glyphs).toEqual([{ text: 'A', x: 10, y: 10, width: 6 }]);
+  expect(openPage(spec).pageText(0).glyphs).toEqual([
+    { text: 'A', x: 10, y: 10, width: 6, height: 10, angle: 0 },
+  ]);
 });
 
 test('el número de anotaciones por página está acotado', () => {

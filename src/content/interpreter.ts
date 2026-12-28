@@ -64,6 +64,7 @@ export type InterpretOptions = {
   readonly budget?: PageBudget;
   readonly maxGlyphs?: number;
   readonly maxStreamedBytes?: number;
+  readonly shouldStop?: () => boolean;
 };
 
 const PATTERN_WORK = 1024;
@@ -81,7 +82,7 @@ export function interpretPage(
 ): ContentReport {
   const recorder = createProblemRecorder();
   const budget = options?.budget ?? new PageBudget();
-  const operatorBudget = createOperatorBudget(undefined, budget.chargeWork);
+  const operatorBudget = createOperatorBudget(undefined, budget.chargeWork, options?.shouldStop);
   const formState = {
     active: new Set<PdfStream>(),
     failed: new Set<PdfStream>(),
@@ -150,6 +151,7 @@ function interpretPageContent(context: InterpreterContext, pageMatrix: Matrix): 
   runNestedContent(context, { graphics: context.graphics, resources: context.resources }, () => {
     runPageContent(context, content);
   });
+  if (context.operatorBudget.stop?.() === true) return;
   drawAnnotations(context, annotations, pageMatrix);
 }
 
