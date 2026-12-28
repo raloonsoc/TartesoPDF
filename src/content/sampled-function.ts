@@ -30,7 +30,8 @@ const MAX_COMBINATION_BITS = 24;
 const MAX_SAMPLED_FUNCTION_SAMPLES = 1 << MAX_COMBINATION_BITS;
 const MAX_SAMPLED_FUNCTION_BYTES = 32 * 1024 * 1024;
 const MAX_SAMPLES_PER_EVALUATION = 1 << 8;
-const UNCHARGED_COMBINATIONS = 1 << 8;
+const COMBINATIONS_PER_CHARGE = 1 << 12;
+const CHARGE_MASK = COMBINATIONS_PER_CHARGE - 1;
 const SINGLE_TAP = 1;
 const LINEAR_ORDER = 1;
 const CUBIC_ORDER = 3;
@@ -99,6 +100,7 @@ export function compileSampledFunction(
   const activeShifts = new Int32Array(inputCount);
   const taps = createSampleTaps(inputCount);
   const maxRaw = 2 ** bits - 1;
+  let unchargedCombinations = 0;
   return {
     inputCount,
     outputCount,
@@ -130,10 +132,15 @@ export function compileSampledFunction(
       }
       for (let channel = 0; channel < outputCount; channel++) outputs[outputOffset + channel] = 0;
       const combinationCount = 1 << combinationBits;
-      if (combinationCount > UNCHARGED_COMBINATIONS) {
-        document.chargeWork(combinationCount * outputCount);
+      unchargedCombinations += Math.min(combinationCount, COMBINATIONS_PER_CHARGE);
+      if (unchargedCombinations >= COMBINATIONS_PER_CHARGE) {
+        document.chargeWork(unchargedCombinations * outputCount);
+        unchargedCombinations = 0;
       }
       for (let combination = 0; combination < combinationCount; combination++) {
+        if (combination > 0 && (combination & CHARGE_MASK) === 0) {
+          document.chargeWork(COMBINATIONS_PER_CHARGE * outputCount);
+        }
         let weight = 1;
         let sampleIndex = fixedIndex;
         for (let active = 0; active < activeCount; active++) {

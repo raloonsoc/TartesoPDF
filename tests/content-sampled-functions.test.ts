@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { deflateSync } from 'node:zlib';
 import { compileFunction } from '../src/content/pdf-function.ts';
 import {
@@ -165,13 +165,41 @@ describe('función PDF muestreada', () => {
     ).toThrow(BudgetExhaustedError);
   });
 
-  test('no cobra las evaluaciones de 256 combinaciones o menos', () => {
+  test('corta muchas evaluaciones pequeñas cuando su suma agota el presupuesto', () => {
     const { document, compile } = thirteenInputs();
     const compiled = compile();
     const inputs = [...Array.from({ length: 8 }, () => 0.5), ...Array.from({ length: 5 }, () => 0)];
-    const budget = new PageBudget({ maxWork: 0 });
+    const budget = new PageBudget({ maxWork: 100_000 });
 
-    expect(document.withPageBudget(budget, () => evaluate(compiled, inputs))).toEqual([400]);
+    expect(() =>
+      document.withPageBudget(budget, () => {
+        for (let count = 0; count < 1000; count++) evaluate(compiled, inputs);
+      }),
+    ).toThrow(BudgetExhaustedError);
+  });
+
+  test('cobra por partes una evaluación larga, para poder cortarla a medias', () => {
+    const { document, compile } = thirteenInputs();
+    const compiled = compile();
+    const charge = spyOn(document, 'chargeWork');
+
+    evaluate(
+      compiled,
+      Array.from({ length: 13 }, () => 0.3),
+    );
+
+    const units = charge.mock.calls.map(([amount]) => amount);
+    expect(units.length).toBeGreaterThan(1);
+    expect(units.reduce((total, amount) => total + amount, 0)).toBe(1 << 13);
+  });
+
+  test('una entrada de tamaño 1 no impide la interpolación cúbica de las demás', () => {
+    const compiled = compileSampled(
+      `/Domain [${arrayOf(5, '0 1')}] /Range [0 255] /Size [4 4 4 4 1] /BitsPerSample 8 /Order 3`,
+      Uint8Array.from({ length: 256 }, (_, index) => (index % 4 === 1 ? 255 : 0)),
+    ).compile();
+
+    expect(evaluate(compiled, [0.5, 0, 0, 0, 0])).toEqual([(255 * 9) / 16]);
   });
 });
 

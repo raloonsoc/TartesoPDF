@@ -40,6 +40,7 @@ Detalles que faltan en funciones que sí se dibujan. No tienen issue: se abrirá
 | Imagen reducida porque no cabe entera | Sale borrosa al ampliarla mucho, y los bordes de su máscara pierden precisión |
 | Imagen de más de 256 MB descomprimidos con `/SMask` o `/Mask`, o con filtros que no sean un solo `FlateDecode` | La imagen no sale, con aviso |
 | Imagen descomprimida por filas de más de 8 GiB, de más de 2^32 píxeles o con algún lado mayor que 16 777 216 (65 535 con JPEG, JPX, CCITT o JBIG2), o con más de 2^26 muestras por fila | La imagen no sale, con aviso |
+| Imagen de decenas de miles de píxeles de ancho y pocos de alto con una máscara al revés, o viceversa | La imagen no sale, con aviso |
 | Varias imágenes de más de 256 MB descomprimidos en una página, o la misma alternada con otras | Se descomprimen cada vez y pueden agotar el plazo de la página |
 | Imagen JPEG o JPX enorme con `Indexed` o máscara por color | La imagen no sale, con aviso |
 | *Text knockout* con glifos Type 3 (§9.3.8) | Los glifos translúcidos solapados se oscurecen entre sí |
