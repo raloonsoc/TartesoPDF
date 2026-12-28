@@ -14,7 +14,7 @@ import type { WorkCharge } from '../raster/coverage.ts';
 import type { StencilInk } from '../raster/image-draw-pixels.ts';
 import type { PixelWindow } from '../raster/mesh.ts';
 import type { PixelSource } from '../raster/paint-source.ts';
-import { createTransparentSurface, type Surface } from '../raster/surface.ts';
+import { createTransparentSurface, type Stripes, type Surface } from '../raster/surface.ts';
 import type { TilePainter } from './frame-paint.ts';
 import { createMeshCache, createMeshPixelSource, type MeshCache } from './mesh-source.ts';
 import { createWindowPixelSource } from './pattern-window.ts';
@@ -35,6 +35,7 @@ type Tile = {
 export type PaintArea = {
   readonly visible: PixelWindow;
   readonly extent: PixelWindow;
+  readonly stripes?: Stripes | undefined;
   readonly painted: () => PixelWindow;
   readonly charge: WorkCharge;
 };

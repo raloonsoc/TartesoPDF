@@ -19,7 +19,13 @@ export function paintArea(
     right: frame.surface?.width ?? 0,
     bottom: frame.surface?.height ?? 0,
   };
-  return { visible: paintBounds(frame.surface, frame.clip), extent, painted, charge: state.charge };
+  return {
+    visible: paintBounds(frame.surface, frame.clip),
+    extent,
+    stripes: frame.surface?.stripes,
+    painted,
+    charge: state.charge,
+  };
 }
 
 export function pixelSourceFor(

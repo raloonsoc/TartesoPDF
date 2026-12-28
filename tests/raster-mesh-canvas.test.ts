@@ -46,3 +46,13 @@ test('un lienzo mayor que el tope no se reserva ni se cobra', () => {
   ).toThrow(RasterError);
   expect(charged).toBe(0);
 });
+
+test('en un hilo con franjas solo calcula las filas propias', () => {
+  const stripes = { index: 0, count: 2, offset: 12 };
+  const canvas = new MeshCanvas(window, 1, false, () => {}, stripes);
+  canvas.draw(vertices, 0, 3, 6);
+  canvas.draw(vertices, 3, 6, 9);
+  const values = covered(canvas);
+  expect(values.slice(0, 4 * 8).filter((value) => value === 0)).toEqual([]);
+  expect(values.slice(4 * 8).filter((value) => value !== 0)).toEqual([]);
+});

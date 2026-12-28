@@ -16,6 +16,7 @@ import {
 } from '../raster/mesh.ts';
 import { MeshCanvas } from '../raster/mesh-canvas.ts';
 import type { PixelSource } from '../raster/paint-source.ts';
+import type { Stripes } from '../raster/surface.ts';
 import type { PaintArea } from './paint-source.ts';
 
 const TRIANGLE_WORK = 16;
@@ -61,7 +62,7 @@ export function createMeshPixelSource(
   shading: MeshShading,
   allowBackground: boolean,
   matrix: Matrix,
-  { visible: bounds, extent, charge }: PaintArea,
+  { visible: bounds, extent, stripes, charge }: PaintArea,
   cache: MeshCache,
 ): MeshPixelSource {
   const inverse = invert(matrix);
@@ -70,7 +71,8 @@ export function createMeshPixelSource(
   if (geometry.kind === 'streamed') {
     const boxed = shadingBounds(shading, matrix, extent);
     const requested = intersectWindows(bounds, boxed);
-    const raster = streamedRaster(geometry, matrix, requested, boxed, cache, charge);
+    const target = { matrix, requested, whole: boxed, stripes };
+    const raster = streamedRaster(geometry, target, cache, charge);
     const tinted = { ...shading, tint: rangedTint(cache, shading.tint, raster.range) };
     return streamedPixelSource(raster.canvas, tinted, allowBackground, inverse, bounds);
   }
@@ -153,11 +155,16 @@ function meshRaster(
   return raster;
 }
 
+type CanvasTarget = {
+  readonly matrix: Matrix;
+  readonly requested: PixelWindow;
+  readonly whole: PixelWindow;
+  readonly stripes: Stripes | undefined;
+};
+
 function streamedRaster(
   mesh: StreamedMesh,
-  matrix: Matrix,
-  requested: PixelWindow,
-  whole: PixelWindow,
+  { matrix, requested, whole, stripes }: CanvasTarget,
   cache: MeshCache,
   charge: WorkCharge,
 ): StreamedRaster {
@@ -167,7 +174,7 @@ function streamedRaster(
     return { canvas, window: requested, range: { low: 0, high: 0 } };
   }
   const { a, b, c, d, e, f } = matrix;
-  const key = [a, b, c, d, e, f].join(',');
+  const key = [a, b, c, d, e, f, stripes?.index, stripes?.count, stripes?.offset].join(',');
   let byKey = cache.canvases.get(mesh);
   const previous = byKey?.get(key);
   if (previous !== undefined && containsWindow(previous.window, requested)) return previous;
@@ -177,7 +184,7 @@ function streamedRaster(
       MAX_WIDENED_CELLS &&
     MeshCanvas.fits(whole, mesh.components, patched);
   const window = widen ? whole : requested;
-  const canvas = new MeshCanvas(window, mesh.components, patched, charge);
+  const canvas = new MeshCanvas(window, mesh.components, patched, charge, stripes);
   const range = feedMesh(mesh, matrix, canvas);
   canvas.flush();
   const raster = { canvas, window, range };

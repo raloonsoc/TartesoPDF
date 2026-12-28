@@ -103,9 +103,11 @@ function readEncoding(document: CosDocument, stream: PdfStream): Encoding | unde
 }
 
 function openStreamBytes(
-  { data, pace, reportDamage }: PacedStream,
+  { data, pace, announce, reportDamage }: PacedStream,
   { text, compressed, plan }: Encoding,
 ): StreamBytes {
+  announce(data.length);
+  let announced = data.length;
   const layers: TextChunks[] = [];
   const decodedText = (kept: TextChunks[]): ByteSource =>
     text.reduce<ByteSource>((input, create) => {
@@ -149,6 +151,10 @@ function openStreamBytes(
         );
       }
       pace(length);
+      if (total > announced) {
+        announce(total - announced);
+        announced = total;
+      }
       return length;
     },
     close: () => inflate?.close(),

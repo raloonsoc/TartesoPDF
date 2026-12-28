@@ -7,6 +7,7 @@ import {
   type PixelWindow,
 } from './mesh.ts';
 import { RasterError } from './raster-error.ts';
+import { paintsRow, type Stripes, type Surface } from './surface.ts';
 
 const MAX_MESH_CANVAS_BYTES = 512 * 1024 * 1024;
 const TRIANGLE_WORK = 32;
@@ -14,6 +15,7 @@ const WORK_BATCH = 1 << 16;
 
 export class MeshCanvas {
   private readonly width: number;
+  private readonly rows: Pick<Surface, 'stripes'>;
   private readonly owners: Int32Array;
   private readonly values: Float64Array;
   private readonly parameters: Float32Array;
@@ -31,7 +33,9 @@ export class MeshCanvas {
     private readonly components: number,
     patched: boolean,
     private readonly charge: WorkCharge,
+    stripes?: Stripes,
   ) {
+    this.rows = { stripes };
     this.width = Math.max(0, window.right - window.left);
     const pixels = this.width * Math.max(0, window.bottom - window.top);
     if (!MeshCanvas.fits(window, components, patched)) {
@@ -112,6 +116,7 @@ export class MeshCanvas {
     const slackBc = -EDGE_TOLERANCE_PIXELS * Math.hypot(cx - bx, cy - by);
     const slackCa = -EDGE_TOLERANCE_PIXELS * Math.hypot(ax - cx, ay - cy);
     for (let row = top; row < bottom; row++) {
+      if (!paintsRow(this.rows, row)) continue;
       const y = row + 0.5;
       const start = (row - window.top) * this.width - window.left;
       for (let column = left; column < right; column++) {

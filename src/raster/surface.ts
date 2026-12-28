@@ -43,7 +43,7 @@ export function createTransparentSurface(width: number, height: number): Surface
   return { width, height, pixels: new Uint8ClampedArray(width * height * CHANNELS) };
 }
 
-export function paintsRow(surface: Surface, row: number): boolean {
+export function paintsRow(surface: Pick<Surface, 'stripes'>, row: number): boolean {
   const stripes = surface.stripes;
   if (stripes === undefined) return true;
   return ((row + stripes.offset) >> STRIPE_SHIFT) % stripes.count === stripes.index;
