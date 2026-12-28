@@ -84,20 +84,19 @@ export function startApp(api: ViewerApi): Viewer {
     try {
       await openDocumentReplacing(api, previousId, file, controller.signal, (summary) => {
         if (docGeneration !== generation || controller.signal.aborted) return false;
+        view.disposeDocument();
         session.setDocument(summary, file);
         view.openDocumentSummary(summary);
         committed = true;
         return true;
       });
       if (docGeneration !== generation) return;
-      if (openController === controller) openController = undefined;
     } catch (error) {
       if (docGeneration !== generation) return;
       if (committed) {
         if (!isAbortError(error)) view.showAlert(messageOf(error));
         return;
       }
-      if (openController === controller) openController = undefined;
       if (isAbortError(error)) return;
       view.showAlert(messageOf(error));
       view.setStatus('No se pudo abrir el documento');
@@ -105,6 +104,8 @@ export function startApp(api: ViewerApi): Viewer {
         documentName.textContent = 'Ningún documento abierto';
         welcome.hidden = false;
       }
+    } finally {
+      if (openController === controller) openController = undefined;
     }
   }
 
