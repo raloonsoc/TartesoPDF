@@ -52,13 +52,13 @@ type VerticalRange = {
 
 type WidthStore = {
   readonly singles: Map<number, WidthSingle>;
-  readonly ranges: WidthRange[];
+  readonly intervals: WidthRange[];
   readonly defaultWidth: number;
 };
 
 type VerticalStore = {
   readonly singles: Map<number, VerticalSingle>;
-  readonly ranges: VerticalRange[];
+  readonly intervals: VerticalRange[];
   readonly defaultDisplacement: number;
   readonly defaultOriginY: number;
 };
@@ -82,15 +82,15 @@ function parseHorizontalWidths(document: CosDocument, dictionary: PdfDictionary)
       ? dwValue / WIDTH_UNITS
       : DEFAULT_HORIZONTAL_WIDTH / WIDTH_UNITS;
   const singles = new Map<number, WidthSingle>();
-  const ranges: WidthRange[] = [];
+  const intervals: WidthRange[] = [];
   let order = 0;
   let steps = 0;
   const wEntry = dictionary.entries.get('W');
   if (wEntry === undefined) {
-    return { singles, ranges, defaultWidth };
+    return { singles, intervals, defaultWidth };
   }
   const array = asArray(document.resolve(wEntry));
-  if (array === undefined) return { singles, ranges, defaultWidth };
+  if (array === undefined) return { singles, intervals, defaultWidth };
   let index = 0;
   while (index < array.items.length) {
     steps += 1;
@@ -128,7 +128,7 @@ function parseHorizontalWidths(document: CosDocument, dictionary: PdfDictionary)
     const width = readNumber(document, array.items[index + 2]);
     if (last !== undefined && width !== undefined && Number.isInteger(last) && last >= first) {
       if (first <= MAX_CID) {
-        ranges.push({
+        intervals.push({
           start: first,
           end: Math.min(last, MAX_CID),
           width: width / WIDTH_UNITS,
@@ -141,7 +141,7 @@ function parseHorizontalWidths(document: CosDocument, dictionary: PdfDictionary)
     }
     index += 1;
   }
-  return { singles, ranges, defaultWidth };
+  return { singles, intervals, defaultWidth };
 }
 
 function parseVerticalMetrics(document: CosDocument, dictionary: PdfDictionary): VerticalStore {
@@ -155,16 +155,16 @@ function parseVerticalMetrics(document: CosDocument, dictionary: PdfDictionary):
     if (displacement !== undefined) defaultDisplacement = displacement / WIDTH_UNITS;
   }
   const singles = new Map<number, VerticalSingle>();
-  const ranges: VerticalRange[] = [];
+  const intervals: VerticalRange[] = [];
   let order = 0;
   let steps = 0;
   const w2Entry = dictionary.entries.get('W2');
   if (w2Entry === undefined) {
-    return { singles, ranges, defaultDisplacement, defaultOriginY };
+    return { singles, intervals, defaultDisplacement, defaultOriginY };
   }
   const array = asArray(document.resolve(w2Entry));
   if (array === undefined) {
-    return { singles, ranges, defaultDisplacement, defaultOriginY };
+    return { singles, intervals, defaultDisplacement, defaultOriginY };
   }
   let index = 0;
   while (index < array.items.length) {
@@ -221,7 +221,7 @@ function parseVerticalMetrics(document: CosDocument, dictionary: PdfDictionary):
       last >= first
     ) {
       if (first <= MAX_CID) {
-        ranges.push({
+        intervals.push({
           start: first,
           end: Math.min(last, MAX_CID),
           displacement: displacement / WIDTH_UNITS,
@@ -236,14 +236,14 @@ function parseVerticalMetrics(document: CosDocument, dictionary: PdfDictionary):
     }
     index += 1;
   }
-  return { singles, ranges, defaultDisplacement, defaultOriginY };
+  return { singles, intervals, defaultDisplacement, defaultOriginY };
 }
 
 export function parseCidMetrics(document: CosDocument, dictionary: PdfDictionary): CidMetrics {
   const horizontal = parseHorizontalWidths(document, dictionary);
   const vertical = parseVerticalMetrics(document, dictionary);
-  const horizontalRanges = buildRangeIndex(horizontal.ranges);
-  const verticalRanges = buildRangeIndex(vertical.ranges);
+  const horizontalRanges = buildRangeIndex(horizontal.intervals);
+  const verticalRanges = buildRangeIndex(vertical.intervals);
 
   const horizontalWidth = (cid: number): number => {
     const single = horizontal.singles.get(cid);

@@ -32,30 +32,40 @@ export function resampleAlignedRow(
     const end = innerEnd[index] ?? 0;
     const length = end - start;
     if (length <= 0) continue;
-    let red = 0;
-    let green = 0;
-    let blue = 0;
-    let alpha = 0;
-    const firstPixel = innerPixelStart[index] ?? 0;
-    const lastPixel = innerPixelEnd[index] ?? 0;
-    for (let pixel = firstPixel; pixel < lastPixel; pixel++) {
-      const overlap = Math.min(pixel + 1, end) - Math.max(pixel, start);
-      if (overlap <= 0) continue;
-      const source = pixel * channels;
-      if (channels === 1) {
-        alpha += ((row[source] ?? 0) / ALPHA_MAX) * overlap;
-        continue;
+    const first = innerPixelStart[index] ?? 0;
+    const last = (innerPixelEnd[index] ?? 0) - 1;
+    const leading = Math.max(0, Math.min(first + 1, end) - Math.max(first, start));
+    const trailing = last > first ? Math.max(0, end - last) : 0;
+    const target = index * CHANNELS;
+    const from = first * channels;
+    const to = last * channels;
+    if (channels !== 1) {
+      let red = 0;
+      let green = 0;
+      let blue = 0;
+      for (let source = from + channels; source < to; source += channels) {
+        red += row[source] ?? 0;
+        green += row[source + 1] ?? 0;
+        blue += row[source + 2] ?? 0;
       }
-      red += (row[source] ?? 0) * overlap;
-      green += (row[source + 1] ?? 0) * overlap;
-      blue += (row[source + 2] ?? 0) * overlap;
-      if (channels === 4) alpha += ((row[source + 3] ?? 0) / ALPHA_MAX) * overlap;
+      red += (row[from] ?? 0) * leading + (row[to] ?? 0) * trailing;
+      green += (row[from + 1] ?? 0) * leading + (row[to + 1] ?? 0) * trailing;
+      blue += (row[from + 2] ?? 0) * leading + (row[to + 2] ?? 0) * trailing;
+      output[target] = red / length;
+      output[target + 1] = green / length;
+      output[target + 2] = blue / length;
     }
-    const outputIndex = index * CHANNELS;
-    output[outputIndex] = red / length;
-    output[outputIndex + 1] = green / length;
-    output[outputIndex + 2] = blue / length;
-    output[outputIndex + 3] = channels === 3 ? 1 : alpha / length;
+    if (channels === 3) {
+      output[target + 3] = 1;
+      continue;
+    }
+    const alphaChannel = channels - 1;
+    let alpha = 0;
+    for (let source = from + channels + alphaChannel; source < to; source += channels) {
+      alpha += row[source] ?? 0;
+    }
+    alpha += (row[from + alphaChannel] ?? 0) * leading + (row[to + alphaChannel] ?? 0) * trailing;
+    output[target + 3] = alpha / ALPHA_MAX / length;
   }
 }
 

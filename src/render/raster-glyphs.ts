@@ -71,12 +71,7 @@ export function showGlyphRun(
       if (countPaint(state) && onlyFills) {
         const x = offset;
         const y = rise + yOffset;
-        speck ??= {
-          ...multiply(
-            { a: fontSize * horizontalScale, b: 0, c: 0, d: fontSize, e: 0, f: 0 },
-            multiply(textMatrix, matrix),
-          ),
-        };
+        speck ??= speckMatrix(fontSize, horizontalScale, multiply(textMatrix, matrix));
         speck.e = x * textMatrix.a + y * textMatrix.c + textMatrix.e;
         speck.f = x * textMatrix.b + y * textMatrix.d + textMatrix.f;
         const deviceX = speck.e * matrix.a + speck.f * matrix.c + matrix.e;
@@ -149,4 +144,20 @@ export function showGlyphRun(
   } finally {
     if (separate) endObject(frame.object);
   }
+}
+
+function speckMatrix(
+  fontSize: number,
+  horizontalScale: number,
+  text: Matrix,
+): Record<keyof Matrix, number> {
+  const width = fontSize * horizontalScale;
+  return {
+    a: width * text.a,
+    b: width * text.b,
+    c: fontSize * text.c,
+    d: fontSize * text.d,
+    e: text.e,
+    f: text.f,
+  };
 }

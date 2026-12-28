@@ -99,18 +99,16 @@ function createShadingPixelSource(
   if (inverse === undefined) {
     throw new PdfError('La matriz de un sombreado es singular');
   }
-  const pixels: PixelSource = {
-    sample(x, y, out) {
-      const u = inverse.a * x + inverse.c * y + inverse.e;
-      const v = inverse.b * x + inverse.d * y + inverse.f;
-      sampleShading(shading, u, v, out, allowBackground);
-    },
+  const sample: PixelSource['sample'] = (x, y, out) => {
+    const u = inverse.a * x + inverse.c * y + inverse.e;
+    const v = inverse.b * x + inverse.d * y + inverse.f;
+    sampleShading(shading, u, v, out, allowBackground);
   };
   const span = createShadingSpan(shading);
-  if (span === undefined) return pixels;
+  if (span === undefined) return { sample };
   let local = new Float64Array(0);
   return {
-    ...pixels,
+    sample,
     sampleSpan(points, count, out) {
       if (local.length < 2 * count) local = new Float64Array(2 * count);
       for (let index = 0; index < count; index++) {
@@ -211,7 +209,10 @@ function createTilingPixelSource(
         for (let column = 1 - columns; column <= 0; column++) {
           area.charge(OVERLAPPING_CELL_WORK);
           const matrix: Matrix = {
-            ...tileMatrix,
+            a: tileMatrix.a,
+            b: tileMatrix.b,
+            c: tileMatrix.c,
+            d: tileMatrix.d,
             e: tileMatrix.e + tileMatrix.a * column * pattern.xStep,
             f: tileMatrix.f + tileMatrix.d * row * pattern.yStep,
           };

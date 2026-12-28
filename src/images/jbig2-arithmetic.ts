@@ -16,6 +16,7 @@ const NEXT_LPS = Uint8Array.from([
 ]);
 
 const SWITCH_STATES: readonly number[] = [0, 6, 14];
+const BYTE_MASK = 0xff;
 const MARKER_LIMIT = 0x8f;
 const STATES = QE.length * 2;
 
@@ -32,7 +33,7 @@ const AFTER_LPS = Uint8Array.from({ length: STATES }, (_, state) => {
 export class ArithmeticDecoder {
   private readonly data: Uint8Array;
   private position = 0;
-  private chunk: number;
+  private chunk = 0;
   private interval = 0x8000;
   private shifts = 0;
 
@@ -45,7 +46,7 @@ export class ArithmeticDecoder {
   }
 
   decode(contexts: Uint8Array, index: number): number {
-    const state = contexts[index] ?? 0;
+    const state = (contexts[index] ?? 0) & BYTE_MASK;
     const qe = PROBABILITIES[state] ?? 0;
     let interval = this.interval - qe;
     let exchanged: boolean;
@@ -74,7 +75,7 @@ export class ArithmeticDecoder {
   }
 
   private byte(position: number): number {
-    return this.data[position] ?? 0xff;
+    return (this.data[position] ?? BYTE_MASK) & BYTE_MASK;
   }
 
   private readByte(): void {

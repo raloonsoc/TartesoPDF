@@ -252,8 +252,9 @@ function unpackBilevel(
 ): void {
   const clear = applyDecode(0, 0, decode, 255);
   const set = applyDecode(1, 0, decode, 255);
+  const count = output.length;
   let byte = 0;
-  for (let index = 0; index < output.length; index++) {
+  for (let index = 0; index < count; index++) {
     if ((index & 7) === 0) byte = data[rowStart + (index >> 3)] ?? 0;
     output[index] = (byte & (0x80 >> (index & 7))) === 0 ? clear : set;
   }

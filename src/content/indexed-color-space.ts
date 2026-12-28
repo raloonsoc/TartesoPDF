@@ -3,6 +3,7 @@ import type { PdfObject } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { CHANNEL_MAX, type ColorSpace, writeRgb } from './color-space.ts';
 
+const RGB_CHANNELS = 3;
 const MAX_HIVAL = 255;
 const MAX_LOOKUP_BYTES = 1 << 20;
 
@@ -22,9 +23,15 @@ export function createIndexedSpace(
     const high = base.ranges[2 * channel + 1] ?? 1;
     table[index] = low + ((lookup[index] ?? 0) / CHANNEL_MAX) * (high - low);
   }
-  const palette = new Float64Array((hival + 1) * 3);
+  const palette = new Float64Array((hival + 1) * RGB_CHANNELS);
+  const color = new Float64Array(base.components);
+  const rgb = new Float64Array(RGB_CHANNELS);
   for (let index = 0; index <= hival; index++) {
-    writeRgb(base, table.subarray(index * base.components), palette.subarray(index * 3));
+    for (let channel = 0; channel < color.length; channel++) {
+      color[channel] = table[index * color.length + channel] ?? 0;
+    }
+    writeRgb(base, color, rgb);
+    palette.set(rgb, index * RGB_CHANNELS);
   }
   return {
     kind: 'indexed',

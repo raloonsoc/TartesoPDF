@@ -91,7 +91,10 @@ function paintPatternCells(
     throw new PdfError('El paso de un patrón es demasiado pequeño para recorrer sus celdas');
   }
   const origin: Matrix = {
-    ...localMatrix,
+    a: localMatrix.a,
+    b: localMatrix.b,
+    c: localMatrix.c,
+    d: localMatrix.d,
     e: localMatrix.e - window.left,
     f: localMatrix.f - window.top,
   };
@@ -116,7 +119,10 @@ function cellMatrix(
   const u = column * xStep;
   const v = row * yStep;
   const cell: Matrix = {
-    ...matrix,
+    a: matrix.a,
+    b: matrix.b,
+    c: matrix.c,
+    d: matrix.d,
     e: matrix.a * u + matrix.c * v + matrix.e,
     f: matrix.b * u + matrix.d * v + matrix.f,
   };
@@ -126,10 +132,11 @@ function cellMatrix(
   const x = snapToPixels(horizontal, matrix.a, matrix.e);
   const y = snapToPixels(vertical, matrix.d, matrix.f);
   return {
-    ...cell,
     a: x?.scale ?? cell.a,
-    e: x?.offset ?? cell.e,
+    b: cell.b,
+    c: cell.c,
     d: y?.scale ?? cell.d,
+    e: x?.offset ?? cell.e,
     f: y?.offset ?? cell.f,
   };
 }

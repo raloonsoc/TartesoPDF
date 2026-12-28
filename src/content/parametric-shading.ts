@@ -136,7 +136,10 @@ export function createShadingSpan(shading: ParametricShading): ShadingSpan | und
       const x = points[2 * index] ?? 0;
       const y = points[2 * index + 1] ?? 0;
       if (!locate(shading, x, y, out, 4 * index, allowBackground)) continue;
-      inputs.set(shading.inputs, pending * inputCount);
+      const start = pending * inputCount;
+      for (let input = 0; input < inputCount; input++) {
+        inputs[start + input] = shading.inputs[input] ?? 0;
+      }
       positions[pending] = index;
       pending++;
     }
@@ -160,7 +163,7 @@ function locate(
   offset: number,
   allowBackground: boolean,
 ): boolean {
-  if (shading.colorSpace.kind === 'none' || outsideShadingBBox(shading, x, y)) {
+  if (shading.colorSpace.kind === 'none' || outsideShadingBBox(shading.bbox, x, y)) {
     out.fill(0, offset, offset + 4);
     return false;
   }

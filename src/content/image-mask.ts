@@ -56,7 +56,9 @@ export function readImageMasks(
     );
   }
   const stencil = readStencilMask(document, baseStream, maskEntry, budget);
-  return { ...stencil, matte: undefined, declared: stencil };
+  const { width, height, extent, problem } = stencil;
+  const rows = (): Iterator<Uint8Array> => stencil.rows();
+  return { width, height, extent, problem, rows, matte: undefined, declared: stencil };
 }
 
 export function softMaskEntry(

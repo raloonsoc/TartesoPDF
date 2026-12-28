@@ -29,30 +29,37 @@ export function createRgbRows(
         return { done: false, value: row.subarray(0, width * CHANNELS) };
       }
       const output = new Uint8Array(width * CHANNELS);
-      if (space === 'cmyk' && components === CMYK_COMPONENTS) {
-        writeCmykRow(row, output, width);
-        return { done: false, value: output };
-      }
-      for (let x = 0; x < width; x++) {
-        const source = x * components;
-        const destination = x * CHANNELS;
-        if (space === 'gray') {
-          const value = row[source] ?? 0;
-          output[destination] = value;
-          output[destination + 1] = value;
-          output[destination + 2] = value;
-          continue;
-        }
-        const red = (row[source] ?? 0) / MAX_COMPONENT_VALUE;
-        const green = (row[source + 1] ?? 0) / MAX_COMPONENT_VALUE;
-        const blue = (row[source + 2] ?? 0) / MAX_COMPONENT_VALUE;
-        output[destination] = toByte(red);
-        output[destination + 1] = toByte(green);
-        output[destination + 2] = toByte(blue);
-      }
+      if (space === 'cmyk' && components === CMYK_COMPONENTS) writeCmykRow(row, output, width);
+      else if (space === 'gray') writeGrayRow(row, output, width, components);
+      else writeRgbRow(row, output, width, components);
       return { done: false, value: output };
     },
   };
+}
+
+function writeGrayRow(
+  row: Uint8Array,
+  output: Uint8Array,
+  width: number,
+  components: number,
+): void {
+  for (let x = 0; x < width; x++) {
+    const value = row[x * components] ?? 0;
+    const destination = x * CHANNELS;
+    output[destination] = value;
+    output[destination + 1] = value;
+    output[destination + 2] = value;
+  }
+}
+
+function writeRgbRow(row: Uint8Array, output: Uint8Array, width: number, components: number): void {
+  for (let x = 0; x < width; x++) {
+    const source = x * components;
+    const destination = x * CHANNELS;
+    output[destination] = toByte((row[source] ?? 0) / MAX_COMPONENT_VALUE);
+    output[destination + 1] = toByte((row[source + 1] ?? 0) / MAX_COMPONENT_VALUE);
+    output[destination + 2] = toByte((row[source + 2] ?? 0) / MAX_COMPONENT_VALUE);
+  }
 }
 
 export function createMaskedRows(

@@ -104,29 +104,30 @@ export function toChannel(value: number): number {
 }
 
 export function writeRgb(space: ColorSpace, components: Float64Array, rgb: Float64Array): void {
+  const { ranges } = space;
   switch (space.kind) {
     case 'gray':
-      rgb.fill(component(space, components, 0));
+      rgb.fill(component(ranges, components, 0));
       return;
     case 'rgb':
-      rgb[0] = component(space, components, 0);
-      rgb[1] = component(space, components, 1);
-      rgb[2] = component(space, components, 2);
+      rgb[0] = component(ranges, components, 0);
+      rgb[1] = component(ranges, components, 1);
+      rgb[2] = component(ranges, components, 2);
       return;
     case 'cmyk':
-      if (space.direct) writeDirectCmykRgb(space, components, rgb);
+      if (space.direct) writeDirectCmykRgb(ranges, components, rgb);
       else {
         writeCmykRgb(
-          component(space, components, 0),
-          component(space, components, 1),
-          component(space, components, 2),
-          component(space, components, 3),
+          component(ranges, components, 0),
+          component(ranges, components, 1),
+          component(ranges, components, 2),
+          component(ranges, components, 3),
           rgb,
         );
       }
       return;
     case 'cal-gray': {
-      const level = component(space, components, 0) ** space.gamma;
+      const level = component(ranges, components, 0) ** space.gamma;
       const [x, y, z] = space.white;
       writeSrgb(space.toLinear, x * level, y * level, z * level, rgb);
       return;
@@ -137,14 +138,14 @@ export function writeRgb(space: ColorSpace, components: Float64Array, rgb: Float
 }
 
 function writeDirectCmykRgb(
-  space: ColorSpaceShape,
+  ranges: Float64Array,
   components: Float64Array,
   rgb: Float64Array,
 ): void {
-  const black = component(space, components, 3);
-  rgb[0] = 1 - Math.min(1, component(space, components, 0) + black);
-  rgb[1] = 1 - Math.min(1, component(space, components, 1) + black);
-  rgb[2] = 1 - Math.min(1, component(space, components, 2) + black);
+  const black = component(ranges, components, 3);
+  rgb[0] = 1 - Math.min(1, component(ranges, components, 0) + black);
+  rgb[1] = 1 - Math.min(1, component(ranges, components, 1) + black);
+  rgb[2] = 1 - Math.min(1, component(ranges, components, 2) + black);
 }
 
 function writeDerivedRgb(
@@ -155,11 +156,12 @@ function writeDerivedRgb(
   components: Float64Array,
   rgb: Float64Array,
 ): void {
+  const { ranges } = space;
   switch (space.kind) {
     case 'cal-rgb': {
-      const a = component(space, components, 0) ** (space.gamma[0] ?? 1);
-      const b = component(space, components, 1) ** (space.gamma[1] ?? 1);
-      const c = component(space, components, 2) ** (space.gamma[2] ?? 1);
+      const a = component(ranges, components, 0) ** (space.gamma[0] ?? 1);
+      const b = component(ranges, components, 1) ** (space.gamma[1] ?? 1);
+      const c = component(ranges, components, 2) ** (space.gamma[2] ?? 1);
       const m = space.matrix;
       writeSrgb(
         space.toLinear,
@@ -171,18 +173,18 @@ function writeDerivedRgb(
       return;
     }
     case 'lab': {
-      const middle = (component(space, components, 0) + 16) / 116;
+      const middle = (component(ranges, components, 0) + 16) / 116;
       writeSrgb(
         space.toLinear,
-        space.white[0] * labToXyzRatio(middle + component(space, components, 1) / 500),
+        space.white[0] * labToXyzRatio(middle + component(ranges, components, 1) / 500),
         space.white[1] * labToXyzRatio(middle),
-        space.white[2] * labToXyzRatio(middle - component(space, components, 2) / 200),
+        space.white[2] * labToXyzRatio(middle - component(ranges, components, 2) / 200),
         rgb,
       );
       return;
     }
     case 'indexed': {
-      const offset = 3 * Math.round(component(space, components, 0));
+      const offset = 3 * Math.round(component(ranges, components, 0));
       rgb[0] = space.palette[offset] ?? 0;
       rgb[1] = space.palette[offset + 1] ?? 0;
       rgb[2] = space.palette[offset + 2] ?? 0;
@@ -190,7 +192,7 @@ function writeDerivedRgb(
     }
     case 'tint':
       for (let index = 0; index < space.components; index++) {
-        space.tints[index] = component(space, components, index);
+        space.tints[index] = component(ranges, components, index);
       }
       space.transform.evaluate(space.tints, space.outputs, 0);
       writeRgb(space.alternate, space.outputs, rgb);
@@ -200,22 +202,22 @@ function writeDerivedRgb(
       return;
     case 'icc':
       for (let index = 0; index < space.components; index++) {
-        space.clipped[index] = component(space, components, index);
+        space.clipped[index] = component(ranges, components, index);
       }
       writeRgb(space.alternate, space.clipped, rgb);
       return;
     case 'profile':
       for (let index = 0; index < space.components; index++) {
-        profileValues[index] = component(space, components, index);
+        profileValues[index] = component(ranges, components, index);
       }
       writeProfileRgb(space.profile, profileValues, rgb);
   }
 }
 
-function component(space: ColorSpaceShape, components: Float64Array, index: number): number {
-  const value = components[index] ?? 0;
-  const low = space.ranges[2 * index] ?? 0;
-  const high = space.ranges[2 * index + 1] ?? 1;
+function component(ranges: Float64Array, components: Float64Array, index: number): number {
+  const value = Number(components[index] ?? 0);
+  const low = Number(ranges[2 * index] ?? 0);
+  const high = Number(ranges[2 * index + 1] ?? 1);
   if (!(value > low)) return low;
   return Math.min(value, high);
 }

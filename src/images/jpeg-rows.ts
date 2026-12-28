@@ -309,10 +309,13 @@ function complementWithBlack(
   blackMap: Uint32Array | undefined,
   base: number,
 ): void {
-  for (let offset = 0, x = 0; offset < output.length; offset += 4, x++) {
+  const width = output.length / 4;
+  for (let x = 0; x < width; x++) {
+    const offset = 4 * x;
     output[offset] = MAX_CHANNEL - (output[offset] ?? 0);
     output[offset + 1] = MAX_CHANNEL - (output[offset + 1] ?? 0);
     output[offset + 2] = MAX_CHANNEL - (output[offset + 2] ?? 0);
-    output[offset + 3] = black?.[base + (blackMap?.[x] ?? 0)] ?? 0;
   }
+  if (black === undefined || blackMap === undefined) return;
+  for (let x = 0; x < width; x++) output[4 * x + 3] = black[base + (blackMap[x] ?? 0)] ?? 0;
 }

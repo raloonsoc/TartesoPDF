@@ -38,23 +38,29 @@ export function createSurface(width: number, height: number, background: Color):
     pixels[index + 2] = background.blue;
     pixels[index + 3] = MAX_CHANNEL;
   }
-  return { width, height, pixels };
+  return { width, height, pixels, stripes: undefined };
 }
 
 export function createTransparentSurface(width: number, height: number): Surface {
   validateDimensions(width, height);
-  return { width, height, pixels: new Uint8ClampedArray(width * height * CHANNELS) };
+  const pixels = new Uint8ClampedArray(width * height * CHANNELS);
+  return { width, height, pixels, stripes: undefined };
 }
 
 export function createPageSurface(width: number, height: number): Surface {
   validateDimensions(width, height);
-  return { width, height, pixels: createModulePixels(width, height) };
+  return { width, height, pixels: createModulePixels(width, height), stripes: undefined };
 }
 
 export function paintsRow(surface: Pick<Surface, 'stripes'>, row: number): boolean {
   const stripes = surface.stripes;
   if (stripes === undefined) return true;
   return ((row + stripes.offset) >> STRIPE_SHIFT) % stripes.count === stripes.index;
+}
+
+export function withStripes(surface: Surface, stripes: Stripes): Surface {
+  const { width, height, pixels } = surface;
+  return { width, height, pixels, stripes };
 }
 
 export function stripedLike(
@@ -64,7 +70,8 @@ export function stripedLike(
 ): Surface {
   const stripes = parent.stripes;
   if (stripes === undefined) return surface;
-  return { ...surface, stripes: { ...stripes, offset: stripes.offset + top } };
+  const { index, count, offset } = stripes;
+  return withStripes(surface, { index, count, offset: offset + top });
 }
 
 function validateDimensions(width: number, height: number): void {

@@ -113,8 +113,10 @@ function compiledModule(): WebAssembly.Module {
   return compiled;
 }
 
+type WorkMeter = { charge: WorkCharge | undefined };
+
 export class RasterKernel {
-  charge: WorkCharge | undefined;
+  readonly meter: WorkMeter;
   private readonly exports: Exports;
   private capacity: Capacity = { edges: 0, active: 0, width: 0, height: 0 };
   private header = new Int32Array(0);
@@ -123,11 +125,13 @@ export class RasterKernel {
   rowCover = new Float64Array(0);
 
   constructor() {
+    const meter: WorkMeter = { charge: undefined };
+    this.meter = meter;
     const instance = allocating(
       'crear el rasterizador',
       () =>
         new WebAssembly.Instance(compiledModule(), {
-          env: { charge: (units: number) => this.charge?.(units) },
+          env: { charge: (units: number) => meter.charge?.(units) },
         }),
     );
     this.exports = checkedExports(instance.exports);
@@ -298,7 +302,7 @@ export function acquireKernel(): RasterKernel {
 }
 
 export function releaseKernel(kernel: RasterKernel): void {
-  kernel.charge = undefined;
+  kernel.meter.charge = undefined;
   if (kernel.byteLength > RETAINED_KERNEL_BYTES || idle.length >= MAX_IDLE_KERNELS) return;
   idle.push(kernel);
 }

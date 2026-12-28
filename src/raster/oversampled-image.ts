@@ -107,10 +107,14 @@ function reduceTogether(
   const x = first.width / width;
   const y = first.height / height;
   const channels = imageChannels(image);
+  const { a, b, c, d } = scaleMatrix(matrix, x, y);
   return {
     image: { ...reduced, format: channels === 1 ? 'stencil' : 'rgba-premultiplied' },
     matrix: {
-      ...scaleMatrix(matrix, x, y),
+      a,
+      b,
+      c,
+      d,
       e: matrix.e + matrix.a * first.left + matrix.c * first.top,
       f: matrix.f + matrix.b * first.left + matrix.d * first.top,
     },
@@ -137,7 +141,10 @@ function showsSomePixel(
   clip: Clip | undefined,
 ): boolean {
   const placed = {
-    ...matrix,
+    a: matrix.a,
+    b: matrix.b,
+    c: matrix.c,
+    d: matrix.d,
     e: matrix.e + matrix.a * extent.left + matrix.c * extent.top,
     f: matrix.f + matrix.b * extent.left + matrix.d * extent.top,
   };

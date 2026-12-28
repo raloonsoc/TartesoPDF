@@ -62,9 +62,9 @@ export function narrowMaskClip(
   const size = measureExtents(edges, region.top, region.bottom, surfaceWidth);
   chargeWork(region.bottom - region.top + edges.count);
   const extents =
-    size.rows > MAX_EXTENT_ROWS || size.columns > MAX_EXTENT_COLUMNS
+    size.rowCount > MAX_EXTENT_ROWS || size.columnCount > MAX_EXTENT_COLUMNS
       ? undefined
-      : collectExtents(edges, region.top, region.bottom, surfaceWidth, size.rows, chargeWork);
+      : collectExtents(edges, region.top, region.bottom, surfaceWidth, size.rowCount, chargeWork);
   const blocks = pendingRows(narrowing, extents, evenOdd);
   for (const block of blocks) {
     sweepRows(narrowing, edges, evenOdd, surfaceWidth, surfaceHeight, block, extents);

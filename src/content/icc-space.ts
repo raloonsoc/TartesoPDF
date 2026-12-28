@@ -68,7 +68,13 @@ export function iccColorSpace(
   if (outcome.kind === 'transform') {
     return { kind: 'profile', components, ranges, profile: outcome.profile };
   }
-  return { ...fallback, ranges, alternate: components === 1 ? DEVICE_GRAY : DEVICE_RGB };
+  return {
+    kind: 'icc',
+    components,
+    ranges,
+    alternate: components === 1 ? DEVICE_GRAY : DEVICE_RGB,
+    clipped: new Float64Array(components),
+  };
 }
 
 function readOutcome(document: CosDocument, stream: PdfStream, components: number): Outcome {

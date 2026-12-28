@@ -73,7 +73,10 @@ export function createPlanes({ size }: Codestream, halvings: number): Plane[] {
       halvings,
     );
     return {
-      ...area,
+      x0: area.x0,
+      y0: area.y0,
+      x1: area.x1,
+      y1: area.y1,
       depth,
       xStep: xStep >> sharedX,
       yStep: yStep >> sharedY,

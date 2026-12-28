@@ -88,7 +88,7 @@ export function createMeshPixelSource(
     sample(x, y, out) {
       const u = inverse.a * x + inverse.c * y + inverse.e;
       const v = inverse.b * x + inverse.d * y + inverse.f;
-      if (outsideShadingBBox(shading, u, v)) {
+      if (outsideShadingBBox(shading.bbox, u, v)) {
         clearSample(out);
         return;
       }
@@ -268,7 +268,7 @@ function streamedPixelSource(
     sample(x, y, out) {
       const u = inverse.a * x + inverse.c * y + inverse.e;
       const v = inverse.b * x + inverse.d * y + inverse.f;
-      if (outsideShadingBBox(shading, u, v)) {
+      if (outsideShadingBBox(shading.bbox, u, v)) {
         clearSample(out);
         return;
       }

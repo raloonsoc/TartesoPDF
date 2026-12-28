@@ -185,18 +185,19 @@ function placeBlock(
   const gain = offsetX + offsetY;
   const delta = (2 ** (depth + gain - band.exponent) * (1 + band.mantissa / MANTISSA_SCALE)) / 2;
   const reversible = component.style.reversible;
-  const width = block.x1 - block.x0;
-  for (let y = block.y0; y < block.y1; y++) {
-    const row = y - block.y0;
-    const target = (y * interleaved + offsetY - grid.y0) * grid.width;
-    for (let x = block.x0; x < block.x1; x++) {
-      const column = x - block.x0;
+  const width = (block.x1 - block.x0) | 0;
+  const height = (block.y1 - block.y0) | 0;
+  const left = block.x0 * interleaved + offsetX - grid.x0;
+  const top = block.y0 * interleaved + offsetY - grid.y0;
+  for (let row = 0; row < height; row++) {
+    const target = ((top + row * interleaved) * grid.width + left) | 0;
+    for (let column = 0; column < width; column++) {
       let magnitude = magnitudes[row * width + column] ?? 0;
       if (magnitude === 0) continue;
       if (shift > 0 && magnitude >>> (shift + 1) !== 0) magnitude >>>= shift;
       const negative = ((flags[(row + 1) * stride + column + 1] ?? 0) & NEGATIVE) !== 0;
       const value = reversible ? magnitude >>> 1 : magnitude * delta;
-      samples[target + x * interleaved + offsetX - grid.x0] = negative ? -value : value;
+      samples[target + column * interleaved] = negative ? -value : value;
     }
   }
 }

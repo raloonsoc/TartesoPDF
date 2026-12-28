@@ -74,7 +74,10 @@ export function drawCovered(
 ): void {
   const extent = imageExtent(image);
   const placed: RasterMatrix = {
-    ...matrix,
+    a: matrix.a,
+    b: matrix.b,
+    c: matrix.c,
+    d: matrix.d,
     e: matrix.e + matrix.a * extent.left + matrix.c * extent.top,
     f: matrix.f + matrix.b * extent.left + matrix.d * extent.top,
   };
@@ -93,8 +96,10 @@ export function drawCovered(
   const axisWork = image.width + plane.width + image.height + plane.height;
   checkImageWork(axisWork);
   charge?.(axisWork);
+  const { columns, rows } = mergeGrids(image, plane);
   const sampler: Sampler = {
-    ...mergeGrids(image, plane),
+    columns,
+    rows,
     image,
     plane,
     width: extent.width,
@@ -118,10 +123,10 @@ export function drawCovered(
 }
 
 function loadPlanes(sampler: Sampler, samplingWork: number): void {
-  const { image, plane, channels } = sampler;
+  const { image, plane, channels, charge } = sampler;
   const loadWork = image.width * image.height + plane.width * plane.height;
   checkImageWork(samplingWork + loadWork);
-  sampler.charge?.(loadWork);
+  charge?.(loadWork);
   const bytes = image.width * image.height * channels + plane.width * plane.height;
   if (!Number.isSafeInteger(bytes) || bytes > MAX_BUFFERED_SOURCE_BYTES) {
     throw new RasterError('La imagen con máscara supera el tope de memoria intermedia');
@@ -136,7 +141,7 @@ function drawStraight(
   matrix: RasterMatrix,
   swapped: boolean,
 ): void {
-  const { width, height, columns, rows } = sampler;
+  const { width, height, columns, rows, charge } = sampler;
   const { minimumX, maximumX, minimumY, maximumY } = target.bounds;
   const across = swapped
     ? createSpans(columns, matrix.f, matrix.b * width, minimumY, maximumY)
@@ -148,7 +153,7 @@ function drawStraight(
   loadPlanes(sampler, samplingWork);
   const rowWork = Math.ceil(samplingWork / (maximumY - minimumY));
   for (let y = minimumY; y < maximumY; y++) {
-    sampler.charge?.(rowWork);
+    charge?.(rowWork);
     if (!paintsRow(target.surface, y)) continue;
     for (let x = minimumX; x < maximumX; x++) {
       const column = (swapped ? y : x) - across.low;
@@ -215,7 +220,7 @@ function sampleRectangle(
 }
 
 function drawOblique(target: Target, sampler: Sampler, matrix: RasterMatrix): void {
-  const { width, height, plane, columns, rows } = sampler;
+  const { width, height, plane, columns, rows, charge } = sampler;
   const { minimumX, maximumX, minimumY, maximumY } = target.bounds;
   const determinant = matrix.a * matrix.d - matrix.b * matrix.c;
   const uByX = matrix.d / determinant / width;
@@ -230,7 +235,7 @@ function drawOblique(target: Target, sampler: Sampler, matrix: RasterMatrix): vo
   const footprint = Math.abs(uByX * vByY - uByY * vByX);
   let work = 0;
   for (let y = minimumY; y < maximumY; y++) {
-    sampler.charge?.((maximumX - minimumX) * across * down);
+    charge?.((maximumX - minimumX) * across * down);
     for (let x = minimumX; x < maximumX; x++) {
       const u0 = uByX * x + uByY * y + uOrigin;
       const v0 = vByX * x + vByY * y + vOrigin;

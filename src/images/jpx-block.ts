@@ -35,8 +35,8 @@ export class BlockDecoder {
   private raw: RawBits | undefined;
 
   decode(block: CodeBlock, orientation: number, style: number, planes: number): void {
-    this.width = block.x1 - block.x0;
-    this.height = block.y1 - block.y0;
+    this.width = (block.x1 - block.x0) | 0;
+    this.height = (block.y1 - block.y0) | 0;
     this.stride = this.width + 2;
     this.magnitudes.fill(0, 0, this.width * this.height);
     this.flags.fill(0, 0, this.stride * (this.height + 2));

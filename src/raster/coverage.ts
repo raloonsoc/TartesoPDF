@@ -82,7 +82,7 @@ export function rasterizeEdges(
   if (edges.count === 0) return;
   const kernel = acquireKernel();
   try {
-    kernel.charge = charge;
+    kernel.meter.charge = charge;
     if (!kernel.begin(edges, evenOdd, width, height, rowStart, rowEnd, stripes)) return;
     const { rowArea, rowCover, minColumn, maxColumn } = kernel;
     for (let row = kernel.nextRow(); row >= 0; row = kernel.nextRow()) {

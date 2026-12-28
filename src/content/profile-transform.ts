@@ -14,6 +14,7 @@ export type ProfileRows = {
 
 const ENCODE_STEPS = 4096;
 const BYTE_MAX = 255;
+const SAMPLE_MASK = 0xffff;
 const WORK_PER_PREPARED_LEVEL = 16;
 
 export type ProfileSamples = {
@@ -118,9 +119,9 @@ function colorRows(
       writeMatrixBytes(bytes, matrix, first, second, third, output, offset);
       return;
     }
-    const first = (row[start] ?? 0) * 3;
-    const second = (levels + (row[start + 1] ?? 0)) * 3;
-    const third = (2 * levels + (row[start + 2] ?? 0)) * 3;
+    const first = ((row[start] ?? 0) & SAMPLE_MASK) * 3;
+    const second = (levels + ((row[start + 1] ?? 0) & SAMPLE_MASK)) * 3;
+    const third = (2 * levels + ((row[start + 2] ?? 0) & SAMPLE_MASK)) * 3;
     for (let channel = 0; channel < 3; channel++) {
       output[offset + channel] = encodeByte(
         bytes,

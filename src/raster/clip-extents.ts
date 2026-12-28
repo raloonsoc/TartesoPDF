@@ -26,8 +26,8 @@ const scratch: Extents = {
 };
 
 export type ExtentSize = {
-  readonly rows: number;
-  readonly columns: number;
+  readonly rowCount: number;
+  readonly columnCount: number;
 };
 
 export function measureExtents(
@@ -36,17 +36,17 @@ export function measureExtents(
   bottom: number,
   width: number,
 ): ExtentSize {
-  let rows = 0;
-  let columns = 0;
+  let rowCount = 0;
+  let columnCount = 0;
   for (let edge = 0; edge < edges.count; edge++) {
     const first = Math.max(top, Math.floor(edges.y0[edge] ?? 0));
     const last = Math.min(bottom, Math.ceil(edges.y1[edge] ?? 0));
     if (last <= first) continue;
     const span = Math.abs((edges.x1[edge] ?? 0) - (edges.x0[edge] ?? 0));
-    rows += last - first;
-    columns += Math.min(span, (last - first) * width) + (last - first);
+    rowCount += last - first;
+    columnCount += Math.min(span, (last - first) * width) + (last - first);
   }
-  return { rows, columns };
+  return { rowCount, columnCount };
 }
 
 export function collectExtents(
