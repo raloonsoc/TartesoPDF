@@ -9,6 +9,7 @@ export type MeshFormat = {
 export type MeshBytes = {
   read(target: Uint8Array): number;
   close(): void;
+  fault(): string | undefined;
   report(message: string): void;
 };
 

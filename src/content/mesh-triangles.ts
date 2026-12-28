@@ -1,6 +1,6 @@
 import type { Matrix } from './matrix.ts';
 import type { StoredMeshGeometry } from './mesh-data.ts';
-import { PATCH_POINT_VALUES } from './mesh-patch-data.ts';
+import { MAX_MESH_PATCHES, PATCH_POINT_VALUES } from './mesh-patch-data.ts';
 
 export type MeshTriangles = {
   readonly positions: Float64Array;
@@ -12,8 +12,8 @@ export type MeshTriangles = {
 
 type Patches = Extract<StoredMeshGeometry, { readonly kind: 'patches' }>;
 
-export const TARGET_CELL_PIXELS = 4;
-export const MAX_SUBDIVISION = 64;
+const TARGET_CELL_PIXELS = 4;
+const MAX_SUBDIVISION = 64;
 const MAX_PATCH_TRIANGLES = 1 << 19;
 
 export function meshTriangles(geometry: StoredMeshGeometry, matrix: Matrix): MeshTriangles {
@@ -96,8 +96,13 @@ function subdivisionLevel(control: Float64Array, count: number): number {
       if (alongU > longest) longest = alongU;
     }
   }
+  return patchSubdivisionLevel(longest, count);
+}
+
+export function patchSubdivisionLevel(longest: number, count: number): number {
   let level = Math.min(MAX_SUBDIVISION, Math.max(1, Math.ceil(longest / TARGET_CELL_PIXELS)));
-  while (level > 1 && count * 2 * level * level > MAX_PATCH_TRIANGLES) level--;
+  const counted = Math.min(count, MAX_MESH_PATCHES);
+  while (level > 1 && counted * 2 * level * level > MAX_PATCH_TRIANGLES) level--;
   return level;
 }
 

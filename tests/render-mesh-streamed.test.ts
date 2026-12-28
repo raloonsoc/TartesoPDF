@@ -201,7 +201,10 @@ describe('mallas que no caben en los topes de la malla guardada', () => {
       const head = [patch(0, [...folded, ...inner], UV_COLORS)];
       const tiny = patch(0, [...rectangleBoundary(1, 1, 0), ...inner], UV_COLORS);
       const many = Array.from({ length: ABOVE_PATCH_LIMIT }, () => tiny);
-      const expected = renderMesh({ dictionary: meshDictionary(type), data: packRecords(head) });
+      const expected = renderMesh({
+        dictionary: meshDictionary(type),
+        data: packRecords([...head, ...many.slice(0, ABOVE_PATCH_LIMIT - 2)]),
+      });
       const result = renderMesh({
         dictionary: meshDictionary(type, FLATE),
         data: deflateSync(packRecords([...head, ...many])),
@@ -242,8 +245,8 @@ describe('mallas que no caben en los topes de la malla guardada', () => {
   });
 
   test('un predictor PNG se deshace mientras se lee', () => {
-    const rowBytes = 10;
-    const data = freeFormPadded(TRIANGLES);
+    const rowBytes = 6;
+    const data = freeFormPadded(NOTHING_TRIANGLE, TRIANGLES);
     const length = data.length - (data.length % rowBytes);
     const predicted = new Uint8Array((length / rowBytes) * (rowBytes + 1));
     for (let row = 0; row < length / rowBytes; row++) {
@@ -262,6 +265,8 @@ describe('mallas que no caben en los topes de la malla guardada', () => {
       }),
       data: deflateSync(predicted),
     });
+    expect(result.problems).toEqual([]);
+    expect(rgbAt(result.surface, 30, 30)).not.toEqual([255, 255, 255]);
     expect(result.surface.pixels).toEqual(expected.surface.pixels);
   });
 

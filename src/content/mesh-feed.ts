@@ -24,8 +24,9 @@ export function feedMesh(mesh: StreamedMesh, matrix: Matrix, sink: MeshSink): Me
   const bytes = mesh.open();
   try {
     const vertices = vertexReader(mesh, matrix, new MeshRecords(bytes, mesh), range);
-    const problem =
+    const malformed =
       mesh.type === 4 ? feedFreeForm(mesh, vertices, sink) : feedLattice(mesh, vertices, sink);
+    const problem = bytes.fault() ?? malformed;
     if (problem !== undefined) bytes.report(problem);
   } finally {
     bytes.close();

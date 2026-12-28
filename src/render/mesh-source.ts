@@ -1,9 +1,10 @@
 import { invert, type Matrix } from '../content/matrix.ts';
 import type { StoredMeshGeometry, StreamedMesh } from '../content/mesh-data.ts';
 import { feedMesh } from '../content/mesh-feed.ts';
+import type { MeshRange } from '../content/mesh-records.ts';
 import { writeMeshColor } from '../content/mesh-shading.ts';
 import { type MeshTriangles, meshTriangles, writePatchValues } from '../content/mesh-triangles.ts';
-import type { MeshShading } from '../content/shading.ts';
+import type { MeshShading, TintFunction } from '../content/shading.ts';
 import { backgroundSample, clearSample, outsideShadingBBox } from '../content/shading-sample.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import type { WorkCharge } from '../raster/coverage.ts';
@@ -20,6 +21,7 @@ import type { PaintArea } from './paint-source.ts';
 const TRIANGLE_WORK = 16;
 const MAX_MESH_CACHE_BYTES = 64 * 1024 * 1024;
 const MAX_STREAMED_CACHE_BYTES = 192 * 1024 * 1024;
+const MAX_WIDENED_CELLS = 1 << 28;
 export const MAX_CACHED_RASTERS = 1024;
 
 type MeshRaster = MeshCoverage & {
@@ -29,12 +31,14 @@ type MeshRaster = MeshCoverage & {
 
 type StreamedRaster = {
   readonly canvas: MeshCanvas;
-  readonly shading: MeshShading;
+  readonly window: PixelWindow;
+  readonly range: MeshRange;
 };
 
 export type MeshCache = {
   readonly rasters: WeakMap<object, Map<string, MeshRaster>>;
   readonly canvases: WeakMap<object, Map<string, StreamedRaster>>;
+  readonly tints: WeakMap<TintFunction, TintFunction>;
   cachedBytes: number;
   cachedRasters: number;
 };
@@ -47,6 +51,7 @@ export function createMeshCache(): MeshCache {
   return {
     rasters: new WeakMap(),
     canvases: new WeakMap(),
+    tints: new WeakMap(),
     cachedBytes: 0,
     cachedRasters: 0,
   };
@@ -63,8 +68,11 @@ export function createMeshPixelSource(
   if (inverse === undefined) throw new PdfError('La matriz de un sombreado es singular');
   const { geometry } = shading;
   if (geometry.kind === 'streamed') {
-    const raster = streamedRaster(shading, geometry, matrix, extent, cache, charge);
-    return streamedPixelSource(raster, allowBackground, inverse, bounds);
+    const boxed = shadingBounds(shading, matrix, extent);
+    const requested = intersectWindows(bounds, boxed);
+    const raster = streamedRaster(geometry, matrix, requested, boxed, cache, charge);
+    const tinted = { ...shading, tint: rangedTint(cache, shading.tint, raster.range) };
+    return streamedPixelSource(raster.canvas, tinted, allowBackground, inverse, bounds);
   }
   const { triangles, window, owners, parameters } = meshRaster(
     geometry,
@@ -146,25 +154,38 @@ function meshRaster(
 }
 
 function streamedRaster(
-  shading: MeshShading,
   mesh: StreamedMesh,
   matrix: Matrix,
-  extent: PixelWindow,
+  requested: PixelWindow,
+  whole: PixelWindow,
   cache: MeshCache,
   charge: WorkCharge,
 ): StreamedRaster {
-  const { a, b, c, d, e, f } = matrix;
-  const key = [a, b, c, d, e, f, extent.right, extent.bottom].join(',');
-  let byKey = cache.canvases.get(mesh);
-  const cached = byKey?.get(key);
-  if (cached !== undefined)
-    return { ...cached, shading: { ...shading, tint: cached.shading.tint } };
   const patched = mesh.type === 6 || mesh.type === 7;
-  const canvas = new MeshCanvas(extent, mesh.components, patched, charge);
+  if (windowArea(requested) === 0) {
+    const canvas = new MeshCanvas(requested, mesh.components, patched, charge);
+    return { canvas, window: requested, range: { low: 0, high: 0 } };
+  }
+  const { a, b, c, d, e, f } = matrix;
+  const key = [a, b, c, d, e, f].join(',');
+  let byKey = cache.canvases.get(mesh);
+  const previous = byKey?.get(key);
+  if (previous !== undefined && containsWindow(previous.window, requested)) return previous;
+  const widen =
+    previous !== undefined &&
+    (previous.canvas.visitedCells / windowArea(previous.window)) * windowArea(whole) <=
+      MAX_WIDENED_CELLS &&
+    MeshCanvas.fits(whole, mesh.components, patched);
+  const window = widen ? whole : requested;
+  const canvas = new MeshCanvas(window, mesh.components, patched, charge);
   const range = feedMesh(mesh, matrix, canvas);
   canvas.flush();
-  const tint = shading.tint && { ...shading.tint, low: range.low, high: range.high };
-  const raster = { canvas, shading: { ...shading, tint } };
+  const raster = { canvas, window, range };
+  if (previous !== undefined) {
+    byKey?.delete(key);
+    cache.cachedBytes -= previous.canvas.retainedBytes;
+    cache.cachedRasters -= 1;
+  }
   if (
     cache.cachedRasters < MAX_CACHED_RASTERS &&
     cache.cachedBytes + canvas.retainedBytes <= MAX_STREAMED_CACHE_BYTES
@@ -180,19 +201,69 @@ function streamedRaster(
   return raster;
 }
 
+function rangedTint(
+  cache: MeshCache,
+  tint: TintFunction | undefined,
+  { low, high }: MeshRange,
+): TintFunction | undefined {
+  if (tint === undefined) return undefined;
+  const known = cache.tints.get(tint);
+  if (known !== undefined && known.low === low && known.high === high) return known;
+  const ranged = { function: tint.function, low, high, table: undefined };
+  cache.tints.set(tint, ranged);
+  return ranged;
+}
+
+function shadingBounds(shading: MeshShading, matrix: Matrix, extent: PixelWindow): PixelWindow {
+  const box = shading.bbox;
+  if (box === undefined) return extent;
+  const { a, b, c, d, e, f } = matrix;
+  const columns: number[] = [];
+  const rows: number[] = [];
+  for (const x of [box.left, box.right]) {
+    for (const y of [box.bottom, box.top]) {
+      columns.push(a * x + c * y + e);
+      rows.push(b * x + d * y + f);
+    }
+  }
+  return intersectWindows(extent, {
+    left: Math.floor(Math.min(...columns)),
+    top: Math.floor(Math.min(...rows)),
+    right: Math.ceil(Math.max(...columns)),
+    bottom: Math.ceil(Math.max(...rows)),
+  });
+}
+
+function intersectWindows(first: PixelWindow, second: PixelWindow): PixelWindow {
+  const left = Math.max(first.left, second.left);
+  const top = Math.max(first.top, second.top);
+  const right = Math.min(first.right, second.right);
+  const bottom = Math.min(first.bottom, second.bottom);
+  if (!(right > left) || !(bottom > top)) return { left: 0, top: 0, right: 0, bottom: 0 };
+  return { left, top, right, bottom };
+}
+
+function containsWindow(outer: PixelWindow, inner: PixelWindow): boolean {
+  return (
+    inner.left >= outer.left &&
+    inner.top >= outer.top &&
+    inner.right <= outer.right &&
+    inner.bottom <= outer.bottom
+  );
+}
+
+function windowArea(window: PixelWindow): number {
+  return (window.right - window.left) * (window.bottom - window.top);
+}
+
 function streamedPixelSource(
-  { canvas, shading }: StreamedRaster,
+  canvas: MeshCanvas,
+  shading: MeshShading,
   allowBackground: boolean,
   inverse: Matrix,
   bounds: PixelWindow,
 ): MeshPixelSource {
-  const { painted } = canvas;
-  const window = {
-    left: Math.max(bounds.left, painted.left),
-    top: Math.max(bounds.top, painted.top),
-    right: Math.min(bounds.right, painted.right),
-    bottom: Math.min(bounds.bottom, painted.bottom),
-  };
+  const window = intersectWindows(bounds, canvas.painted);
   const values = new Float64Array(shading.geometry.components);
   return {
     window: allowBackground ? bounds : window,

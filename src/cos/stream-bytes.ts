@@ -1,9 +1,13 @@
-import { decodeAscii85 } from '../filters/ascii85.ts';
-import { decodeAsciiHex } from '../filters/ascii-hex.ts';
 import { FilterError } from '../filters/filter-error.ts';
-import { openInflateStream } from '../filters/inflate-stream.ts';
+import { OutputBuffer } from '../filters/output-buffer.ts';
 import { planPredictor, type PredictorPlan } from '../filters/predictor.ts';
-import { type ByteSource, createRowSource } from '../filters/predictor-rows.ts';
+import { type ByteSource, createRowSource, type RowSource } from '../filters/predictor-rows.ts';
+import {
+  createAscii85Chunks,
+  createAsciiHexChunks,
+  type TextChunks,
+} from '../filters/text-chunks.ts';
+import { openVerifiedInflate } from '../filters/verified-inflate.ts';
 import type { CosDocument, PacedStream } from './document.ts';
 import type { PdfObject, PdfStream } from './objects.ts';
 import { PdfError, PdfStreamLimitError } from './pdf-error.ts';
@@ -15,13 +19,14 @@ const MAX_PREDICTOR_ROW_BYTES = 16 * 1024 * 1024;
 
 export type StreamBytes = ByteSource & {
   close(): void;
+  fault(): string | undefined;
   report(message: string): void;
 };
 
-type TextDecoder = (data: Uint8Array, maxBytes: number) => Uint8Array;
+type TextFilter = (input: ByteSource) => TextChunks;
 
 type Encoding = {
-  readonly text: readonly TextDecoder[];
+  readonly text: readonly TextFilter[];
   readonly compressed: boolean;
   readonly plan: PredictorPlan | undefined;
 };
@@ -30,10 +35,11 @@ type OpenBytes = ByteSource & {
   close(): void;
 };
 
-const TEXT_FILTERS: ReadonlyMap<string, TextDecoder> = new Map([
-  ['ASCIIHexDecode', decodeAsciiHex],
-  ['ASCII85Decode', decodeAscii85],
+const TEXT_FILTERS: ReadonlyMap<string, TextFilter> = new Map([
+  ['ASCIIHexDecode', createAsciiHexChunks],
+  ['ASCII85Decode', createAscii85Chunks],
 ]);
+const TEXT_CHUNK_BYTES = 256 * 1024;
 
 export function findStreamBytes(
   document: CosDocument,
@@ -72,8 +78,10 @@ function readEncoding(document: CosDocument, stream: PdfStream): Encoding | unde
     if (typeof name !== 'object' || name?.kind !== 'name') return undefined;
     names.push(fullFilterName(name.value));
   }
+  const decrypted = document.decryptsCryptFilter && names[0] === 'Crypt';
+  if (decrypted) names.shift();
   const compressed = names.at(-1) === 'FlateDecode';
-  const text: TextDecoder[] = [];
+  const text: TextFilter[] = [];
   for (const name of compressed ? names.slice(0, -1) : names) {
     const decoder = TEXT_FILTERS.get(name);
     if (decoder === undefined) return undefined;
@@ -98,18 +106,38 @@ function openStreamBytes(
   { data, pace, reportDamage }: PacedStream,
   { text, compressed, plan }: Encoding,
 ): StreamBytes {
-  const binary = asPdfFailure(() => {
-    let decoded: Uint8Array = data;
-    for (const decode of text) {
-      decoded = decode(decoded, MAX_DECODED_STREAM_BYTES);
-      pace(decoded.length);
+  const layers: TextChunks[] = [];
+  const decodedText = (kept: TextChunks[]): ByteSource =>
+    text.reduce<ByteSource>((input, create) => {
+      const layer = create(input);
+      kept.push(layer);
+      return {
+        read(target) {
+          const length = layer.read(target);
+          pace(length);
+          return length;
+        },
+      };
+    }, openBytes(data));
+  const whole = (): Uint8Array => {
+    if (text.length === 0) return data;
+    const output = new OutputBuffer('ASCII', MAX_DECODED_STREAM_BYTES, data.length);
+    const source = decodedText([]);
+    const chunk = new Uint8Array(TEXT_CHUNK_BYTES);
+    for (let length = source.read(chunk); length > 0; length = source.read(chunk)) {
+      output.append(chunk.subarray(0, length));
     }
-    return decoded;
-  });
-  const bytes = compressed
-    ? asPdfFailure(() => openInflateStream(binary, () => pace(0)))
-    : openBytes(binary);
-  const source = plan === undefined ? bytes : predictedBytes(bytes, plan);
+    return output.finish();
+  };
+  const binary = decodedText(layers);
+  const inflate = compressed
+    ? asPdfFailure(() =>
+        openVerifiedInflate({ read: (target) => binary.read(target), whole }, () => pace(0)),
+      )
+    : undefined;
+  const bytes = inflate ?? binary;
+  const rows = plan === undefined ? undefined : createRowSource(bytes, plan.rowBytes, plan);
+  const source = rows === undefined ? bytes : rowBytesSource(rows);
   let total = 0;
   return {
     read(target) {
@@ -123,13 +151,16 @@ function openStreamBytes(
       pace(length);
       return length;
     },
-    close: () => bytes.close(),
+    close: () => inflate?.close(),
+    fault: () =>
+      layers.map((layer) => layer.fault()).find((message) => message !== undefined) ??
+      inflate?.fault() ??
+      rows?.fault?.(),
     report: (message) => reportDamage?.(message),
   };
 }
 
-function predictedBytes(bytes: ByteSource, plan: PredictorPlan): ByteSource {
-  const rows = createRowSource(bytes, plan.rowBytes, plan);
+function rowBytesSource(rows: RowSource): ByteSource {
   let row: Uint8Array = new Uint8Array(0);
   let offset = 0;
   return {

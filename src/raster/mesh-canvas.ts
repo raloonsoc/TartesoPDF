@@ -20,6 +20,7 @@ export class MeshCanvas {
   private corners: Float64Array | undefined = undefined;
   private group = 1;
   private pendingWork = 0;
+  private cells = 0;
   private left = Number.POSITIVE_INFINITY;
   private top = Number.POSITIVE_INFINITY;
   private right = Number.NEGATIVE_INFINITY;
@@ -33,14 +34,23 @@ export class MeshCanvas {
   ) {
     this.width = Math.max(0, window.right - window.left);
     const pixels = this.width * Math.max(0, window.bottom - window.top);
-    const pixelBytes = 4 + 8 * components + (patched ? 8 : 0);
-    if (!(pixels * pixelBytes <= MAX_MESH_CANVAS_BYTES)) {
+    if (!MeshCanvas.fits(window, components, patched)) {
       throw new RasterError('La malla necesita más memoria de la admitida para esta página');
     }
     charge(pixels * MESH_PIXEL_WORK);
     this.owners = new Int32Array(pixels);
     this.values = new Float64Array(pixels * components);
     this.parameters = new Float32Array(patched ? pixels * 2 : 0);
+  }
+
+  static fits(window: PixelWindow, components: number, patched: boolean): boolean {
+    const pixels =
+      Math.max(0, window.right - window.left) * Math.max(0, window.bottom - window.top);
+    return pixels * (4 + 8 * components + (patched ? 8 : 0)) <= MAX_MESH_CANVAS_BYTES;
+  }
+
+  get visitedCells(): number {
+    return this.cells;
   }
 
   get retainedBytes(): number {
@@ -94,6 +104,7 @@ export class MeshCanvas {
     const top = Math.max(window.top, Math.ceil(Math.min(ay, by, cy) - 0.5));
     const bottom = Math.min(window.bottom, Math.floor(Math.max(ay, by, cy) - 0.5) + 1);
     if (!(bottom > top)) return;
+    this.cells += (right - left) * (bottom - top);
     this.pendingWork += (right - left) * (bottom - top) * MESH_PIXEL_WORK;
     if (this.pendingWork >= WORK_BATCH) this.flush();
     const sign = area > 0 ? 1 : -1;

@@ -6,6 +6,7 @@ export type ByteSource = {
 
 export type RowSource = {
   next(): Uint8Array | undefined;
+  fault?(): string | undefined;
 };
 
 export function createRowSource(
@@ -29,13 +30,18 @@ function pngRows(bytes: ByteSource, { pixelBytes, stride }: PredictorPlan): RowS
   let previous = new Uint8Array(stride);
   let currentRow = current.subarray(1);
   let previousRow = previous.subarray(1);
+  let fault: string | undefined;
   return {
+    fault: () => fault,
     next() {
+      if (fault !== undefined) return undefined;
       [current, previous] = [previous, current];
       [currentRow, previousRow] = [previousRow, currentRow];
       if (bytes.read(current) < stride) return undefined;
-      if (!unfilterPngRow(current[0] ?? 0, currentRow, previousRow, pixelBytes)) return undefined;
-      return currentRow;
+      const tag = current[0] ?? 0;
+      if (unfilterPngRow(tag, currentRow, previousRow, pixelBytes)) return currentRow;
+      fault = `La etiqueta PNG ${tag} no es válida`;
+      return undefined;
     },
   };
 }

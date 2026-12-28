@@ -12,13 +12,11 @@ import {
 import { type MeshRange, MeshRecords, type MeshSink, writeColors } from './mesh-records.ts';
 import {
   bernsteinTable,
-  MAX_SUBDIVISION,
+  patchSubdivisionLevel,
   polygonLength,
-  TARGET_CELL_PIXELS,
   writeSurfacePoint,
 } from './mesh-triangles.ts';
 
-const MAX_STREAMED_PATCH_TRIANGLES = 1 << 26;
 const CORNERS = 4;
 const VERTEX_VALUES = 4;
 
@@ -42,8 +40,7 @@ export function feedPatches(
       );
     }
   });
-  let level = Math.min(MAX_SUBDIVISION, Math.max(1, Math.ceil(longest / TARGET_CELL_PIXELS)));
-  while (level > 1 && count * 2 * level * level > MAX_STREAMED_PATCH_TRIANGLES) level--;
+  const level = patchSubdivisionLevel(longest, count);
   const report = readPatches(mesh, matrix, range, patchDrawer(level, sink));
   if (report !== undefined) report();
 }
@@ -148,6 +145,7 @@ function readPatches(
       count++;
     }
     if (problem === undefined && records.leftover > 0) problem = TRUNCATED_MESH;
+    problem = bytes.fault() ?? problem;
   } finally {
     bytes.close();
   }
