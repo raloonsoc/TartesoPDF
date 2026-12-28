@@ -17,10 +17,11 @@ import {
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
 
 export const MAX_PATH_SEGMENTS = 1 << 23;
-const MAX_PATH_COORDINATES = 1 << 25;
+export const MAX_PATH_COORDINATES = 1 << 25;
 
 const RECTANGLE_VERBS = 5;
 const RECTANGLE_REPLACEMENT_VERBS = 4;
+const RECTANGLE_COORDINATES = 8;
 
 export type PathState = {
   readonly builder: PathBuilder;
@@ -58,7 +59,7 @@ export function moveTo(state: PathState, x: number, y: number): void {
     setCurrent(state, x, y);
     return;
   }
-  if (!canAppend(state, 1)) return;
+  if (!canAppend(state, 1, 2)) return;
   appendMove(state.builder, x, y);
   setCurrent(state, x, y);
 }
@@ -68,7 +69,7 @@ export function lineTo(state: PathState, x: number, y: number): void {
     addProblem(state.recorder, 'Operador l sin punto actual');
     return;
   }
-  if (!canAppend(state, 1)) return;
+  if (!canAppend(state, 1, 2)) return;
   appendLine(state.builder, x, y);
   state.currentX = x;
   state.currentY = y;
@@ -87,7 +88,7 @@ export function cubicTo(
     addProblem(state.recorder, 'Operador c sin punto actual');
     return;
   }
-  if (!canAppend(state, 1)) return;
+  if (!canAppend(state, 1, 6)) return;
   appendCubic(state.builder, x1, y1, x2, y2, x3, y3);
   state.currentX = x3;
   state.currentY = y3;
@@ -98,7 +99,7 @@ export function cubicToV(state: PathState, x2: number, y2: number, x3: number, y
     addProblem(state.recorder, 'Operador v sin punto actual');
     return;
   }
-  if (!canAppend(state, 1)) return;
+  if (!canAppend(state, 1, 6)) return;
   appendCubic(state.builder, state.currentX, state.currentY, x2, y2, x3, y3);
   state.currentX = x3;
   state.currentY = y3;
@@ -109,7 +110,7 @@ export function cubicToY(state: PathState, x1: number, y1: number, x3: number, y
     addProblem(state.recorder, 'Operador y sin punto actual');
     return;
   }
-  if (!canAppend(state, 1)) return;
+  if (!canAppend(state, 1, 6)) return;
   appendCubic(state.builder, x1, y1, x3, y3, x3, y3);
   state.currentX = x3;
   state.currentY = y3;
@@ -118,7 +119,7 @@ export function cubicToY(state: PathState, x1: number, y1: number, x3: number, y
 export function closeSubpath(state: PathState): void {
   if (!state.hasCurrentPoint) return;
   if (lastPathVerb(state.builder) === PathVerb.close) return;
-  if (!canAppend(state, 1)) return;
+  if (!canAppend(state, 1, 0)) return;
   appendClose(state.builder);
   state.currentX = state.startX;
   state.currentY = state.startY;
@@ -132,7 +133,9 @@ export function addRectangle(
   height: number,
 ): void {
   const replacingMove = lastPathVerb(state.builder) === PathVerb.move;
-  if (!canAppend(state, replacingMove ? RECTANGLE_REPLACEMENT_VERBS : RECTANGLE_VERBS)) return;
+  const verbs = replacingMove ? RECTANGLE_REPLACEMENT_VERBS : RECTANGLE_VERBS;
+  const coordinates = replacingMove ? RECTANGLE_COORDINATES - 2 : RECTANGLE_COORDINATES;
+  if (!canAppend(state, verbs, coordinates)) return;
   if (replacingMove) replaceLastMove(state.builder, x, y);
   else appendMove(state.builder, x, y);
   appendLine(state.builder, x + width, y);
@@ -194,9 +197,10 @@ function setCurrent(state: PathState, x: number, y: number): void {
   state.hasCurrentPoint = true;
 }
 
-function canAppend(state: PathState, verbs: number): boolean {
+function canAppend(state: PathState, verbs: number, coordinates: number): boolean {
   const { verbCount, pointCount } = state.builder;
-  if (verbCount + verbs <= MAX_PATH_SEGMENTS && pointCount < MAX_PATH_COORDINATES) return true;
+  if (verbCount + verbs <= MAX_PATH_SEGMENTS && pointCount + coordinates <= MAX_PATH_COORDINATES)
+    return true;
   if (!state.limitReported) {
     addProblem(state.recorder, `El path supera el tope de ${MAX_PATH_SEGMENTS} segmentos`);
     state.limitReported = true;

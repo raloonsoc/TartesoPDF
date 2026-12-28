@@ -1,7 +1,14 @@
 import { expect, test } from 'bun:test';
 import { describePath, interpretContent } from './content-fixtures.ts';
 import { PathVerb } from '../src/content/path.ts';
-import { MAX_PATH_SEGMENTS } from '../src/content/path-builder.ts';
+import {
+  MAX_PATH_SEGMENTS,
+  createPathState,
+  cubicTo,
+  MAX_PATH_COORDINATES,
+  moveTo,
+} from '../src/content/path-builder.ts';
+import { createProblemRecorder } from '../src/content/problem-report.ts';
 
 test('construye un path con m, l, c, v, y y h', () => {
   const { recording, report } = interpretContent({
@@ -232,4 +239,14 @@ test('limita el número de segmentos de un path', () => {
   expect(recording.strokes).toHaveLength(1);
   expect(report.problemCount).toBe(1);
   expect(recording.strokes[0]?.path.verbs.length).toBeLessThanOrEqual(MAX_PATH_SEGMENTS);
+});
+
+test('las coordenadas de un trazado nunca reservan más que su tope', () => {
+  const state = createPathState(createProblemRecorder());
+  moveTo(state, 0, 0);
+  for (let index = 0; index < MAX_PATH_SEGMENTS; index++) cubicTo(state, 1, 2, 3, 4, 5, 6);
+
+  expect(state.builder.points.length).toBeLessThanOrEqual(MAX_PATH_COORDINATES);
+  expect(state.builder.pointCount).toBeLessThanOrEqual(MAX_PATH_COORDINATES);
+  expect(state.recorder.problems).toHaveLength(1);
 });
