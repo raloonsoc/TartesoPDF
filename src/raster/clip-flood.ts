@@ -35,18 +35,6 @@ export function floodsClip(path: Path, clip: Clip | undefined): clip is MaskedCl
   );
 }
 
-export function floodPaint(paint: PaintOptions | undefined): boolean {
-  if (paint === undefined) return true;
-  return (
-    paint.opacity >= 1 &&
-    paint.blendMode === 'normal' &&
-    paint.softMask === undefined &&
-    paint.knockout === undefined &&
-    paint.object === undefined &&
-    paint.coverageMask === undefined
-  );
-}
-
 export function floodBytes(height: number): number {
   return height * ROW_SPANS * Int32Array.BYTES_PER_ELEMENT;
 }

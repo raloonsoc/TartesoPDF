@@ -4,7 +4,7 @@ import { interpretPage, type PageCompletion } from '../content/interpreter.ts';
 import type { PageBudget } from '../cos/budget.ts';
 import type { CosDocument } from '../cos/document.ts';
 import type { Page } from '../cos/page-tree.ts';
-import { compositeOverPaper } from '../raster/composite.ts';
+import { compositeOverPaper } from '../raster/paper.ts';
 import {
   type Color,
   createTransparentSurface,
