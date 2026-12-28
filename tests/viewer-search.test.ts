@@ -2,25 +2,26 @@ import { describe, expect, test } from 'bun:test';
 import { openDocument } from '../src/render/open-document.ts';
 import type { PageGeometry } from '../viewer/client/page-geometry.ts';
 import { PageTextError, PageTextStore } from '../viewer/client/page-text-source.ts';
+import { mergeSearchPageResults } from '../viewer/client/search-feature.ts';
 import { mergePageResults } from '../viewer/client/search-results.ts';
-import { runText, truncateGlyphText } from '../viewer/worker-ops/text.ts';
 import {
   buildPageLayout,
   highlightRects,
   type PageGlyphInput,
+  type SearchMatch,
   searchPage,
   searchPageWithStatus,
-  type SearchMatch,
 } from '../viewer/client/text-layout.ts';
 import { createViewerServer } from '../viewer/server.ts';
+import { runText, truncateGlyphText } from '../viewer/worker-ops/text.ts';
 import {
+  BAR_GLYPH,
   buildDenseTextPdf,
   buildTextPdf,
-  type EmbeddedFontSpec,
   EMPTY_GLYPH,
+  type EmbeddedFontSpec,
   SQUARE_GLYPH,
   TRIANGLE_GLYPH,
-  BAR_GLYPH,
 } from './text-fixtures.ts';
 
 const BASE_FONT: EmbeddedFontSpec = {
@@ -489,6 +490,77 @@ describe('maquetación del texto de una página', () => {
     const extra = mergePageResults(1000, [match(2, 0)], 1000);
     expect(extra.accepted).toEqual([]);
     expect(extra.truncated).toBe(true);
+  });
+
+  test('con 501 coincidencias en la primera página avisa del recorte y sigue en las siguientes', () => {
+    const match = (pageIndex: number, start: number): SearchMatch => ({
+      pageIndex,
+      start,
+      length: 1,
+      boxes: [],
+    });
+    const pageFrom = (pageIndex: number, count: number) => ({
+      matches: Array.from({ length: Math.min(count, 500) }, (_, index) => match(pageIndex, index)),
+      truncated: count > 500,
+    });
+    const pages = [pageFrom(0, 501), pageFrom(1, 2), pageFrom(2, 1)];
+    let results: SearchMatch[] = [];
+    let pageTruncated = false;
+    let globalTruncated = false;
+    let visited = 0;
+    for (const pageResult of pages) {
+      visited += 1;
+      const update = mergeSearchPageResults(results, pageResult, 1000);
+      results = [...results, ...update.accepted];
+      pageTruncated = pageTruncated || update.pageTruncated;
+      globalTruncated = globalTruncated || update.globalTruncated;
+      if (update.stop) break;
+    }
+    expect(visited).toBe(3);
+    expect(results).toHaveLength(503);
+    expect(pageTruncated).toBe(true);
+    expect(globalTruncated).toBe(false);
+  });
+
+  test('mil coincidencias exactas no se marcan como recortadas y la mil uno sí', () => {
+    const match = (pageIndex: number, start: number): SearchMatch => ({
+      pageIndex,
+      start,
+      length: 1,
+      boxes: [],
+    });
+    const pageFrom = (pageIndex: number, count: number) => ({
+      matches: Array.from({ length: count }, (_, index) => match(pageIndex, index)),
+      truncated: false,
+    });
+    const exact = [pageFrom(0, 500), pageFrom(1, 500), pageFrom(2, 0)];
+    let exactResults: SearchMatch[] = [];
+    let exactGlobal = false;
+    let exactPage = false;
+    for (const pageResult of exact) {
+      const update = mergeSearchPageResults(exactResults, pageResult, 1000);
+      exactResults = [...exactResults, ...update.accepted];
+      exactGlobal = exactGlobal || update.globalTruncated;
+      exactPage = exactPage || update.pageTruncated;
+    }
+    expect(exactResults).toHaveLength(1000);
+    expect(exactGlobal).toBe(false);
+    expect(exactPage).toBe(false);
+
+    const extra = [pageFrom(0, 500), pageFrom(1, 500), pageFrom(2, 1)];
+    let extraResults: SearchMatch[] = [];
+    let extraGlobal = false;
+    let stoppedAt = 0;
+    for (const pageResult of extra) {
+      stoppedAt += 1;
+      const update = mergeSearchPageResults(extraResults, pageResult, 1000);
+      extraResults = [...extraResults, ...update.accepted];
+      extraGlobal = extraGlobal || update.globalTruncated;
+      if (update.stop) break;
+    }
+    expect(extraResults).toHaveLength(1000);
+    expect(extraGlobal).toBe(true);
+    expect(stoppedAt).toBe(3);
   });
 
   test('reúne todos los bloques paginados y conserva el truncado final', async () => {

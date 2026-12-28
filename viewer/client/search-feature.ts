@@ -1,16 +1,40 @@
-import { whenViewerReady, type Viewer } from './app.ts';
+import { type Viewer, whenViewerReady } from './app.ts';
 import { type PageText, PageTextStore } from './page-text-source.ts';
 import { mergePageResults } from './search-results.ts';
 import {
   buildPageLayout,
   highlightRects,
   type SearchMatch,
+  type SearchPageResult,
   searchPageWithStatus,
 } from './text-layout.ts';
 
 const SEARCH_DELAY_MS = 180;
 const MAX_RESULTS = 1000;
 const MAX_QUERY_LENGTH = 200;
+
+export type SearchPageUpdate = {
+  readonly accepted: readonly SearchMatch[];
+  readonly pageTruncated: boolean;
+  readonly globalTruncated: boolean;
+  readonly stop: boolean;
+};
+
+export function mergeSearchPageResults(
+  existingResults: readonly SearchMatch[],
+  pageResult: SearchPageResult,
+  maxResults: number,
+): SearchPageUpdate {
+  const merged = mergePageResults(existingResults.length, pageResult.matches, maxResults);
+  const totalAfter = existingResults.length + merged.accepted.length;
+  const globalTruncated = merged.truncated || (pageResult.truncated && totalAfter >= maxResults);
+  return {
+    accepted: merged.accepted,
+    pageTruncated: pageResult.truncated,
+    globalTruncated,
+    stop: globalTruncated,
+  };
+}
 
 function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError';
@@ -66,7 +90,8 @@ function initSearch(viewer: Viewer): void {
   let resultsByPage = new Map<number, readonly SearchMatch[]>();
   let currentIndex = -1;
   let searching = false;
-  let truncated = false;
+  let pageTruncated = false;
+  let globalTruncated = false;
   let incomplete = false;
   let failedPages = 0;
   let activeQuery = '';
@@ -74,6 +99,8 @@ function initSearch(viewer: Viewer): void {
 
   function incompleteTitle(): string {
     const parts: string[] = [];
+    if (pageTruncated) parts.push('Se muestran como máximo 500 coincidencias por página');
+    if (globalTruncated) parts.push('Se muestran como máximo 1000 coincidencias en total');
     if (incomplete) parts.push('Algunas páginas tienen texto incompleto o truncado');
     if (failedPages > 0) parts.push(`${failedPages} páginas sin texto legible`);
     return parts.join(' · ');
@@ -103,7 +130,7 @@ function initSearch(viewer: Viewer): void {
       }
       count.title = incompleteTitle();
     } else {
-      count.textContent = `${currentIndex + 1} de ${results.length}${truncated || incomplete ? '+' : ''}`;
+      count.textContent = `${currentIndex + 1} de ${results.length}${pageTruncated || globalTruncated || incomplete ? '+' : ''}`;
       count.title = incompleteTitle();
     }
     const disabled = results.length <= 1;
@@ -191,7 +218,8 @@ function initSearch(viewer: Viewer): void {
     results = [];
     resultsByPage = new Map<number, readonly SearchMatch[]>();
     currentIndex = -1;
-    truncated = false;
+    pageTruncated = false;
+    globalTruncated = false;
     incomplete = false;
     failedPages = 0;
     activeQuery = '';
@@ -209,7 +237,8 @@ function initSearch(viewer: Viewer): void {
     results = [];
     resultsByPage = new Map<number, readonly SearchMatch[]>();
     currentIndex = -1;
-    truncated = false;
+    pageTruncated = false;
+    globalTruncated = false;
     incomplete = false;
     failedPages = 0;
     searching = true;
@@ -241,27 +270,23 @@ function initSearch(viewer: Viewer): void {
       if (token !== searchToken || searchController.signal.aborted) return;
       if (text.truncated || text.completion === 'partial') incomplete = true;
       const accepted: SearchMatch[] = [];
+      let stop = false;
       if (text.glyphs.length > 0) {
         const layout = buildPageLayout(text.glyphs);
         if (layout.truncated) incomplete = true;
         const pageResult = searchPageWithStatus(layout, rawQuery, page);
-        if (pageResult.truncated) {
-          truncated = true;
-          incomplete = true;
-        }
-        const merged = mergePageResults(results.length, pageResult.matches, MAX_RESULTS);
-        for (const match of merged.accepted) accepted.push(match);
-        if (merged.truncated) {
-          truncated = true;
-          incomplete = true;
-        }
+        const update = mergeSearchPageResults(results, pageResult, MAX_RESULTS);
+        if (update.pageTruncated) pageTruncated = true;
+        if (update.globalTruncated) globalTruncated = true;
+        for (const match of update.accepted) accepted.push(match);
+        stop = update.stop;
       }
       if (accepted.length > 0) {
         results = [...results, ...accepted];
         resultsByPage.set(page, accepted);
         renderAllHighlights();
       }
-      if (truncated) break;
+      if (stop) break;
       if (page % 4 === 3 || page === pageCount - 1) {
         updateCount(`Buscando… ${page + 1}/${pageCount}`);
       }
