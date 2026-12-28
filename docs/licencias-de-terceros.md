@@ -1,0 +1,19 @@
+# Licencias de lo que va en el ejecutable
+
+El motor es código propio, sin paquetes de npm ni piezas de otros lectores de PDF. El ejecutable lleva además estos recursos, cada uno con su licencia.
+
+| Recurso | Para qué | Licencia | Texto |
+|---|---|---|---|
+| Bun 1.4.5 | Entorno de ejecución. Incluye JavaScriptCore y otras bibliotecas | MIT; JavaScriptCore, LGPL-2 | [Licencias de Bun](https://bun.com/docs/project/license) |
+| Liberation Sans, Serif y Mono | Sustituir las fuentes estándar sin incrustar | SIL OFL 1.1 | [`LICENSE-SIL`](../src/fonts/fallback/LICENSE-SIL) |
+| XITS | Símbolos y texto científico | SIL OFL 1.1 | [`XITS-OFL.txt`](../src/fonts/fallback/XITS-OFL.txt) |
+| Noto Sans Math | Símbolos matemáticos | SIL OFL 1.1 | [`NotoSansMath-OFL.txt`](../src/fonts/fallback/NotoSansMath-OFL.txt) |
+| Noto Sans Symbols y Symbols 2 | Símbolos y sustitutos de Wingdings | SIL OFL 1.1 | [`NotoSansSymbols-OFL.txt`](../src/fonts/fallback/NotoSansSymbols-OFL.txt), [`NotoSansSymbols2-OFL.txt`](../src/fonts/fallback/NotoSansSymbols2-OFL.txt) |
+| Noto Sans CJK y Noto Serif CJK | Chino, japonés y coreano sin incrustar | SIL OFL 1.1 | [`LICENSE-NotoSansCJK.txt`](../src/fonts/cjk/LICENSE-NotoSansCJK.txt), [`LICENSE-NotoSerifCJK.txt`](../src/fonts/cjk/LICENSE-NotoSerifCJK.txt) |
+| CMaps predefinidos de Adobe | Leer textos CJK | BSD de 3 cláusulas | [`LICENSE-cmap-resources.md`](../src/fonts/LICENSE-cmap-resources.md) |
+| Tablas de CID a Unicode de Adobe | Recuperar el texto CJK | BSD de 3 cláusulas | [`LICENSE-mapping-resources-pdf.txt`](../src/fonts/cid-unicode/LICENSE-mapping-resources-pdf.txt) |
+| Tabla `dingbat-to-unicode` | Interpretar Wingdings, Webdings y similares | BSD de 2 cláusulas | [`LICENSE-dingbat-to-unicode.txt`](../src/fonts/LICENSE-dingbat-to-unicode.txt) |
+
+## Datos medidos en otros lectores
+
+La conversión de CMYK sin perfil es una fórmula propia cuyos coeficientes se ajustaron a los colores que dibujan MuPDF, PDFium, Poppler y PDFKit con un PDF de prueba. No copia tablas, perfiles ni código suyos. El procedimiento está en [`cmyk.md`](cmyk.md).

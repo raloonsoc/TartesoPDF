@@ -4,7 +4,7 @@
 
 **Un motor de PDF escrito desde cero en TypeScript, sobre Bun.**
 
-*En sus comienzos: ya abre PDFs bien formados y sin cifrar y cuenta sus páginas, pero todavía no las dibuja.*
+*Dibuja documentos reales con su texto, fotos, transparencias y degradados. Todavía no tiene visor: es un motor y un comando.*
 
 [Objetivos](#objetivos) · [Primeros pasos](#primeros-pasos) · [Arquitectura](#arquitectura) · [Hoja de ruta](#hoja-de-ruta) · [Contribuir](#contribuir)
 
@@ -38,7 +38,9 @@ Esto compila un ejecutable independiente, `dist/tartesopdf`, que sigue el protoc
 dist/tartesopdf FICHERO.pdf LADO_PX PREFIJO PÁGINA [PÁGINA...]
 ```
 
-Su cometido es escribir cada página en `PREFIJO_pN.ppm` e imprimir una línea JSON por paso. De momento abre PDFs bien formados y sin cifrar y cuenta sus páginas, pero todavía no las dibuja.
+Escribe cada página en `PREFIJO_pN.ppm`, con `LADO_PX` píxeles en su lado mayor, e imprime una línea JSON por paso. El ejecutable lleva dentro las fuentes de sustitución, así que no necesita nada más.
+
+Cada página tiene un plazo de 38 segundos, y de hasta 84 si se le van en evaluar funciones PostScript; si se agota, se escribe lo dibujado hasta entonces. El motivo está en el [ADR 0008](docs/adr/0008-funciones-larguisimas.md).
 
 ## Arquitectura
 
@@ -64,6 +66,10 @@ Cada módulo tiene una sola responsabilidad, descrita en [`AGENTS.md`](AGENTS.md
 
 Lee [`CONTRIBUTING.md`](CONTRIBUTING.md) para conocer el flujo de trabajo y [`AGENTS.md`](AGENTS.md) para las reglas de ingeniería.
 
+## Autores
+
+[raloonsoc](https://github.com/raloonsoc) y [angelmsz](https://github.com/angelmsz).
+
 ## Licencia
 
-Puedes elegir entre [Apache 2.0](LICENSE-APACHE) y [MIT](LICENSE-MIT).
+Puedes elegir entre [Apache 2.0](LICENSE-APACHE) y [MIT](LICENSE-MIT). Las fuentes, las tablas de caracteres y el entorno que van en el ejecutable tienen su propia licencia: están en [`docs/licencias-de-terceros.md`](docs/licencias-de-terceros.md).

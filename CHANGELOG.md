@@ -4,8 +4,11 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 
 ## [Sin publicar]
 
+## [0.1.0] - 2026-12-28
+
 ### Añadido
 
+- El README explica lo que ya hace el motor, y `docs/licencias-de-terceros.md` reúne las licencias de lo que va en el ejecutable.
 - El comando da 38 segundos a cada página, y hasta 84 a las que pasan su tiempo en funciones PostScript, que así terminan de dibujarse.
 - Las funciones PostScript larguísimas de los sombreados se evalúan varias veces más deprisa, con el mismo color.
 - Las páginas que tardan más de 3 segundos se reparten entre varios núcleos, con el mismo dibujo byte a byte; las demás se siguen dibujando con uno.
