@@ -203,3 +203,41 @@ test('la mancha no acepta contornos que se cruzan sin que lo delaten sus vértic
     ]);
   }
 });
+
+function disc(radius: number, clockwise: boolean): number[] {
+  const corners: readonly (readonly [number, number])[] = [
+    [1, 1],
+    [-1, 1],
+    [-1, -1],
+    [1, -1],
+  ];
+  const ring = clockwise ? [...corners].reverse() : corners;
+  const at = (index: number): readonly [number, number] => ring[index % 4] ?? [0, 0];
+  const middle = (index: number): number[] => [
+    0.5 + ((at(index)[0] + at(index + 1)[0]) / 2) * radius,
+    0.5 + ((at(index)[1] + at(index + 1)[1]) / 2) * radius,
+  ];
+  const curves = ring.flatMap((_corner, index) => [
+    0.5 + at(index + 1)[0] * radius,
+    0.5 + at(index + 1)[1] * radius,
+    ...middle(index + 1),
+  ]);
+  return [...middle(0), ...curves];
+}
+
+test('la mancha acepta un anillo de curvas como el de una letra', () => {
+  const ringVerbs = [
+    PathVerb.move,
+    PathVerb.quadratic,
+    PathVerb.quadratic,
+    PathVerb.quadratic,
+    PathVerb.quadratic,
+    PathVerb.close,
+  ];
+  const shape = path([...ringVerbs, ...ringVerbs], [...disc(0.5, false), ...disc(0.25, true)]);
+  const surface = createSurface(SIZE, SIZE, WHITE);
+
+  expect(fillSpeck(surface, shape, { ...IDENTITY, e: 3, f: 3 }, BLACK)).toBe(true);
+  expect(ink(surface, 3, 3)).toBeGreaterThan(Math.round(0.5 * 255));
+  expect(ink(surface, 3, 3)).toBeLessThan(Math.round(0.75 * 255));
+});

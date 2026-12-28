@@ -1,6 +1,6 @@
 import { type Path, PathVerb } from './path.ts';
 
-const MAX_SPECK_VERTICES = 64;
+const MAX_SPECK_PIECES = 256;
 const COORDINATES: readonly number[] = [2, 2, 4, 6, 0];
 
 export type SpeckArea = {
@@ -11,11 +11,11 @@ export type SpeckArea = {
   readonly maxY: number;
 };
 
+type Piece = readonly number[];
+
 type Contour = {
-  readonly xs: number[];
-  readonly ys: number[];
+  readonly pieces: Piece[];
   twice: number;
-  curved: boolean;
   minX: number;
   minY: number;
   maxX: number;
@@ -25,12 +25,8 @@ type Contour = {
 export function measureSpeck(path: Path): SpeckArea | null {
   const contours = traceContours(path);
   if (contours === null) return null;
-  const inked: Contour[] = [];
-  for (const contour of contours) {
-    if (isFlat(contour)) continue;
-    if (!(contour.curved ? isConvex(contour) : isSimple(contour))) return null;
-    inked.push(contour);
-  }
+  const inked = contours.filter((contour) => !isFlat(contour));
+  if (!inked.every(isSimple)) return null;
   const area = coveredArea(inked);
   if (area === undefined) return null;
   return {
@@ -45,47 +41,49 @@ export function measureSpeck(path: Path): SpeckArea | null {
 function traceContours({ verbs, points }: Path): Contour[] | null {
   const contours: Contour[] = [];
   let contour: Contour | undefined;
-  let vertices = 0;
+  let pieces = 0;
   let index = 0;
   let startX = 0;
   let startY = 0;
   let x = 0;
   let y = 0;
-  const vertex = (toX: number, toY: number): boolean => {
-    if (contour === undefined) return false;
-    const last = contour.xs.length - 1;
-    if (contour.xs[last] === toX && contour.ys[last] === toY) return true;
-    contour.xs.push(toX);
-    contour.ys.push(toY);
-    contour.minX = Math.min(contour.minX, toX);
-    contour.minY = Math.min(contour.minY, toY);
-    contour.maxX = Math.max(contour.maxX, toX);
-    contour.maxY = Math.max(contour.maxY, toY);
-    vertices += 1;
-    return Number.isFinite(toX) && Number.isFinite(toY) && vertices <= MAX_SPECK_VERTICES;
-  };
   const cross = (ax: number, ay: number, bx: number, by: number): number =>
     (ax - startX) * (by - startY) - (bx - startX) * (ay - startY);
+  const add = (piece: Piece): void => {
+    if (contour === undefined) return;
+    for (let at = 0; at < piece.length; at += 2) {
+      contour.minX = Math.min(contour.minX, piece[at] ?? 0);
+      contour.minY = Math.min(contour.minY, piece[at + 1] ?? 0);
+      contour.maxX = Math.max(contour.maxX, piece[at] ?? 0);
+      contour.maxY = Math.max(contour.maxY, piece[at + 1] ?? 0);
+    }
+    if (piece.every((value, at) => value === piece[at % 2])) return;
+    contour.pieces.push(piece);
+    pieces += 1;
+  };
+  const finish = (): void => {
+    if (contour !== undefined && (x !== startX || y !== startY)) add([x, y, startX, startY]);
+    contour = undefined;
+  };
   for (const verb of verbs) {
     if (verb === PathVerb.move) {
+      finish();
       startX = points[index] ?? Number.NaN;
       startY = points[index + 1] ?? Number.NaN;
       x = startX;
       y = startY;
-      contour = undefined;
       index += 2;
       continue;
     }
     if (verb === PathVerb.close) {
+      finish();
       x = startX;
       y = startY;
-      contour = undefined;
       continue;
     }
     if (contour === undefined) {
-      contour = { xs: [x], ys: [y], twice: 0, curved: false, minX: x, minY: y, maxX: x, maxY: y };
+      contour = { pieces: [], twice: 0, minX: x, minY: y, maxX: x, maxY: y };
       contours.push(contour);
-      if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
     }
     const count = COORDINATES[verb] ?? 0;
     const at = (offset: number): number => points[index + offset] ?? Number.NaN;
@@ -93,126 +91,172 @@ function traceContours({ verbs, points }: Path): Contour[] | null {
     const endY = at(count - 1);
     if (verb === PathVerb.line) {
       contour.twice += cross(x, y, endX, endY);
+      add([x, y, endX, endY]);
     } else if (verb === PathVerb.quadratic) {
-      contour.curved = true;
+      const cx = at(0);
+      const cy = at(1);
       contour.twice +=
-        (2 * cross(x, y, at(0), at(1)) +
-          cross(x, y, endX, endY) +
-          2 * cross(at(0), at(1), endX, endY)) /
-        3;
+        (2 * cross(x, y, cx, cy) + cross(x, y, endX, endY) + 2 * cross(cx, cy, endX, endY)) / 3;
+      const ax = (x + cx) / 2;
+      const ay = (y + cy) / 2;
+      const bx = (cx + endX) / 2;
+      const by = (cy + endY) / 2;
+      const mx = (ax + bx) / 2;
+      const my = (ay + by) / 2;
+      add([x, y, ax, ay, mx, my]);
+      add([mx, my, bx, by, endX, endY]);
     } else {
-      contour.curved = true;
+      const cx = at(0);
+      const cy = at(1);
+      const dx = at(2);
+      const dy = at(3);
       contour.twice +=
-        (6 * cross(x, y, at(0), at(1)) +
-          3 * cross(x, y, at(2), at(3)) +
+        (6 * cross(x, y, cx, cy) +
+          3 * cross(x, y, dx, dy) +
           cross(x, y, endX, endY) +
-          3 * cross(at(0), at(1), at(2), at(3)) +
-          3 * cross(at(0), at(1), endX, endY) +
-          6 * cross(at(2), at(3), endX, endY)) /
+          3 * cross(cx, cy, dx, dy) +
+          3 * cross(cx, cy, endX, endY) +
+          6 * cross(dx, dy, endX, endY)) /
         10;
-    }
-    for (let offset = 0; offset < count; offset += 2) {
-      if (!vertex(at(offset), at(offset + 1))) return null;
+      const ax = (x + cx) / 2;
+      const ay = (y + cy) / 2;
+      const hx = (cx + dx) / 2;
+      const hy = (cy + dy) / 2;
+      const bx = (dx + endX) / 2;
+      const by = (dy + endY) / 2;
+      const ex = (ax + hx) / 2;
+      const ey = (ay + hy) / 2;
+      const fx = (hx + bx) / 2;
+      const fy = (hy + by) / 2;
+      const mx = (ex + fx) / 2;
+      const my = (ey + fy) / 2;
+      add([x, y, ax, ay, ex, ey, mx, my]);
+      add([mx, my, fx, fy, bx, by, endX, endY]);
     }
     x = endX;
     y = endY;
     index += count;
+    if (pieces > MAX_SPECK_PIECES) return null;
   }
-  for (const each of contours) dropClosingVertex(each);
+  finish();
+  for (const each of contours) {
+    if (!Number.isFinite(each.twice + each.minX + each.minY + each.maxX + each.maxY)) return null;
+  }
   return contours;
 }
 
-function dropClosingVertex({ xs, ys }: Contour): void {
-  if (xs.length < 2 || xs[0] !== xs[xs.length - 1] || ys[0] !== ys[ys.length - 1]) return;
-  xs.pop();
-  ys.pop();
-}
-
-function turn({ xs, ys }: Contour, a: number, b: number, c: number): number {
-  const ax = xs[a] ?? 0;
-  const ay = ys[a] ?? 0;
-  return ((xs[b] ?? 0) - ax) * ((ys[c] ?? 0) - ay) - ((ys[b] ?? 0) - ay) * ((xs[c] ?? 0) - ax);
-}
-
-function advance({ xs, ys }: Contour, a: number, b: number, c: number): number {
-  const bx = xs[b] ?? 0;
-  const by = ys[b] ?? 0;
-  return (bx - (xs[a] ?? 0)) * ((xs[c] ?? 0) - bx) + (by - (ys[a] ?? 0)) * ((ys[c] ?? 0) - by);
-}
-
-function isFlat(contour: Contour): boolean {
-  for (let index = 2; index < contour.xs.length; index++) {
-    if (turn(contour, 0, 1, index) !== 0) return false;
-  }
-  return true;
-}
-
-function isConvex(contour: Contour): boolean {
-  const { xs, ys } = contour;
-  const count = xs.length;
-  let orientation = 0;
-  let turnsInX = 0;
-  let turnsInY = 0;
-  let headingX = 0;
-  let headingY = 0;
-  for (let step = 0; step < 2 * count; step++) {
-    const from = step % count;
-    const to = (from + 1) % count;
-    const after = (from + 2) % count;
-    const alongX = Math.sign((xs[to] ?? 0) - (xs[from] ?? 0));
-    const alongY = Math.sign((ys[to] ?? 0) - (ys[from] ?? 0));
-    const counted = step >= count ? 1 : 0;
-    if (alongX !== 0) {
-      if (alongX === -headingX) turnsInX += counted;
-      headingX = alongX;
+function isFlat({ pieces }: Contour): boolean {
+  const ax = pieces[0]?.[0] ?? 0;
+  const ay = pieces[0]?.[1] ?? 0;
+  const bx = (pieces[0]?.[pieces[0].length - 2] ?? 0) - ax;
+  const by = (pieces[0]?.[pieces[0].length - 1] ?? 0) - ay;
+  return pieces.every((piece) => {
+    for (let at = 0; at < piece.length; at += 2) {
+      if (bx * ((piece[at + 1] ?? 0) - ay) !== by * ((piece[at] ?? 0) - ax)) return false;
     }
-    if (alongY !== 0) {
-      if (alongY === -headingY) turnsInY += counted;
-      headingY = alongY;
-    }
-    const side = Math.sign(turn(contour, from, to, after));
-    if (side === 0) {
-      if (advance(contour, from, to, after) < 0) return false;
-      continue;
-    }
-    if (orientation === -side) return false;
-    orientation = side;
-  }
-  return turnsInX <= 2 && turnsInY <= 2;
+    return true;
+  });
 }
 
-function isSimple(contour: Contour): boolean {
-  const count = contour.xs.length;
+function isSimple({ pieces }: Contour): boolean {
+  const count = pieces.length;
+  if (count < 3) return false;
   for (let first = 0; first < count; first++) {
-    const firstEnd = (first + 1) % count;
-    const after = (first + 2) % count;
-    if (
-      turn(contour, first, firstEnd, after) === 0 &&
-      advance(contour, first, firstEnd, after) < 0
-    ) {
-      return false;
-    }
-    for (let second = first + 2; second < count; second++) {
-      const secondEnd = (second + 1) % count;
-      if (secondEnd !== first && touches(contour, first, firstEnd, second, secondEnd)) return false;
+    const piece = pieces[first] ?? [];
+    for (let second = first + 1; second < count; second++) {
+      const other = pieces[second] ?? [];
+      if (second === first + 1) {
+        if (!meetOnlyAtJoint(piece, other)) return false;
+      } else if (first === 0 && second === count - 1) {
+        if (!meetOnlyAtJoint(other, piece)) return false;
+      } else if (!apart(piece, other)) {
+        return false;
+      }
     }
   }
   return true;
 }
 
-function touches(contour: Contour, a: number, b: number, c: number, d: number): boolean {
-  const first = Math.sign(turn(contour, a, b, c));
-  const second = Math.sign(turn(contour, a, b, d));
-  if (first * second > 0) return false;
-  const third = Math.sign(turn(contour, c, d, a));
-  const fourth = Math.sign(turn(contour, c, d, b));
-  if (third * fourth > 0) return false;
-  if (first !== 0 || second !== 0) return true;
-  const { xs, ys } = contour;
-  const apart = (values: number[]): boolean =>
-    Math.max(values[a] ?? 0, values[b] ?? 0) < Math.min(values[c] ?? 0, values[d] ?? 0) ||
-    Math.max(values[c] ?? 0, values[d] ?? 0) < Math.min(values[a] ?? 0, values[b] ?? 0);
-  return !apart(xs) && !apart(ys);
+function meetOnlyAtJoint(before: Piece, after: Piece): boolean {
+  const x = after[0] ?? 0;
+  const y = after[1] ?? 0;
+  for (const piece of [before, after]) {
+    for (let at = 0; at < piece.length; at += 2) {
+      const alongX = (piece[at] ?? 0) - x;
+      const alongY = (piece[at + 1] ?? 0) - y;
+      if (alongX === 0 && alongY === 0) continue;
+      if (splits(before, after, x, y, -alongY, alongX)) return true;
+      if (splits(before, after, x, y, alongY, -alongX)) return true;
+    }
+  }
+  return false;
+}
+
+function splits(
+  before: Piece,
+  after: Piece,
+  x: number,
+  y: number,
+  normalX: number,
+  normalY: number,
+): boolean {
+  for (let at = 0; at < before.length; at += 2) {
+    const firstX = (before[at] ?? 0) - x;
+    const firstY = (before[at + 1] ?? 0) - y;
+    const side = firstX * normalX + firstY * normalY;
+    if (side < 0) return false;
+    if (side !== 0) continue;
+    for (let next = 0; next < after.length; next += 2) {
+      const secondX = (after[next] ?? 0) - x;
+      const secondY = (after[next + 1] ?? 0) - y;
+      const sameLine = firstX * secondY === firstY * secondX;
+      if (sameLine && firstX * secondX + firstY * secondY > 0) return false;
+    }
+  }
+  for (let at = 0; at < after.length; at += 2) {
+    const side = ((after[at] ?? 0) - x) * normalX + ((after[at + 1] ?? 0) - y) * normalY;
+    if (side > 0) return false;
+  }
+  return true;
+}
+
+function apart(first: Piece, second: Piece): boolean {
+  return (
+    separatedAlong(first, second, 1, 0) ||
+    separatedAlong(first, second, 0, 1) ||
+    separatedByHull(first, first, second) ||
+    separatedByHull(second, first, second)
+  );
+}
+
+function separatedByHull(hull: Piece, first: Piece, second: Piece): boolean {
+  for (let from = 0; from < hull.length; from += 2) {
+    for (let to = from + 2; to < hull.length; to += 2) {
+      const alongX = (hull[to] ?? 0) - (hull[from] ?? 0);
+      const alongY = (hull[to + 1] ?? 0) - (hull[from + 1] ?? 0);
+      if (separatedAlong(first, second, -alongY, alongX)) return true;
+      if (separatedAlong(first, second, alongX, alongY)) return true;
+    }
+  }
+  return false;
+}
+
+function separatedAlong(first: Piece, second: Piece, axisX: number, axisY: number): boolean {
+  let firstMin = Number.POSITIVE_INFINITY;
+  let firstMax = Number.NEGATIVE_INFINITY;
+  for (let at = 0; at < first.length; at += 2) {
+    const value = (first[at] ?? 0) * axisX + (first[at + 1] ?? 0) * axisY;
+    firstMin = Math.min(firstMin, value);
+    firstMax = Math.max(firstMax, value);
+  }
+  let below = true;
+  let above = true;
+  for (let at = 0; at < second.length; at += 2) {
+    const value = (second[at] ?? 0) * axisX + (second[at + 1] ?? 0) * axisY;
+    below &&= value < firstMin;
+    above &&= value > firstMax;
+  }
+  return below || above;
 }
 
 function coveredArea(contours: readonly Contour[]): number | undefined {
@@ -221,10 +265,10 @@ function coveredArea(contours: readonly Contour[]): number | undefined {
     let around = 0;
     for (const other of contours) {
       if (other === contour || !overlaps(contour, other)) continue;
-      if (!isRectangle(contour) || !isRectangle(other)) return undefined;
-      const inside = contains(other, contour);
-      if (inside === contains(contour, other)) return undefined;
-      if (inside) around += Math.sign(other.twice);
+      if (!contour.pieces.every((piece) => other.pieces.every((next) => apart(piece, next)))) {
+        return undefined;
+      }
+      around += windingAt(other, contour.pieces[0]?.[0] ?? 0, contour.pieces[0]?.[1] ?? 0);
     }
     const within = around + Math.sign(contour.twice);
     area += (Math.abs(contour.twice) / 2) * (Number(within !== 0) - Number(around !== 0));
@@ -241,20 +285,16 @@ function overlaps(first: Contour, second: Contour): boolean {
   );
 }
 
-function contains(outer: Contour, inner: Contour): boolean {
-  return (
-    outer.minX <= inner.minX &&
-    outer.minY <= inner.minY &&
-    outer.maxX >= inner.maxX &&
-    outer.maxY >= inner.maxY
-  );
-}
-
-function isRectangle({ xs, ys, curved }: Contour): boolean {
-  if (curved || xs.length !== 4) return false;
-  for (let index = 0; index < 4; index++) {
-    const next = (index + 1) % 4;
-    if (xs[index] !== xs[next] && ys[index] !== ys[next]) return false;
+function windingAt({ pieces }: Contour, x: number, y: number): number {
+  let winding = 0;
+  for (const piece of pieces) {
+    const ax = piece[0] ?? 0;
+    const ay = piece[1] ?? 0;
+    const bx = piece[piece.length - 2] ?? 0;
+    const by = piece[piece.length - 1] ?? 0;
+    const turn = (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+    if (ay <= y && by > y && turn > 0) winding += 1;
+    else if (ay > y && by <= y && turn < 0) winding -= 1;
   }
-  return true;
+  return winding;
 }
