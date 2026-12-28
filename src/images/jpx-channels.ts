@@ -108,6 +108,14 @@ function writeChannel(
   const line = Math.min(height - 1, Math.max(0, Math.floor(y / plane.yStep) - plane.y0));
   const samples = readLine(line);
   const scale = maximum / (2 ** depth - 1);
+  if (table === undefined && scale === 1) {
+    let target = offset;
+    for (let x = 0; x < columns.length; x++) {
+      row[target] = samples[columns[x] ?? 0] ?? 0;
+      target += stride;
+    }
+    return;
+  }
   const last = table === undefined ? 0 : table.length - 1;
   for (let x = 0; x < columns.length; x++) {
     let value = samples[columns[x] ?? 0] ?? 0;

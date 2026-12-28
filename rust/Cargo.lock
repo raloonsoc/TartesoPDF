@@ -11,5 +11,9 @@ name = "tarteso-jpeg"
 version = "0.0.0"
 
 [[package]]
+name = "tarteso-jpx"
+version = "0.0.0"
+
+[[package]]
 name = "tarteso-pixels"
 version = "0.0.0"

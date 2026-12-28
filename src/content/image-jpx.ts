@@ -79,12 +79,16 @@ export function jpxByteRows(
     });
   });
   const rows = image.rows(channels);
+  const unchanged =
+    maximum === BYTE_MAX &&
+    tables.every((table) => table.every((value, sample) => value === sample));
   let buffer = new Uint8Array(0);
   return {
     next(): IteratorResult<Uint8Array> {
       const next = rows.next();
       if (next.done) return { done: true, value: undefined };
       const input = next.value;
+      if (unchanged && input instanceof Uint8Array) return { done: false, value: input };
       if (buffer.length !== input.length) buffer = new Uint8Array(input.length);
       const output = buffer;
       for (let component = 0; component < stride; component++) {

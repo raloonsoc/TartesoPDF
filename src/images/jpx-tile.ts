@@ -13,13 +13,8 @@ import { type PacketReading, readPacket } from './jpx-packets.ts';
 import { type Plane, planeTile, type PlaneTile } from './jpx-plane.ts';
 import { visitPackets } from './jpx-progression.ts';
 import { averageSamples } from './jpx-reduction.ts';
-import {
-  createScratch,
-  decodeComponent,
-  type Samples,
-  type Scratch,
-} from './jpx-tile-component.ts';
-import { inverseColorTransform } from './jpx-transform.ts';
+import { type JpxModule, MAX_STORED_SAMPLES, openJpxModule, type Samples } from './jpx-module.ts';
+import { createScratch, decodeComponent, type Scratch } from './jpx-tile-component.ts';
 
 const DEFAULT_RESOLUTION_END = 33;
 const DEFAULT_COMPONENT_END = 16_384;
@@ -197,27 +192,31 @@ function decodeGroup(
   const { budget } = scratch;
   spendMemory(budget, bytes);
   const reversible = components[0]?.style.reversible === true;
-  const create = (length: number): Samples =>
-    reversible ? new Int32Array(length) : new Float32Array(length);
-  const half = create(halfSize);
-  let area: Area | undefined;
-  const buffers = components.map((component, offset) => {
-    const { top = 0, remainingX = 0, remainingY = 0 } = reductions[offset] ?? {};
-    const full = create(sizes[offset] ?? 0);
-    const depth = planes[start + offset]?.depth ?? 8;
-    decodeComponent(scratch, component, depth, full, half, top);
-    const resolution = component.resolutions[top] ?? component;
-    area = averageSamples(budget, full, resolution, remainingX, remainingY);
-    return full.subarray(0, areaOf(area));
-  });
-  if (transform) {
-    spendWork(budget, (buffers[0]?.length ?? 0) * count * STORE_WORK);
-    inverseColorTransform(buffers);
-  }
-  for (const [offset, buffer] of buffers.entries()) {
-    const plane = planes[start + offset];
-    if (plane === undefined || area === undefined) continue;
-    store(budget, buffer, plane, planeTile(plane, index, area, budget));
+  const module = openJpxModule(bytes / SAMPLE_BYTES);
+  try {
+    const half = module.reserve(halfSize, reversible);
+    let area: Area | undefined;
+    const buffers = components.map((component, offset) => {
+      const { top = 0, remainingX = 0, remainingY = 0 } = reductions[offset] ?? {};
+      const full = module.reserve(sizes[offset] ?? 0, reversible);
+      const depth = planes[start + offset]?.depth ?? 8;
+      decodeComponent(scratch, module, component, depth, full, half, top);
+      const resolution = component.resolutions[top] ?? component;
+      area = averageSamples(budget, full, resolution, remainingX, remainingY);
+      return full.subarray(0, areaOf(area));
+    });
+    const [first, second, third] = buffers;
+    if (transform && first !== undefined && second !== undefined && third !== undefined) {
+      spendWork(budget, first.length * count * STORE_WORK);
+      module.transformColors(first, second, third);
+    }
+    for (const [offset, buffer] of buffers.entries()) {
+      const plane = planes[start + offset];
+      if (plane === undefined || area === undefined) continue;
+      store(budget, module, buffer, plane, planeTile(plane, index, area, budget));
+    }
+  } finally {
+    module.release();
   }
   releaseMemory(budget, bytes);
 }
@@ -248,17 +247,16 @@ function hasCodedBlocks({ resolutions }: TileComponent, top: number = 0): boolea
   );
 }
 
-function store(budget: JpxBudget, samples: Samples, plane: Plane, tile: PlaneTile): void {
-  const width = tile.x1 - tile.x0;
-  const height = tile.y1 - tile.y0;
-  const offset = 2 ** (plane.depth - 1);
-  const maximum = 2 ** plane.depth - 1;
-  for (let row = 0; row < height; row++) {
-    spendWork(budget, width * STORE_WORK);
-    const start = row * width;
-    for (let x = start; x < start + width; x++) {
-      const value = Math.round((samples[x] ?? 0) + offset);
-      tile.data[x] = value < 0 ? 0 : Math.min(value, maximum);
-    }
+function store(
+  budget: JpxBudget,
+  module: JpxModule,
+  samples: Samples,
+  plane: Plane,
+  tile: PlaneTile,
+): void {
+  for (let start = 0; start < samples.length; start += MAX_STORED_SAMPLES) {
+    const length = Math.min(MAX_STORED_SAMPLES, samples.length - start);
+    spendWork(budget, length * STORE_WORK);
+    module.storeSamples(samples, start, length, plane.depth, tile.data);
   }
 }

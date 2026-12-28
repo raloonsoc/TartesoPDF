@@ -5,6 +5,7 @@ const BUILT = join(ROOT, 'rust/target/wasm32-unknown-unknown/release');
 const MODULES = [
   { file: 'tarteso_pixels.wasm', target: 'src/raster/pixel-code.ts', name: 'PIXEL_CODE' },
   { file: 'tarteso_jpeg.wasm', target: 'src/images/jpeg-code.ts', name: 'JPEG_CODE' },
+  { file: 'tarteso_jpx.wasm', target: 'src/images/jpx-code.ts', name: 'JPX_CODE' },
   {
     file: 'tarteso_calculator.wasm',
     target: 'src/content/calculator-code.ts',
