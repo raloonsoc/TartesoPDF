@@ -44,6 +44,7 @@ export type PageJob = {
   readonly documentLimits: DocumentLimits;
   readonly pageLimits: PageLimits;
   readonly deadline: number;
+  readonly cachedFonts: number;
   readonly stripeIndex: number;
   readonly stripeCount: number;
   readonly status: SharedArrayBuffer;
@@ -68,6 +69,8 @@ export function isPageJob(value: unknown): value is PageJob {
     value.pixels instanceof SharedArrayBuffer &&
     'report' in value &&
     value.report instanceof SharedArrayBuffer &&
+    'cachedFonts' in value &&
+    typeof value.cachedFonts === 'number' &&
     'deadline' in value &&
     typeof value.deadline === 'number' &&
     'stripeIndex' in value &&

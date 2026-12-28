@@ -118,6 +118,7 @@ function renderIndexedPage(
   fonts: FontCache,
 ): DrawnPage {
   const budget = new PageBudget(options.page);
+  const start = { documentLimits: document.remainingLimits, cachedFonts: fonts.size };
   const page = pageForIndex(document, pages, index, budget);
   let shared: SharedDrawing | undefined;
   try {
@@ -147,7 +148,8 @@ function renderIndexedPage(
           longSidePixels,
           width: geometry.widthPixels,
           height: geometry.heightPixels,
-          documentLimits: documentLimitsOf(options),
+          documentLimits: { ...documentLimitsOf(options), ...start.documentLimits },
+          cachedFonts: start.cachedFonts,
           pageLimits: options.page ?? {},
           remainingMilliseconds: () => budget.remainingMilliseconds,
           redecodedBytes: () => budget.redecodedBytes,

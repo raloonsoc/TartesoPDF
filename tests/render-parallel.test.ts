@@ -122,6 +122,77 @@ function withSlowFirstRead<Value>(milliseconds: number, run: () => Value): Value
   }
 }
 
+function twoPagesWithOwnFonts(first: Uint8Array, second: Uint8Array): Uint8Array {
+  return buildTextPdf({
+    fonts: [{ programBytes: first }, { programBytes: second }],
+    content: 'BT /F1 80 Tf 20 200 Td (AAA) Tj ET',
+    extraObjects: [
+      [2, '<< /Type /Pages /Kids [3 0 R 5 0 R] >>'],
+      [
+        5,
+        '<< /Type /Page /MediaBox [0 0 300 400] /Resources << /Font << /F2 110 0 R >> >> /Contents 6 0 R >>',
+      ],
+      [6, { dictionary: '', data: new TextEncoder().encode('BT /F2 80 Tf 20 200 Td (AAA) Tj ET') }],
+    ],
+  });
+}
+
+function secondPageShared(bytes: Uint8Array, limits: OpenOptions) {
+  let armed = false;
+  let calls = 0;
+  const document = openDocument(bytes, {
+    ...limits,
+    parallel: {
+      ...SHARING_LATER,
+      maxWorkers: 2,
+      now: () => (armed && ++calls > 1 ? 10_000 : 0),
+    },
+  });
+  document.renderPage(0, 300);
+  armed = true;
+  return document.renderPage(1, 300);
+}
+
+function secondPageAlone(bytes: Uint8Array, limits: OpenOptions) {
+  const document = openDocument(bytes, { ...limits, parallel: false });
+  document.renderPage(0, 300);
+  return document.renderPage(1, 300);
+}
+
+function squareFont(advance: number): Uint8Array {
+  return buildTrueTypeFont({
+    glyphs: [EMPTY_GLYPH, SQUARE_GLYPH],
+    advances: [advance, advance],
+    cmaps: [{ platform: 3, encoding: 1, format: 4, mappings: [[65, 1]] }],
+  });
+}
+
+function pagesWithManyFonts(fontsPerPage: number): Uint8Array {
+  const resources = (from: number) =>
+    Array.from({ length: fontsPerPage }, (_, index) => `/F${index} ${from + index} 0 R`).join(' ');
+  const content = Array.from(
+    { length: fontsPerPage },
+    (_, index) =>
+      `BT /F${index} 8 Tf ${(index % 30) * 10} ${Math.floor(index / 30) * 18} Td (A) Tj ET`,
+  ).join(' ');
+  const fonts = Array.from(
+    { length: fontsPerPage * 2 },
+    (_, index) => [1000 + index, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'] as const,
+  );
+  const page = (number: number) =>
+    `<< /Type /Page /MediaBox [0 0 300 400] /Resources << /Font << ${resources(number)} >> >> /Contents 4 0 R >>`;
+  return buildTextPdf({
+    fonts: [],
+    content,
+    extraObjects: [
+      [2, '<< /Type /Pages /Kids [3 0 R 5 0 R] >>'],
+      [3, page(1000)],
+      [5, page(1000 + fontsPerPage)],
+      ...fonts,
+    ],
+  });
+}
+
 describe('dibujo repartido entre varios núcleos', () => {
   test.skipIf(NEEDS_CORES)('dibuja byte a byte lo mismo que un solo núcleo', () => {
     const alone = render(ALL_FEATURES_PDF, ALONE);
@@ -146,6 +217,7 @@ describe('dibujo repartido entre varios núcleos', () => {
         width: SIDE,
         height: SIDE,
         documentLimits: {},
+        cachedFonts: 0,
         pageLimits: {},
         remainingMilliseconds,
         redecodedBytes: () => 0,
@@ -347,6 +419,45 @@ describe('dibujo repartido entre varios núcleos', () => {
     expect(performance.now() - started).toBeLessThan(5000);
   });
 
+  test.skipIf(NEEDS_CORES)('no reparte con más retención de la que le quedaba a la página', () => {
+    const first = squareFont(500);
+    const bytes = twoPagesWithOwnFonts(first, squareFont(700));
+    const limits = { maxRetainedBytes: Math.floor(first.length * 1.5) };
+    const alone = secondPageAlone(bytes, limits);
+
+    const shared = secondPageShared(bytes, limits);
+
+    expect(alone.problems.join(' ')).toContain('fuente sustituta');
+    expect(shared.problems).toEqual(alone.problems);
+    expect(firstDifference(shared.surface.pixels, alone.surface.pixels)).toBe(-1);
+  });
+
+  test.skipIf(NEEDS_CORES)('reparte la segunda página de un documento corriente', () => {
+    const bytes = twoPagesWithOwnFonts(squareFont(500), squareFont(700));
+
+    const shared = secondPageShared(bytes, {});
+
+    expect(shared.workers).toBe(2);
+    expect(firstDifference(shared.surface.pixels, secondPageAlone(bytes, {}).surface.pixels)).toBe(
+      -1,
+    );
+  });
+
+  test.skipIf(NEEDS_CORES)(
+    'respeta el tope de fuentes del documento al repartir',
+    () => {
+      const bytes = pagesWithManyFonts(600);
+      const alone = secondPageAlone(bytes, {});
+
+      const shared = secondPageShared(bytes, {});
+
+      expect(alone.problems.join(' ')).toContain('1024 fuentes');
+      expect(shared.problems).toEqual(alone.problems);
+      expect(firstDifference(shared.surface.pixels, alone.surface.pixels)).toBe(-1);
+    },
+    60_000,
+  );
+
   test.skipIf(NEEDS_CORES)('tras repartir, la página siguiente conserva sus fuentes', () => {
     const program = buildTrueTypeFont({
       glyphs: [EMPTY_GLYPH, SQUARE_GLYPH],
@@ -459,6 +570,7 @@ describe('dibujo repartido entre varios núcleos', () => {
       pageIndex: 0,
       longSidePixels: side,
       documentLimits: {},
+      cachedFonts: 0,
       pageLimits: {},
       deadline: performance.timeOrigin + performance.now() + 20_000,
       stripeIndex: 0,
@@ -553,6 +665,7 @@ describe('dibujo repartido entre varios núcleos', () => {
       pageIndex: 0,
       longSidePixels: side,
       documentLimits: {},
+      cachedFonts: 0,
       pageLimits: {},
       deadline: performance.timeOrigin + performance.now() - 1,
       stripeIndex: 0,

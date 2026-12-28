@@ -57,6 +57,10 @@ export class FontCache {
 
   constructor(private readonly document: CosDocument) {}
 
+  get size(): number {
+    return this.entries.size;
+  }
+
   getFont(dictionary: PdfDictionary, recorder: ProblemRecorder): LoadedFont {
     const existing = this.entries.get(dictionary);
     if (existing !== undefined) {

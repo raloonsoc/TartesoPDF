@@ -1,5 +1,5 @@
 import { workerData } from 'node:worker_threads';
-import { createFontCache } from '../content/font-cache.ts';
+import { createFontCache, MAX_CACHED_FONTS } from '../content/font-cache.ts';
 import { PageBudget } from '../cos/budget.ts';
 import { paintsRow, type Surface } from '../raster/surface.ts';
 import { readDocument } from './open-document.ts';
@@ -43,13 +43,15 @@ function drawStripes(job: PageJob, status: Int32Array, mustStop: () => boolean):
   const page = document.withPageBudget(budget, () => pages.page(job.pageIndex));
   if (page === undefined || page.kind === 'broken') return false;
   let paintFailed = false;
-  const result = renderPage(document, page, job.longSidePixels, createFontCache(document), budget, {
+  const fonts = createFontCache(document);
+  const result = renderPage(document, page, job.longSidePixels, fonts, budget, {
     stripes: { index: job.stripeIndex, count: job.stripeCount, offset: 0 },
     onPaintFailure() {
       paintFailed = true;
     },
   });
-  if (paintFailed) return false;
+  if (paintFailed || document.retentionDenied) return false;
+  if (job.cachedFonts + fonts.size > MAX_CACHED_FONTS) return false;
   if (result.completion.kind === 'partial') {
     if (result.completion.exhausted !== 'time') return false;
     Atomics.store(status, PARTIAL_SLOT, 1);

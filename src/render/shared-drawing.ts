@@ -24,6 +24,7 @@ export type SharedPage = {
   readonly width: number;
   readonly height: number;
   readonly documentLimits: DocumentLimits;
+  readonly cachedFonts: number;
   readonly pageLimits: PageLimits;
   readonly remainingMilliseconds: () => number;
   readonly redecodedBytes: () => number;

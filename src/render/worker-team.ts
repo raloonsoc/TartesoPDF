@@ -142,6 +142,7 @@ function startTeam(page: SharedPage, plan: TeamPlan, options: TeamOptions): Team
       longSidePixels: page.longSidePixels,
       documentLimits: page.documentLimits,
       pageLimits: page.pageLimits,
+      cachedFonts: page.cachedFonts,
       deadline: plan.deadline - plan.deliveryMargin,
       stripeIndex: index,
       stripeCount: count,

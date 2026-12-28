@@ -28,6 +28,7 @@ type CachedObjectStream =
 
 export type DocumentLimits = OpenLimits & {
   readonly maxRetainedBytes?: number;
+  readonly maxDecryptedBytes?: number;
 };
 
 export type ResolvedObject = {
@@ -62,6 +63,7 @@ export class CosDocument {
   private remainingRetainedBytes: number;
   private readonly retainedStreams = new Map<PdfStream, Map<StreamDamage, Uint8Array>>();
   private remainingDecryptedBytes: number;
+  private denied = false;
   private pageBudget: PageBudget | undefined = undefined;
   private reportDamage: ((message: string) => void) | undefined = undefined;
   private opening = true;
@@ -80,7 +82,8 @@ export class CosDocument {
     this.entries = entries;
     this.trailer = trailer;
     this.remainingRetainedBytes = limits.maxRetainedBytes ?? MAX_DOCUMENT_RETAINED_BYTES;
-    this.remainingDecryptedBytes = this.remainingRetainedBytes + bytes.length;
+    this.remainingDecryptedBytes =
+      limits.maxDecryptedBytes ?? this.remainingRetainedBytes + bytes.length;
     this.encryption = encryption?.handler;
     this.encryptedObjectNumber = encryption?.encryptObjectNumber;
   }
@@ -155,6 +158,17 @@ export class CosDocument {
     }
   }
 
+  get retentionDenied(): boolean {
+    return this.denied;
+  }
+
+  get remainingLimits(): Required<Pick<DocumentLimits, 'maxRetainedBytes' | 'maxDecryptedBytes'>> {
+    return {
+      maxRetainedBytes: this.remainingRetainedBytes,
+      maxDecryptedBytes: this.remainingDecryptedBytes,
+    };
+  }
+
   finishOpening(): void {
     this.opening = false;
   }
@@ -204,6 +218,7 @@ export class CosDocument {
       if (!(error instanceof PdfStreamLimitError) || limit === MAX_DECODED_STREAM_BYTES) {
         throw error;
       }
+      this.denied = true;
       throw new PdfError('Se agotó el presupuesto de bytes que el documento puede conservar');
     }
     this.remainingRetainedBytes -= decoded.length;
@@ -299,6 +314,7 @@ export class CosDocument {
       this.encryptedObjectNumber !== context.objectNumber
     ) {
       if (data.length > this.remainingDecryptedBytes) {
+        this.denied = true;
         throw new PdfError('Se agotó el presupuesto de bytes que el documento puede conservar');
       }
       this.remainingDecryptedBytes -= data.length;
@@ -380,14 +396,22 @@ export class CosDocument {
     const limit = Math.min(MAX_DECODED_STREAM_BYTES, this.remainingRetainedBytes);
     const budget = this.pageBudget;
     const deadline = this.opening ? this.checkOpenDeadline : createOpenDeadline(this.limits);
-    const bytes = decodeStream(
-      data,
-      dictionary,
-      (object) => this.resolve(object),
-      limit,
-      this.encryption !== undefined,
-      { work: budget === undefined ? deadline : (units) => paceForPage(budget, units) },
-    );
+    let bytes: Uint8Array;
+    try {
+      bytes = decodeStream(
+        data,
+        dictionary,
+        (object) => this.resolve(object),
+        limit,
+        this.encryption !== undefined,
+        { work: budget === undefined ? deadline : (units) => paceForPage(budget, units) },
+      );
+    } catch (error) {
+      if (error instanceof PdfStreamLimitError && limit < MAX_DECODED_STREAM_BYTES) {
+        this.denied = true;
+      }
+      throw error;
+    }
     const stream = readObjectStream(bytes, count, first);
     this.remainingRetainedBytes -= bytes.length;
     this.objects.set(number, value);
