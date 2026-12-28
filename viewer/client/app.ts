@@ -72,27 +72,39 @@ export function startApp(api: ViewerApi): Viewer {
       view.showAlert(messageOf(error));
       return;
     }
-    const previousId = view.disposeDocument();
+    const previousId = view.getDocument()?.id;
     generation += 1;
     const docGeneration = generation;
     openController?.abort();
     const controller = new AbortController();
     openController = controller;
     view.showAlert(undefined);
-    documentName.textContent = file.name;
     view.setStatus(`Abriendo ${file.name}…`);
+    let committed = false;
     try {
-      const summary = await openDocumentReplacing(api, previousId, file, controller.signal);
+      await openDocumentReplacing(api, previousId, file, controller.signal, (summary) => {
+        if (docGeneration !== generation || controller.signal.aborted) return false;
+        session.setDocument(summary, file);
+        view.openDocumentSummary(summary);
+        committed = true;
+        return true;
+      });
       if (docGeneration !== generation) return;
-      openController = undefined;
-      session.setDocument(summary, file);
-      view.openDocumentSummary(summary);
+      if (openController === controller) openController = undefined;
     } catch (error) {
-      if (docGeneration !== generation || isAbortError(error)) return;
+      if (docGeneration !== generation) return;
+      if (committed) {
+        if (!isAbortError(error)) view.showAlert(messageOf(error));
+        return;
+      }
+      if (openController === controller) openController = undefined;
+      if (isAbortError(error)) return;
       view.showAlert(messageOf(error));
       view.setStatus('No se pudo abrir el documento');
-      documentName.textContent = 'Ningún documento abierto';
-      welcome.hidden = false;
+      if (view.getDocument() === undefined) {
+        documentName.textContent = 'Ningún documento abierto';
+        welcome.hidden = false;
+      }
     }
   }
 

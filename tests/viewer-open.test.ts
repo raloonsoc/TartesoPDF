@@ -60,7 +60,7 @@ describe('apertura y reemplazo de documentos del visor', () => {
     expect(MAX_CLIENT_UPLOAD_BYTES).toBe(64 * 1024 * 1024);
   });
 
-  test('libera el documento anterior con DELETE antes de leer el nuevo', async () => {
+  test('libera el documento anterior con DELETE solo después de subir el nuevo', async () => {
     const order: string[] = [];
     const api = {
       deleteDocument: (id: string) => {
@@ -82,7 +82,119 @@ describe('apertura y reemplazo de documentos del visor', () => {
     };
     const summary = await openDocumentReplacing(api, 'viejo', file);
     expect(summary.id).toBe('nuevo');
-    expect(order).toEqual(['delete:viejo', 'arrayBuffer', 'upload']);
+    expect(order).toEqual(['arrayBuffer', 'upload', 'delete:viejo']);
+  });
+
+  test('si el nuevo PDF no se puede abrir conserva el anterior en el servidor', async () => {
+    const server = await createViewerServer({ token: 'token-de-prueba' });
+    try {
+      const api = new ViewerApi(server.token, {
+        baseUrl: server.origin,
+        origin: server.origin,
+      });
+      const oldSummary = await openDocumentReplacing(
+        api,
+        undefined,
+        fileOf(buildTwoPageColorsPdf(), 'bueno.pdf'),
+      );
+      const broken = fileOf(new TextEncoder().encode('esto no es un PDF'), 'roto.pdf');
+      await expect(openDocumentReplacing(api, oldSummary.id, broken)).rejects.toThrow(
+        /PDF|documento|fichero/i,
+      );
+      const stillThere = await api.readDocument(oldSummary.id);
+      expect(stillThere.id).toBe(oldSummary.id);
+      expect(stillThere.name).toBe('bueno.pdf');
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('si no hay cupo para el nuevo conserva el anterior abierto', async () => {
+    const server = await createViewerServer({ token: 'token-de-prueba', maxDocuments: 1 });
+    try {
+      const api = new ViewerApi(server.token, {
+        baseUrl: server.origin,
+        origin: server.origin,
+      });
+      const bytes = buildTwoPageColorsPdf();
+      const oldSummary = await openDocumentReplacing(api, undefined, fileOf(bytes, 'anterior.pdf'));
+      await expect(
+        openDocumentReplacing(api, oldSummary.id, fileOf(bytes, 'nuevo.pdf')),
+      ).rejects.toMatchObject({ status: 429 });
+      const stillThere = await api.readDocument(oldSummary.id);
+      expect(stillThere.id).toBe(oldSummary.id);
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('reemplazar con cupo para dos documentos libera el anterior tras cada éxito', async () => {
+    const server = await createViewerServer({ token: 'token-de-prueba', maxDocuments: 2 });
+    try {
+      const api = new ViewerApi(server.token, {
+        baseUrl: server.origin,
+        origin: server.origin,
+      });
+      const bytes = buildTwoPageColorsPdf();
+      let previousId: string | undefined;
+      for (let index = 0; index < 6; index += 1) {
+        const summary = await openDocumentReplacing(
+          api,
+          previousId,
+          fileOf(bytes, `documento-${index}.pdf`),
+        );
+        previousId = summary.id;
+      }
+      if (previousId === undefined) throw new Error('Falta el último documento');
+      expect((await api.readDocument(previousId)).id).toBe(previousId);
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('una apertura cancelada no borra la anterior y limpia la nueva ya subida', async () => {
+    const deleted: string[] = [];
+    const controller = new AbortController();
+    const api = {
+      deleteDocument: (id: string) => {
+        deleted.push(id);
+        return Promise.resolve();
+      },
+      uploadDocument: () => {
+        controller.abort();
+        return Promise.resolve({ id: 'nuevo', name: 'nuevo.pdf', pageCount: 1, size: 4 });
+      },
+    };
+    const file = {
+      name: 'nuevo.pdf',
+      size: 4,
+      arrayBuffer: () => Promise.resolve(new ArrayBuffer(4)),
+    };
+    await expect(
+      openDocumentReplacing(api, 'viejo', file, controller.signal),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(deleted).toEqual(['nuevo']);
+  });
+
+  test('si la interfaz ya no acepta el reemplazo limpia el nuevo sin tocar el anterior', async () => {
+    const deleted: string[] = [];
+    const api = {
+      deleteDocument: (id: string) => {
+        deleted.push(id);
+        return Promise.resolve();
+      },
+      uploadDocument: () =>
+        Promise.resolve({ id: 'nuevo', name: 'nuevo.pdf', pageCount: 1, size: 4 }),
+    };
+    const file = {
+      name: 'nuevo.pdf',
+      size: 4,
+      arrayBuffer: () => Promise.resolve(new ArrayBuffer(4)),
+    };
+    await expect(
+      openDocumentReplacing(api, 'viejo', file, undefined, () => false),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(deleted).toEqual(['nuevo']);
   });
 
   test('reemplazar más de ocho veces no agota los documentos del servidor', async () => {

@@ -12,6 +12,22 @@ export type OpenableFile = {
   arrayBuffer(): Promise<ArrayBuffer>;
 };
 
+export type ReplacementCommit = (summary: DocumentSummary) => boolean;
+
+function abortError(): Error {
+  const error = new Error('Petición cancelada');
+  error.name = 'AbortError';
+  return error;
+}
+
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted === true) throw abortError();
+}
+
+async function discardUploaded(api: Pick<ViewerApi, 'deleteDocument'>, id: string): Promise<void> {
+  await api.deleteDocument(id).catch(() => undefined);
+}
+
 export function validateUploadFile(file: { readonly size: number }): void {
   if (!Number.isFinite(file.size) || file.size < 0) {
     throw new UploadValidationError('El tamaño del fichero no es válido');
@@ -26,12 +42,40 @@ export async function openDocumentReplacing(
   previousId: string | undefined,
   file: OpenableFile,
   signal?: AbortSignal,
+  commit?: ReplacementCommit,
 ): Promise<DocumentSummary> {
   validateUploadFile(file);
-  if (previousId !== undefined) await api.deleteDocument(previousId);
+  throwIfAborted(signal);
   const bytes = await file.arrayBuffer();
   if (bytes.byteLength > MAX_CLIENT_UPLOAD_BYTES) {
     throw new UploadValidationError('El PDF supera el tamaño permitido de 64 MiB');
   }
-  return api.uploadDocument(bytes, file.name, signal);
+  throwIfAborted(signal);
+  const summary = await api.uploadDocument(bytes, file.name, signal);
+  if (signal?.aborted === true) {
+    await discardUploaded(api, summary.id);
+    throw abortError();
+  }
+  if (commit !== undefined) {
+    let accepted = false;
+    try {
+      accepted = commit(summary);
+    } catch (error) {
+      await discardUploaded(api, summary.id);
+      throw error;
+    }
+    if (!accepted) {
+      await discardUploaded(api, summary.id);
+      throw abortError();
+    }
+  }
+  if (previousId !== undefined && previousId !== summary.id) {
+    try {
+      await api.deleteDocument(previousId);
+    } catch (error) {
+      if (commit === undefined) await discardUploaded(api, summary.id);
+      throw error;
+    }
+  }
+  return summary;
 }
