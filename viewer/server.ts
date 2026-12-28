@@ -38,6 +38,7 @@ import {
   PAGE_TIME_LIMIT_MS,
   QUEUE_TIME_LIMIT_MS,
   serverIdleTimeoutSeconds,
+  SESSION_IDLE_MS,
   TOKEN_BYTES,
 } from './limits.ts';
 import { createStaticAssets } from './static-assets.ts';
@@ -62,6 +63,7 @@ export type ViewerServerOptions = {
   readonly queueTimeLimitMs?: number;
   readonly maxWorkersPerWorker?: number;
   readonly createWorker?: () => Worker;
+  readonly sessionIdleMs?: number;
 };
 
 export type ViewerServer = {
@@ -82,6 +84,7 @@ type RouteSettings = {
   readonly openTimeLimitMs: number;
   readonly pageTimeLimitMs: number;
   readonly queueTimeLimitMs: number;
+  readonly sessionIdleMs: number;
 };
 
 export async function createViewerServer(options: ViewerServerOptions = {}): Promise<ViewerServer> {
@@ -96,6 +99,7 @@ export async function createViewerServer(options: ViewerServerOptions = {}): Pro
     openTimeLimitMs: options.openTimeLimitMs ?? OPEN_TIME_LIMIT_MS,
     pageTimeLimitMs: options.pageTimeLimitMs ?? PAGE_TIME_LIMIT_MS,
     queueTimeLimitMs: options.queueTimeLimitMs ?? QUEUE_TIME_LIMIT_MS,
+    sessionIdleMs: options.sessionIdleMs ?? SESSION_IDLE_MS,
   };
   if (settings.token.length === 0) throw new ViewerServerError('El token no puede estar vacío');
   if (settings.maxRenderSide < settings.minRenderSide) {
@@ -103,7 +107,6 @@ export async function createViewerServer(options: ViewerServerOptions = {}): Pro
   }
   const staticAssets = createStaticAssets();
   const featureHandlers = await loadFeatureHandlers();
-  const documents = new DocumentStore(settings.maxDocuments, settings.maxTotalBytes);
   const engine = new EnginePool({
     queueTimeLimitMs: settings.queueTimeLimitMs,
     ...(options.maxWorkersPerWorker !== undefined
@@ -111,6 +114,89 @@ export async function createViewerServer(options: ViewerServerOptions = {}): Pro
       : {}),
     ...(options.createWorker !== undefined ? { createWorker: options.createWorker } : {}),
   });
+  const documents = new DocumentStore(
+    settings.maxDocuments,
+    settings.maxTotalBytes,
+    settings.sessionIdleMs,
+    (document) => engine.closeDocument(document.id),
+  );
+  const recoveries = new Map<string, Promise<void>>();
+
+  function summaryResponse(document: StoredViewerDocument): Response {
+    return json(200, {
+      id: document.id,
+      name: document.name,
+      pageCount: document.pageCount,
+      size: document.size,
+    });
+  }
+
+  function abortError(): Error {
+    const error = new Error('Petición cancelada');
+    error.name = 'AbortError';
+    return error;
+  }
+
+  function waitForRecovery(lock: Promise<void>, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return Promise.reject(abortError());
+    return new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const onAbort = (): void => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        reject(abortError());
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      void lock.then(() => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      });
+    });
+  }
+
+  function discardRequestBody(request: Request): void {
+    void request.body?.cancel().catch(() => undefined);
+  }
+
+  async function recoverDocument(request: Request, id: string): Promise<Response> {
+    const existing = documents.get(id);
+    if (existing !== undefined) {
+      discardRequestBody(request);
+      return summaryResponse(existing);
+    }
+    while (true) {
+      const previous = recoveries.get(id);
+      if (previous === undefined) break;
+      try {
+        await waitForRecovery(previous, request.signal);
+      } catch (error) {
+        if (error instanceof Error && error.name === 'AbortError') {
+          discardRequestBody(request);
+          return json(408, { error: 'Petición cancelada' });
+        }
+        throw error;
+      }
+    }
+    let release = (): void => {};
+    const lock = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    recoveries.set(id, lock);
+    try {
+      const current = documents.get(id);
+      if (current !== undefined) {
+        discardRequestBody(request);
+        return summaryResponse(current);
+      }
+      return await createDocument(request, id);
+    } finally {
+      release();
+      if (recoveries.get(id) === lock) recoveries.delete(id);
+    }
+  }
   const idleTimeoutSeconds = serverIdleTimeoutSeconds(
     settings.queueTimeLimitMs,
     settings.openTimeLimitMs,
@@ -158,7 +244,7 @@ export async function createViewerServer(options: ViewerServerOptions = {}): Pro
     return undefined;
   }
 
-  async function createDocument(request: Request): Promise<Response> {
+  async function createDocument(request: Request, forcedId?: string): Promise<Response> {
     if (!contentTypeAllowed(request)) {
       return json(415, { error: 'El contenido debe ser un PDF' });
     }
@@ -181,6 +267,7 @@ export async function createViewerServer(options: ViewerServerOptions = {}): Pro
       if (error instanceof DocumentQuotaError) return json(429, { error: error.message });
       throw error;
     }
+    let openedId: string | undefined;
     try {
       const read = await readLimitedBody(request, settings.maxUploadBytes);
       if (read.kind === 'too-large')
@@ -192,7 +279,9 @@ export async function createViewerServer(options: ViewerServerOptions = {}): Pro
         return json(400, { error: 'Tamaño de contenido no válido' });
       }
       if (read.bytes.length === 0) return json(422, { error: 'El fichero está vacío' });
-      const id = randomBytes(DOCUMENT_ID_BYTES).toString('base64url');
+      if (request.signal.aborted) throw abortError();
+      const id = forcedId ?? randomBytes(DOCUMENT_ID_BYTES).toString('base64url');
+      if (forcedId !== undefined) engine.closeDocument(forcedId);
       const pageCount = await engine.openDocument(
         id,
         read.bytes,
@@ -202,8 +291,11 @@ export async function createViewerServer(options: ViewerServerOptions = {}): Pro
         },
         request.signal,
       );
+      openedId = id;
+      if (request.signal.aborted) throw abortError();
       if (pageCount > settings.maxPages) {
         engine.closeDocument(id);
+        openedId = undefined;
         return json(422, {
           error: `El documento tiene ${pageCount} páginas y el visor admite hasta ${settings.maxPages}`,
         });
@@ -215,13 +307,13 @@ export async function createViewerServer(options: ViewerServerOptions = {}): Pro
         pageCount,
       };
       reservation.commit(stored);
-      return json(200, {
-        id: stored.id,
-        name: stored.name,
-        pageCount: stored.pageCount,
-        size: stored.size,
-      });
+      openedId = undefined;
+      return summaryResponse(stored);
     } catch (error) {
+      if (openedId !== undefined) {
+        engine.closeDocument(openedId);
+        openedId = undefined;
+      }
       if (error instanceof DocumentError) return json(422, { error: error.message });
       if (error instanceof EngineBusyError) return json(503, { error: error.message });
       if (error instanceof EngineTimeoutError) return json(504, { error: error.message });
@@ -263,6 +355,9 @@ export async function createViewerServer(options: ViewerServerOptions = {}): Pro
         'x-page-height': String(rendered.height),
         'x-page-width-points': String(rendered.widthPoints),
         'x-page-height-points': String(rendered.heightPoints),
+        'x-page-crop-box': `${rendered.cropBox.left} ${rendered.cropBox.bottom} ${rendered.cropBox.right} ${rendered.cropBox.top}`,
+        'x-page-rotation': String(rendered.rotation),
+        'x-page-user-unit': String(rendered.userUnit),
         'x-render-ms': rendered.renderMs.toFixed(1),
         'x-page-partial': rendered.partial ? '1' : '0',
         'x-page-problems': String(rendered.problemCount),
@@ -312,41 +407,45 @@ export async function createViewerServer(options: ViewerServerOptions = {}): Pro
     }
     const id = segments[2];
     if (id === undefined) return json(404, { error: 'No encontrado' });
-    const stored = documents.get(id);
+    if (segments.length === 4 && segments[3] === 'recover') {
+      if (method !== 'POST') return json(405, { error: 'Método no permitido' });
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) return json(404, { error: 'No encontrado' });
+      return recoverDocument(request, id);
+    }
+    const stored = documents.acquire(id);
     if (stored === undefined) return json(404, { error: 'Documento no encontrado' });
-    if (segments.length === 3) {
-      if (method === 'DELETE') {
-        documents.delete(id);
-        engine.closeDocument(id);
-        return withHeaders(null, 204, {});
+    try {
+      if (segments.length === 3) {
+        if (method === 'DELETE') {
+          documents.delete(id);
+          engine.closeDocument(id);
+          return withHeaders(null, 204, {});
+        }
+        if (method !== 'GET') return json(405, { error: 'Método no permitido' });
+        return summaryResponse(stored);
       }
-      if (method !== 'GET') return json(405, { error: 'Método no permitido' });
-      return json(200, {
-        id: stored.id,
-        name: stored.name,
-        pageCount: stored.pageCount,
-        size: stored.size,
-      });
-    }
-    if (segments.length === 5 && segments[3] === 'pages') {
-      return renderDocumentPage(
+      if (segments.length === 5 && segments[3] === 'pages') {
+        return await renderDocumentPage(
+          request,
+          id,
+          stored,
+          segments[4] ?? '',
+          url.searchParams.get('side'),
+        );
+      }
+      const feature: Response | undefined = await dispatchFeature({
         request,
-        id,
-        stored,
-        segments[4] ?? '',
-        url.searchParams.get('side'),
-      );
+        url,
+        documentId: id,
+        document: stored,
+        engine,
+        handlers: featureHandlers,
+      });
+      if (feature !== undefined) return feature;
+      return json(404, { error: 'No encontrado' });
+    } finally {
+      documents.release(id);
     }
-    const feature: Response | undefined = await dispatchFeature({
-      request,
-      url,
-      documentId: id,
-      document: stored,
-      engine,
-      handlers: featureHandlers,
-    });
-    if (feature !== undefined) return feature;
-    return json(404, { error: 'No encontrado' });
   }
 
   const origin = originOf();
@@ -355,6 +454,7 @@ export async function createViewerServer(options: ViewerServerOptions = {}): Pro
     url: `${origin}/#token=${settings.token}`,
     token: settings.token,
     stop() {
+      documents.dispose();
       engine.stop();
       server.stop(true);
     },

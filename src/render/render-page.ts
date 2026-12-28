@@ -3,6 +3,7 @@ import { takeCurveDegradation } from '../raster/flatten.ts';
 import { interpretPage, type PageCompletion } from '../content/interpreter.ts';
 import type { PageBudget } from '../cos/budget.ts';
 import type { CosDocument } from '../cos/document.ts';
+import type { Rectangle, Rotation } from '../cos/page-attributes.ts';
 import type { Page } from '../cos/page-tree.ts';
 import { compositeOverPaper } from '../raster/paper.ts';
 import {
@@ -18,6 +19,9 @@ export type RenderPageResult = {
   readonly surface: Surface;
   readonly widthPoints: number;
   readonly heightPoints: number;
+  readonly cropBox: Rectangle;
+  readonly rotation: Rotation;
+  readonly userUnit: number;
   readonly problems: readonly string[];
   readonly problemCount: number;
   readonly completion: PageCompletion;
@@ -63,6 +67,9 @@ export function renderPage(
     surface: drawn,
     widthPoints: geometry.widthPoints,
     heightPoints: geometry.heightPoints,
+    cropBox: geometry.cropBox,
+    rotation: geometry.rotation,
+    userUnit: geometry.userUnit,
     problems: [...report.problems, ...degradations],
     problemCount: report.problemCount + degradations.length,
     completion: report.completion,

@@ -1,3 +1,5 @@
+import type { PageBox, PageGeometry, PageRotation } from './page-geometry.ts';
+
 export type DocumentSummary = {
   readonly id: string;
   readonly name: string;
@@ -12,10 +14,16 @@ export type RenderedPage = {
   readonly height: number;
   readonly widthPoints: number;
   readonly heightPoints: number;
+  readonly geometry: PageGeometry;
   readonly pixels: Uint8ClampedArray;
   readonly renderMs: number;
   readonly partial: boolean;
   readonly problemCount: number;
+};
+
+export type ViewerApiOptions = {
+  readonly baseUrl?: string;
+  readonly origin?: string;
 };
 
 export class ViewerApiError extends Error {
@@ -63,17 +71,64 @@ function numberHeader(response: Response, name: string, fallback: number): numbe
   return Number.isFinite(value) ? value : fallback;
 }
 
-export class ViewerApi {
-  constructor(private readonly token: string) {}
+function cropBoxHeader(response: Response, fallbackWidth: number, fallbackHeight: number): PageBox {
+  const raw = response.headers.get('x-page-crop-box');
+  if (raw !== null) {
+    const parts = raw.trim().split(/\s+/).map(Number);
+    const [left, bottom, right, top] = parts;
+    if (
+      parts.length === 4 &&
+      left !== undefined &&
+      bottom !== undefined &&
+      right !== undefined &&
+      top !== undefined &&
+      [left, bottom, right, top].every((value) => Number.isFinite(value)) &&
+      right > left &&
+      top > bottom
+    ) {
+      return { left, bottom, right, top };
+    }
+  }
+  return { left: 0, bottom: 0, right: fallbackWidth, top: fallbackHeight };
+}
 
-  private get authHeaders(): Record<string, string> {
-    return { 'X-Tarteso-Token': this.token };
+function rotationHeader(response: Response): PageRotation {
+  const value = Number(response.headers.get('x-page-rotation'));
+  if (value === 90 || value === 180 || value === 270) return value;
+  return 0;
+}
+
+function userUnitHeader(response: Response): number {
+  const value = Number(response.headers.get('x-page-user-unit'));
+  return Number.isFinite(value) && value > 0 ? value : 1;
+}
+
+export class ViewerApi {
+  private readonly baseUrl: string;
+  private readonly origin: string | undefined;
+
+  constructor(
+    private readonly token: string,
+    options: ViewerApiOptions = {},
+  ) {
+    this.baseUrl = options.baseUrl ?? '';
+    this.origin = options.origin;
+  }
+
+  private path(path: string): string {
+    return `${this.baseUrl}${path}`;
+  }
+
+  private headers(extra: Record<string, string> = {}): Record<string, string> {
+    const headers: Record<string, string> = { 'X-Tarteso-Token': this.token, ...extra };
+    if (this.origin !== undefined) headers.Origin = this.origin;
+    return headers;
   }
 
   async request(path: string, signal: AbortSignal | undefined): Promise<Response> {
-    const init: RequestInit = { headers: this.authHeaders };
+    const init: RequestInit = { headers: this.headers() };
     if (signal !== undefined) init.signal = signal;
-    return fetch(path, init);
+    return fetch(this.path(path), init);
   }
 
   async uploadDocument(
@@ -83,15 +138,37 @@ export class ViewerApi {
   ): Promise<DocumentSummary> {
     const init: RequestInit = {
       method: 'POST',
-      headers: {
-        ...this.authHeaders,
+      headers: this.headers({
         'Content-Type': 'application/pdf',
         'X-Document-Name': encodeURIComponent(name),
-      },
+      }),
       body: bytes,
     };
     if (signal !== undefined) init.signal = signal;
-    const response = await fetch('/api/documents', init);
+    const response = await fetch(this.path('/api/documents'), init);
+    if (!response.ok) throw await errorFrom(response);
+    return parseSummary(await response.json());
+  }
+
+  async recoverDocument(
+    id: string,
+    bytes: ArrayBuffer,
+    name: string,
+    signal: AbortSignal | undefined,
+  ): Promise<DocumentSummary> {
+    const init: RequestInit = {
+      method: 'POST',
+      headers: this.headers({
+        'Content-Type': 'application/pdf',
+        'X-Document-Name': encodeURIComponent(name),
+      }),
+      body: bytes,
+    };
+    if (signal !== undefined) init.signal = signal;
+    const response = await fetch(
+      this.path(`/api/documents/${encodeURIComponent(id)}/recover`),
+      init,
+    );
     if (!response.ok) throw await errorFrom(response);
     return parseSummary(await response.json());
   }
@@ -99,10 +176,10 @@ export class ViewerApi {
   async deleteDocument(id: string, signal?: AbortSignal): Promise<void> {
     const init: RequestInit = {
       method: 'DELETE',
-      headers: this.authHeaders,
+      headers: this.headers(),
     };
     if (signal !== undefined) init.signal = signal;
-    const response = await fetch(`/api/documents/${encodeURIComponent(id)}`, init);
+    const response = await fetch(this.path(`/api/documents/${encodeURIComponent(id)}`), init);
     if (!response.ok && response.status !== 404) throw await errorFrom(response);
   }
 
@@ -131,13 +208,20 @@ export class ViewerApi {
     if (buffer.byteLength !== width * height * 4) {
       throw new ViewerApiError('La página recibida tiene un tamaño inesperado', 500);
     }
+    const widthPoints = numberHeader(response, 'x-page-width-points', width);
+    const heightPoints = numberHeader(response, 'x-page-height-points', height);
     return {
       page,
       side,
       width,
       height,
-      widthPoints: numberHeader(response, 'x-page-width-points', width),
-      heightPoints: numberHeader(response, 'x-page-height-points', height),
+      widthPoints,
+      heightPoints,
+      geometry: {
+        cropBox: cropBoxHeader(response, widthPoints, heightPoints),
+        rotation: rotationHeader(response),
+        userUnit: userUnitHeader(response),
+      },
       pixels: new Uint8ClampedArray(buffer),
       renderMs: numberHeader(response, 'x-render-ms', 0),
       partial: response.headers.get('x-page-partial') === '1',

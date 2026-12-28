@@ -9,6 +9,7 @@ export const OPEN_TIME_LIMIT_MS = 10_000;
 export const PAGE_TIME_LIMIT_MS = 15_000;
 export const QUEUE_TIME_LIMIT_MS = 15_000;
 export const WORKER_RESPONSE_GRACE_MS = 2_000;
+export const SESSION_IDLE_MS = 60_000;
 export const MAX_DOCUMENT_NAME_LENGTH = 255;
 export const TOKEN_BYTES = 32;
 export const DOCUMENT_ID_BYTES = 16;

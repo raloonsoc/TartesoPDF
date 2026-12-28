@@ -7,6 +7,9 @@ export type PageGeometry = {
   readonly widthPixels: number;
   readonly heightPixels: number;
   readonly matrix: Matrix;
+  readonly cropBox: Rectangle;
+  readonly rotation: Rotation;
+  readonly userUnit: number;
 };
 
 const QUARTER_TURN = 90;
@@ -33,6 +36,9 @@ export function computePageGeometry(
     widthPixels: size.width,
     heightPixels: size.height,
     matrix: pixelMatrix(cropBox, rotation, boxWidth, boxHeight, size.width, size.height),
+    cropBox,
+    rotation,
+    userUnit,
   };
 }
 

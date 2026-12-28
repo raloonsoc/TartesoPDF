@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { request as httpRequest } from 'node:http';
 import { createViewerServer, type ViewerServer } from '../viewer/server.ts';
-import { buildSlowAndFastPdf, buildTwoPageColorsPdf } from './viewer-fixtures.ts';
+import {
+  buildGeometricPagePdf,
+  buildSlowAndFastPdf,
+  buildTwoPageColorsPdf,
+} from './viewer-fixtures.ts';
 
 function authHeaders(
   server: ViewerServer,
@@ -207,6 +211,33 @@ describe('servidor local del visor', () => {
     }
   });
 
+  test('devuelve la geometría de página con CropBox, rotación y UserUnit', async () => {
+    const server = await createViewerServer({ token: 'token-de-prueba' });
+    try {
+      const upload = await fetch(`${server.origin}/api/documents`, {
+        method: 'POST',
+        headers: authHeaders(server, {
+          'Content-Type': 'application/pdf',
+          'X-Document-Name': encodeURIComponent('geometria.pdf'),
+        }),
+        body: buildGeometricPagePdf(),
+      });
+      expect(upload.status).toBe(200);
+      const summary = (await upload.json()) as { id: string };
+      const page = await fetch(`${server.origin}/api/documents/${summary.id}/pages/0?side=100`, {
+        headers: { 'X-Tarteso-Token': server.token },
+      });
+      expect(page.status).toBe(200);
+      expect(page.headers.get('x-page-crop-box')).toBe('10 20 110 70');
+      expect(page.headers.get('x-page-rotation')).toBe('90');
+      expect(page.headers.get('x-page-user-unit')).toBe('2');
+      expect(page.headers.get('x-page-width-points')).toBe('100');
+      expect(page.headers.get('x-page-height-points')).toBe('200');
+    } finally {
+      server.stop();
+    }
+  });
+
   test('aplica los límites de tamaño, páginas y laterales pedidos', async () => {
     const pdf = buildTwoPageColorsPdf();
     const server = await createViewerServer({
@@ -319,38 +350,41 @@ describe('servidor local del visor', () => {
     }
   });
 
-  test('cerrar el documento con dibujos en cola responde 410', async () => {
-    const server = await createViewerServer({ token: 'token-de-prueba' });
+  test('cerrar el documento durante un dibujo responde 410 de forma determinista', async () => {
+    const channel = new BroadcastChannel('tarteso-render-test');
+    const server = await createViewerServer({
+      token: 'token-de-prueba',
+      createWorker: () =>
+        new Worker(new URL('./controlled-render-worker.ts', import.meta.url).href),
+    });
     try {
       const upload = await fetch(`${server.origin}/api/documents`, {
         method: 'POST',
         headers: authHeaders(server, { 'Content-Type': 'application/pdf' }),
-        body: buildSlowAndFastPdf(100_000),
+        body: buildTwoPageColorsPdf(),
       });
       expect(upload.status).toBe(200);
       const { id } = (await upload.json()) as { id: string };
-      const render = () =>
-        fetch(`${server.origin}/api/documents/${id}/pages/0?side=800`, {
-          headers: { 'X-Tarteso-Token': server.token },
-        });
-      const first = render();
-      const second = render();
-      await Bun.sleep(30);
-      const third = render();
-      await Bun.sleep(30);
+      const renderStarted = new Promise<void>((resolve) => {
+        channel.onmessage = () => resolve();
+      });
+      const render = fetch(`${server.origin}/api/documents/${id}/pages/0?side=800`, {
+        headers: { 'X-Tarteso-Token': server.token },
+      });
+      await renderStarted;
       const deleted = await fetch(`${server.origin}/api/documents/${id}`, {
         method: 'DELETE',
         headers: authHeaders(server),
       });
       expect(deleted.status).toBe(204);
-      const responses = await Promise.all([first, second, third]);
-      const statuses = responses.map((response) => response.status);
-      expect(statuses).toContain(410);
-      for (const response of responses) await response.arrayBuffer();
+      const response = await render;
+      expect(response.status).toBe(410);
+      await response.arrayBuffer();
     } finally {
+      channel.close();
       server.stop();
     }
-  }, 20_000);
+  }, 10_000);
 
   test('mantiene abierta una conexión más de diez segundos con latencia controlada', async () => {
     const server = await createViewerServer({
@@ -379,6 +413,166 @@ describe('servidor local del visor', () => {
       server.stop();
     }
   }, 25_000);
+  test('las sesiones inactivas caducan y liberan el cupo', async () => {
+    const server = await createViewerServer({ token: 'token-de-prueba', sessionIdleMs: 70 });
+    try {
+      const id = await openTwoPage(server);
+      await Bun.sleep(30);
+      const active = await fetch(`${server.origin}/api/documents/${id}`, {
+        headers: { 'X-Tarteso-Token': server.token },
+      });
+      expect(active.status).toBe(200);
+      await Bun.sleep(35);
+      const stillActive = await fetch(`${server.origin}/api/documents/${id}`, {
+        headers: { 'X-Tarteso-Token': server.token },
+      });
+      expect(stillActive.status).toBe(200);
+      await Bun.sleep(100);
+      const gone = await fetch(`${server.origin}/api/documents/${id}`, {
+        headers: { 'X-Tarteso-Token': server.token },
+      });
+      expect(gone.status).toBe(404);
+      const replacement = await openTwoPage(server);
+      expect(replacement).toBeString();
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('no caduca una sesión con peticiones activas o en cola', async () => {
+    const server = await createViewerServer({ token: 'token-de-prueba', sessionIdleMs: 60 });
+    try {
+      const upload = await fetch(`${server.origin}/api/documents`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'Content-Type': 'application/pdf' }),
+        body: buildSlowAndFastPdf(50_000),
+      });
+      expect(upload.status).toBe(200);
+      const { id } = (await upload.json()) as { id: string };
+      const heavy = fetch(`${server.origin}/api/documents/${id}/pages/0?side=800`, {
+        headers: { 'X-Tarteso-Token': server.token },
+      });
+      await Bun.sleep(100);
+      const queued = fetch(`${server.origin}/api/documents/${id}/pages/0?side=800`, {
+        headers: { 'X-Tarteso-Token': server.token },
+      });
+      const responses = await Promise.all([heavy, queued]);
+      for (const response of responses) {
+        expect(response.status).toBe(200);
+        await response.arrayBuffer();
+      }
+      const alive = await fetch(`${server.origin}/api/documents/${id}`, {
+        headers: { 'X-Tarteso-Token': server.token },
+      });
+      expect(alive.status).toBe(200);
+      await Bun.sleep(120);
+      const gone = await fetch(`${server.origin}/api/documents/${id}`, {
+        headers: { 'X-Tarteso-Token': server.token },
+      });
+      expect(gone.status).toBe(404);
+    } finally {
+      server.stop();
+    }
+  }, 20_000);
+
+  test('las recuperaciones concurrentes comparten apertura y cuota', async () => {
+    const pdf = buildTwoPageColorsPdf();
+    const server = await createViewerServer({
+      token: 'token-de-prueba',
+      maxDocuments: 2,
+      maxTotalBytes: pdf.length * 2,
+    });
+    try {
+      const upload = () =>
+        fetch(`${server.origin}/api/documents`, {
+          method: 'POST',
+          headers: authHeaders(server, {
+            'Content-Type': 'application/pdf',
+            'X-Document-Name': encodeURIComponent('recuperado.pdf'),
+          }),
+          body: pdf,
+        });
+      const first = await upload();
+      expect(first.status).toBe(200);
+      const { id } = (await first.json()) as { id: string };
+      const deleted = await fetch(`${server.origin}/api/documents/${id}`, {
+        method: 'DELETE',
+        headers: authHeaders(server),
+      });
+      expect(deleted.status).toBe(204);
+      const recover = () =>
+        fetch(`${server.origin}/api/documents/${id}/recover`, {
+          method: 'POST',
+          headers: authHeaders(server, {
+            'Content-Type': 'application/pdf',
+            'X-Document-Name': encodeURIComponent('recuperado.pdf'),
+          }),
+          body: pdf,
+        });
+      const recovered = await Promise.all([recover(), recover()]);
+      expect(recovered.map((response) => response.status)).toEqual([200, 200]);
+      const page = await fetch(`${server.origin}/api/documents/${id}/pages/0?side=128`, {
+        headers: { 'X-Tarteso-Token': server.token },
+      });
+      expect(page.status).toBe(200);
+      await page.arrayBuffer();
+      const removed = await fetch(`${server.origin}/api/documents/${id}`, {
+        method: 'DELETE',
+        headers: authHeaders(server),
+      });
+      expect(removed.status).toBe(204);
+      const uploads = await Promise.all([upload(), upload()]);
+      expect(uploads.map((response) => response.status).sort((a, b) => a - b)).toEqual([200, 200]);
+    } finally {
+      server.stop();
+    }
+  }, 20_000);
+
+  test('recupera el documento caducado conservando su identificador', async () => {
+    const server = await createViewerServer({ token: 'token-de-prueba', sessionIdleMs: 30 });
+    try {
+      const pdf = buildTwoPageColorsPdf();
+      const upload = await fetch(`${server.origin}/api/documents`, {
+        method: 'POST',
+        headers: authHeaders(server, {
+          'Content-Type': 'application/pdf',
+          'X-Document-Name': encodeURIComponent('recuperado.pdf'),
+        }),
+        body: pdf,
+      });
+      expect(upload.status).toBe(200);
+      const { id } = (await upload.json()) as { id: string };
+      await Bun.sleep(70);
+      const gone = await fetch(`${server.origin}/api/documents/${id}`, {
+        headers: { 'X-Tarteso-Token': server.token },
+      });
+      expect(gone.status).toBe(404);
+      const recovered = await fetch(`${server.origin}/api/documents/${id}/recover`, {
+        method: 'POST',
+        headers: authHeaders(server, {
+          'Content-Type': 'application/pdf',
+          'X-Document-Name': encodeURIComponent('recuperado.pdf'),
+        }),
+        body: pdf,
+      });
+      expect(recovered.status).toBe(200);
+      const summary = (await recovered.json()) as { id: string; name: string; pageCount: number };
+      expect(summary.id).toBe(id);
+      expect(summary.name).toBe('recuperado.pdf');
+      expect(summary.pageCount).toBe(2);
+      const alive = await fetch(`${server.origin}/api/documents/${id}`, {
+        headers: { 'X-Tarteso-Token': server.token },
+      });
+      expect(alive.status).toBe(200);
+      const page = await fetch(`${server.origin}/api/documents/${id}/pages/1?side=64`, {
+        headers: { 'X-Tarteso-Token': server.token },
+      });
+      expect(page.status).toBe(200);
+      await page.arrayBuffer();
+    } finally {
+      server.stop();
+    }
+  });
 
   test('rechaza contenido que no es un PDF y rutas arbitrarias', async () => {
     const server = await createViewerServer({ token: 'token-de-prueba' });
@@ -398,6 +592,8 @@ describe('servidor local del visor', () => {
         '/api/documents/%2e%2e/pages/0',
         '/api/documents/desconocido/pages/0?side=100',
         '/api/no-existe',
+        '/styles/..%2fstyle.css',
+        '/styles/desconocido.css',
       ]) {
         const response = await fetch(`${server.origin}${path}`, {
           headers: { 'X-Tarteso-Token': server.token },

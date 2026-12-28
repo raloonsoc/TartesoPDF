@@ -100,15 +100,18 @@ describe('trabajadores del motor del visor', () => {
       const limits = { maxOpenMilliseconds: 5000, pageMilliseconds: 5000 };
       await pool.openDocument('doc', bytes, limits);
       const running = pool.renderPage('doc', 0, 32);
-      const settled = running.then(
-        () => 'resolved' as const,
-        (error: unknown) => error,
-      );
+      const queued = pool.renderPage('doc', 0, 32);
+      const settled = Promise.allSettled([running, queued]);
       pool.closeDocument('doc');
-      const result = await Promise.race([settled, Bun.sleep(1000).then(() => 'timeout' as const)]);
-      expect(result).not.toBe('timeout');
-      expect(result).not.toBe('resolved');
-      expect(result).toBeInstanceOf(DocumentClosedError);
+      const results = await Promise.race([settled, Bun.sleep(1000).then(() => 'timeout' as const)]);
+      expect(results).not.toBe('timeout');
+      if (results === 'timeout') return;
+      for (const result of results) {
+        expect(result.status).toBe('rejected');
+        if (result.status === 'rejected') {
+          expect(result.reason).toBeInstanceOf(DocumentClosedError);
+        }
+      }
       expect(await pool.openDocument('doc', bytes, limits)).toBe(1);
       const rendered = await pool.renderPage('doc', 0, 32);
       expect(rendered.width).toBe(1);
@@ -314,6 +317,30 @@ describe('trabajadores del motor del visor', () => {
       const rendered = await pool.renderPage('doc', 1, 100);
       expect(rendered.width).toBe(67);
       expect(rendered.height).toBe(100);
+    } finally {
+      pool.stop();
+    }
+  }, 20_000);
+
+  test('no resucita el documento en el trabajador si se cierra durante el dibujo', async () => {
+    const pool = new EnginePool({ workerCount: 1, maxQueuePerWorker: 4 });
+    try {
+      const pdf = buildSlowAndFastPdf();
+      const bytes = new Uint8Array(pdf.byteLength);
+      bytes.set(pdf);
+      const limits = { maxOpenMilliseconds: 10_000, pageMilliseconds: 15_000 };
+      await pool.openDocument('doc', bytes, limits);
+      const rendering = pool.renderPage('doc', 0, 1200).then(
+        () => 'resolved' as const,
+        () => 'rejected' as const,
+      );
+      pool.closeDocument('doc');
+      await rendering;
+      const debug = pool as unknown as { slots: { docs: Set<string> }[] };
+      expect(debug.slots[0]?.docs.has('doc')).toBe(false);
+      await pool.openDocument('doc', bytes, limits);
+      const rendered = await pool.renderPage('doc', 1, 100);
+      expect(rendered.width).toBe(67);
     } finally {
       pool.stop();
     }
