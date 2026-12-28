@@ -5,7 +5,7 @@ import type { WorkCharge } from './coverage.ts';
 import { RasterError } from './raster-error.ts';
 
 export const MAX_CLIP_MASK_PIXELS = 16 * 1024 * 1024;
-export const MAX_CLIP_BUDGET_BYTES = 64 * 1024 * 1024;
+export const MAX_CLIP_BUDGET_BYTES = 256 * 1024 * 1024;
 export const MAX_CLIP_BUDGET_WORK = 2 ** 35;
 
 export const CHARGE_BATCH = 65_536;

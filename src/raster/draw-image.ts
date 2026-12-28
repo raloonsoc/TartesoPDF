@@ -7,15 +7,23 @@ import { drawGeneral } from './draw-image-general.ts';
 import type { StencilInk } from './image-draw-pixels.ts';
 import {
   matrixOrientation,
+  type ImagePlane,
+  checkImageWork,
+  deviceBounds,
+  imageChannels,
   type Orientation,
   type RasterImage,
   type RasterMatrix,
 } from './image-draw-types.ts';
 import { reduceOversampled } from './oversampled-image.ts';
 import { RasterError } from './raster-error.ts';
+import { scaleMatrix } from './image-fit.ts';
+import { reduceImage } from './reduce-plane.ts';
 import type { Surface } from './surface.ts';
 
 export type { RasterImage, RasterMatrix } from './image-draw-types.ts';
+
+const MAX_MASKED_SIDE = 65_535;
 
 export function drawImage(
   surface: Surface,
@@ -61,13 +69,50 @@ export function drawImage(
     throw new RasterError('La máscara de la imagen tiene dimensiones no válidas');
   }
   const orientation = matrixOrientation(matrix);
+  const bounded = boundMaskedSides(surface, image, matrix, charge, clip);
   if (orientation === 'oblique') {
-    const fitted = reduceOversampled(surface, image, matrix, charge, clip);
+    const fitted = reduceOversampled(surface, bounded.image, bounded.matrix, charge, clip);
     if (fitted === undefined) return;
     drawOriented(surface, fitted.image, fitted.matrix, orientation, charge, clip, paint, ink);
     return;
   }
-  drawOriented(surface, image, matrix, orientation, charge, clip, paint, ink);
+  drawOriented(surface, bounded.image, bounded.matrix, orientation, charge, clip, paint, ink);
+}
+
+function boundMaskedSides(
+  surface: Surface,
+  image: RasterImage,
+  matrix: RasterMatrix,
+  charge: WorkCharge | undefined,
+  clip: Clip | undefined,
+): { readonly image: RasterImage; readonly matrix: RasterMatrix } {
+  const { coverage } = image;
+  if (coverage === undefined) return { image, matrix };
+  const bounds = deviceBounds(surface, image.width, image.height, matrix, clip);
+  if (bounds.minimumX >= bounds.maximumX || bounds.minimumY >= bounds.maximumY) {
+    return { image, matrix };
+  }
+  const base = boundSides(image, imageChannels(image), charge);
+  const mask = boundSides(coverage, 1, charge);
+  if (base === image && mask === coverage) return { image, matrix };
+  return {
+    image: { ...base, format: image.format ?? 'rgb', coverage: mask },
+    matrix: scaleMatrix(matrix, image.width / base.width, image.height / base.height),
+  };
+}
+
+function boundSides(
+  plane: ImagePlane,
+  channels: ReturnType<typeof imageChannels>,
+  charge: WorkCharge | undefined,
+): ImagePlane {
+  const width = Math.min(plane.width, MAX_MASKED_SIDE);
+  const height = Math.min(plane.height, MAX_MASKED_SIDE);
+  if (width === plane.width && height === plane.height) return plane;
+  checkImageWork(plane.width * plane.height);
+  const { image, validRows } = reduceImage(plane, width, height, charge, channels);
+  if (validRows < height) throw new RasterError('La imagen no entrega todas sus filas');
+  return image;
 }
 
 function drawOriented(

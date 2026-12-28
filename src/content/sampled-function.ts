@@ -2,6 +2,7 @@
 import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import {
+  MAX_FUNCTION_INPUTS,
   MAX_FUNCTION_OUTPUTS,
   chargeBudget,
   type CompileBudget,
@@ -20,14 +21,18 @@ import {
   CUBIC_TAPS,
   createSampleTaps,
   LINEAR_TAPS,
+  type SampleTaps,
   setCubicTaps,
   setLinearTaps,
 } from './sample-taps.ts';
 
-const MAX_SAMPLED_INPUTS = 8;
-const MAX_SAMPLED_FUNCTION_SAMPLES = 1 << 20;
-const MAX_SAMPLED_FUNCTION_BYTES = 16 * 1024 * 1024;
-const MAX_SAMPLES_PER_EVALUATION = 1 << MAX_SAMPLED_INPUTS;
+const MAX_COMBINATION_BITS = 24;
+const MAX_SAMPLED_FUNCTION_SAMPLES = 1 << MAX_COMBINATION_BITS;
+const MAX_SAMPLED_FUNCTION_BYTES = 32 * 1024 * 1024;
+const MAX_SAMPLES_PER_EVALUATION = 1 << 8;
+const COMBINATIONS_PER_CHARGE = 1 << 12;
+const CHARGE_MASK = COMBINATIONS_PER_CHARGE - 1;
+const SINGLE_TAP = 1;
 const LINEAR_ORDER = 1;
 const CUBIC_ORDER = 3;
 const VALID_SAMPLE_BITS = new Set([1, 2, 4, 8, 12, 16, 24, 32]);
@@ -42,9 +47,6 @@ export function compileSampledFunction(
   const dictionary = stream.dictionary;
   const sizes = readSize(document, dictionary);
   const inputCount = sizes.length;
-  if (inputCount > MAX_SAMPLED_INPUTS) {
-    throw new PdfError(`La función muestreada supera los ${MAX_SAMPLED_INPUTS} entradas`);
-  }
   const bits = requireNumber(document, dictionary, 'BitsPerSample', 'función muestreada');
   if (!VALID_SAMPLE_BITS.has(bits)) {
     throw new PdfError(`BitsPerSample inválido en la función muestreada: ${bits}`);
@@ -93,18 +95,19 @@ export function compileSampledFunction(
     stride *= sizes[index] ?? 1;
   }
   const tapCounts = readTapCounts(document, order, sizes);
-  const tapShifts = new Int32Array(inputCount);
-  let combinationBits = 0;
-  for (let dimension = 0; dimension < inputCount; dimension++) {
-    tapShifts[dimension] = combinationBits;
-    combinationBits += Math.log2(tapCounts[dimension] ?? LINEAR_TAPS);
-  }
+  const tapBits = readTapBits(tapCounts);
+  const activeDimensions = new Int32Array(inputCount);
+  const activeShifts = new Int32Array(inputCount);
   const taps = createSampleTaps(inputCount);
   const maxRaw = 2 ** bits - 1;
+  let unchargedCombinations = 0;
   return {
     inputCount,
     outputCount,
     evaluate(inputs, outputs, outputOffset) {
+      let fixedIndex = 0;
+      let activeCount = 0;
+      let combinationBits = 0;
       for (let dimension = 0; dimension < inputCount; dimension++) {
         const size = sizes[dimension] ?? 1;
         const lowDomain = domain[2 * dimension] ?? 0;
@@ -114,18 +117,37 @@ export function compileSampledFunction(
         const x = clamp(inputs[dimension] ?? 0, lowDomain, highDomain);
         const ratio = highDomain > lowDomain ? (x - lowDomain) / (highDomain - lowDomain) : 0;
         const coordinate = clamp(e0 + ratio * (e1 - e0), 0, size - 1);
-        if (tapCounts[dimension] === CUBIC_TAPS) setCubicTaps(taps, dimension, coordinate, size);
+        const tapCount = tapCounts[dimension] ?? LINEAR_TAPS;
+        if (tapCount === CUBIC_TAPS) setCubicTaps(taps, dimension, coordinate, size);
         else setLinearTaps(taps, dimension, coordinate, size);
+        const whole = wholeWeightTap(taps, dimension, tapCount);
+        if (whole >= 0) {
+          fixedIndex += (taps.indices[whole] ?? 0) * (strides[dimension] ?? 1);
+          continue;
+        }
+        activeDimensions[activeCount] = dimension;
+        activeShifts[activeCount] = combinationBits;
+        activeCount += 1;
+        combinationBits += tapBits[dimension] ?? 0;
       }
       for (let channel = 0; channel < outputCount; channel++) outputs[outputOffset + channel] = 0;
       const combinationCount = 1 << combinationBits;
+      unchargedCombinations += Math.min(combinationCount, COMBINATIONS_PER_CHARGE);
+      if (unchargedCombinations >= COMBINATIONS_PER_CHARGE) {
+        document.chargeWork(unchargedCombinations * outputCount);
+        unchargedCombinations = 0;
+      }
       for (let combination = 0; combination < combinationCount; combination++) {
+        if (combination > 0 && (combination & CHARGE_MASK) === 0) {
+          document.chargeWork(COMBINATIONS_PER_CHARGE * outputCount);
+        }
         let weight = 1;
-        let sampleIndex = 0;
-        for (let dimension = 0; dimension < inputCount; dimension++) {
+        let sampleIndex = fixedIndex;
+        for (let active = 0; active < activeCount; active++) {
+          const dimension = activeDimensions[active] ?? 0;
           const mask = (tapCounts[dimension] ?? LINEAR_TAPS) - 1;
           const tap =
-            dimension * CUBIC_TAPS + ((combination >> (tapShifts[dimension] ?? 0)) & mask);
+            dimension * CUBIC_TAPS + ((combination >> (activeShifts[active] ?? 0)) & mask);
           weight *= taps.weights[tap] ?? 0;
           sampleIndex += (taps.indices[tap] ?? 0) * (strides[dimension] ?? 1);
         }
@@ -144,14 +166,39 @@ export function compileSampledFunction(
   };
 }
 
+function readTapBits(tapCounts: readonly number[]): Int32Array {
+  const tapBits = Int32Array.from(tapCounts, (count) => Math.log2(count));
+  const total = tapBits.reduce((sum, count) => sum + count, 0);
+  if (total > MAX_COMBINATION_BITS) {
+    throw new PdfError(
+      `La función muestreada supera las ${1 << MAX_COMBINATION_BITS} combinaciones por evaluación`,
+    );
+  }
+  return tapBits;
+}
+
+function wholeWeightTap(taps: SampleTaps, dimension: number, tapCount: number): number {
+  const base = dimension * CUBIC_TAPS;
+  let whole = -1;
+  for (let tap = base; tap < base + tapCount; tap++) {
+    const weight = taps.weights[tap] ?? 0;
+    if (weight === 0) continue;
+    if (weight !== 1 || whole >= 0) return -1;
+    whole = tap;
+  }
+  return whole;
+}
+
 function readTapCounts(
   document: CosDocument,
   order: number,
   sizes: readonly number[],
 ): readonly number[] {
-  const linear = sizes.map(() => LINEAR_TAPS);
+  const linear = sizes.map((size): number => (size === 1 ? SINGLE_TAP : LINEAR_TAPS));
   if (order !== CUBIC_ORDER) return linear;
-  const cubic = sizes.map((size) => (size < CUBIC_TAPS ? LINEAR_TAPS : CUBIC_TAPS));
+  const cubic = sizes.map((size, index) =>
+    size < CUBIC_TAPS ? (linear[index] ?? LINEAR_TAPS) : CUBIC_TAPS,
+  );
   const samples = cubic.reduce((total, taps) => total * taps, 1);
   if (samples <= MAX_SAMPLES_PER_EVALUATION) return cubic;
   reportLinearFallback(document);
@@ -176,6 +223,9 @@ function readSize(document: CosDocument, dictionary: PdfDictionary): number[] {
     throw new PdfError('/Size de la función muestreada no es un array');
   }
   if (value.items.length === 0) throw new PdfError('/Size de la función muestreada está vacío');
+  if (value.items.length > MAX_FUNCTION_INPUTS) {
+    throw new PdfError(`La función muestreada supera las ${MAX_FUNCTION_INPUTS} entradas`);
+  }
   const sizes: number[] = [];
   for (const item of value.items) {
     const size = document.resolve(item);

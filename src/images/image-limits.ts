@@ -1,4 +1,6 @@
 export const MAX_IMAGE_DIMENSION = 65_535;
+export const MAX_DECLARED_IMAGE_DIMENSION = 1 << 24;
+export const MAX_IMAGE_ROW_SAMPLES = 1 << 26;
 export const MAX_IMAGE_PIXELS = 2 ** 31;
 export const MAX_DECLARED_IMAGE_PIXELS = 2 ** 32;
 export const MAX_IMAGE_COMPONENTS = 32;
