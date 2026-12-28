@@ -34,8 +34,9 @@ function drawStripes(job: PageJob, status: Int32Array, mustStop: () => boolean):
   });
   if (mustStop()) return false;
   adoptKernels(document, job.kernels);
+  const { maxFunctionMilliseconds: _decidedByTheCaller, ...pageLimits } = job.pageLimits;
   const budget = new PageBudget({
-    ...job.pageLimits,
+    ...pageLimits,
     maxMilliseconds: job.deadline - sharedNow(),
   });
   budget.watch(() => {

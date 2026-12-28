@@ -36,4 +36,4 @@ Medido con el binario compilado en un Apple M4 con carga de 10 a 14: son cifras 
 ## Consecuencias
 
 - Un fallo del generador cambiaría colores sin avisar: un test compara la versión compilada con la interpretada, bit a bit, en miles de funciones generadas al azar.
-- **Varios workers (#32).** El `WebAssembly.Module` y sus datos (`CalculatorKernel`) se pueden enviar a un worker; cada instancia tiene su memoria y no hay estado global. El reparto está en el ADR 0005.
+- **Varios workers (#32).** El `WebAssembly.Module` y sus datos (`CalculatorKernel`) se pueden enviar a un worker; cada instancia tiene su memoria y no hay estado global. El reparto está en el ADR 0005, y los plazos de estas páginas, en el ADR 0008.

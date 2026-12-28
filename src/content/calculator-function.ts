@@ -58,7 +58,7 @@ export function compileCalculatorFunction(
   }
   const source = document.readStream(stream, MAX_CALCULATOR_BYTES);
   chargeBudget(budget, 'bytes', source.length);
-  const program = parseCalculatorProgram(source);
+  const program = parseAsFunctionWork(document, source);
   chargeBudget(budget, 'instructions', program.length);
   const shape: Shape = { domain, range, inputCount, outputCount };
   const interpret = interpreter(document, program, shape);
@@ -71,11 +71,7 @@ export function compileCalculatorFunction(
     evaluations += count;
     if (evaluations * program.length < COMPILATION_THRESHOLD) return interpret;
     document.chargeWork(program.length * COMPILATION_WORK);
-    document.beginCompilation();
-    const kernel =
-      compiledKernels(document).get(stream.dataStart) ??
-      tryCompile(program, shape, () => document.checkDeadline());
-    document.endCompilation();
+    const kernel = compileOnce(document, stream.dataStart, program, shape);
     if (kernel === undefined) {
       refused = true;
       return interpret;
@@ -97,6 +93,32 @@ export function compileCalculatorFunction(
       evaluator(count)(inputs, outputs, count);
     },
   };
+}
+
+function parseAsFunctionWork(document: CosDocument, source: Uint8Array): CalculatorProgram {
+  document.beginFunctionWork();
+  try {
+    return parseCalculatorProgram(source);
+  } finally {
+    document.endFunctionWork();
+  }
+}
+
+function compileOnce(
+  document: CosDocument,
+  key: number,
+  program: CalculatorProgram,
+  shape: Shape,
+): CalculatorKernel | undefined {
+  document.beginCompilation();
+  try {
+    return (
+      compiledKernels(document).get(key) ??
+      tryCompile(program, shape, () => document.checkDeadline())
+    );
+  } finally {
+    document.endCompilation();
+  }
 }
 
 function tryCompile(
@@ -147,7 +169,8 @@ function executor(
           );
         }
       }
-      instance.run(size);
+      if (watched) runAsFunctionWork(document, instance, size);
+      else instance.run(size);
       if (watched) {
         unwatchedWork = 0;
         document.checkDeadline();
@@ -161,6 +184,19 @@ function executor(
       }
     }
   };
+}
+
+function runAsFunctionWork(
+  document: CosDocument,
+  instance: CalculatorInstance,
+  size: number,
+): void {
+  document.beginFunctionWork();
+  try {
+    instance.run(size);
+  } finally {
+    document.endFunctionWork();
+  }
 }
 
 function interpreter(document: CosDocument, program: CalculatorProgram, shape: Shape): Evaluator {

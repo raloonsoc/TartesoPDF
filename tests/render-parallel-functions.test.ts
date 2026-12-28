@@ -1,7 +1,15 @@
 import { expect, spyOn, test } from 'bun:test';
 import { availableParallelism } from 'node:os';
+import { Worker } from 'node:worker_threads';
 import { PageBudget } from '../src/cos/budget.ts';
-import { openPage, type PageSpec, stream } from './page-fixtures.ts';
+import {
+  PARTIAL_SLOT,
+  type PageJob,
+  REPORT_BYTES,
+  sharedNow,
+  statusBytes,
+} from '../src/render/page-job.ts';
+import { openPage, pageBytes, type PageSpec, stream } from './page-fixtures.ts';
 
 const NEEDS_CORES = availableParallelism() < 3;
 const PROGRAM = `{ ${'0.999 mul 0.05 add '.repeat(3000)} exch 100 div 0.5 }`;
@@ -66,3 +74,32 @@ test.skipIf(NEEDS_CORES)(
   },
   30_000,
 );
+
+test('un hilo no alarga por su cuenta el plazo que le da el principal', async () => {
+  const side = 2000;
+  const status = new SharedArrayBuffer(statusBytes(1));
+  const job: PageJob = {
+    bytes: pageBytes(PAGE),
+    pageIndex: 0,
+    longSidePixels: side,
+    documentLimits: {},
+    cachedFonts: 0,
+    kernels: new Map(),
+    pageLimits: { maxFunctionMilliseconds: 60_000 },
+    deadline: sharedNow() + 1500,
+    stripeIndex: 0,
+    stripeCount: 1,
+    status,
+    pixels: new SharedArrayBuffer(side * side * 4),
+    report: new SharedArrayBuffer(REPORT_BYTES),
+  };
+  const worker = new Worker(new URL('../src/render/page-worker.ts', import.meta.url), {
+    workerData: job,
+  });
+  await new Promise((done, failed) => {
+    worker.on('exit', done);
+    worker.on('error', failed);
+  });
+
+  expect(new Int32Array(status)[PARTIAL_SLOT]).toBe(1);
+}, 30_000);

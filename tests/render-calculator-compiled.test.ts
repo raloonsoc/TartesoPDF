@@ -72,6 +72,28 @@ describe('sombreado de función con PostScript compilado', () => {
   });
 });
 
+describe('plazo alargado de una página con funciones larguísimas', () => {
+  const LONG = `{ pop ${'1.0001 mul 0.5 add '.repeat(20_000)} dup dup }`;
+
+  test('termina la función que no cabe en el plazo base', () => {
+    const document = openPage(shadingPage(LONG), {
+      parallel: false,
+      page: { maxMilliseconds: 100, maxFunctionMilliseconds: 60_000 },
+    });
+
+    expect(document.renderPage(0, 100).completion).toEqual({ kind: 'complete' });
+  });
+
+  test('sin pedir el plazo largo, la corta', () => {
+    const document = openPage(shadingPage(LONG), {
+      parallel: false,
+      page: { maxMilliseconds: 100 },
+    });
+
+    expect(document.renderPage(0, 100).completion).toEqual({ kind: 'partial', exhausted: 'time' });
+  });
+});
+
 describe('detalle de un píxel dentro de una zona lisa', () => {
   const padding = '0 add '.repeat(6000);
   const onePixel = 'floor 57 sub dup mul exch floor 42 sub dup mul add';

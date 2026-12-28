@@ -12,7 +12,7 @@ import { type ParallelOptions, shareDrawing, type SharedDrawing } from './shared
 
 export type OpenedDocument = {
   readonly pageCount: number;
-  renderPage(index: number, longSidePixels: number): RenderPageResult;
+  renderPage(index: number, longSidePixels: number, limits?: PageLimits): RenderPageResult;
   pageText(index: number): PageText;
 };
 
@@ -55,8 +55,10 @@ export function openDocument(bytes: Uint8Array, options: OpenOptions = {}): Open
   let fonts = createFontCache(document);
   return {
     pageCount: pages.pageCount,
-    renderPage(index: number, longSidePixels: number): RenderPageResult {
-      const drawn = renderIndexedPage(source, index, longSidePixels, fonts);
+    renderPage(index: number, longSidePixels: number, limits?: PageLimits): RenderPageResult {
+      const page = { ...options.page, ...limits };
+      const paged = { ...source, options: { ...options, page } };
+      const drawn = renderIndexedPage(paged, index, longSidePixels, fonts);
       if (drawn.abandoned) fonts = createFontCache(document);
       return drawn.result;
     },

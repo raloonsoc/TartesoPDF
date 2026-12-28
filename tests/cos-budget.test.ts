@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { deflateSync } from 'node:zlib';
 import { BudgetExhaustedError, PageBudget } from '../src/cos/budget.ts';
 import { CosDocument } from '../src/cos/document.ts';
@@ -158,4 +158,63 @@ test('avisa también cuando deniega un stream de objetos', () => {
     PdfError,
   );
   expect(document.retentionDenied).toBe(true);
+});
+
+describe('plazo de las páginas que pasan su tiempo en funciones', () => {
+  function clocked(): { budget: PageBudget; at: (time: number) => void } {
+    let now = 0;
+    const budget = new PageBudget({
+      maxMilliseconds: 10,
+      maxFunctionMilliseconds: 30,
+      now: () => now,
+    });
+    return {
+      budget,
+      at: (time) => {
+        now = time;
+      },
+    };
+  }
+
+  test('se alarga cuando las funciones ocupan la mayor parte', () => {
+    const { budget, at } = clocked();
+    at(2);
+    budget.beginFunctionWork();
+    at(20);
+
+    expect(exhaustedResource(() => budget.checkDeadline())).toBeUndefined();
+    budget.endFunctionWork();
+    expect(budget.remainingMilliseconds).toBe(10);
+    at(31);
+    expect(exhaustedResource(() => budget.checkDeadline())).toBe('time');
+  });
+
+  test('cuenta el tiempo de compilar como trabajo de función', () => {
+    const { budget, at } = clocked();
+    budget.beginCompilation();
+    at(8);
+    budget.endCompilation();
+    at(11);
+
+    expect(exhaustedResource(() => budget.checkDeadline())).toBeUndefined();
+  });
+
+  test('no se alarga cuando las funciones ocupan la menor parte', () => {
+    const { budget, at } = clocked();
+    budget.beginFunctionWork();
+    at(4);
+    budget.endFunctionWork();
+    at(11);
+
+    expect(exhaustedResource(() => budget.checkDeadline())).toBe('time');
+  });
+
+  test('no se alarga si quien dibuja no pide el plazo largo', () => {
+    let now = 0;
+    const budget = new PageBudget({ maxMilliseconds: 10, now: () => now });
+    budget.beginFunctionWork();
+    now = 11;
+
+    expect(exhaustedResource(() => budget.checkDeadline())).toBe('time');
+  });
 });

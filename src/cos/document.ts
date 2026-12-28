@@ -185,6 +185,14 @@ export class CosDocument {
     this.pageBudget?.checkDeadline();
   }
 
+  beginFunctionWork(): void {
+    this.pageBudget?.beginFunctionWork();
+  }
+
+  endFunctionWork(): void {
+    this.pageBudget?.endFunctionWork();
+  }
+
   beginCompilation(): void {
     this.pageBudget?.beginCompilation();
   }
