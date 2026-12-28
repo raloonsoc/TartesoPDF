@@ -1,6 +1,6 @@
 /// <reference path="./dom.d.ts" />
 import type { ViewerApi } from './api.ts';
-import { openDocumentReplacing, validateUploadFile } from './document-open.ts';
+import { createDocumentOpener, validateUploadFile } from './document-open.ts';
 import { DocumentSession } from './document-session.ts';
 import { DocumentView } from './document-view.ts';
 import { isAbortError, messageOf, needElement } from './dom.ts';
@@ -58,6 +58,7 @@ export function startApp(api: ViewerApi): Viewer {
     alert,
   });
 
+  const replaceDocument = createDocumentOpener(api);
   let generation = 0;
   let openController: AbortController | undefined;
 
@@ -82,7 +83,7 @@ export function startApp(api: ViewerApi): Viewer {
     view.setStatus(`Abriendo ${file.name}…`);
     let committed = false;
     try {
-      await openDocumentReplacing(api, previousId, file, controller.signal, (summary) => {
+      await replaceDocument(previousId, file, controller.signal, (summary) => {
         if (docGeneration !== generation || controller.signal.aborted) return false;
         view.disposeDocument();
         session.setDocument(summary, file);

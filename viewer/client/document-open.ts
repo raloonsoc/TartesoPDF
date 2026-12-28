@@ -12,7 +12,27 @@ export type OpenableFile = {
   arrayBuffer(): Promise<ArrayBuffer>;
 };
 
-export type ReplacementCommit = (summary: DocumentSummary) => boolean;
+type ReplacementCommit = (summary: DocumentSummary) => boolean;
+
+export function createDocumentOpener(api: Pick<ViewerApi, 'uploadDocument' | 'deleteDocument'>) {
+  let pending = Promise.resolve();
+  return async (
+    previousId: string | undefined,
+    file: OpenableFile,
+    signal?: AbortSignal,
+    commit?: ReplacementCommit,
+  ): Promise<DocumentSummary> => {
+    const previous = pending;
+    const done = Promise.withResolvers<void>();
+    pending = done.promise;
+    await previous;
+    try {
+      return await openDocumentReplacing(api, previousId, file, signal, commit);
+    } finally {
+      done.resolve();
+    }
+  };
+}
 
 function abortError(): Error {
   const error = new Error('Petición cancelada');
@@ -25,7 +45,7 @@ function throwIfAborted(signal: AbortSignal | undefined): void {
 }
 
 async function discardUploaded(api: Pick<ViewerApi, 'deleteDocument'>, id: string): Promise<void> {
-  await api.deleteDocument(id).catch(() => undefined);
+  await api.deleteDocument(id);
 }
 
 export function validateUploadFile(file: { readonly size: number }): void {
@@ -51,7 +71,7 @@ export async function openDocumentReplacing(
     throw new UploadValidationError('El PDF supera el tamaño permitido de 64 MiB');
   }
   throwIfAborted(signal);
-  const summary = await api.uploadDocument(bytes, file.name, signal);
+  const summary = await api.uploadDocument(bytes, file.name, undefined);
   if (signal?.aborted === true) {
     await discardUploaded(api, summary.id);
     throw abortError();

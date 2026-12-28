@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ViewerApi } from '../viewer/client/api.ts';
 import {
+  createDocumentOpener,
   MAX_CLIENT_UPLOAD_BYTES,
   openDocumentReplacing,
   validateUploadFile,
@@ -150,6 +151,36 @@ describe('apertura y reemplazo de documentos del visor', () => {
     } finally {
       server.stop();
     }
+  });
+
+  test('la apertura siguiente espera a que la cancelada libere su plaza', async () => {
+    const calls: string[] = [];
+    const first = new AbortController();
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const api = {
+      async uploadDocument(_bytes: ArrayBuffer, name: string) {
+        calls.push(name);
+        if (name === 'A') {
+          started.resolve();
+          await release.promise;
+        }
+        return { id: name, name, pageCount: 1, size: 4 };
+      },
+      async deleteDocument(id: string) {
+        calls.push(`borrar ${id}`);
+      },
+    };
+    const open = createDocumentOpener(api);
+    const file = (name: string) => ({ name, size: 4, arrayBuffer: async () => new ArrayBuffer(4) });
+    const a = open('anterior', file('A'), first.signal);
+    await started.promise;
+    first.abort();
+    const b = open('anterior', file('B'));
+    release.resolve();
+    await expect(a).rejects.toMatchObject({ name: 'AbortError' });
+    await b;
+    expect(calls).toEqual(['A', 'borrar A', 'B', 'borrar anterior']);
   });
 
   test('una apertura cancelada no borra la anterior y limpia la nueva ya subida', async () => {
