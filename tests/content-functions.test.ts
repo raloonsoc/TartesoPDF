@@ -131,7 +131,7 @@ describe('función PDF de tipo 4', () => {
     ['con un bloque suelto', '{ { 1 } }'],
     ['con if sin bloque', '{ true if }'],
     ['con demasiadas llaves', `${'{ true '.repeat(100)}${'} if '.repeat(100)}`],
-    ['demasiado largo', `{ ${'0 pop '.repeat(700_000)} }`],
+    ['demasiado largo', `{ ${'0 pop '.repeat(1_100_000)} }`],
   ])('rechaza un programa %s', (_name, program) => {
     expect(() => compileCalculator(program, 1, 1)).toThrow(/tipo 4/);
   });

@@ -4,7 +4,7 @@ import { PdfError } from '../cos/pdf-error.ts';
 import { CHANNEL_MAX, toChannel, writeRgb } from './color-space.ts';
 import { IDENTITY, invert, type Matrix } from './matrix.ts';
 import { compileFunction } from './pdf-function.ts';
-import { backgroundSample, clearSample, outsideShadingBBox } from './shading-sample.ts';
+import { backgroundSample, outsideShadingBBox } from './shading-sample.ts';
 import type { ParametricShading, ShadingHeader } from './shading.ts';
 import { readFixedNumbers } from './shading-entries.ts';
 
@@ -104,25 +104,85 @@ export function sampleShading(
   out: Float64Array,
   allowBackground: boolean,
 ): boolean {
-  if (outsideShadingBBox(shading, x, y)) return clearSample(out);
-  if (shading.kind === 'function') {
-    return sampleFunctionShading(shading, x, y, out, allowBackground);
-  }
-  if (shading.kind === 'axial') {
-    return sampleAxialShading(shading, x, y, out, allowBackground);
-  }
-  return sampleRadialShading(shading, x, y, out, allowBackground);
+  if (!locate(shading, x, y, out, 0, allowBackground)) return (out[3] ?? 0) > 0;
+  shading.function.evaluate(shading.inputs, shading.outputs, 0);
+  writeColor(shading, shading.outputs, out, 0);
+  return true;
 }
 
-function sampleFunctionShading(
+export type ShadingSpan = (
+  points: Float64Array,
+  count: number,
+  out: Float64Array,
+  allowBackground: boolean,
+) => void;
+
+export function createShadingSpan(shading: ParametricShading): ShadingSpan | undefined {
+  const evaluateBatch = shading.function.evaluateBatch;
+  if (evaluateBatch === undefined) return undefined;
+  const inputCount = shading.inputs.length;
+  const outputCount = shading.outputs.length;
+  let inputs = new Float64Array(0);
+  let outputs = new Float64Array(0);
+  let positions = new Int32Array(0);
+  return (points, count, out, allowBackground) => {
+    if (positions.length < count) {
+      inputs = new Float64Array(count * inputCount);
+      outputs = new Float64Array(count * outputCount);
+      positions = new Int32Array(count);
+    }
+    let pending = 0;
+    for (let index = 0; index < count; index++) {
+      const x = points[2 * index] ?? 0;
+      const y = points[2 * index + 1] ?? 0;
+      if (!locate(shading, x, y, out, 4 * index, allowBackground)) continue;
+      inputs.set(shading.inputs, pending * inputCount);
+      positions[pending] = index;
+      pending++;
+    }
+    if (pending === 0) return;
+    evaluateBatch(inputs, outputs, pending);
+    for (let index = 0; index < pending; index++) {
+      const start = index * outputCount;
+      for (let component = 0; component < outputCount; component++) {
+        shading.outputs[component] = outputs[start + component] ?? 0;
+      }
+      writeColor(shading, shading.outputs, out, 4 * (positions[index] ?? 0));
+    }
+  };
+}
+
+function locate(
   shading: ParametricShading,
   x: number,
   y: number,
   out: Float64Array,
+  offset: number,
+  allowBackground: boolean,
+): boolean {
+  if (shading.colorSpace.kind === 'none' || outsideShadingBBox(shading, x, y)) {
+    out.fill(0, offset, offset + 4);
+    return false;
+  }
+  if (shading.kind === 'function') {
+    return locateFunctionShading(shading, x, y, out, offset, allowBackground);
+  }
+  if (shading.kind === 'axial') {
+    return locateAxialShading(shading, x, y, out, offset, allowBackground);
+  }
+  return locateRadialShading(shading, x, y, out, offset, allowBackground);
+}
+
+function locateFunctionShading(
+  shading: ParametricShading,
+  x: number,
+  y: number,
+  out: Float64Array,
+  offset: number,
   allowBackground: boolean,
 ): boolean {
   const inverse = shading.inverseMatrix;
-  if (inverse === undefined) return clearSample(out);
+  if (inverse === undefined) return skip(out, offset);
   const u = inverse.a * x + inverse.c * y + inverse.e;
   const v = inverse.b * x + inverse.d * y + inverse.f;
   const minX = shading.domain[0] ?? 0;
@@ -130,19 +190,20 @@ function sampleFunctionShading(
   const minY = shading.domain[2] ?? 0;
   const maxY = shading.domain[3] ?? 1;
   if (u < minX || u > maxX || v < minY || v > maxY) {
-    return backgroundSample(shading, allowBackground, out);
+    return fallback(shading, out, offset, allowBackground);
   }
   const inputs = shading.inputs;
   inputs[0] = u;
   inputs[1] = v;
-  return evaluateColor(shading, out);
+  return true;
 }
 
-function sampleAxialShading(
+function locateAxialShading(
   shading: ParametricShading,
   x: number,
   y: number,
   out: Float64Array,
+  offset: number,
   allowBackground: boolean,
 ): boolean {
   const coords = shading.coords;
@@ -153,29 +214,30 @@ function sampleAxialShading(
   const dx = x1 - x0;
   const dy = y1 - y0;
   const lengthSquared = dx * dx + dy * dy;
-  if (!(lengthSquared > 0)) return backgroundSample(shading, allowBackground, out);
+  if (!(lengthSquared > 0)) return fallback(shading, out, offset, allowBackground);
   const axis = (dx * (x - x0) + dy * (y - y0)) / lengthSquared;
   const t0 = shading.domain[0] ?? 0;
   const t1 = shading.domain[1] ?? 1;
   let parameter: number;
   if (axis < 0) {
-    if (!shading.extend[0]) return backgroundSample(shading, allowBackground, out);
+    if (!shading.extend[0]) return fallback(shading, out, offset, allowBackground);
     parameter = t0;
   } else if (axis > 1) {
-    if (!shading.extend[1]) return backgroundSample(shading, allowBackground, out);
+    if (!shading.extend[1]) return fallback(shading, out, offset, allowBackground);
     parameter = t1;
   } else {
     parameter = t0 + (t1 - t0) * axis;
   }
   shading.inputs[0] = parameter;
-  return evaluateColor(shading, out);
+  return true;
 }
 
-function sampleRadialShading(
+function locateRadialShading(
   shading: ParametricShading,
   x: number,
   y: number,
   out: Float64Array,
+  offset: number,
   allowBackground: boolean,
 ): boolean {
   const coords = shading.coords;
@@ -185,7 +247,7 @@ function sampleRadialShading(
   const x1 = coords[3] ?? 0;
   const y1 = coords[4] ?? 0;
   const r1 = coords[5] ?? 0;
-  if (r0 === 0 && r1 === 0) return clearSample(out);
+  if (r0 === 0 && r1 === 0) return skip(out, offset);
   const dx = x1 - x0;
   const dy = y1 - y0;
   const dr = r1 - r0;
@@ -193,7 +255,7 @@ function sampleRadialShading(
   const qy = y - y0;
   let s: number;
   if (dx === 0 && dy === 0) {
-    if (dr === 0) return clearSample(out);
+    if (dr === 0) return skip(out, offset);
     s = (Math.hypot(qx, qy) - r0) / dr;
   } else {
     const a = dx * dx + dy * dy - dr * dr;
@@ -201,11 +263,11 @@ function sampleRadialShading(
     const c = qx * qx + qy * qy - r0 * r0;
     const scale = Math.max(dx * dx + dy * dy, dr * dr, 1);
     if (Math.abs(a) <= 1e-12 * scale) {
-      if (Math.abs(b) <= 1e-12 * scale) return clearSample(out);
+      if (Math.abs(b) <= 1e-12 * scale) return skip(out, offset);
       s = -c / b;
     } else {
       const discriminant = b * b - 4 * a * c;
-      if (discriminant < 0) return backgroundSample(shading, allowBackground, out);
+      if (discriminant < 0) return fallback(shading, out, offset, allowBackground);
       const root = Math.sqrt(discriminant);
       const first = (-b - root) / (2 * a);
       const second = (-b + root) / (2 * a);
@@ -216,28 +278,45 @@ function sampleRadialShading(
   const t1 = shading.domain[1] ?? 1;
   let parameter: number;
   if (s < 0) {
-    if (!shading.extend[0]) return backgroundSample(shading, allowBackground, out);
+    if (!shading.extend[0]) return fallback(shading, out, offset, allowBackground);
     parameter = t0;
   } else if (s > 1) {
-    if (!shading.extend[1]) return backgroundSample(shading, allowBackground, out);
+    if (!shading.extend[1]) return fallback(shading, out, offset, allowBackground);
     parameter = t1;
   } else {
     parameter = t0 + (t1 - t0) * s;
   }
   shading.inputs[0] = parameter;
-  return evaluateColor(shading, out);
+  return true;
 }
 
-function evaluateColor(shading: ParametricShading, out: Float64Array): boolean {
-  if (shading.colorSpace.kind === 'none') return clearSample(out);
-  shading.function.evaluate(shading.inputs, shading.outputs, 0);
+function skip(out: Float64Array, offset: number): false {
+  out.fill(0, offset, offset + 4);
+  return false;
+}
+
+function fallback(
+  shading: ParametricShading,
+  out: Float64Array,
+  offset: number,
+  allowBackground: boolean,
+): false {
+  backgroundSample(shading, allowBackground, out.subarray(offset, offset + 4));
+  return false;
+}
+
+function writeColor(
+  shading: ParametricShading,
+  components: Float64Array,
+  out: Float64Array,
+  offset: number,
+): void {
   const rgb = shading.rgb;
-  writeRgb(shading.colorSpace, shading.outputs, rgb);
-  out[0] = toChannel(rgb[0] ?? 0) / CHANNEL_MAX;
-  out[1] = toChannel(rgb[1] ?? 0) / CHANNEL_MAX;
-  out[2] = toChannel(rgb[2] ?? 0) / CHANNEL_MAX;
-  out[3] = 1;
-  return true;
+  writeRgb(shading.colorSpace, components, rgb);
+  out[offset] = toChannel(rgb[0] ?? 0) / CHANNEL_MAX;
+  out[offset + 1] = toChannel(rgb[1] ?? 0) / CHANNEL_MAX;
+  out[offset + 2] = toChannel(rgb[2] ?? 0) / CHANNEL_MAX;
+  out[offset + 3] = 1;
 }
 
 function readDomain4(document: CosDocument, dictionary: PdfDictionary): Float64Array {

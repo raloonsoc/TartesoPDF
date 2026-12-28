@@ -20,6 +20,7 @@ export type CompiledFunction = {
   readonly inputCount: number;
   readonly outputCount: number;
   readonly evaluate: (inputs: Float64Array, outputs: Float64Array, outputOffset: number) => void;
+  readonly evaluateBatch?: (inputs: Float64Array, outputs: Float64Array, count: number) => void;
 };
 
 type CompiledNode = {

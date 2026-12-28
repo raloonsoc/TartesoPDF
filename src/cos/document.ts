@@ -161,6 +161,10 @@ export class CosDocument {
     this.pageBudget?.chargeWork(units);
   }
 
+  checkDeadline(): void {
+    this.pageBudget?.checkDeadline();
+  }
+
   readStream(
     stream: PdfStream,
     maxBytes = MAX_DECODED_STREAM_BYTES,

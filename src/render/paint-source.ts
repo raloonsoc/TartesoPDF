@@ -7,7 +7,7 @@ import type {
 } from '../content/draw-target.ts';
 import { interpretTilingPattern } from '../content/interpreter.ts';
 import { invert, type Matrix } from '../content/matrix.ts';
-import { sampleShading } from '../content/parametric-shading.ts';
+import { createShadingSpan, sampleShading } from '../content/parametric-shading.ts';
 import type { ParametricShading } from '../content/shading.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import type { WorkCharge } from '../raster/coverage.ts';
@@ -98,11 +98,27 @@ function createShadingPixelSource(
   if (inverse === undefined) {
     throw new PdfError('La matriz de un sombreado es singular');
   }
-  return {
+  const pixels: PixelSource = {
     sample(x, y, out) {
       const u = inverse.a * x + inverse.c * y + inverse.e;
       const v = inverse.b * x + inverse.d * y + inverse.f;
       sampleShading(shading, u, v, out, allowBackground);
+    },
+  };
+  const span = createShadingSpan(shading);
+  if (span === undefined) return pixels;
+  let local = new Float64Array(0);
+  return {
+    ...pixels,
+    sampleSpan(points, count, out) {
+      if (local.length < 2 * count) local = new Float64Array(2 * count);
+      for (let index = 0; index < count; index++) {
+        const x = points[2 * index] ?? 0;
+        const y = points[2 * index + 1] ?? 0;
+        local[2 * index] = inverse.a * x + inverse.c * y + inverse.e;
+        local[2 * index + 1] = inverse.b * x + inverse.d * y + inverse.f;
+      }
+      span(local, count, out, allowBackground);
     },
   };
 }
