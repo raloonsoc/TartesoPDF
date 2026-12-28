@@ -120,6 +120,10 @@
   font-weight: 500;
 }
 
+.outline-link[aria-current]:focus-visible {
+  outline-color: var(--visor-on-stone);
+}
+
 .outline-link[aria-current] .outline-page {
   color: inherit;
 }

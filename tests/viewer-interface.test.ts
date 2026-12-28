@@ -77,6 +77,20 @@ describe('recursos de la interfaz del visor', () => {
   });
 });
 
+describe('contraste de la interfaz del visor', () => {
+  test('el número que se ve mientras carga una página se lee sobre el papel', () => {
+    const sheet = readFileSync(join(VIEWER, 'public', 'styles', 'pages.css'), 'utf8');
+    const color = /\.page-state \{[^}]*?color: #([0-9a-f]{6})/.exec(sheet)?.[1];
+    if (color === undefined) throw new Error('Falta el color del número de página');
+    const [red = 0, green = 0, blue = 0] = [0, 2, 4].map((start) => {
+      const channel = Number.parseInt(color.slice(start, start + 2), 16) / 255;
+      return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    });
+    const luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+    expect(1.05 / (luminance + 0.05)).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
 describe('navegación de la interfaz del visor', () => {
   test('marca el último apartado que ya ha empezado', () => {
     const offsets = [0, 900, 1300, 2000];

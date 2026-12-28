@@ -286,9 +286,9 @@ export class DocumentView {
       MAX_ZOOM,
       Math.max(MIN_ZOOM, Number.isFinite(nextZoom) ? nextZoom : this.zoom),
     );
+    this.fitMode = 'none';
     if (Math.abs(target - this.zoom) < 0.0001) return;
     this.zoom = target;
-    this.fitMode = 'none';
     this.rebuildLayout(anchor ?? centerPoint(this.stage));
   }
 
@@ -390,8 +390,7 @@ export class DocumentView {
 
   resize(): void {
     if (this.documentInfo === undefined || this.currentLayout === undefined) return;
-    this.zoom = this.fittedZoom(this.geometry.sizeFor(this.currentPage));
-    this.rebuildLayout(centerPoint(this.stage));
+    this.refit(this.currentPage);
   }
 
   private viewport(): Viewport {
@@ -407,8 +406,13 @@ export class DocumentView {
 
   private fit(mode: FitMode, page: number): void {
     this.fitMode = mode;
-    this.zoom = this.fittedZoom(this.geometry.sizeFor(this.clampPage(page)));
+    this.refit(this.clampPage(page));
+  }
+
+  private refit(page: number): void {
+    this.zoom = this.fittedZoom(this.geometry.sizeFor(page));
     this.rebuildLayout(centerPoint(this.stage));
+    if (this.fitMode === 'page') this.scrollToPage(page);
   }
 
   private clampPage(page: number): number {

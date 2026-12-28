@@ -62,15 +62,15 @@ export function bindViewerInput(elements: ViewerInputElements, actions: ViewerIn
     { passive: false },
   );
 
-  elements.app.addEventListener('dragover', (event) => {
+  document.addEventListener('dragover', (event) => {
     if (!carriesFiles(event)) return;
     event.preventDefault();
     elements.app.classList.add('is-dragging');
   });
-  elements.app.addEventListener('dragleave', (event) => {
-    if (!elements.app.contains(event.relatedTarget)) elements.app.classList.remove('is-dragging');
+  document.addEventListener('dragleave', (event) => {
+    if (event.relatedTarget === null) elements.app.classList.remove('is-dragging');
   });
-  elements.app.addEventListener('drop', (event) => {
+  document.addEventListener('drop', (event) => {
     if (!carriesFiles(event)) return;
     event.preventDefault();
     elements.app.classList.remove('is-dragging');

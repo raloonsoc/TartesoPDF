@@ -334,6 +334,7 @@ function initSearch(viewer: Viewer): void {
       event.preventDefault();
       event.stopPropagation();
       clearSearch();
+      viewer.panel.closeIfCovering();
       viewer.getStage().focus();
       return;
     }

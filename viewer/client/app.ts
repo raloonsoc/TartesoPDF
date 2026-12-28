@@ -228,11 +228,7 @@ export function startApp(api: ViewerApi): Viewer {
       currentFit: () => view.getFitMode(),
       currentZoom: () => view.getZoom(),
       fitWidth: () => view.fitWidth(),
-      fitPage() {
-        const page = view.getCurrentPage();
-        view.fitPage(page);
-        view.scrollToPage(page);
-      },
+      fitPage: () => view.fitPage(),
       setZoom: (zoom) => view.setZoom(zoom),
     },
   );

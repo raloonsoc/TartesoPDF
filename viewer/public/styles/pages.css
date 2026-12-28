@@ -41,9 +41,9 @@
   inset: 0;
   display: grid;
   place-items: center;
-  color: #e8e5e8;
+  color: #746c72;
   font:
-    600 6rem "Grenze",
+    600 3rem "Grenze",
     Georgia,
     serif;
 }
