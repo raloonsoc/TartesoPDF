@@ -25,7 +25,7 @@ export type SurfaceSize = Pick<Surface, 'width' | 'height'>;
 export const STRIPE_SHIFT = 4;
 
 const MAX_SURFACE_PIXELS = 1 << 26;
-const MIN_MODULE_PIXELS = 1 << 18;
+const MIN_MODULE_PIXELS = 1 << 16;
 const CHANNELS = 4;
 const MAX_CHANNEL = 255;
 

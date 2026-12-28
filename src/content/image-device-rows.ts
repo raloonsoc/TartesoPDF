@@ -4,6 +4,8 @@ import type { ComponentRows } from './image-component-rows.ts';
 import type { ImageMaskSet } from './image-mask.ts';
 
 const MAX_COMPONENT_VALUE = 255;
+const HALF_SCALE = 128;
+const SCALE_BITS = 8;
 const CHANNELS = 3;
 const RGBA_CHANNELS = 4;
 const CMYK_COMPONENTS = 4;
@@ -29,12 +31,22 @@ export function createRgbRows(
         return { done: false, value: row.subarray(0, width * CHANNELS) };
       }
       const output = new Uint8Array(width * CHANNELS);
-      if (space === 'cmyk' && components === CMYK_COMPONENTS) writeCmykRow(row, output, width);
-      else if (space === 'gray') writeGrayRow(row, output, width, components);
-      else writeRgbRow(row, output, width, components);
+      writeColorRow(row, output, width, components, space);
       return { done: false, value: output };
     },
   };
+}
+
+function writeColorRow(
+  row: Uint8Array,
+  output: Uint8Array,
+  width: number,
+  components: number,
+  space: DeviceKind,
+): void {
+  if (space === 'cmyk' && components === CMYK_COMPONENTS) writeCmykRow(row, output, width);
+  else if (space === 'gray') writeGrayRow(row, output, width, components);
+  else writeRgbRow(row, output, width, components);
 }
 
 function writeGrayRow(
@@ -72,6 +84,7 @@ export function createMaskedRows(
   const base = baseRows.rows();
   const alpha = masks.rows();
   const matte = masks.matte;
+  const colors = new Uint8Array(matte === undefined ? width * CHANNELS : 0);
   return {
     next(): IteratorResult<Uint8Array> {
       const baseNext = base.next();
@@ -89,6 +102,11 @@ export function createMaskedRows(
         throw new ImageError('Una fila de máscara tiene menos píxeles de los declarados');
       }
       const output = new Uint8Array(width * RGBA_CHANNELS);
+      if (matte === undefined) {
+        writeColorRow(row, colors, width, components, space);
+        premultiplyRow(colors, alphaRow, output, width);
+        return { done: false, value: output };
+      }
       for (let x = 0; x < width; x++) {
         const alphaByte = alphaRow[x] ?? 0;
         const alpha = alphaByte / MAX_COMPONENT_VALUE;
@@ -126,15 +144,36 @@ export function createMaskedRows(
   };
 }
 
+function premultiplyRow(
+  colors: Uint8Array,
+  alphaRow: Uint8Array,
+  output: Uint8Array,
+  width: number,
+): void {
+  for (let x = 0; x < width; x++) {
+    const alpha = alphaRow[x] ?? 0;
+    const source = x * CHANNELS;
+    const destination = x * RGBA_CHANNELS;
+    output[destination] = scaledByte((colors[source] ?? 0) * alpha);
+    output[destination + 1] = scaledByte((colors[source + 1] ?? 0) * alpha);
+    output[destination + 2] = scaledByte((colors[source + 2] ?? 0) * alpha);
+    output[destination + 3] = alpha;
+  }
+}
+
+function scaledByte(product: number): number {
+  const rounded = product + HALF_SCALE;
+  return (rounded + (rounded >> SCALE_BITS)) >> SCALE_BITS;
+}
+
 function normalizedComponent(
   row: Uint8Array,
   source: number,
   component: number,
-  matte: readonly number[] | undefined,
+  matte: readonly number[],
   alpha: number,
 ): number {
   const stored = (row[source + component] ?? 0) / MAX_COMPONENT_VALUE;
-  if (matte === undefined) return stored;
   if (alpha <= 0) return 0;
   return clamp01((stored - (1 - alpha) * (matte[component] ?? 0)) / alpha);
 }

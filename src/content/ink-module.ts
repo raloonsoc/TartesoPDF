@@ -10,7 +10,9 @@ const INKS = 4;
 const CHANNELS = 3;
 const OUTPUT_ADDRESS = INPUT_ADDRESS + MAX_PIXELS * INKS;
 const PAGE_BYTES = 65536;
-const PAGES = Math.ceil((OUTPUT_ADDRESS + MAX_PIXELS * CHANNELS) / PAGE_BYTES);
+const RECENT_ADDRESS = OUTPUT_ADDRESS + MAX_PIXELS * INKS;
+const RECENT_BYTES = 8 << 15;
+const PAGES = Math.ceil((RECENT_ADDRESS + RECENT_BYTES) / PAGE_BYTES);
 
 export type LatticeNode = readonly [red: number, green: number, blue: number];
 

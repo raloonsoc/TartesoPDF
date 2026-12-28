@@ -1,5 +1,6 @@
 use crate::blend::Ink;
 use crate::layout::{self, ImageLines, SOURCE_PADDING};
+use crate::mix::{self, NORMAL, unit};
 use core::arch::wasm32::*;
 
 const STENCIL: usize = 1;
@@ -17,6 +18,7 @@ pub struct Span {
 }
 
 pub struct Line {
+    pub mode: u32,
     pub start: usize,
     pub step: usize,
     pub coverage: f32,
@@ -108,6 +110,15 @@ pub fn blend(lines: &ImageLines, surface: &mut [u32], channels: usize, line: &Li
             continue;
         }
         let pixel = &mut surface[line.start + index * line.step];
+        if line.mode != NORMAL {
+            let source = match channels {
+                STENCIL => unit(color),
+                TRANSLUCENT => f32x4_div(total, f32x4_splat(alpha * MAX_CHANNEL)),
+                _ => f32x4_div(total, f32x4_splat(MAX_CHANNEL)),
+            };
+            *pixel = mix::over(*pixel, source, coverage * line.opacity, line.mode);
+            continue;
+        }
         *pixel = match channels {
             STENCIL => flat.over(*pixel, coverage),
             TRANSLUCENT => {

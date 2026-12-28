@@ -9,6 +9,7 @@ import { interpretTilingPattern } from '../content/interpreter.ts';
 import { invert, type Matrix } from '../content/matrix.ts';
 import { createShadingSpan, sampleShading } from '../content/parametric-shading.ts';
 import type { ParametricShading } from '../content/shading.ts';
+import { readShadingRow } from '../content/shading-ramp.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import type { WorkCharge } from '../raster/coverage.ts';
 import type { StencilInk } from '../raster/image-draw-pixels.ts';
@@ -105,6 +106,22 @@ function createShadingPixelSource(
     const v = inverse.b * x + inverse.d * y + inverse.f;
     sampleShading(shading, u, v, out, allowBackground);
   };
+  if (shading.kind !== 'function') {
+    return {
+      sample,
+      readRow(row, from, words) {
+        const x = from + 0.5;
+        const y = row + 0.5;
+        const line = {
+          x: inverse.a * x + inverse.c * y + inverse.e,
+          y: inverse.b * x + inverse.d * y + inverse.f,
+          stepX: inverse.a,
+          stepY: inverse.b,
+        };
+        readShadingRow(shading, line, allowBackground, words);
+      },
+    };
+  }
   const span = createShadingSpan(shading);
   if (span === undefined) return { sample };
   let local = new Float64Array(0);

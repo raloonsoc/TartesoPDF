@@ -30,6 +30,7 @@ export type ParametricShading = ShadingHeader & {
   readonly extend: readonly [boolean, boolean];
   readonly inputs: Float64Array;
   readonly outputs: Float64Array;
+  ramp: Int32Array | undefined;
 };
 
 export type MeshShading = ShadingHeader & {

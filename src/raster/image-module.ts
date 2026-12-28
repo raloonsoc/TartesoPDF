@@ -2,15 +2,18 @@ import type { AlignedDrawing, AlignedLines, InnerSpans } from './aligned-lines.t
 import type { Clip } from './clip-region.ts';
 import type { StencilInk } from './image-draw-pixels.ts';
 import { lineMemory, SPAN_FIELDS } from './line-memory.ts';
-import { blendsPlainly, pixelMemory, pixelOperations } from './pixel-module.ts';
+import { pixelMemory, pixelOperations, rowBlendCode } from './pixel-module.ts';
 import { packWord } from './pixel-words.ts';
 import { RasterError } from './raster-error.ts';
+import { multiplyMaskRow } from './soft-mask-row.ts';
 
 export function createModuleLines(drawing: AlignedDrawing): AlignedLines | undefined {
   const { surface, layout, spans, sourceWidth, channels, clip, paint, ink } = drawing;
   const target = pixelMemory(surface);
-  if (target === undefined || !blendsPlainly(paint) || ink?.kind === 'source') return undefined;
+  const mode = rowBlendCode(paint);
+  if (target === undefined || mode === undefined || ink?.kind === 'source') return undefined;
   if (layout.swapped && (surface.stripes?.count ?? 1) > 1) return undefined;
+  if (layout.swapped && paint?.softMask !== undefined) return undefined;
   const { count } = spans;
   const rowBytes = sourceWidth * channels;
   const memory = lineMemory(target, count, rowBytes);
@@ -22,6 +25,8 @@ export function createModuleLines(drawing: AlignedDrawing): AlignedLines | undef
   const opacity = paint?.opacity ?? 1;
   const mask = clip?.mask;
   const surfacePixels = surface.width * surface.height;
+  const softMask = paint?.softMask;
+  const weighted = mask !== undefined || softMask !== undefined;
   const step = layout.swapped ? surface.width : 1;
   return {
     resample(row, slot) {
@@ -37,6 +42,11 @@ export function createModuleLines(drawing: AlignedDrawing): AlignedLines | undef
     write(outerCoordinate, coverage) {
       if (clip !== undefined && mask !== undefined) {
         copyWeights(weights, clip, mask, layout.innerLow, outerCoordinate, layout.swapped);
+      } else if (softMask !== undefined) {
+        weights.fill(1);
+      }
+      if (softMask !== undefined) {
+        multiplyMaskRow(weights, softMask, layout.innerLow, outerCoordinate, count);
       }
       const start = layout.swapped
         ? layout.innerLow * surface.width + outerCoordinate
@@ -49,8 +59,9 @@ export function createModuleLines(drawing: AlignedDrawing): AlignedLines | undef
         step,
         coverage,
         opacity,
-        mask === undefined ? 0 : 1,
+        weighted ? 1 : 0,
         color,
+        mode,
       );
     },
   };

@@ -1,15 +1,22 @@
 use crate::blend::{Ink, channels, packed};
 use crate::layout::MIN_COVERAGE;
+use crate::mix::{self, NORMAL};
 use core::arch::wasm32::*;
 
-const MAX_CHANNEL: f32 = 255.0;
+pub const MAX_CHANNEL: f32 = 255.0;
 const FULL_WEIGHT: f32 = 1.0 - 1e-6;
-const HALF_BYTE: f32 = 0.5 / 255.0;
+pub const HALF_BYTE: f32 = 0.5 / 255.0;
 
-pub fn blend_colors(target: &mut [u32], colors: &[v128], weights: &[f32], opacity: f32) {
+pub fn blend_colors(target: &mut [u32], colors: &[v128], weights: &[f32], opacity: f32, mode: u32) {
     for ((pixel, &color), &weight) in target.iter_mut().zip(colors).zip(weights) {
         let coverage = weight * f32x4_extract_lane::<3>(color);
-        if coverage > MIN_COVERAGE {
+        if coverage <= MIN_COVERAGE {
+            continue;
+        }
+        if mode != NORMAL {
+            let source = f32x4_div(color, f32x4_splat(MAX_CHANNEL));
+            *pixel = mix::over(*pixel, source, coverage * opacity, mode);
+        } else {
             *pixel = Ink::sampled(color, opacity).over(*pixel, coverage);
         }
     }
@@ -63,7 +70,7 @@ fn merged(backdrop: u32, layer: u32, factor: f32) -> u32 {
     packed(f32x4_replace_lane::<3>(color, alpha * MAX_CHANNEL))
 }
 
-fn premultiplied(color: u32) -> v128 {
+pub fn premultiplied(color: u32) -> v128 {
     let alpha = (color >> 24) as f32 / MAX_CHANNEL;
     f32x4_replace_lane::<3>(f32x4_mul(channels(color), f32x4_splat(alpha)), alpha)
 }

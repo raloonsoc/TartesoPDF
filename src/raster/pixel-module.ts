@@ -1,3 +1,4 @@
+import { NORMAL_BLEND_CODE, separableModeCode } from './blend.ts';
 import type { Clip } from './clip-region.ts';
 import type { PaintOptions } from './composite.ts';
 import type { WorkCharge } from './kernel.ts';
@@ -28,6 +29,7 @@ export type PixelOperations = {
   readonly blendColors: Operation;
   readonly blendBytes: Operation;
   readonly mergeBytes: Operation;
+  readonly mixBytes: Operation;
   readonly average: Operation;
 };
 
@@ -124,12 +126,18 @@ export function fillInModule(
 }
 
 export function blendsPlainly(paint: PaintOptions | undefined): boolean {
-  if (paint === undefined) return true;
+  return paint?.softMask === undefined && rowBlendCode(paint) === NORMAL_BLEND_CODE;
+}
+
+export function rowBlendCode(paint: PaintOptions | undefined): number | undefined {
+  if (paint === undefined) return NORMAL_BLEND_CODE;
+  return paintsOnly(paint) ? separableModeCode(paint.blendMode) : undefined;
+}
+
+function paintsOnly(paint: PaintOptions): boolean {
   return (
     paint.opacity > 0 &&
     paint.opacity <= 1 &&
-    paint.blendMode === 'normal' &&
-    paint.softMask === undefined &&
     paint.knockout === undefined &&
     paint.object === undefined &&
     paint.shape === undefined &&
@@ -173,6 +181,7 @@ function instantiate(target: PixelMemory): PixelOperations {
     blendColors: operation(exports, 'blend_colors'),
     blendBytes: operation(exports, 'blend_bytes'),
     mergeBytes: operation(exports, 'merge_bytes'),
+    mixBytes: operation(exports, 'mix_bytes'),
     average: operation(exports, 'average'),
   };
 }

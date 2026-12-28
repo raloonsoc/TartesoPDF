@@ -1,6 +1,7 @@
 import type { PaintState, ShadingPaintSource } from '../content/draw-target.ts';
 import { clipCoverageAt, isEmptyClip } from '../raster/clip-region.ts';
 import { compositePixel, type PaintOptions } from '../raster/composite.ts';
+import { paintSourceArea } from '../raster/fill-source.ts';
 import type { PixelWindow } from '../raster/mesh.ts';
 import type { PixelSource } from '../raster/paint-source.ts';
 import { paintsRow, type Surface } from '../raster/surface.ts';
@@ -15,6 +16,8 @@ import {
 } from './raster-transparency.ts';
 
 const SHADING_PIXEL_WORK = 16;
+const CHANNELS = 4;
+const MAX_CHANNEL = 255;
 
 export function paintFrameShading(
   state: SharedRenderState,
@@ -42,6 +45,7 @@ export function paintFrameShading(
       state.paintSources,
       paintArea(state, frame, () => bounds),
     );
+    if (paintSourceArea(surface, painted, area, clip, options, state.charge)) return;
     const target: ShadingTarget = { state, surface, clip, area, options };
     if (painted.sampleSpan === undefined) paintByPixel(target, painted);
     else paintByRow(target, painted.sampleSpan.bind(painted));
@@ -61,16 +65,20 @@ type ShadingTarget = {
 function paintByPixel(target: ShadingTarget, pixels: PixelSource): void {
   const { state, surface, clip, area, options } = target;
   const sample = new Float64Array(4);
+  const words = new Int32Array(Math.max(0, area.right - area.left));
+  const bytes = new Uint8Array(words.buffer);
   for (let row = area.top; row < area.bottom; row++) {
-    state.charge(Math.max(0, area.right - area.left) * SHADING_PIXEL_WORK);
+    state.charge(words.length * SHADING_PIXEL_WORK);
     if (!paintsRow(surface, row)) continue;
+    pixels.readRow?.(row, area.left, words);
     for (let column = area.left; column < area.right; column++) {
       let coverage = 1;
       if (clip?.mask !== undefined) {
         coverage = clipCoverageAt(clip, column, row);
         if (coverage <= 0) continue;
       }
-      pixels.sample(column + 0.5, row + 0.5, sample);
+      if (pixels.readRow === undefined) pixels.sample(column + 0.5, row + 0.5, sample);
+      else unpackColor(bytes, column - area.left, sample);
       if (!((sample[3] ?? 0) > 0)) continue;
       compositePixel(
         surface,
@@ -84,6 +92,12 @@ function paintByPixel(target: ShadingTarget, pixels: PixelSource): void {
         options,
       );
     }
+  }
+}
+
+function unpackColor(bytes: Uint8Array, index: number, sample: Float64Array): void {
+  for (let channel = 0; channel < CHANNELS; channel++) {
+    sample[channel] = (bytes[CHANNELS * index + channel] ?? 0) / MAX_CHANNEL;
   }
 }
 

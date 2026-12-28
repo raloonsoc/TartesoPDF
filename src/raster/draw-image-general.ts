@@ -12,9 +12,10 @@ import {
 import { type FootprintRows, MAX_FOOTPRINT_PIXELS, withFootprintRows } from './footprint-module.ts';
 import { blendPixel, type StencilInk } from './image-draw-pixels.ts';
 import { lineMemory, maskRow } from './line-memory.ts';
-import { blendsPlainly, pixelMemory, pixelOperations } from './pixel-module.ts';
+import { pixelMemory, pixelOperations, rowBlendCode } from './pixel-module.ts';
 import { packWord } from './pixel-words.ts';
 import { RasterError } from './raster-error.ts';
+import { multiplyMaskRow } from './soft-mask-row.ts';
 import { paintsRow, type Surface } from './surface.ts';
 
 const CHANNELS = 4;
@@ -101,17 +102,20 @@ function createRowBlender(row: RowTarget): RowBlender {
 
 function createModuleBlender({ surface, rows, paint, ink }: RowTarget): RowBlender | undefined {
   const target = pixelMemory(surface);
-  if (target === undefined || !blendsPlainly(paint) || ink?.kind === 'source') return undefined;
+  const mode = rowBlendCode(paint);
+  if (target === undefined || mode === undefined || ink?.kind === 'source') return undefined;
   const line = lineMemory(target, MAX_FOOTPRINT_PIXELS, 0);
   if (line === undefined) return undefined;
   const { colors, weights } = rows;
   const { blendColors } = pixelOperations(target);
   const surfacePixels = surface.width * surface.height;
   const opacity = paint?.opacity ?? 1;
+  const softMask = paint?.softMask;
   return (x, y, count) => {
     line.colors.set(colors.subarray(0, count * CHANNELS));
     line.weights.set(weights.subarray(0, count));
-    blendColors(MAX_FOOTPRINT_PIXELS, count, surfacePixels, y * surface.width + x, opacity);
+    if (softMask !== undefined) multiplyMaskRow(line.weights, softMask, x, y, count);
+    blendColors(MAX_FOOTPRINT_PIXELS, count, surfacePixels, y * surface.width + x, opacity, mode);
   };
 }
 

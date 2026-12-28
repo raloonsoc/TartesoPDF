@@ -1,4 +1,4 @@
-use crate::layout::{self, CHANNELS, INKS, NODES};
+use crate::layout::{self, NODES};
 use core::arch::wasm32::*;
 
 const MAX_LEVEL: u32 = 255;
@@ -9,6 +9,7 @@ const LEVEL_RECIPROCAL: u32 = 0x8081;
 const LEVEL_RECIPROCAL_BITS: u32 = 23;
 const LAST_CELL: u32 = NODES as u32 - 2;
 const CELL_BITS: u32 = 3;
+const OPAQUE: u32 = 0xff00_0000;
 const STRIDE_BITS: u32 = 10;
 const STRIDE_MASK: u32 = (1 << STRIDE_BITS) - 1;
 const STRIDES: v128 = u32x4(729, 81, 9, 1);
@@ -51,8 +52,8 @@ fn sorted(ranks: v128) -> v128 {
     i32x4_shuffle::<0, 1, 6, 7>(u32x4_max(ends, turned), u32x4_min(ends, turned))
 }
 
-pub fn convert(inks: [u8; INKS]) -> [u8; CHANNELS] {
-    let packed = u32x4_splat(u32::from_le_bytes(inks));
+pub fn convert(inks: u32) -> u32 {
+    let packed = u32x4_splat(inks);
     let levels = u32x4_extend_low_u16x8(u16x8_extend_low_u8x16(packed));
     let scaled = u32x4_shl(levels, CELL_BITS);
     let cells = u32x4_min(divided_by_level(scaled), u32x4_splat(LAST_CELL));
@@ -81,9 +82,6 @@ pub fn convert(inks: [u8; INKS]) -> [u8; CHANNELS] {
     }
     sum = u32x4_add(sum, u32x4_mul(node(corner), u32x4_splat(remaining)));
     let color = divided_by_level(u32x4_shr(sum, NODE_BITS));
-    [
-        u32x4_extract_lane::<0>(color) as u8,
-        u32x4_extract_lane::<1>(color) as u8,
-        u32x4_extract_lane::<2>(color) as u8,
-    ]
+    let words = u16x8_narrow_i32x4(color, color);
+    u32x4_extract_lane::<0>(u8x16_narrow_i16x8(words, words)) | OPAQUE
 }

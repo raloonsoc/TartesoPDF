@@ -84,3 +84,8 @@ pub fn row_bytes(count: usize) -> &'static [u32] {
     let lines = image_lines(count, count * size_of::<u32>());
     unsafe { slice::from_raw_parts(lines.source.as_ptr().cast(), count) }
 }
+
+pub fn row_shapes(count: usize) -> &'static [u8] {
+    let colors = count * size_of::<u32>();
+    &image_lines(count, colors + count).source[colors..colors + count]
+}

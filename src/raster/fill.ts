@@ -2,9 +2,10 @@ import type { PaintOptions } from './composite.ts';
 import type { Clip } from './clip-region.ts';
 import { fillEdges, type WorkCharge } from './coverage.ts';
 import { buildPathEdges } from './edges.ts';
+import { fillEdgesByRow } from './fill-source.ts';
 import { chargeFlattening } from './flatten.ts';
 import { type Matrix, type Path, transformPath } from './path.ts';
-import { fillInModule } from './pixel-module.ts';
+import { blendsPlainly, fillInModule } from './pixel-module.ts';
 import { RasterError } from './raster-error.ts';
 import { type Color, type Surface, validateColor } from './surface.ts';
 
@@ -40,7 +41,15 @@ export function fillPathExactly(
 ): void {
   const edges = buildPathEdges(path, surface.height, chargeFlattening(charge));
   if (edges.count === 0) return;
-  fillEdges(surface, edges, rule === 'even-odd', color, clip, paint, charge);
+  const evenOdd = rule === 'even-odd';
+  if (
+    paint !== undefined &&
+    !blendsPlainly(paint) &&
+    fillEdgesByRow(surface, edges, evenOdd, color, clip, paint, charge)
+  ) {
+    return;
+  }
+  fillEdges(surface, edges, evenOdd, color, clip, paint, charge);
 }
 
 export function fillGlyph(

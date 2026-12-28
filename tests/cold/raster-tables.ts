@@ -24,6 +24,7 @@ const AREAS = {
     'blend',
     'fill',
     'fill-source',
+    'soft-mask-row',
     'inked-fill',
     'surface',
     'pixel-code',

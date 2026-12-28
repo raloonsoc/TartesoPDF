@@ -6,7 +6,10 @@ import { IDENTITY, invert, type Matrix } from './matrix.ts';
 import { compileFunction } from './pdf-function.ts';
 import type { ParametricShading, ShadingHeader } from './shading.ts';
 import { readFixedNumbers } from './shading-entries.ts';
+import { readShadingRow } from './shading-ramp.ts';
 import { backgroundSample, outsideShadingBBox } from './shading-sample.ts';
+
+const SINGLE_WORD = new Int32Array(1);
 
 export function resolveParametricShading(
   document: CosDocument,
@@ -47,6 +50,7 @@ export function resolveParametricShading(
       extend: [false, false],
       inputs: new Float64Array(2),
       outputs: new Float64Array(componentCount),
+      ramp: undefined,
     };
   }
 
@@ -71,6 +75,7 @@ export function resolveParametricShading(
       extend,
       inputs: new Float64Array(1),
       outputs: new Float64Array(componentCount),
+      ramp: undefined,
     };
   }
   const coords = readCoords(document, dictionary, 6);
@@ -94,6 +99,7 @@ export function resolveParametricShading(
     extend,
     inputs: new Float64Array(1),
     outputs: new Float64Array(componentCount),
+    ramp: undefined,
   };
 }
 
@@ -103,11 +109,19 @@ export function sampleShading(
   y: number,
   out: Float64Array,
   allowBackground: boolean,
-): boolean {
-  if (!locate(shading, x, y, out, 0, allowBackground)) return (out[3] ?? 0) > 0;
+): void {
+  if (shading.kind !== 'function') {
+    readShadingRow(shading, { x, y, stepX: 0, stepY: 0 }, allowBackground, SINGLE_WORD);
+    const word = SINGLE_WORD[0] ?? 0;
+    out[0] = (word & CHANNEL_MAX) / CHANNEL_MAX;
+    out[1] = ((word >>> 8) & CHANNEL_MAX) / CHANNEL_MAX;
+    out[2] = ((word >>> 16) & CHANNEL_MAX) / CHANNEL_MAX;
+    out[3] = (word >>> 24) / CHANNEL_MAX;
+    return;
+  }
+  if (!locate(shading, x, y, out, 0, allowBackground)) return;
   shading.function.evaluate(shading.inputs, shading.outputs, 0);
   writeColor(shading, shading.outputs, out, 0);
-  return true;
 }
 
 export type ShadingSpan = (
@@ -119,7 +133,7 @@ export type ShadingSpan = (
 
 export function createShadingSpan(shading: ParametricShading): ShadingSpan | undefined {
   const evaluateBatch = shading.function.evaluateBatch;
-  if (evaluateBatch === undefined) return undefined;
+  if (evaluateBatch === undefined || shading.kind !== 'function') return undefined;
   const inputCount = shading.inputs.length;
   const outputCount = shading.outputs.length;
   let inputs = new Float64Array(0);
@@ -167,13 +181,7 @@ function locate(
     out.fill(0, offset, offset + 4);
     return false;
   }
-  if (shading.kind === 'function') {
-    return locateFunctionShading(shading, x, y, out, offset, allowBackground);
-  }
-  if (shading.kind === 'axial') {
-    return locateAxialShading(shading, x, y, out, offset, allowBackground);
-  }
-  return locateRadialShading(shading, x, y, out, offset, allowBackground);
+  return locateFunctionShading(shading, x, y, out, offset, allowBackground);
 }
 
 function locateFunctionShading(
@@ -199,106 +207,6 @@ function locateFunctionShading(
   inputs[0] = u;
   inputs[1] = v;
   return true;
-}
-
-function locateAxialShading(
-  shading: ParametricShading,
-  x: number,
-  y: number,
-  out: Float64Array,
-  offset: number,
-  allowBackground: boolean,
-): boolean {
-  const coords = shading.coords;
-  const x0 = coords[0] ?? 0;
-  const y0 = coords[1] ?? 0;
-  const x1 = coords[2] ?? 0;
-  const y1 = coords[3] ?? 0;
-  const dx = x1 - x0;
-  const dy = y1 - y0;
-  const lengthSquared = dx * dx + dy * dy;
-  if (!(lengthSquared > 0)) return fallback(shading, out, offset, allowBackground);
-  const axis = (dx * (x - x0) + dy * (y - y0)) / lengthSquared;
-  const t0 = shading.domain[0] ?? 0;
-  const t1 = shading.domain[1] ?? 1;
-  let parameter: number;
-  if (axis < 0) {
-    if (!shading.extend[0]) return fallback(shading, out, offset, allowBackground);
-    parameter = t0;
-  } else if (axis > 1) {
-    if (!shading.extend[1]) return fallback(shading, out, offset, allowBackground);
-    parameter = t1;
-  } else {
-    parameter = t0 + (t1 - t0) * axis;
-  }
-  shading.inputs[0] = parameter;
-  return true;
-}
-
-function locateRadialShading(
-  shading: ParametricShading,
-  x: number,
-  y: number,
-  out: Float64Array,
-  offset: number,
-  allowBackground: boolean,
-): boolean {
-  const coords = shading.coords;
-  const x0 = coords[0] ?? 0;
-  const y0 = coords[1] ?? 0;
-  const r0 = coords[2] ?? 0;
-  const x1 = coords[3] ?? 0;
-  const y1 = coords[4] ?? 0;
-  const r1 = coords[5] ?? 0;
-  if (r0 === 0 && r1 === 0) return skip(out, offset);
-  const dx = x1 - x0;
-  const dy = y1 - y0;
-  const dr = r1 - r0;
-  const qx = x - x0;
-  const qy = y - y0;
-  let s: number;
-  if (dx === 0 && dy === 0) {
-    if (dr === 0) return skip(out, offset);
-    s = (Math.hypot(qx, qy) - r0) / dr;
-  } else {
-    const a = dx * dx + dy * dy - dr * dr;
-    const b = -2 * (qx * dx + qy * dy + r0 * dr);
-    const c = qx * qx + qy * qy - r0 * r0;
-    const scale = Math.max(dx * dx + dy * dy, dr * dr, 1);
-    if (Math.abs(a) <= 1e-12 * scale) {
-      if (Math.abs(b) <= 1e-12 * scale) return skip(out, offset);
-      s = -c / b;
-    } else {
-      const discriminant = b * b - 4 * a * c;
-      if (discriminant < 0) return fallback(shading, out, offset, allowBackground);
-      const root = Math.sqrt(discriminant);
-      const first = (-b - root) / (2 * a);
-      const second = (-b + root) / (2 * a);
-      const largest = Math.max(first, second);
-      s = paintsCircle(shading, largest, r0, dr) ? largest : Math.min(first, second);
-    }
-    if (r0 + s * dr < 0) return fallback(shading, out, offset, allowBackground);
-  }
-  const t0 = shading.domain[0] ?? 0;
-  const t1 = shading.domain[1] ?? 1;
-  let parameter: number;
-  if (s < 0) {
-    if (!shading.extend[0]) return fallback(shading, out, offset, allowBackground);
-    parameter = t0;
-  } else if (s > 1) {
-    if (!shading.extend[1]) return fallback(shading, out, offset, allowBackground);
-    parameter = t1;
-  } else {
-    parameter = t0 + (t1 - t0) * s;
-  }
-  shading.inputs[0] = parameter;
-  return true;
-}
-
-function paintsCircle(shading: ParametricShading, s: number, r0: number, dr: number): boolean {
-  if (r0 + s * dr < 0) return false;
-  if (s < 0) return shading.extend[0];
-  return s <= 1 || shading.extend[1];
 }
 
 function skip(out: Float64Array, offset: number): false {

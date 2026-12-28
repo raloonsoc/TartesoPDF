@@ -7,6 +7,7 @@ mod float;
 mod footprint;
 mod image;
 mod layout;
+mod mix;
 mod outline;
 mod paper;
 mod row;
@@ -15,6 +16,7 @@ mod stripes;
 use blend::{Ink, Target};
 use footprint::{Source, Step};
 use image::Line;
+use mix::Sources;
 use outline::Matrix;
 use stripes::Stripes;
 
@@ -133,8 +135,10 @@ pub extern "C" fn blend(
     opacity: f32,
     masked: i32,
     color: u32,
+    mode: u32,
 ) {
     let line = Line {
+        mode,
         start,
         step,
         coverage,
@@ -157,10 +161,11 @@ pub extern "C" fn blend_colors(
     surface_pixels: usize,
     start: usize,
     opacity: f32,
+    mode: u32,
 ) {
     let lines = layout::image_lines(capacity, 0);
     let target = &mut layout::surface(surface_pixels)[start..start + count];
-    row::blend_colors(target, lines.total, lines.weights, opacity);
+    row::blend_colors(target, lines.total, lines.weights, opacity, mode);
 }
 
 #[unsafe(no_mangle)]
@@ -198,6 +203,28 @@ pub extern "C" fn merge_bytes(
         (masked != 0).then_some(&*weights),
         opacity,
     );
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn mix_bytes(
+    capacity: usize,
+    count: usize,
+    surface_pixels: usize,
+    start: usize,
+    mode: u32,
+    opacity: f32,
+    masked: i32,
+    shaped: i32,
+) {
+    let weights = layout::image_lines(capacity, 0).weights;
+    let sources = Sources {
+        colors: layout::row_bytes(capacity),
+        shapes: (shaped != 0).then(|| layout::row_shapes(capacity)),
+        weights: (masked != 0).then_some(&*weights),
+    };
+    let target = &mut layout::surface(surface_pixels)[start..start + count];
+    mix::mix_bytes(target, &sources, mode, opacity);
 }
 
 #[unsafe(no_mangle)]
