@@ -26,6 +26,12 @@
             type="file"
             accept="application/pdf,.pdf"
           />
+          <div id="zoom-controls" class="toolbar-group" hidden>
+            <button id="zoom-out" class="button button-icon" type="button" aria-label="Reducir zoom" title="Reducir zoom">−</button>
+            <button id="zoom-value" class="zoom-value" type="button" title="Restablecer al 100 %">100 %</button>
+            <button id="zoom-in" class="button button-icon" type="button" aria-label="Aumentar zoom" title="Aumentar zoom">+</button>
+            <button id="zoom-fit" class="button" type="button" title="Ajustar la página a la anchura">Ajustar</button>
+          </div>
           <div id="page-controls" class="toolbar-group" hidden>
             <button id="prev-page" class="button" type="button">Anterior</button>
             <span id="page-info" class="page-info" aria-live="polite">—</span>
@@ -51,11 +57,7 @@
             </label>
           </div>
         </section>
-        <section id="page-area" class="page-area" hidden>
-          <div class="page-sheet">
-            <canvas id="page-canvas" class="page-canvas" aria-label="Página del documento"></canvas>
-          </div>
-        </section>
+        <div id="page-strip" class="page-strip" hidden></div>
       </main>
 
       <footer class="statusbar">

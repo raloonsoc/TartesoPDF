@@ -40,10 +40,11 @@ function loadBrand(): ReadonlyMap<string, BrandAsset> {
 }
 
 export function createStaticAssets(): StaticAssets {
-  const index = readAsset('public/index.html');
+  const index = readFileSync(join(import.meta.dir, 'public', 'index.html'), 'utf8');
   const style = readAsset('public/style.css');
   const brand = loadBrand();
   const transpiled = new Map<string, string>();
+  const featureScripts = discoverFeatureScripts();
 
   function serveBrand(pathname: string): Response | undefined {
     const name = pathname.slice('/brand/'.length);
@@ -74,13 +75,27 @@ export function createStaticAssets(): StaticAssets {
   return {
     serve(pathname: string): Response | undefined {
       if (pathname === '/' || pathname === '/index.html') {
-        return withHeaders(index, 200, {
+        const html =
+          featureScripts.length > 0
+            ? index.replace('</body>', `${featureScripts}\n</body>`)
+            : index;
+        return withHeaders(html, 200, {
           'Content-Type': MIME_TYPES['.html'] ?? 'text/html; charset=utf-8',
           'Cache-Control': 'no-store',
         });
       }
       if (pathname === '/style.css') {
         return withHeaders(style, 200, {
+          'Content-Type': MIME_TYPES['.css'] ?? 'text/css; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+      }
+      if (pathname.startsWith('/styles/')) {
+        const name = pathname.slice('/styles/'.length);
+        if (!/^[a-z0-9-]+\.css$/.test(name)) return undefined;
+        const file = join(import.meta.dir, 'public', 'styles', name);
+        if (!existsSync(file)) return undefined;
+        return withHeaders(readFileSync(file, 'utf8'), 200, {
           'Content-Type': MIME_TYPES['.css'] ?? 'text/css; charset=utf-8',
           'Cache-Control': 'no-store',
         });

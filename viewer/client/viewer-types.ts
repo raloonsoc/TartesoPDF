@@ -1,0 +1,46 @@
+import type { DocumentSummary } from './api.ts';
+import type { PageLayout, StripLayout } from './layout.ts';
+import type { PageElementInfo } from './page-view.ts';
+import type { PageGeometry } from './page-geometry.ts';
+
+export type PageMetrics = PageLayout & {
+  readonly zoom: number;
+};
+
+export type LayoutState = {
+  readonly layout: StripLayout;
+  readonly visiblePages: readonly number[];
+};
+
+export type PagePoint = {
+  readonly page: number;
+  readonly xPoints: number;
+  readonly yPoints: number;
+};
+
+export type Viewer = {
+  request(path: string, signal?: AbortSignal): Promise<Response>;
+  getDocument(): DocumentSummary | undefined;
+  getLayout(): StripLayout | undefined;
+  getZoom(): number;
+  getVisiblePages(): readonly number[];
+  getPageMetrics(page: number): PageMetrics | undefined;
+  getPageGeometry(page: number): PageGeometry;
+  getPageElement(page: number): PageElementInfo | undefined;
+  getStage(): ViewerElement;
+  setZoom(zoom: number, anchor?: { readonly clientX: number; readonly clientY: number }): void;
+  zoomBy(factor: number, anchor?: { readonly clientX: number; readonly clientY: number }): void;
+  fitWidth(): void;
+  scrollToPage(page: number): void;
+  scrollToPagePoint(page: number, xPoints: number, yPoints: number): void;
+  toPageCss(
+    page: number,
+    xPoints: number,
+    yPoints: number,
+  ): { readonly x: number; readonly y: number } | undefined;
+  fromClientPoint(clientX: number, clientY: number): PagePoint | undefined;
+  onDocument(listener: (document: DocumentSummary | undefined) => void): () => void;
+  onLayout(listener: (state: LayoutState) => void): () => void;
+  onPageMounted(listener: (info: PageElementInfo) => void): () => void;
+  onPageUnmounted(listener: (page: number) => void): () => void;
+};

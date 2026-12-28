@@ -140,6 +140,9 @@ function renderIndexedPage(
         surface: { width: geometry.widthPixels, height: geometry.heightPixels, pixels },
         widthPoints: geometry.widthPoints,
         heightPoints: geometry.heightPoints,
+        cropBox: geometry.cropBox,
+        rotation: geometry.rotation,
+        userUnit: geometry.userUnit,
         completion: partial ? { kind: 'partial', exhausted: 'time' } : { kind: 'complete' },
       };
     };

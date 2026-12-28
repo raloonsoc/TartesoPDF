@@ -34,3 +34,17 @@ export function buildSlowAndFastPdf(shapes = 20_000): Uint8Array {
   }
   return buildViewerPagesPdf([parts.join('\n'), '0 0 1 rg 0 0 200 300 re f']);
 }
+
+export function buildGeometricPagePdf(): Uint8Array {
+  return buildClassicPdf(
+    new Map<number, PdfFixture>([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [
+        3,
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /CropBox [10 20 110 70] /Rotate 90 /UserUnit 2 /Resources << >> >>',
+      ],
+    ]),
+    '/Root 1 0 R',
+  );
+}

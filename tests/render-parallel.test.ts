@@ -201,6 +201,9 @@ describe('dibujo repartido entre varios núcleos', () => {
     expect(shared.workers).toBe(TEAM);
     expect(alone.workers).toBe(0);
     expect(shared.problems).toEqual(alone.problems);
+    expect(shared.cropBox).toEqual(alone.cropBox);
+    expect(shared.rotation).toBe(alone.rotation);
+    expect(shared.userUnit).toBe(alone.userUnit);
     expect(shared.completion).toEqual(alone.completion);
     expect(firstDifference(shared.surface.pixels, alone.surface.pixels)).toBe(-1);
   });

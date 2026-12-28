@@ -151,6 +151,7 @@ interface ViewerImageDataConstructor {
 }
 
 interface ViewerDocument {
+  readonly visibilityState: string;
   getElementById(id: string): ViewerElement | null;
   querySelector(selector: string): ViewerElement | null;
   createElement(tag: 'canvas'): ViewerCanvas;
