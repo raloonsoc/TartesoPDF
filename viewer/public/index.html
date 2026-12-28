@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TartesoPDF · Lector local</title>
+    <link rel="icon" href="/brand/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/brand/tokens.css" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <div id="app" class="app">
+      <header class="topbar">
+        <div class="brand">
+          <picture>
+            <source srcset="/brand/logo-dark.svg" media="(prefers-color-scheme: dark)" />
+            <img class="brand-logo" src="/brand/logo.svg" alt="TartesoPDF" />
+          </picture>
+          <span class="brand-badge">Lector local</span>
+        </div>
+        <div class="toolbar" role="toolbar" aria-label="Herramientas del documento">
+          <label class="button button-primary" for="file-input">Abrir PDF</label>
+          <input
+            id="file-input"
+            class="visually-hidden"
+            type="file"
+            accept="application/pdf,.pdf"
+          />
+          <div id="page-controls" class="toolbar-group" hidden>
+            <button id="prev-page" class="button" type="button">Anterior</button>
+            <span id="page-info" class="page-info" aria-live="polite">—</span>
+            <button id="next-page" class="button" type="button">Siguiente</button>
+          </div>
+        </div>
+      </header>
+
+      <main id="stage" class="stage">
+        <div id="alert" class="alert" role="alert" hidden></div>
+        <section id="welcome" class="welcome">
+          <div class="welcome-card">
+            <img class="welcome-symbol" src="/brand/symbol.svg" alt="" aria-hidden="true" />
+            <p class="eyebrow">Tu lector de PDF de confianza</p>
+            <h1>Abre un documento y léelo en local</h1>
+            <p class="welcome-text">
+              El fichero se queda en este equipo: el motor lo dibuja aquí mismo, sin enviarlo a
+              ningún servidor externo.
+            </p>
+            <label class="dropzone" for="file-input" id="dropzone">
+              <strong>Arrastra un PDF aquí</strong>
+              <span>o pulsa para elegirlo desde tu equipo</span>
+            </label>
+          </div>
+        </section>
+        <section id="page-area" class="page-area" hidden>
+          <div class="page-sheet">
+            <canvas id="page-canvas" class="page-canvas" aria-label="Página del documento"></canvas>
+          </div>
+        </section>
+      </main>
+
+      <footer class="statusbar">
+        <span id="document-name" class="document-name">Ningún documento abierto</span>
+        <span id="status" class="status" role="status" aria-live="polite">
+          Elige un PDF para empezar
+        </span>
+      </footer>
+    </div>
+    <script type="module" src="/app/main.ts"></script>
+  </body>
+</html>
