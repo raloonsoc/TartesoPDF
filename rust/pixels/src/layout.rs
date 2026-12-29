@@ -11,6 +11,8 @@ pub const MIN_COVERAGE: f32 = 1e-4;
 pub const SOURCE_PADDING: usize = 4;
 pub const MAX_SEGMENTS: usize = 2048;
 
+pub const PHASE_BYTES: usize = SURFACE_ADDRESS - MASK_ADDRESS;
+
 const VERBS_ADDRESS: usize = 128 * 1024;
 const POINTS_ADDRESS: usize = VERBS_ADDRESS + MAX_VERBS;
 const CELLS_ADDRESS: usize = POINTS_ADDRESS + MAX_COORDINATES * 8;
@@ -59,6 +61,17 @@ pub fn proof_lines() -> ProofLines {
 pub fn mask(count: usize) -> &'static [f32] {
     assert!(count <= MAX_CELLS);
     unsafe { slice::from_raw_parts(MASK_ADDRESS as *const f32, count) }
+}
+
+pub fn phase_marks(phases: usize) -> &'static mut [u8] {
+    assert!(phases <= PHASE_BYTES);
+    unsafe { slice::from_raw_parts_mut((SURFACE_ADDRESS - phases) as *mut u8, phases) }
+}
+
+#[inline(always)]
+pub fn phase_weights(phases: usize, from: usize, count: usize) -> &'static mut [u16] {
+    assert!((from + count) * size_of::<u16>() + phases <= PHASE_BYTES);
+    unsafe { slice::from_raw_parts_mut((MASK_ADDRESS as *mut u16).add(from), count) }
 }
 
 pub fn surface(pixels: usize) -> &'static mut [u32] {

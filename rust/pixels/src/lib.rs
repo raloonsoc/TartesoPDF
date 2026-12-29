@@ -10,6 +10,7 @@ mod layout;
 mod mix;
 mod outline;
 mod paper;
+mod phases;
 mod row;
 mod stripes;
 mod tiny;
@@ -339,8 +340,13 @@ pub extern "C" fn average(
         bottom,
     };
     let lines = layout::image_lines(capacity, 0);
-    let outputs = lines.total[..count]
-        .iter_mut()
-        .zip(&mut lines.weights[..count]);
-    footprint::average(outputs, &source, &Step { a, b, c, d }, u, v, color);
+    footprint::average(
+        &mut lines.total[..count],
+        &mut lines.weights[..count],
+        &source,
+        &Step { a, b, c, d },
+        u,
+        v,
+        color,
+    );
 }

@@ -1,6 +1,8 @@
 use crate::blend::channels;
 use crate::layout::SOURCE_PADDING;
+use crate::phases::{self, PENDING};
 use core::arch::wasm32::*;
+use core::slice;
 
 const STENCIL: usize = 1;
 const TRANSLUCENT: usize = 4;
@@ -19,6 +21,7 @@ pub struct Source {
     pub bottom: f64,
 }
 
+#[derive(Clone, Copy, PartialEq)]
 pub struct Step {
     pub a: f64,
     pub b: f64,
@@ -26,16 +29,16 @@ pub struct Step {
     pub d: f64,
 }
 
-struct Footprint {
+pub struct Footprint {
     x: v128,
     y: v128,
     rise: v128,
     slope: v128,
-    low_x: f64,
-    high_x: f64,
-    low_y: f64,
-    high_y: f64,
-    area: f32,
+    pub low_x: f64,
+    pub high_x: f64,
+    pub low_y: f64,
+    pub high_y: f64,
+    pub area: f32,
 }
 
 struct Band {
@@ -47,7 +50,7 @@ struct Band {
 }
 
 impl Footprint {
-    fn new(step: &Step) -> Self {
+    pub fn new(step: &Step) -> Self {
         let &Step { a, b, c, d } = step;
         Self {
             x: f32x4(0.0, a as f32, (a + c) as f32, c as f32),
@@ -62,11 +65,18 @@ impl Footprint {
         }
     }
 
-    fn lies_within(&self, source: &Source, u: f64, v: f64) -> bool {
+    #[inline(always)]
+    pub fn lies_within(&self, source: &Source, u: f64, v: f64) -> bool {
         u + self.low_x >= source.left
             && u + self.high_x <= source.right
             && v + self.low_y >= source.top
             && v + self.high_y <= source.bottom
+    }
+
+    pub fn cell_area(&self, u: f64, v: f64, column: usize, row: usize) -> f32 {
+        let (left, top) = (column as f32, row as f32);
+        let (x, y) = (f32x4_splat(u as f32), f32x4_splat(v as f32));
+        self.band(x, y, top, top + 1.0).area(left, left + 1.0).abs()
     }
 
     fn band(&self, x: v128, y: v128, low: f32, high: f32) -> Band {
@@ -129,17 +139,22 @@ fn lane_sum(values: v128) -> f32 {
     f32x4_extract_lane::<0>(pairs) + f32x4_extract_lane::<1>(pairs)
 }
 
-pub fn average<'a>(
-    outputs: impl Iterator<Item = (&'a mut v128, &'a mut f32)>,
+pub fn average(
+    outputs: &mut [v128],
+    weights: &mut [f32],
     source: &Source,
     step: &Step,
     u: f64,
     v: f64,
     color: u32,
 ) {
+    phases::average_inside(channels_of(outputs), weights, source, step, u, v);
     let footprint = Footprint::new(step);
     let ink = channels(color);
-    for (index, (output, weight)) in outputs.enumerate() {
+    for (index, (output, weight)) in outputs.iter_mut().zip(weights).enumerate() {
+        if *weight != PENDING {
+            continue;
+        }
         let distance = index as f64;
         let (u, v) = (u + step.a * distance, v + step.b * distance);
         let (sum, area) = gather(source, &footprint, u, v);
@@ -155,6 +170,10 @@ pub fn average<'a>(
         *weight = coverage.min(1.0);
         *output = finish(f32x4_div(sum, f32x4_splat(area)), source.channels, ink);
     }
+}
+
+fn channels_of(lines: &mut [v128]) -> &mut [[f32; 4]] {
+    unsafe { slice::from_raw_parts_mut(lines.as_mut_ptr().cast(), lines.len()) }
 }
 
 fn gather(source: &Source, footprint: &Footprint, u: f64, v: f64) -> (v128, f32) {
