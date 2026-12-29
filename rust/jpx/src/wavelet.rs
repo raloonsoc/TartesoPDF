@@ -1,12 +1,9 @@
-use core::arch::wasm32::*;
-
 const ALPHA: f32 = -1.586_134_3;
 const BETA: f32 = -0.052_980_12;
 const GAMMA: f32 = 0.882_911_1;
 const DELTA: f32 = 0.443_506_85;
 const LOW_SCALE: f32 = 1.230_174_1;
 const HIGH_SCALE: f32 = 1.0 / LOW_SCALE;
-const LANES: usize = 4;
 
 pub enum Lift {
     Scaled(f32),
@@ -58,35 +55,30 @@ pub fn float_row(row: &mut [f32], parity: usize) {
     } else {
         [HIGH_SCALE, LOW_SCALE]
     };
+    scale_alternate(row, factors);
+    let steps = [DELTA, GAMMA, BETA, ALPHA];
+    let lift =
+        |step: usize, value: f32, before: f32, after: f32| value - steps[step] * (before + after);
+    cascade::<f32, 4>(row, parity, lift);
+}
+
+pub fn integer_row(row: &mut [i32], parity: usize) {
+    cascade::<i32, 2>(row, parity, |step, value, before, after| {
+        if step == 0 {
+            updated(value, before, after)
+        } else {
+            predicted(value, before, after)
+        }
+    });
+}
+
+#[inline(never)]
+fn scale_alternate(row: &mut [f32], factors: [f32; 2]) {
     for pair in row.chunks_mut(2) {
         for (value, factor) in pair.iter_mut().zip(factors) {
             *value *= factor;
         }
     }
-    for (first, factor) in [
-        (parity, DELTA),
-        (parity ^ 1, GAMMA),
-        (parity, BETA),
-        (parity ^ 1, ALPHA),
-    ] {
-        let wide = f32x4_splat(factor);
-        lift_alternate(
-            row,
-            first,
-            |value, before, after| value - factor * (before + after),
-            |value, before, after| f32x4_sub(value, f32x4_mul(wide, f32x4_add(before, after))),
-        );
-    }
-}
-
-pub fn integer_row(row: &mut [i32], parity: usize) {
-    lift_alternate(row, parity, updated, |value, before, after| {
-        let sum = i32x4_add(i32x4_add(before, after), i32x4_splat(2));
-        i32x4_sub(value, i32x4_shr(sum, 2))
-    });
-    lift_alternate(row, parity ^ 1, predicted, |value, before, after| {
-        i32x4_add(value, i32x4_shr(i32x4_add(before, after), 1))
-    });
 }
 
 fn updated(value: i32, before: i32, after: i32) -> i32 {
@@ -97,43 +89,65 @@ fn predicted(value: i32, before: i32, after: i32) -> i32 {
     value.wrapping_add(before.wrapping_add(after) >> 1)
 }
 
-#[inline(always)]
-fn lift_alternate<T: Copy>(
+fn cascade<T: Copy, const STEPS: usize>(
     row: &mut [T],
     first: usize,
-    one: impl Fn(T, T, T) -> T,
-    four: impl Fn(v128, v128, v128) -> v128,
+    lift: impl Fn(usize, T, T, T) -> T + Copy,
 ) {
-    const { assert!(size_of::<T>() * LANES == size_of::<v128>()) };
+    let mut front = first;
+    while front < STEPS {
+        lift_mirrored::<T, STEPS>(row, front, lift);
+        front += 2;
+    }
+    if front < row.len() {
+        front += 2 * lift_inside::<T, STEPS>(&mut row[front - STEPS..], lift);
+    }
+    while front < row.len() + STEPS {
+        lift_mirrored::<T, STEPS>(row, front, lift);
+        front += 2;
+    }
+}
+
+#[inline(never)]
+fn lift_mirrored<T: Copy, const STEPS: usize>(
+    row: &mut [T],
+    front: usize,
+    lift: impl Fn(usize, T, T, T) -> T,
+) {
     let last = row.len() - 1;
-    let mut index = first;
-    if index == 0 {
-        row[0] = one(row[0], row[1], row[1]);
-        index = 2;
-    }
-    if index > last {
-        return;
-    }
-    let mut carried = unsafe { v128_load32_splat(row.as_ptr().add(index - 1).cast()) };
-    while index + 2 * LANES <= last {
-        let window: *mut v128 = row[index..index + 2 * LANES].as_mut_ptr().cast();
-        unsafe {
-            let (low, high) = (v128_load(window), v128_load(window.add(1)));
-            let values = i32x4_shuffle::<0, 2, 4, 6>(low, high);
-            let after = i32x4_shuffle::<1, 3, 5, 7>(low, high);
-            let before = i32x4_shuffle::<3, 4, 5, 6>(carried, after);
-            let lifted = four(values, before, after);
-            v128_store(window, i32x4_shuffle::<0, 4, 1, 5>(lifted, after));
-            v128_store(window.add(1), i32x4_shuffle::<2, 6, 3, 7>(lifted, after));
-            carried = after;
+    for step in 0..STEPS.min(front + 1) {
+        let index = front - step;
+        if index > last {
+            continue;
         }
-        index += 2 * LANES;
+        let before = if index == 0 { 1 } else { index - 1 };
+        let after = if index == last { last - 1 } else { index + 1 };
+        row[index] = lift(step, row[index], row[before], row[after]);
     }
-    while index < last {
-        row[index] = one(row[index], row[index - 1], row[index + 1]);
-        index += 2;
+}
+
+#[inline(never)]
+fn lift_inside<T: Copy, const STEPS: usize>(
+    row: &mut [T],
+    lift: impl Fn(usize, T, T, T) -> T,
+) -> usize {
+    let ahead = STEPS / 2;
+    let mut settled: [T; STEPS] = core::array::from_fn(|step| row[STEPS - 1 - step]);
+    let (pairs, _) = row.as_chunks_mut::<2>();
+    let count = pairs.len() - ahead;
+    for index in 0..count {
+        let [mut current, mut after] = pairs[index + ahead];
+        for (step, settled) in settled.iter_mut().enumerate() {
+            let before = *settled;
+            let lifted = lift(step, current, before, after);
+            *settled = after;
+            after = lifted;
+            current = before;
+        }
+        pairs[index] = [current, after];
     }
-    if index == last {
-        row[last] = one(row[last], row[last - 1], row[last - 1]);
+    for (step, value) in settled.into_iter().enumerate() {
+        row[2 * count + STEPS - 1 - step] = value;
     }
+    count
 }
