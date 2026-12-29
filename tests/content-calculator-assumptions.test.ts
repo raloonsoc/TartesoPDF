@@ -65,4 +65,19 @@ describe('cotas que impone la condición de una rama', () => {
     expect(checkedOperations(source, WIDE)).toBeGreaterThan(0);
     expect(differences(source, WIDE, 2, points)).toEqual([]);
   });
+
+  test.each([
+    [
+      'una suma',
+      '{ dup 100000000000000000.0 add 100000000000000000.0 ge { 0.125 add floor cvi 3 and 3 div } if }',
+    ],
+    [
+      'una resta',
+      '{ dup 100000000000000000.0 sub -100000000000000000.0 ge { 0.125 add floor cvi 3 and 3 div } if }',
+    ],
+  ])('tiene en cuenta lo que se pierde al redondear %s', (_, source) => {
+    const inputs = [-1, -2, -7.5, -8, -9, -100, 0].map((x) => [x]);
+
+    expect(differences(source, [-1000, 0], 1, inputs)).toEqual([]);
+  });
 });

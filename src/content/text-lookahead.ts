@@ -27,7 +27,8 @@ export function textMayChangeState({ bytes, position }: ContentPosition): boolea
     if (byte === OPEN_PARENTHESIS) at = stringEnd(bytes, at + 1, limit);
     else if (byte === PERCENT) at = commentEnd(bytes, at + 1, limit);
     else if (byte === SLASH) at = regularEnd(bytes, at + 1, limit);
-    else if (byte === LESS_THAN && bytes[at + 1] !== LESS_THAN) at = hexEnd(bytes, at + 1, limit);
+    else if (byte === LESS_THAN && bytes[at + 1] === LESS_THAN) at += 2;
+    else if (byte === LESS_THAN) at = hexEnd(bytes, at + 1, limit);
     else if (TOKEN_BOUNDARY[byte] === 1) at += 1;
     else {
       const end = regularEnd(bytes, at + 1, limit);

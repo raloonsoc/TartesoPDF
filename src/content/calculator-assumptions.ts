@@ -97,12 +97,12 @@ function narrowOperands(
   };
   switch (graph.operations[id]) {
     case Opcode.add:
-      within(left, low - (graph.high[right] ?? 0), high - (graph.low[right] ?? 0));
-      within(right, low - (graph.high[left] ?? 0), high - (graph.low[left] ?? 0));
+      within(left, less(low, graph.high[right] ?? 0), more(high, -(graph.low[right] ?? 0)));
+      within(right, less(low, graph.high[left] ?? 0), more(high, -(graph.low[left] ?? 0)));
       return;
     case Opcode.sub:
-      within(left, low + (graph.low[right] ?? 0), high + (graph.high[right] ?? 0));
-      within(right, (graph.low[left] ?? 0) - high, (graph.high[left] ?? 0) - low);
+      within(left, less(low, -(graph.low[right] ?? 0)), more(high, graph.high[right] ?? 0));
+      within(right, less(graph.low[left] ?? 0, high), more(graph.high[left] ?? 0, -low));
       return;
     case Opcode.neg:
       within(left, -high, -low);
@@ -115,6 +115,19 @@ function narrowOperands(
       return;
     default:
   }
+}
+
+function less(bound: number, removed: number): number {
+  return bound - removed - roundingOf(bound, removed);
+}
+
+function more(bound: number, added: number): number {
+  return bound + added + roundingOf(bound, added);
+}
+
+function roundingOf(first: number, second: number): number {
+  const slack = Math.max(Math.abs(first), Math.abs(second)) * RELATIVE_SLACK;
+  return Number.isFinite(slack) ? slack : 0;
 }
 
 function loosened(bound: number, direction: number): number {

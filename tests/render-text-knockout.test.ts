@@ -207,3 +207,14 @@ describe('modos de texto que rellenan y trazan', () => {
     expect(problems).toEqual(['Valor inválido para /TK en el estado gráfico /GS']);
   });
 });
+
+test('un diccionario con cadenas no engaña a la búsqueda de cambios de estado', () => {
+  for (const text of ['(> ET )', '(ET)', '<4554>']) {
+    expectRow(
+      {
+        content: `BT /F1 40 Tf 20 20 Td /Span << /ActualText ${text} >> BDC (A) Tj EMC /GS gs 10 0 Td (A) Tj ET`,
+      },
+      [[35, GRAY]],
+    );
+  }
+});

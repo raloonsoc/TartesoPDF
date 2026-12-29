@@ -22,7 +22,6 @@ export type FormGeometry = {
 
 const MATRIX_OPERANDS = 6;
 const BBOX_COORDINATES = 4;
-const MIN_EXACT_CLIP_SIDE = 2;
 
 export function readFormGeometry(
   document: CosDocument,
@@ -56,28 +55,6 @@ export function createBBoxPath(bbox: FormBBox): Path {
       bbox.top,
     ),
   };
-}
-
-export type FormClip = {
-  readonly path: Path;
-  readonly matrix: Matrix;
-};
-
-export function formClip(bbox: FormBBox, matrix: Matrix): FormClip {
-  const exact = { path: createBBoxPath(bbox), matrix };
-  const bounds = formDeviceBounds(bbox, matrix);
-  if (bounds === undefined) return exact;
-  const thinAcross = bounds.right - bounds.left < MIN_EXACT_CLIP_SIDE;
-  const thinDown = bounds.bottom - bounds.top < MIN_EXACT_CLIP_SIDE;
-  const upright = (matrix.b === 0 && matrix.c === 0) || (matrix.a === 0 && matrix.d === 0);
-  if (!(thinAcross && thinDown) && !(upright && (thinAcross || thinDown))) return exact;
-  const whole: FormBBox = {
-    left: thinAcross ? Math.floor(bounds.left) : bounds.left,
-    bottom: thinDown ? Math.floor(bounds.top) : bounds.top,
-    right: thinAcross ? Math.ceil(bounds.right) : bounds.right,
-    top: thinDown ? Math.ceil(bounds.bottom) : bounds.bottom,
-  };
-  return { path: createBBoxPath(whole), matrix: IDENTITY };
 }
 
 export function formDeviceBounds(bbox: FormBBox, matrix: Matrix): DeviceBounds | undefined {

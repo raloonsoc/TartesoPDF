@@ -87,11 +87,17 @@ export type TransparencyGroupRequest = {
   readonly softMask: SoftMaskHandle | undefined;
 };
 
+export type GroupBox = {
+  readonly left: number;
+  readonly bottom: number;
+  readonly right: number;
+  readonly top: number;
+};
+
 export type RepeatableGroup = {
   readonly request: TransparencyGroupRequest;
   readonly form: object;
-  readonly formWidth: number;
-  readonly formHeight: number;
+  readonly box: GroupBox;
   readonly matrix: Matrix;
   readonly look: () => number | undefined;
 };
@@ -180,7 +186,7 @@ export type DrawTarget = {
   endTransparencyGroup?(): void;
   drawRepeatedGroup?(
     group: RepeatableGroup,
-    paint: (target: DrawTarget, matrix: Matrix) => void,
+    paint: (target: DrawTarget, matrix: Matrix) => boolean,
   ): boolean;
   setSoftMask?(
     paintMask: (target: DrawTarget) => void,

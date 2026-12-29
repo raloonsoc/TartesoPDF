@@ -5,6 +5,7 @@ import type { Page } from '../cos/page-tree.ts';
 import type { ContentTokenizer } from './content-tokenizer.ts';
 import type { DrawTarget } from './draw-target.ts';
 import type { FontCache } from './font-cache.ts';
+import type { FormLook } from './form-look.ts';
 import type { GraphicsState, GraphicsStateStack } from './graphics-state.ts';
 import type { PageImageState } from './image-cache.ts';
 import type { MarkedContent } from './marked-content.ts';
@@ -29,7 +30,7 @@ export type FormState = {
   readonly failed: Set<PdfStream>;
   readonly streamBytes: Map<PdfStream, Uint8Array>;
   readonly chunked: Set<PdfStream>;
-  readonly looks: GraphicsState[];
+  readonly looks: FormLook[];
   bytes: number;
 };
 

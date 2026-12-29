@@ -56,4 +56,14 @@ describe('un formulario más pequeño que un píxel', () => {
     expect(Math.abs((page.colorAt(20, 15)[0] ?? 0) - HALF_COVERED)).toBeLessThanOrEqual(TOLERANCE);
     expect(page.colorAt(21, 15)[0]).toBe(255);
   });
+
+  test('no deja salir la tinta que pinta fuera de su caja', () => {
+    const page = renderSpec({
+      content: '/F Do',
+      resources: '<< /XObject << /F 10 0 R >> >>',
+      objects: [[10, form('0 g 0 50.5 100 .5 re f', '/BBox [0 50 100 50.25] /Resources << >>')]],
+    });
+    expect(page.problems).toEqual([]);
+    expect(page.colorAt(20, 50)[0]).toBe(255);
+  });
 });

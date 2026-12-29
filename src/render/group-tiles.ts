@@ -1,4 +1,9 @@
-import type { DeviceBounds, DrawTarget, RepeatableGroup } from '../content/draw-target.ts';
+import type {
+  DeviceBounds,
+  DrawTarget,
+  GroupBox,
+  RepeatableGroup,
+} from '../content/draw-target.ts';
 import type { Matrix } from '../content/matrix.ts';
 import { isEmptyClip } from '../raster/clip-region.ts';
 import { clipLayer } from '../raster/clipped-layer.ts';
@@ -7,6 +12,7 @@ import { compositeTransparencyLayer } from '../raster/transparency.ts';
 import type { DetachedPainter } from './frame-paint.ts';
 import {
   findTile,
+  type GroupPlacement,
   type GroupTile,
   isRepeatedOften,
   placeGroup,
@@ -22,7 +28,13 @@ import {
   showBackdrop,
 } from './raster-transparency.ts';
 
-type GroupPainter = (target: DrawTarget, matrix: Matrix) => void;
+type GroupPainter = (target: DrawTarget, matrix: Matrix) => boolean;
+
+type PaintedTile = {
+  readonly tile: GroupTile;
+  readonly complete: boolean;
+  readonly failure: unknown;
+};
 
 const MAX_TILE_SIDE = 64;
 
@@ -42,13 +54,22 @@ export function drawRepeatedGroup(
   if (!isShown(frame, bounds)) return true;
   const look = group.look();
   if (look === undefined) return false;
-  const { key, matrix, column, row } = placeGroup(group, look);
-  let tile = findTile(state.groupTiles, group.form, key);
-  if (tile === undefined) {
-    tile = paintGroupTile(state, paintDetached, group, matrix, paint);
-    storeTile(state.groupTiles, group.form, key, tile);
+  const placement = placeGroup(group, look);
+  const known = findTile(state.groupTiles, group.form, placement.key);
+  if (known !== undefined) {
+    composeTile(state, frame, group, placement, known);
+    return true;
   }
-  composeTile(state, frame, group, tile, column + tile.left, row + tile.top);
+  const { tile, complete, failure } = paintGroupTile(
+    state,
+    paintDetached,
+    group.box,
+    placement.matrix,
+    paint,
+  );
+  if (complete) storeTile(state.groupTiles, group.form, placement.key, tile);
+  composeTile(state, frame, group, placement, tile);
+  if (failure !== undefined) throw failure;
   return true;
 }
 
@@ -70,40 +91,61 @@ function isShown(frame: Frame, bounds: DeviceBounds): boolean {
 function paintGroupTile(
   state: SharedRenderState,
   paintDetached: DetachedPainter,
-  { request: { bounds }, matrix }: RepeatableGroup,
-  placed: Matrix,
+  box: GroupBox,
+  matrix: Matrix,
   paint: GroupPainter,
-): GroupTile {
-  const left = Math.floor(bounds.left - matrix.e + placed.e);
-  const top = Math.floor(bounds.top - matrix.f + placed.f);
-  const size: SurfaceSize = {
-    width: Math.max(1, Math.ceil(bounds.right - matrix.e + placed.e) - left),
-    height: Math.max(1, Math.ceil(bounds.bottom - matrix.f + placed.f) - top),
+): PaintedTile {
+  const { left, top, width, height } = tileArea(box, matrix);
+  chargeLayerWork(state, width, height);
+  let complete = false;
+  let failure: unknown;
+  const layer = createTransparentSurface(width, height);
+  state.groupTiles.painting += 1;
+  try {
+    const { surface } = paintDetached(layer, left, top, (target) => {
+      try {
+        complete = paint(target, matrix);
+      } catch (error) {
+        failure = error;
+      }
+    });
+    return { tile: { surface, left, top }, complete, failure };
+  } finally {
+    state.groupTiles.painting -= 1;
+  }
+}
+
+function tileArea(
+  { left, bottom, right, top }: GroupBox,
+  { a, b, c, d, e, f }: Matrix,
+): SurfaceSize & { readonly left: number; readonly top: number } {
+  const x = a * left + c * bottom + e;
+  const y = b * left + d * bottom + f;
+  const [across, slant] = [a * (right - left), c * (top - bottom)];
+  const [skew, down] = [b * (right - left), d * (top - bottom)];
+  const firstColumn = Math.floor(x + Math.min(0, across) + Math.min(0, slant));
+  const firstRow = Math.floor(y + Math.min(0, skew) + Math.min(0, down));
+  const lastColumn = Math.ceil(x + Math.max(0, across) + Math.max(0, slant));
+  const lastRow = Math.ceil(y + Math.max(0, skew) + Math.max(0, down));
+  return {
+    left: firstColumn,
+    top: firstRow,
+    width: Math.max(1, lastColumn - firstColumn),
+    height: Math.max(1, lastRow - firstRow),
   };
-  chargeLayerWork(state, size.width, size.height);
-  const { surface } = paintDetached(
-    createTransparentSurface(size.width, size.height),
-    left,
-    top,
-    (target) => {
-      paint(target, placed);
-    },
-  );
-  return { surface, left, top };
 }
 
 function composeTile(
   state: SharedRenderState,
   frame: Frame,
   { request }: RepeatableGroup,
+  { column, row }: GroupPlacement,
   tile: GroupTile,
-  left: number,
-  top: number,
 ): void {
   const { canvas } = frame;
   if (canvas === undefined) return;
-  const destinationLeft = left - frame.originX;
-  const destinationTop = top - frame.originY;
+  const destinationLeft = column + tile.left - frame.originX;
+  const destinationTop = row + tile.top - frame.originY;
   chargeLayerWork(state, tile.surface.width, tile.surface.height);
   try {
     if (request.blendMode !== 'normal') showBackdrop(state, frame);

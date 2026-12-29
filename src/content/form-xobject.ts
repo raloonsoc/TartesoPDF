@@ -9,18 +9,14 @@ import type {
   RepeatableGroup,
   TransparencyGroupRequest,
 } from './draw-target.ts';
-import {
-  type FormGeometry,
-  formClip,
-  formDeviceBounds,
-  readFormGeometry,
-} from './form-geometry.ts';
+import { type FormGeometry, formDeviceBounds, readFormGeometry } from './form-geometry.ts';
 import { formLook } from './form-look.ts';
 import type { GraphicsState } from './graphics-state.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
 import { multiply } from './matrix.ts';
 import { runNestedContent } from './nested-content.ts';
 import { addProblem } from './problem-report.ts';
+import { formClip, guardThinForm } from './thin-form.ts';
 import { markTranslucentCell } from './transfer.ts';
 
 export const MAX_FORM_DEPTH = 64;
@@ -142,7 +138,11 @@ export function drawFormXObject(
   try {
     runNestedContent(
       context,
-      { graphics: localGraphics, resources: geometry.resources ?? context.resources },
+      {
+        graphics: localGraphics,
+        resources: geometry.resources ?? context.resources,
+        target: guardThinForm(context.target, geometry.bbox, localGraphics.ctm),
+      },
       () => {
         runForm(context, stream, geometry, bytes);
       },
@@ -174,12 +174,13 @@ function drawAsRepeated(
   const group: RepeatableGroup = {
     request,
     form: stream,
-    formWidth: bbox.right - bbox.left,
-    formHeight: bbox.top - bbox.bottom,
+    box: bbox,
     matrix: graphics.ctm,
     look: () => formLook(context, graphics),
   };
-  const drawn = context.target.drawRepeatedGroup?.(group, (target, ctm) => {
+  const drawn = context.target.drawRepeatedGroup?.(group, (tile, ctm) => {
+    const known = context.recorder.problemCount;
+    const target = guardThinForm(tile, bbox, ctm);
     runNestedContent(
       context,
       { graphics: { ...graphics, ctm, defaultMatrix: ctm }, resources, target },
@@ -187,6 +188,7 @@ function drawAsRepeated(
         runForm(context, stream, geometry, bytes);
       },
     );
+    return context.recorder.problemCount === known;
   });
   return drawn ?? false;
 }
@@ -218,7 +220,7 @@ export function renderSoftMaskForm(
     {
       graphics,
       resources: prepared.geometry.resources ?? context.resources,
-      target: maskTarget,
+      target: guardThinForm(maskTarget, prepared.geometry.bbox, ctm),
       colorLocked: false,
     },
     () => {

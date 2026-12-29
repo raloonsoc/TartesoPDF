@@ -1,7 +1,13 @@
 import type { GraphicsState } from './graphics-state.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
+import { usesDirectCmyk } from './page-scope.ts';
 
 const MAX_FORM_LOOKS = 64;
+
+export type FormLook = {
+  readonly graphics: GraphicsState;
+  readonly directCmyk: boolean;
+};
 
 export function formLook(context: InterpreterContext, graphics: GraphicsState): number | undefined {
   if (
@@ -13,10 +19,13 @@ export function formLook(context: InterpreterContext, graphics: GraphicsState): 
     return undefined;
   }
   const { looks } = context.formState;
-  const known = looks.findIndex((look) => inheritsTheSame(look, graphics));
+  const directCmyk = usesDirectCmyk(context.document);
+  const known = looks.findIndex(
+    (look) => look.directCmyk === directCmyk && inheritsTheSame(look.graphics, graphics),
+  );
   if (known >= 0) return known;
   if (looks.length >= MAX_FORM_LOOKS) return undefined;
-  looks.push({ ...graphics });
+  looks.push({ graphics: { ...graphics }, directCmyk });
   return looks.length - 1;
 }
 

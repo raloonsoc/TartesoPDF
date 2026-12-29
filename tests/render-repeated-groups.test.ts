@@ -27,8 +27,7 @@ function groupAt(x: number, y: number, look: number | undefined): RepeatableGrou
       softMask: undefined,
     },
     form: FORM,
-    formWidth: 4,
-    formHeight: 4,
+    box: { left: 0, bottom: 0, right: 4, top: 4 },
     matrix,
     look: () => look,
   };
@@ -44,6 +43,7 @@ function drawMany(look: number | undefined, step: number) {
     const done = target.drawRepeatedGroup?.(group, (tile, matrix) => {
       paints += 1;
       tile.fillPath(SQUARE, 'nonzero', matrix, { red: 255, green: 0, blue: 0 });
+      return true;
     });
     if (done === true) drawn += 1;
   }
@@ -105,5 +105,69 @@ describe('un grupo aislado pequeño que se repite muchas veces', () => {
     });
     expect(page.colorAt(2, 2)).toEqual([255, 0, 0]);
     expect(page.colorAt(52, 2)).toEqual([0, 0, 255]);
+  });
+});
+
+function groupForm(content: string, box: string, resources = '<< >>') {
+  const extra = `/BBox [${box}] /Resources ${resources} /Group << /S /Transparency /I true >>`;
+  return form(content, extra);
+}
+
+describe('la copia de un grupo repetido', () => {
+  const warmUp = Array.from({ length: 300 }, () => 'q 1 0 0 1 -990 90 cm /F Do Q').join('\n');
+
+  test('cae en su sitio aunque la caja esté lejos del origen y cambie un poco la escala', () => {
+    const page = renderSpec({
+      content: `${warmUp} q 1.005 0 0 1 -980 75 cm /F Do Q`,
+      resources: '<< /XObject << /F 10 0 R >> >>',
+      objects: [[10, groupForm('0 g 1000 0 4 4 re f', '1000 0 1004 4')]],
+    });
+    expect(page.problems).toEqual([]);
+    expect(page.colorAt(12, 92)).toEqual([0, 0, 0]);
+    expect(page.colorAt(26, 77)).toEqual([0, 0, 0]);
+    expect(page.colorAt(21, 77)).toEqual([...WHITE]);
+  });
+
+  test('no mezcla el negro CMYK de una máscara con el de otra', () => {
+    const draws = Array.from({ length: 300 }, () => '/F Do').join('\n');
+    const mask = (space: string, content: string) =>
+      form(
+        content,
+        `/BBox [0 0 100 100] /Resources << /XObject << /F 10 0 R >> >> /Group << /S /Transparency /CS /${space} >>`,
+      );
+    const colorWith = (repeats: string) =>
+      renderSpec({
+        content: `q /R gs 0 g 50 50 10 10 re f Q q /C gs 0 g 0 0 4 4 re f Q`,
+        resources:
+          '<< /ExtGState << /R << /SMask << /S /Luminosity /G 11 0 R >> >> /C << /SMask << /S /Luminosity /G 12 0 R >> >> >> >>',
+        objects: [
+          [10, groupForm('0 0 0 1 k 0 0 4 4 re f', '0 0 4 4')],
+          [11, mask('DeviceRGB', repeats)],
+          [12, mask('DeviceCMYK', '/F Do')],
+        ],
+      }).colorAt(2, 2);
+    expect(colorWith(draws)).toEqual(colorWith('/F Do'));
+  });
+
+  test('no se guarda si al pintarla se alcanza un límite', () => {
+    const levels = 63;
+    const link = (next: number) =>
+      `/BBox [0 0 100 100] /Resources << /XObject << /N ${next} 0 R >> >>`;
+    const chain = Array.from({ length: levels }, (_, index) => {
+      const next = index + 1 === levels ? 10 : 21 + index;
+      return [20 + index, form('/N Do', link(next))] as const;
+    });
+    const draws = Array.from({ length: 256 }, () => '/F Do').join('\n');
+    const page = renderSpec({
+      content: `${draws} q 1 0 0 1 50 50 cm /Deep Do Q q 1 0 0 1 20 0 cm /F Do Q`,
+      resources: '<< /XObject << /F 10 0 R /Deep 20 0 R >> >>',
+      objects: [
+        [10, groupForm('/S Do', '0 0 4 4', '<< /XObject << /S 11 0 R >> >>')],
+        [11, form('0 g 0 0 4 4 re f', '/BBox [0 0 4 4] /Resources << >>')],
+        ...chain,
+      ],
+    });
+    expect(page.problems.join()).toContain('anidamiento');
+    expect(page.colorAt(21, 2)).toEqual([0, 0, 0]);
   });
 });
