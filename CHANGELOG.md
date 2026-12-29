@@ -4,6 +4,13 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 
 ## [Sin publicar]
 
+### Añadido
+
+- El panel del visor enseña las páginas en miniatura, y un carril junto a la lectura muestra los capítulos y por cuál vas.
+- La búsqueda del visor lista cada resultado con el texto que lo rodea y su página, y los marca en el carril.
+- Puedes ir a una página escribiendo su número y cambiar el tono del papel: blanco, piedra o noche.
+- El visor tiene un modo de pantalla completa, con un botón o la tecla `F`, que deja solo las páginas.
+
 ### Cambiado
 
 - Las páginas se dibujan bastante más deprisa, sobre todo al pasar de una a otra y al ampliar. Los bucles más pesados (relleno, imágenes, JPEG, JPEG 2000, tintas CMYK, capas y funciones PostScript) están ahora en Rust, y el ejecutable se compila por adelantado con Bun 1.5.0.
@@ -19,6 +26,7 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 - Abren sin colgarse los ficheros con comentarios tras `endstream` o con muchos objetos dañados seguidos, y sin contraseña los que solo cifran sus adjuntos.
 - Las formas que se cruzan a sí mismas se rellenan según su regla, las imágenes muy ampliadas no pierden sus bordes y los degradados con cambios bruscos de color conservan el salto.
 - El visor indica la página correcta al saltar a ella; con algunos tamaños marcaba la anterior.
+- Al abrir o cerrar el panel del visor, o al cambiar el tamaño de la ventana, la parte de arriba de lo que lees se queda en su sitio.
 
 ## [0.1.0] - 2026-12-28
 

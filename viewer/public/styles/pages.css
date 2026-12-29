@@ -6,7 +6,7 @@
 }
 
 .stage:focus-visible {
-  outline-offset: -2px;
+  outline: none;
 }
 
 .page-strip {
@@ -81,6 +81,21 @@
 .page-retry:hover {
   background: #4a1a45;
   color: #ffffff;
+}
+
+.page-strip[data-tone="stone"] .page::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: #f7ecdf;
+  mix-blend-mode: multiply;
+  pointer-events: none;
+}
+
+.page-strip[data-tone="night"] .page {
+  box-shadow: none;
+  filter: invert(0.92) hue-rotate(180deg);
 }
 
 .page-overlay {

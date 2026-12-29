@@ -1,7 +1,8 @@
 import { type Viewer, whenViewerReady } from './app.ts';
-import { needElement } from './dom.ts';
+import { isAbortError, needElement } from './dom.ts';
 import { type PageText, PageTextStore } from './page-text-source.ts';
 import { mergePageResults } from './search-results.ts';
+import { createSearchResultsView } from './search-results-view.ts';
 import {
   buildPageLayout,
   highlightRects,
@@ -9,10 +10,12 @@ import {
   type SearchPageResult,
   searchPageWithStatus,
 } from './text-layout.ts';
+import { matchSnippet } from './text-snippet.ts';
 
 const SEARCH_DELAY_MS = 180;
 const MAX_RESULTS = 1000;
 const MAX_QUERY_LENGTH = 200;
+const EMPTY_HINT = 'Prueba con otra palabra. Las mayúsculas dan igual, pero las tildes cuentan.';
 
 type SearchPageUpdate = {
   readonly accepted: readonly SearchMatch[];
@@ -39,17 +42,24 @@ export function mergeSearchPageResults(
   };
 }
 
-function isAbortError(error: unknown): boolean {
-  return error instanceof Error && error.name === 'AbortError';
-}
-
-function initSearch(viewer: Viewer): void {
+export function initSearch(viewer: Viewer): void {
   const input = needElement('search-input');
   const clear = needElement('search-clear');
   const navigation = needElement('search-navigation');
   const count = needElement('search-count');
   const previous = needElement('search-previous');
   const next = needElement('search-next');
+  const resultsView = createSearchResultsView(
+    {
+      list: needElement('search-results-list'),
+      hint: needElement('search-results-hint'),
+      marks: needElement('rail-marks'),
+    },
+    (index) => {
+      goToResult(index, true);
+      viewer.panel.closeIfCovering();
+    },
+  );
   input.setAttribute('maxlength', String(MAX_QUERY_LENGTH));
 
   let store: PageTextStore | undefined;
@@ -65,6 +75,7 @@ function initSearch(viewer: Viewer): void {
   let incomplete = false;
   let failedPages = 0;
   let activeQuery = '';
+  let marksFrame = 0;
   const mountedPages = new Set<number>();
 
   function incompleteTitle(): string {
@@ -78,6 +89,8 @@ function initSearch(viewer: Viewer): void {
 
   function updateCount(searchingText?: string): void {
     navigation.hidden = activeQuery.length === 0;
+    viewer.tabs.setSearching(activeQuery.length > 0);
+    resultsView.showHint('');
     if (searchingText !== undefined) {
       count.textContent = searchingText;
       count.title = '';
@@ -98,6 +111,7 @@ function initSearch(viewer: Viewer): void {
         count.textContent = 'Búsqueda incompleta';
       } else {
         count.textContent = 'Sin resultados';
+        resultsView.showHint(EMPTY_HINT);
       }
       count.title = incompleteTitle();
     } else {
@@ -153,6 +167,21 @@ function initSearch(viewer: Viewer): void {
     }
   }
 
+  function scheduleMarks(): void {
+    if (marksFrame !== 0) return;
+    marksFrame = window.requestAnimationFrame(() => {
+      marksFrame = 0;
+      const layout = viewer.getLayout();
+      const offsets = results.map(({ pageIndex, boxes }) => {
+        const top = layout?.pages[pageIndex]?.top ?? 0;
+        const box = boxes[0];
+        if (box === undefined) return top;
+        return top + (viewer.toPageCss(pageIndex, box.x, box.y + box.height)?.y ?? 0);
+      });
+      resultsView.placeMarks(offsets, currentIndex, layout?.contentHeight ?? 0);
+    });
+  }
+
   function goToResult(index: number, scroll: boolean): void {
     if (results.length === 0) {
       currentIndex = -1;
@@ -161,6 +190,8 @@ function initSearch(viewer: Viewer): void {
       return;
     }
     currentIndex = ((index % results.length) + results.length) % results.length;
+    resultsView.select(currentIndex);
+    scheduleMarks();
     updateCount();
     renderAllHighlights();
     const match = results[currentIndex];
@@ -188,6 +219,7 @@ function initSearch(viewer: Viewer): void {
     cancelSearch();
     results = [];
     resultsByPage = new Map<number, readonly SearchMatch[]>();
+    resultsView.clear();
     currentIndex = -1;
     pageTruncated = false;
     globalTruncated = false;
@@ -208,6 +240,7 @@ function initSearch(viewer: Viewer): void {
     activeQuery = rawQuery;
     results = [];
     resultsByPage = new Map<number, readonly SearchMatch[]>();
+    resultsView.clear();
     currentIndex = -1;
     pageTruncated = false;
     globalTruncated = false;
@@ -251,12 +284,14 @@ function initSearch(viewer: Viewer): void {
         if (update.pageTruncated) pageTruncated = true;
         if (update.globalTruncated) globalTruncated = true;
         for (const match of update.accepted) accepted.push(match);
+        resultsView.append(accepted.map((match) => ({ page, ...matchSnippet(layout, match) })));
         stop = update.stop;
       }
       if (accepted.length > 0) {
         results = [...results, ...accepted];
         resultsByPage.set(page, accepted);
         renderAllHighlights();
+        scheduleMarks();
       }
       if (stop) break;
       if (page % 4 === 3 || page === pageCount - 1) {
@@ -266,7 +301,7 @@ function initSearch(viewer: Viewer): void {
     if (token !== searchToken || searchController.signal.aborted) return;
     searching = false;
     controller = undefined;
-    if (results.length > 0) {
+    if (results.length > 0 && currentIndex < 0) {
       goToResult(0, true);
     } else {
       updateCount();
@@ -314,6 +349,7 @@ function initSearch(viewer: Viewer): void {
   });
   viewer.onLayout(() => {
     renderAllHighlights();
+    scheduleMarks();
   });
 
   input.addEventListener('input', scheduleSearch);

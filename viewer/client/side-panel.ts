@@ -1,6 +1,7 @@
 const PANEL_OVERLAY_WIDTH = 860;
 
 export type SidePanel = {
+  isOpen(): boolean;
   open(): void;
   close(): void;
   closeIfCovering(): void;
@@ -42,6 +43,7 @@ export function createSidePanel(elements: SidePanelElements, onChange: () => voi
   show(visible);
 
   return {
+    isOpen: () => visible,
     open() {
       if (!visible) show(true);
     },

@@ -2,8 +2,6 @@ export type ViewerInputElements = {
   readonly fileInput: ViewerElement;
   readonly app: ViewerElement;
   readonly stage: ViewerElement;
-  readonly prevPage: ViewerElement;
-  readonly nextPage: ViewerElement;
   readonly zoomOut: ViewerElement;
   readonly zoomIn: ViewerElement;
 };
@@ -13,6 +11,7 @@ export type ViewerInputActions = {
   zoomBy(factor: number, anchor?: { readonly clientX: number; readonly clientY: number }): void;
   resetZoom(): void;
   changePage(delta: number): void;
+  toggleFullscreen(): void;
   scroll(): void;
   resize(): void;
 };
@@ -34,8 +33,6 @@ export function bindViewerInput(elements: ViewerInputElements, actions: ViewerIn
     elements.fileInput.value = '';
     if (file !== null) actions.openFile(file);
   });
-  elements.prevPage.addEventListener('click', () => actions.changePage(-1));
-  elements.nextPage.addEventListener('click', () => actions.changePage(1));
   elements.zoomOut.addEventListener('click', () => actions.zoomBy(1 / ZOOM_STEP));
   elements.zoomIn.addEventListener('click', () => actions.zoomBy(ZOOM_STEP));
 
@@ -95,6 +92,10 @@ export function bindViewerInput(elements: ViewerInputElements, actions: ViewerIn
     if (command && event.key === '0') {
       event.preventDefault();
       actions.resetZoom();
+      return;
+    }
+    if (event.key.toLowerCase() === 'f' && !command && !event.altKey && !event.repeat) {
+      actions.toggleFullscreen();
       return;
     }
     if (event.key === 'ArrowLeft') actions.changePage(-1);

@@ -41,24 +41,97 @@
   margin-left: -10px;
 }
 
-.panel-title {
+.panel-tabs {
+  display: flex;
   flex: none;
-  margin: 0;
-  padding: 20px 16px 4px;
-  font-family: "Grenze", Georgia, serif;
-  font-size: 1.25rem;
-  font-weight: 600;
-  line-height: 1.2;
+  gap: 20px;
+  height: 48px;
+  align-items: flex-end;
+  padding-inline: 16px;
+  border-bottom: 1px solid var(--visor-panel-line);
 }
 
-.outline-nav {
+.panel-tabs button {
+  height: 40px;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  color: var(--visor-panel-muted);
+}
+
+.panel-tabs button:hover {
+  color: var(--visor-panel-text);
+}
+
+.panel-tabs button[aria-selected="true"] {
+  border-color: var(--visor-stone);
+  color: var(--visor-panel-text);
+  font-weight: 500;
+}
+
+.panel-scroll {
   flex: 1;
   min-height: 0;
-  padding: 4px 8px 16px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--visor-panel-line) transparent;
+}
+
+.thumbnail-grid {
+  position: relative;
+  margin-inline: 16px;
+}
+
+.thumbnail {
+  position: absolute;
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+  width: 112px;
+  color: var(--visor-panel-muted);
+  font-size: 0.875rem;
+  line-height: 20px;
+}
+
+.thumbnail-paper {
+  display: grid;
+  place-items: end center;
+  width: 112px;
+  height: 158px;
+}
+
+.thumbnail-paper:empty,
+.thumbnail-paper.is-failed {
+  background: var(--visor-panel-hover);
+}
+
+.thumbnail-paper.is-failed {
+  place-items: center;
+}
+
+.thumbnail-paper canvas {
+  display: block;
+  max-width: 112px;
+  max-height: 158px;
+  background: #ffffff;
+  transition: box-shadow var(--visor-fast) var(--visor-ease);
+}
+
+.thumbnail:hover canvas {
+  box-shadow: 0 0 0 2px rgb(233 201 176 / 50%);
+}
+
+.thumbnail[aria-current] {
+  color: var(--visor-panel-text);
+  font-weight: 500;
+}
+
+.thumbnail[aria-current] canvas {
+  box-shadow: 0 0 0 3px var(--visor-stone);
+}
+
+.outline-nav {
+  padding: 12px 8px 16px;
 }
 
 .outline-nav:empty {
@@ -130,7 +203,7 @@
 
 .outline-status {
   margin: 0;
-  padding: 4px 16px 12px;
+  padding: 16px;
   color: var(--visor-panel-muted);
 }
 

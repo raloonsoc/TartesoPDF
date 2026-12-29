@@ -55,7 +55,9 @@ El comando imprime una dirección `http://127.0.0.1:<puerto>/#token=…`. Ábrel
 - **Lectura:** desplazamiento continuo, zoom y ajuste a la anchura o a la página completa. También con `Ctrl` o `Cmd` y `+`, `-`, `0` o la rueda del ratón; las flechas izquierda y derecha cambian de página.
 - **Búsqueda** en todo el documento, con las coincidencias resaltadas. `Ctrl+F` o `Cmd+F` lleva al buscador, `Intro` va a la siguiente y `Mayús+Intro`, a la anterior.
 - **Selección y copia** del texto en orden de lectura, también en páginas con columnas.
-- **Índice** en un panel lateral plegable, que marca la sección que estás leyendo.
+- **Miniaturas e índice** en un panel lateral plegable, y un carril con los capítulos y los resultados de la búsqueda.
+- **Tono del papel** blanco, piedra o noche.
+- **Pantalla completa** con la tecla `F`, que deja solo las páginas.
 - **Enlaces** internos y web; los enlaces web piden confirmación antes de abrirse.
 
 Admite documentos de hasta 64 MiB y 10.000 páginas. El resto de límites y su funcionamiento están en [`docs/visor.md`](docs/visor.md).

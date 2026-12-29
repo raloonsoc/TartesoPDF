@@ -10,6 +10,8 @@
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/styles/panel.css" />
     <link rel="stylesheet" href="/styles/pages.css" />
+    <link rel="stylesheet" href="/styles/rail.css" />
+    <link rel="stylesheet" href="/styles/fullscreen.css" />
     <link rel="stylesheet" href="/styles/welcome.css" />
     <link rel="stylesheet" href="/styles/search.css" />
     <link rel="stylesheet" href="/styles/links.css" />
@@ -26,6 +28,8 @@
       <symbol id="icon-minus" viewBox="0 0 24 24"><path d="M5 12h14" /></symbol>
       <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14" /></symbol>
       <symbol id="icon-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
+      <symbol id="icon-tone" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 18a6 6 0 0 0 0-12v12z" /></symbol>
+      <symbol id="icon-fullscreen" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3" /></symbol>
       <symbol id="icon-folder" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" /></symbol>
     </svg>
     <div id="app" class="app">
@@ -65,9 +69,21 @@
               <button id="search-next" class="icon-button" type="button" aria-label="Resultado siguiente" title="Resultado siguiente (Intro)"><svg class="icon" aria-hidden="true"><use href="#icon-chevron-down" /></svg></button>
             </div>
           </search>
-          <h2 class="panel-title">Índice</h2>
-          <nav id="outline-nav" class="outline-nav" aria-label="Índice del documento"></nav>
-          <p id="outline-status" class="outline-status" role="status" hidden></p>
+          <div id="panel-tabs" class="panel-tabs" role="tablist" aria-label="Contenido del panel">
+            <button id="pages-tab" type="button" role="tab" aria-selected="true" aria-controls="pages-panel">Páginas</button>
+            <button id="outline-tab" type="button" role="tab" aria-selected="false" aria-controls="outline-panel" tabindex="-1">Índice</button>
+          </div>
+          <div id="pages-panel" class="panel-scroll" role="tabpanel" aria-labelledby="pages-tab">
+            <div id="thumbnail-grid" class="thumbnail-grid"></div>
+          </div>
+          <div id="outline-panel" class="panel-scroll" role="tabpanel" aria-labelledby="outline-tab" hidden>
+            <nav id="outline-nav" class="outline-nav" aria-label="Índice del documento"></nav>
+            <p id="outline-status" class="outline-status" role="status" hidden></p>
+          </div>
+          <section id="search-results" class="panel-scroll search-results" aria-label="Resultados de la búsqueda" hidden>
+            <div id="search-results-list" class="search-results-list"></div>
+            <p id="search-results-hint" class="outline-status" hidden></p>
+          </section>
           <p id="status" class="panel-status" role="status"></p>
         </aside>
 
@@ -79,30 +95,45 @@
               <div class="toolbar-group">
                 <button id="prev-page" class="icon-button" type="button" aria-label="Página anterior" title="Página anterior"><svg class="icon" aria-hidden="true"><use href="#icon-chevron-up" /></svg></button>
                 <button id="next-page" class="icon-button" type="button" aria-label="Página siguiente" title="Página siguiente"><svg class="icon" aria-hidden="true"><use href="#icon-chevron-down" /></svg></button>
-                <span id="page-info" class="page-info"></span>
+                <input id="page-input" class="page-input" type="text" inputmode="numeric" maxlength="7" autocomplete="off" aria-label="Ir a la página" />
+                <span id="page-total" class="page-total"></span>
               </div>
               <div class="toolbar-group zoom">
                 <button id="zoom-out" class="icon-button" type="button" aria-label="Reducir" title="Reducir"><svg class="icon" aria-hidden="true"><use href="#icon-minus" /></svg></button>
                 <button id="zoom-value" class="zoom-value" type="button" aria-haspopup="menu" aria-expanded="false" title="Opciones de zoom">100 %</button>
                 <button id="zoom-in" class="icon-button" type="button" aria-label="Ampliar" title="Ampliar"><svg class="icon" aria-hidden="true"><use href="#icon-plus" /></svg></button>
                 <div id="zoom-menu" class="menu" role="menu" aria-label="Zoom" hidden>
-                  <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-zoom="width">Ajustar a la anchura<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
-                  <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-zoom="page">Página completa<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
+                  <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-value="width">Ajustar a la anchura<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
+                  <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-value="page">Página completa<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
                   <hr />
-                  <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-zoom="50">50 %<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
-                  <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-zoom="75">75 %<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
-                  <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-zoom="100">100 %<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
-                  <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-zoom="125">125 %<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
-                  <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-zoom="150">150 %<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
-                  <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-zoom="200">200 %<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
+                  <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-value="50">50 %<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
+                  <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-value="75">75 %<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
+                  <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-value="100">100 %<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
+                  <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-value="125">125 %<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
+                  <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-value="150">150 %<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
+                  <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-value="200">200 %<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
                 </div>
               </div>
             </div>
+            <div class="toolbar-group">
+              <button id="tone-toggle" class="icon-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Tono del papel" title="Tono del papel"><svg class="icon" aria-hidden="true"><use href="#icon-tone" /></svg></button>
+              <div id="tone-menu" class="menu" role="menu" aria-label="Tono del papel" hidden>
+                <button type="button" role="menuitemradio" aria-checked="true" tabindex="-1" data-value="white">Blanco<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
+                <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-value="stone">Piedra<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
+                <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-value="night">Noche<svg class="icon" aria-hidden="true"><use href="#icon-check" /></svg></button>
+              </div>
+            </div>
+            <button id="fullscreen-toggle" class="icon-button" type="button" aria-pressed="false" aria-label="Pantalla completa" title="Pantalla completa (F)"><svg class="icon" aria-hidden="true"><use href="#icon-fullscreen" /></svg></button>
             <button id="open-other" class="icon-button" type="button" aria-label="Abrir otro PDF" title="Abrir otro PDF"><svg class="icon" aria-hidden="true"><use href="#icon-folder" /></svg></button>
           </div>
           <section id="stage" class="stage" tabindex="-1" aria-label="Páginas del documento">
             <div id="page-strip" class="page-strip" hidden></div>
           </section>
+          <nav class="rail" aria-label="Capítulos">
+            <div id="rail-chapters" class="rail-chapters is-empty"></div>
+            <div id="rail-marks" class="rail-marks" aria-hidden="true"></div>
+          </nav>
+          <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
         </main>
       </div>
     </div>

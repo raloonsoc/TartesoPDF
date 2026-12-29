@@ -7,8 +7,15 @@ import { FakeElement, withFakePage } from './viewer-fake-dom.ts';
 const PAGE_COUNT = 8;
 const FULL_WIDTH_ZOOM_AT_ONE = 595 * (96 / 72) + 48;
 
-function openedView(width: number, height: number): { view: DocumentView; stage: FakeElement } {
-  const pending = () => new Promise<never>(() => {});
+type RenderPage = ConstructorParameters<typeof DocumentSession>[0]['renderPage'];
+
+const pending = () => new Promise<never>(() => {});
+
+function openedView(
+  width: number,
+  height: number,
+  renderPage: RenderPage = pending,
+): { view: DocumentView; stage: FakeElement } {
   const stage = new FakeElement();
   stage.clientWidth = width;
   stage.clientHeight = height;
@@ -22,29 +29,34 @@ function openedView(width: number, height: number): { view: DocumentView; stage:
     x: 0,
     y: 0,
   });
+  const session = new DocumentSession({
+    request: pending,
+    renderPage,
+    readDocument: pending,
+    recoverDocument: pending,
+    deleteDocument: pending,
+  });
+  const summary = { id: 'doc', name: 'prueba.pdf', pageCount: PAGE_COUNT, size: 4 };
+  session.setDocument(summary, {
+    name: summary.name,
+    size: summary.size,
+    arrayBuffer: pending,
+  });
   const view = new DocumentView({
-    session: new DocumentSession({
-      request: pending,
-      renderPage: pending,
-      readDocument: pending,
-      recoverDocument: pending,
-      deleteDocument: pending,
-    }),
+    session,
     stage,
     strip: new FakeElement(),
     reader: new FakeElement(),
     welcome: new FakeElement(),
     welcomeStatus: new FakeElement(),
     documentName: new FakeElement(),
-    pageInfo: new FakeElement(),
-    prevPage: new FakeElement(),
-    nextPage: new FakeElement(),
+    showCurrentPage: () => {},
     zoomValue: new FakeElement(),
     status: new FakeElement(),
     alert: new FakeElement(),
     alertText: new FakeElement(),
   });
-  view.openDocumentSummary({ id: 'doc', name: 'prueba.pdf', pageCount: PAGE_COUNT, size: 4 });
+  view.openDocumentSummary(summary);
   return { view, stage };
 }
 
@@ -55,6 +67,46 @@ function expectWholePage(view: DocumentView, stage: FakeElement, page: number): 
   expect(metrics.top + metrics.height).toBeLessThanOrEqual(stage.scrollTop + stage.clientHeight);
   expect(view.getCurrentPage()).toBe(page);
 }
+
+describe('prioridad de la lectura en el visor', () => {
+  test('no está libre mientras el tamaño real de una página puede descubrir otra', async () => {
+    const requested: number[] = [];
+    let deliver = (): void => {};
+    const box = { left: 0, bottom: 0, right: 600, top: 300 };
+    await withFakePage(async () => {
+      const { view } = openedView(1008, 250, (_id, page) => {
+        requested.push(page);
+        if (page !== 0) return pending();
+        return new Promise((resolve) => {
+          deliver = () =>
+            resolve({
+              page,
+              side: 4096,
+              width: 1,
+              height: 1,
+              widthPoints: 600,
+              heightPoints: 300,
+              geometry: { cropBox: box, rotation: 0, userUnit: 1 },
+              pixels: new Uint8ClampedArray(4),
+              renderMs: 1,
+              partial: false,
+              problemCount: 0,
+            });
+        });
+      });
+      view.setZoom(0.25);
+      await Bun.sleep(1);
+      expect(requested).not.toContain(1);
+      deliver();
+      for (let turn = 0; !requested.includes(1) && turn < 100; turn += 1) {
+        expect(view.isReadingIdle()).toBe(false);
+        await Promise.resolve();
+      }
+      expect(requested).toContain(1);
+      expect(view.isReadingIdle()).toBe(false);
+    });
+  });
+});
 
 describe('ajuste de la página en el visor', () => {
   test('página completa deja entera en pantalla la página que se estaba leyendo', () => {
@@ -75,6 +127,57 @@ describe('ajuste de la página en el visor', () => {
       stage.clientHeight = 500;
       view.resize();
       expectWholePage(view, stage, 3);
+    });
+  });
+
+  test('al cambiar el tamaño de la zona de lectura no se mueve el principio de la página', () => {
+    withFakePage(() => {
+      const { view, stage } = openedView(1008, 736);
+      view.fitWidth();
+      const distanceToPage = (page: number): number =>
+        (view.getPageMetrics(page)?.top ?? Number.NaN) - stage.scrollTop;
+      for (const page of [0, 3]) {
+        view.scrollToPage(page);
+        const before = distanceToPage(page);
+        stage.clientWidth = 1304;
+        stage.clientHeight = 800;
+        view.resize();
+        expect(distanceToPage(page)).toBeCloseTo(before);
+        stage.clientWidth = 1008;
+        stage.clientHeight = 736;
+        view.resize();
+        expect(distanceToPage(page)).toBeCloseTo(before);
+      }
+    });
+  });
+
+  test('al estrechar y ensanchar la lectura sigue indicando la página a la que se saltó', () => {
+    withFakePage(() => {
+      const { view, stage } = openedView(1304, 800);
+      view.fitWidth();
+      for (let page = 0; page < PAGE_COUNT - 1; page += 1) {
+        view.scrollToPage(page);
+        const before = (view.getPageMetrics(page)?.top ?? Number.NaN) - stage.scrollTop;
+        for (const width of [1008, 390, 1304]) {
+          stage.clientWidth = width;
+          view.resize();
+          expect(view.getCurrentPage()).toBe(page);
+          const after = (view.getPageMetrics(page)?.top ?? Number.NaN) - stage.scrollTop;
+          expect(after).toBeCloseTo(before);
+        }
+      }
+    });
+  });
+
+  test('no salta de página si el cambio de tamaño llega con el hueco entre dos páginas arriba', () => {
+    withFakePage(() => {
+      const { view, stage } = openedView(1008, 736);
+      view.fitWidth();
+      stage.scrollTop = (view.getPageMetrics(4)?.top ?? Number.NaN) - 36;
+      stage.clientWidth = 1304;
+      view.resize();
+      const distance = (view.getPageMetrics(4)?.top ?? Number.NaN) - stage.scrollTop;
+      expect(distance).toBeCloseTo(36);
     });
   });
 
@@ -103,8 +206,6 @@ describe('soltar un PDF en el visor', () => {
           app,
           fileInput: new FakeElement(),
           stage: new FakeElement(),
-          prevPage: new FakeElement(),
-          nextPage: new FakeElement(),
           zoomOut: new FakeElement(),
           zoomIn: new FakeElement(),
         },
@@ -113,6 +214,7 @@ describe('soltar un PDF en el visor', () => {
           zoomBy: ignore,
           resetZoom: ignore,
           changePage: ignore,
+          toggleFullscreen: ignore,
           scroll: ignore,
           resize: ignore,
         },
@@ -141,6 +243,8 @@ describe('soltar un PDF en el visor', () => {
         ctrlKey: false,
         metaKey: false,
         shiftKey: false,
+        altKey: false,
+        repeat: false,
         key: '',
         deltaY: 0,
         deltaMode: 0,
