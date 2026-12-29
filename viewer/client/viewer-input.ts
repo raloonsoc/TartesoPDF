@@ -2,8 +2,6 @@ export type ViewerInputElements = {
   readonly fileInput: ViewerElement;
   readonly app: ViewerElement;
   readonly stage: ViewerElement;
-  readonly prevPage: ViewerElement;
-  readonly nextPage: ViewerElement;
   readonly zoomOut: ViewerElement;
   readonly zoomIn: ViewerElement;
 };
@@ -34,8 +32,6 @@ export function bindViewerInput(elements: ViewerInputElements, actions: ViewerIn
     elements.fileInput.value = '';
     if (file !== null) actions.openFile(file);
   });
-  elements.prevPage.addEventListener('click', () => actions.changePage(-1));
-  elements.nextPage.addEventListener('click', () => actions.changePage(1));
   elements.zoomOut.addEventListener('click', () => actions.zoomBy(1 / ZOOM_STEP));
   elements.zoomIn.addEventListener('click', () => actions.zoomBy(ZOOM_STEP));
 

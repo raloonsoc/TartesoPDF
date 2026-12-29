@@ -4,6 +4,12 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 
 ## [Sin publicar]
 
+### Añadido
+
+- El panel del visor enseña las páginas en miniatura, y un carril junto a la lectura muestra los capítulos y por cuál vas.
+- La búsqueda del visor lista cada resultado con el texto que lo rodea y su página, y los marca en el carril.
+- Puedes ir a una página escribiendo su número y cambiar el tono del papel: blanco, piedra o noche.
+
 ### Cambiado
 
 - El visor estrena interfaz: un panel lateral con la búsqueda y el índice, una sola barra de herramientas, pantalla de inicio propia, tema oscuro completo y las fuentes de la marca. El índice marca la sección que estás leyendo, el zoom tiene un menú con página completa y tamaños fijos, y puedes soltar un PDF en cualquier parte de la ventana.

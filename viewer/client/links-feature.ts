@@ -1,202 +1,22 @@
 import { type Viewer, whenViewerReady } from './app.ts';
-import { needElement } from './dom.ts';
+import { isAbortError } from './dom.ts';
 import {
   activateLink,
-  type LinkDestination,
   type LinkEffects,
   type LinkPoint,
   type LinkTarget,
   linkDisplayRect,
   openExternalUrl,
   type PageLinksPayload,
-  parseOutlinePayload,
   parsePageLinksPayload,
   planLinkAction,
 } from './links-model.ts';
-import { createOutlineView } from './outline-view.ts';
-import { displayPointToPage, type PageGeometry, pagePointToDisplay } from './page-geometry.ts';
+import { type PageGeometry, pagePointToDisplay } from './page-geometry.ts';
+import { responseError } from './response-error.ts';
 
 const MAX_PAGE_LINKS = 64;
-const TOAST_DURATION_MS = 2800;
-const DESTINATION_MARGIN = 24;
-const CURRENT_SECTION_MARGIN = 24;
-
-function isAbortError(error: unknown): boolean {
-  return error instanceof Error && error.name === 'AbortError';
-}
-
-async function responseError(response: Response): Promise<Error> {
-  let message = `El servidor respondió con ${response.status}`;
-  try {
-    const body: unknown = await response.json();
-    if (
-      typeof body === 'object' &&
-      body !== null &&
-      'error' in body &&
-      typeof body.error === 'string' &&
-      body.error.length > 0
-    ) {
-      message = body.error;
-    }
-  } catch {
-    return new Error(message);
-  }
-  return new Error(message);
-}
-
-type DestinationStage = {
-  readonly clientHeight: number;
-  readonly clientWidth: number;
-  scrollLeft: number;
-  scrollTop: number;
-};
-
-export type DestinationViewer = Pick<
-  Viewer,
-  | 'fitPage'
-  | 'fitWidth'
-  | 'getPageGeometry'
-  | 'getPageMetrics'
-  | 'getZoom'
-  | 'scrollToPage'
-  | 'scrollToPagePoint'
-  | 'setZoom'
-> & {
-  readonly getStage: () => DestinationStage;
-};
-
-function isFitDestination(destination: LinkDestination): boolean {
-  return (
-    destination.kind === undefined &&
-    destination.left === undefined &&
-    destination.top === undefined &&
-    destination.zoom === undefined &&
-    destination.right === undefined &&
-    destination.bottom === undefined
-  );
-}
-
-function fitDestinationHeight(viewer: DestinationViewer, destination: LinkDestination): void {
-  const metrics = viewer.getPageMetrics(destination.pageIndex);
-  if (metrics === undefined) return;
-  const zoom = viewer.getZoom();
-  if (zoom <= 0 || metrics.height <= 0) return;
-  const stage = viewer.getStage();
-  const available = Math.max(64, stage.clientHeight - DESTINATION_MARGIN * 2);
-  const pageHeightAtZoom = metrics.height / zoom;
-  if (pageHeightAtZoom <= 0) return;
-  viewer.setZoom(available / pageHeightAtZoom);
-}
-
-function fitDestinationRect(viewer: DestinationViewer, destination: LinkDestination): void {
-  if (
-    destination.left === undefined ||
-    destination.bottom === undefined ||
-    destination.right === undefined ||
-    destination.top === undefined
-  ) {
-    return;
-  }
-  if (!(destination.right > destination.left) || !(destination.top > destination.bottom)) return;
-  const metrics = viewer.getPageMetrics(destination.pageIndex);
-  if (metrics === undefined) return;
-  const zoom = viewer.getZoom();
-  if (zoom <= 0 || metrics.width <= 0 || metrics.height <= 0) return;
-  const geometry = viewer.getPageGeometry(destination.pageIndex);
-  const display = linkDisplayRect(geometry, {
-    left: destination.left,
-    bottom: destination.bottom,
-    right: destination.right,
-    top: destination.top,
-  });
-  const fractionWidth = display.right - display.left;
-  const fractionHeight = display.bottom - display.top;
-  if (!(fractionWidth > 0) || !(fractionHeight > 0)) return;
-  const stage = viewer.getStage();
-  const availableWidth = Math.max(64, stage.clientWidth - DESTINATION_MARGIN * 2);
-  const availableHeight = Math.max(64, stage.clientHeight - DESTINATION_MARGIN * 2);
-  const pageWidthAtZoom = metrics.width / zoom;
-  const pageHeightAtZoom = metrics.height / zoom;
-  const targetZoom = Math.min(
-    availableWidth / (pageWidthAtZoom * fractionWidth),
-    availableHeight / (pageHeightAtZoom * fractionHeight),
-  );
-  viewer.setZoom(targetZoom);
-}
-
-function scrollToRectTopLeft(viewer: DestinationViewer, destination: LinkDestination): boolean {
-  if (
-    destination.left === undefined ||
-    destination.bottom === undefined ||
-    destination.right === undefined ||
-    destination.top === undefined ||
-    !(destination.right > destination.left) ||
-    !(destination.top > destination.bottom)
-  ) {
-    return false;
-  }
-  const geometry = viewer.getPageGeometry(destination.pageIndex);
-  const display = linkDisplayRect(geometry, {
-    left: destination.left,
-    bottom: destination.bottom,
-    right: destination.right,
-    top: destination.top,
-  });
-  const point = displayPointToPage(geometry, display.left, display.top);
-  viewer.scrollToPagePoint(destination.pageIndex, point.x, point.y, 'top-left');
-  return true;
-}
-
-export function applyLinkDestination(
-  viewer: DestinationViewer,
-  destination: LinkDestination,
-): void {
-  const page = destination.pageIndex;
-  const cropBox = viewer.getPageGeometry(page).cropBox;
-  if (destination.kind === 'FitR') {
-    fitDestinationRect(viewer, destination);
-    if (!scrollToRectTopLeft(viewer, destination)) {
-      if (destination.left !== undefined || destination.top !== undefined) {
-        const x = destination.left ?? cropBox.left;
-        const y = destination.top ?? cropBox.top;
-        viewer.scrollToPagePoint(page, x, y, 'top-left');
-      } else {
-        viewer.scrollToPage(page);
-      }
-    }
-  } else if (destination.kind === 'FitH') {
-    viewer.fitWidth(page);
-    viewer.scrollToPagePoint(page, cropBox.left, destination.top ?? cropBox.top, 'top-left');
-  } else if (destination.kind === 'FitV') {
-    fitDestinationHeight(viewer, destination);
-    viewer.scrollToPagePoint(page, destination.left ?? cropBox.left, cropBox.top, 'top-left');
-  } else if (isFitDestination(destination)) {
-    viewer.fitPage(page);
-    viewer.scrollToPage(page);
-  } else {
-    const stage = viewer.getStage();
-    const currentLeft = stage.scrollLeft;
-    if (destination.zoom !== undefined && destination.zoom > 0) {
-      viewer.setZoom(destination.zoom);
-    }
-    if (destination.left !== undefined || destination.top !== undefined) {
-      const x = destination.left ?? cropBox.left;
-      const y = destination.top ?? cropBox.top;
-      viewer.scrollToPagePoint(page, x, y, 'top-left');
-    } else {
-      viewer.scrollToPage(page);
-    }
-    if (destination.left === undefined) stage.scrollLeft = currentLeft;
-  }
-}
 
 function initLinks(viewer: Viewer): void {
-  const reading = needElement('reading');
-  const outlineView = createOutlineView(
-    { nav: needElement('outline-nav'), status: needElement('outline-status') },
-    navigateTo,
-  );
-
   const backdrop = document.createElement('div');
   backdrop.className = 'link-dialog-backdrop';
   backdrop.hidden = true;
@@ -229,35 +49,14 @@ function initLinks(viewer: Viewer): void {
   backdrop.appendChild(dialog);
   document.body.appendChild(backdrop);
 
-  const toast = document.createElement('div');
-  toast.className = 'links-toast';
-  toast.setAttribute('role', 'status');
-  toast.setAttribute('aria-live', 'polite');
-  toast.hidden = true;
-  reading.appendChild(toast);
-
-  let docToken = 0;
   let activeDocumentId = '';
-  let outlineController: AbortController | undefined;
   let pageLinksController: AbortController | undefined;
   let confirmationUrl = '';
-  let pendingDestination: LinkDestination | undefined;
-  let toastTimer = 0;
   let linksErrorShown = false;
   let linksTruncatedShown = false;
   const linkCache = new Map<number, PageLinksPayload>();
   const pendingLinks = new Map<number, Promise<PageLinksPayload | undefined>>();
   const mountedPages = new Set<number>();
-
-  function showToast(message: string): void {
-    toast.textContent = message;
-    toast.hidden = false;
-    if (toastTimer !== 0) window.clearTimeout(toastTimer);
-    toastTimer = window.setTimeout(() => {
-      toastTimer = 0;
-      toast.hidden = true;
-    }, TOAST_DURATION_MS);
-  }
 
   function closeConfirmation(): void {
     backdrop.hidden = true;
@@ -271,44 +70,9 @@ function initLinks(viewer: Viewer): void {
     openButton.focus();
   }
 
-  function applyDestination(destination: LinkDestination): void {
-    applyLinkDestination(viewer, destination);
-    viewer.panel.closeIfCovering();
-  }
-
-  function navigateTo(destination: LinkDestination): void {
-    const documentInfo = viewer.getDocument();
-    if (documentInfo === undefined) return;
-    if (
-      !Number.isInteger(destination.pageIndex) ||
-      destination.pageIndex < 0 ||
-      destination.pageIndex >= documentInfo.pageCount
-    ) {
-      pendingDestination = undefined;
-      showToast('El destino no pertenece a este documento');
-      return;
-    }
-    if (!viewer.hasPageGeometry(destination.pageIndex)) {
-      pendingDestination = destination;
-      viewer.scrollToPage(destination.pageIndex);
-      viewer.panel.closeIfCovering();
-      return;
-    }
-    pendingDestination = undefined;
-    applyDestination(destination);
-  }
-
-  function applyPendingDestination(): void {
-    const pending = pendingDestination;
-    if (pending === undefined) return;
-    if (!viewer.hasPageGeometry(pending.pageIndex)) return;
-    pendingDestination = undefined;
-    applyDestination(pending);
-  }
-
   const effects: LinkEffects = {
     navigate(destination) {
-      navigateTo(destination);
+      viewer.navigateTo(destination);
     },
     confirm(uri) {
       showExternalConfirmation(uri);
@@ -321,46 +85,7 @@ function initLinks(viewer: Viewer): void {
 
   function handleTarget(target: LinkTarget): void {
     const plan = activateLink(target, effects);
-    if (plan.kind === 'ignored') showToast(plan.reason);
-  }
-
-  function measureOutline(): void {
-    const layout = viewer.getLayout();
-    outlineView.measure((destination) => {
-      const page = layout?.pages[destination.pageIndex];
-      if (page === undefined) return undefined;
-      if (destination.top === undefined) return page.top;
-      const left = destination.left ?? viewer.getPageGeometry(destination.pageIndex).cropBox.left;
-      const point = viewer.toPageCss(destination.pageIndex, left, destination.top);
-      return page.top + Math.max(0, point?.y ?? 0);
-    });
-    followOutline();
-  }
-
-  function followOutline(): void {
-    outlineView.follow(viewer.getStage().scrollTop + CURRENT_SECTION_MARGIN);
-  }
-
-  async function loadOutline(documentId: string, token: number): Promise<void> {
-    outlineController?.abort();
-    const controller = new AbortController();
-    outlineController = controller;
-    outlineView.render({ kind: 'loading' });
-    try {
-      const response = await viewer.request(
-        `/api/documents/${encodeURIComponent(documentId)}/outline`,
-        controller.signal,
-      );
-      if (!response.ok) throw await responseError(response);
-      const body: unknown = await response.json();
-      if (token !== docToken || activeDocumentId !== documentId) return;
-      const payload = parseOutlinePayload(body);
-      outlineView.render({ kind: 'ready', ...payload });
-      measureOutline();
-    } catch (error) {
-      if (isAbortError(error) || token !== docToken) return;
-      outlineView.render({ kind: 'failed' });
-    }
+    if (plan.kind === 'ignored') viewer.notify(plan.reason);
   }
 
   function loadPageLinks(
@@ -385,13 +110,13 @@ function initLinks(viewer: Viewer): void {
         }
         if (payload.truncated && !linksTruncatedShown) {
           linksTruncatedShown = true;
-          showToast('No se muestran todos los enlaces de la página.');
+          viewer.notify('No se muestran todos los enlaces de la página.');
         }
         return payload;
       } catch (error) {
         if (!isAbortError(error) && !controller.signal.aborted && !linksErrorShown) {
           linksErrorShown = true;
-          showToast('No se pudieron leer todos los enlaces del documento.');
+          viewer.notify('No se pudieron leer todos los enlaces del documento.');
         }
         return undefined;
       }
@@ -508,27 +233,20 @@ function initLinks(viewer: Viewer): void {
   }
 
   function handleDocument(documentInfo: { readonly id: string } | undefined): void {
-    docToken += 1;
-    const token = docToken;
     pageLinksController?.abort();
     pageLinksController = undefined;
-    outlineController?.abort();
-    outlineController = undefined;
     pendingLinks.clear();
     linkCache.clear();
     mountedPages.clear();
     linksErrorShown = false;
     linksTruncatedShown = false;
-    pendingDestination = undefined;
     activeDocumentId = documentInfo?.id ?? '';
     closeConfirmation();
     if (documentInfo === undefined) {
-      outlineView.render({ kind: 'empty' });
       renderAllPageLinks();
       return;
     }
     pageLinksController = new AbortController();
-    void loadOutline(documentInfo.id, token);
     for (const page of viewer.getVisiblePages()) {
       void ensurePageLinks(page).then((links) => {
         if (links !== undefined) renderPageLinks(page);
@@ -560,7 +278,6 @@ function initLinks(viewer: Viewer): void {
   viewer.onPageMounted((info) => {
     mountedPages.add(info.page);
     renderPageLinks(info.page);
-    applyPendingDestination();
     void ensurePageLinks(info.page).then((links) => {
       if (links !== undefined) renderPageLinks(info.page);
     });
@@ -568,10 +285,7 @@ function initLinks(viewer: Viewer): void {
   viewer.onPageUnmounted((page) => {
     mountedPages.delete(page);
   });
-  viewer.onScroll(followOutline);
   viewer.onLayout(() => {
-    applyPendingDestination();
-    measureOutline();
     if (activeDocumentId.length > 0) {
       for (const page of viewer.getVisiblePages()) {
         void ensurePageLinks(page).then((links) => {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { currentOutlineIndex } from '../viewer/client/outline-view.ts';
+import { currentOutlineIndex, outlineMarks, readingLine } from '../viewer/client/outline-view.ts';
 import { panelCoversReading } from '../viewer/client/side-panel.ts';
 import { checkedZoomOption } from '../viewer/client/zoom-menu.ts';
 import { createViewerServer } from '../viewer/server.ts';
@@ -94,24 +94,47 @@ describe('contraste de la interfaz del visor', () => {
 describe('navegación de la interfaz del visor', () => {
   test('marca el último apartado que ya ha empezado', () => {
     const offsets = [0, 900, 1300, 2000];
-    expect(currentOutlineIndex(offsets, 0)).toBe(0);
-    expect(currentOutlineIndex(offsets, 899)).toBe(0);
-    expect(currentOutlineIndex(offsets, 1300)).toBe(2);
-    expect(currentOutlineIndex(offsets, 99_999)).toBe(3);
+    expect(currentOutlineIndex(outlineMarks(offsets), 0)).toBe(0);
+    expect(currentOutlineIndex(outlineMarks(offsets), 899)).toBe(0);
+    expect(currentOutlineIndex(outlineMarks(offsets), 1300)).toBe(2);
+    expect(currentOutlineIndex(outlineMarks(offsets), 99_999)).toBe(3);
   });
 
   test('no marca nada antes del primer apartado ni sin índice', () => {
-    expect(currentOutlineIndex([], 500)).toBeUndefined();
-    expect(currentOutlineIndex([400], 100)).toBeUndefined();
+    expect(currentOutlineIndex(outlineMarks([]), 500)).toBeUndefined();
+    expect(currentOutlineIndex(outlineMarks([400]), 100)).toBeUndefined();
   });
 
   test('un índice desordenado o sin destino marca el apartado más cercano por encima', () => {
-    expect(currentOutlineIndex([undefined, 2000, 100, 900], 1000)).toBe(3);
-    expect(currentOutlineIndex([undefined, undefined], 1000)).toBeUndefined();
+    expect(currentOutlineIndex(outlineMarks([undefined, 2000, 100, 900]), 1000)).toBe(3);
+    expect(currentOutlineIndex(outlineMarks([undefined, undefined]), 1000)).toBeUndefined();
+  });
+
+  test('al llegar arriba de una página marca el título que se ve, no la sección anterior', () => {
+    expect(currentOutlineIndex(outlineMarks([0, 7100]), readingLine(undefined, 7000, 740))).toBe(1);
+  });
+
+  test('al saltar a un apartado marca ese aunque el siguiente quede muy cerca', () => {
+    const arrival = { position: 7016, scrollTop: 7000 };
+    expect(
+      currentOutlineIndex(outlineMarks([0, 7016, 7100]), readingLine(arrival, 7000, 740)),
+    ).toBe(1);
+  });
+
+  test('al avanzar despacio nunca vuelve a una sección anterior', () => {
+    let previous = 0;
+    for (let scrollTop = 0; scrollTop <= 300; scrollTop += 1) {
+      const current = currentOutlineIndex(
+        outlineMarks([0, 100, 200]),
+        readingLine(undefined, scrollTop, 800),
+      );
+      expect(current).toBeGreaterThanOrEqual(previous);
+      previous = current ?? 0;
+    }
   });
 
   test('entre un capítulo y su primer apartado en el mismo punto marca el capítulo', () => {
-    expect(currentOutlineIndex([0, 900, 900], 950)).toBe(1);
+    expect(currentOutlineIndex(outlineMarks([0, 900, 900]), 950)).toBe(1);
   });
 
   test('el panel solo se superpone a la lectura en ventanas estrechas', () => {

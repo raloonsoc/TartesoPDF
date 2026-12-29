@@ -1,0 +1,95 @@
+.rail {
+  position: relative;
+  z-index: 2;
+  width: 12px;
+  margin-block: 24px;
+}
+
+.rail:not(:has(.rail-chapter, .rail-mark)) {
+  visibility: hidden;
+}
+
+.rail-chapters,
+.rail-marks {
+  position: absolute;
+  inset: 0;
+}
+
+.rail-chapters.is-empty {
+  background: var(--visor-rail);
+}
+
+.rail-marks {
+  pointer-events: none;
+}
+
+.rail-chapter {
+  position: absolute;
+  width: 12px;
+}
+
+.rail-chapter::before {
+  content: "";
+  display: block;
+  height: 100%;
+  background: var(--visor-rail);
+  clip-path: polygon(0 0, 100% min(4px, 30%), 100% 100%, 0 calc(100% - min(4px, 30%)));
+  transform-origin: right;
+  transition:
+    transform var(--visor-fast) var(--visor-ease),
+    background-color var(--visor-fast) var(--visor-ease);
+}
+
+.rail-chapter.is-read::before {
+  background: color-mix(in srgb, var(--visor-action) 38%, var(--visor-stage));
+}
+
+.rail-chapter.is-current::before {
+  background: var(--visor-action);
+  transform: scaleX(1.35);
+}
+
+.rail-chapter:hover::before,
+.rail-chapter:focus-visible::before {
+  transform: scaleX(1.6);
+}
+
+.rail-label {
+  position: absolute;
+  top: 50%;
+  right: 28px;
+  overflow: hidden;
+  max-width: 320px;
+  padding: 4px 12px;
+  border-radius: 8px;
+  background: var(--visor-action);
+  color: var(--visor-on-action);
+  font-size: 0.875rem;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  translate: 0 -50%;
+  transition: opacity var(--visor-fast) var(--visor-ease);
+}
+
+.rail-chapter:hover .rail-label,
+.rail-chapter:focus-visible .rail-label {
+  opacity: 1;
+}
+
+.rail-mark {
+  position: absolute;
+  left: -4px;
+  width: 8px;
+  height: 2px;
+  background: light-dark(#9c7a5f, #cfab8f);
+}
+
+.rail-mark.is-current {
+  left: -8px;
+  width: 12px;
+  height: 4px;
+  background: var(--visor-action);
+}
