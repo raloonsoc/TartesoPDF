@@ -66,7 +66,13 @@ const AREAS = {
     'reduce-covered',
     'reduce-plane',
   ],
-  transparencia: ['transparency', 'layer-module', 'object-backdrop', 'opaque-object'],
+  transparencia: [
+    'transparency',
+    'clipped-layer',
+    'layer-module',
+    'object-backdrop',
+    'opaque-object',
+  ],
   'mallas y otros': [
     'mesh',
     'mask-values',

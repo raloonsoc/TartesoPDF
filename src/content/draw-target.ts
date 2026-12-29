@@ -87,6 +87,15 @@ export type TransparencyGroupRequest = {
   readonly softMask: SoftMaskHandle | undefined;
 };
 
+export type RepeatableGroup = {
+  readonly request: TransparencyGroupRequest;
+  readonly form: object;
+  readonly formWidth: number;
+  readonly formHeight: number;
+  readonly matrix: Matrix;
+  readonly look: () => number | undefined;
+};
+
 export type StrokeStyle = {
   readonly width: number;
   readonly cap: 'butt' | 'round' | 'square';
@@ -169,6 +178,10 @@ export type DrawTarget = {
   suspendObject?(): () => void;
   beginTransparencyGroup?(request: TransparencyGroupRequest): void;
   endTransparencyGroup?(): void;
+  drawRepeatedGroup?(
+    group: RepeatableGroup,
+    paint: (target: DrawTarget, matrix: Matrix) => void,
+  ): boolean;
   setSoftMask?(
     paintMask: (target: DrawTarget) => void,
     options: SoftMaskOptions,

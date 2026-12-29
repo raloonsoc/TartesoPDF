@@ -27,6 +27,7 @@ import {
 } from '../raster/transparency.ts';
 import { Canvas } from './canvas.ts';
 import { translateClip } from './group-clip.ts';
+import { createGroupTiles, type GroupTiles } from './group-tile-store.ts';
 import { type HiddenBackdrop, revealBackdrop } from './hidden-backdrop.ts';
 import { createMaskReservation, type MaskReservation, releaseMasks } from './mask-reservation.ts';
 import {
@@ -75,6 +76,7 @@ export type SharedRenderState = {
   readonly reportCutStroke: () => void;
   readonly masks: WeakMap<SoftMaskHandle, RasterSoftMask>;
   readonly paintSources: PaintSourceCache;
+  readonly groupTiles: GroupTiles;
   readonly charge: WorkCharge;
   readonly onPaintFailure: (() => void) | undefined;
   paints: number;
@@ -117,6 +119,7 @@ export function createSharedRenderState(
     },
     masks: new WeakMap(),
     paintSources: createPaintSourceCache(),
+    groupTiles: createGroupTiles(),
     charge,
     onPaintFailure,
   };
@@ -408,7 +411,7 @@ function createEmptyGroupFrame(
   };
 }
 
-function showBackdrop(state: SharedRenderState, frame: Frame): void {
+export function showBackdrop(state: SharedRenderState, frame: Frame): void {
   if (frame.backdrop === undefined) return;
   try {
     revealBackdrop(frame, state.transparencyBudget);
@@ -434,7 +437,7 @@ const ZERO_MASK: RasterSoftMask = {
   values: new Float32Array(0),
 };
 
-function resolveSoftMask(
+export function resolveSoftMask(
   state: SharedRenderState,
   handle: SoftMaskHandle | undefined,
   frame: Frame,

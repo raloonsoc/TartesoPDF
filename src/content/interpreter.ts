@@ -88,6 +88,7 @@ export function interpretPage(
     failed: new Set<PdfStream>(),
     streamBytes: new Map<PdfStream, Uint8Array>(),
     chunked: new Set<PdfStream>(),
+    looks: [],
     bytes: 0,
   };
   const context: InterpreterContext = {

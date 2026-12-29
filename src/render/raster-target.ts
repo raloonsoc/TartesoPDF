@@ -20,6 +20,7 @@ import { strokeThin } from '../raster/thin-stroke.ts';
 import { fillTiny, strokeTiny } from '../raster/tiny.ts';
 import { countPaint } from './dense-page.ts';
 import { type DetachedPainter, pixelSourceFor, type TilePainter } from './frame-paint.ts';
+import { drawRepeatedGroup } from './group-tiles.ts';
 import { releaseMasks, restoreMasks, saveMasks } from './mask-reservation.ts';
 import { beginObject, endObject, releaseObjectScope, suspendObject } from './object-scope.ts';
 import { paintBounds, pathRegion } from './paint-region.ts';
@@ -312,6 +313,11 @@ function createTarget(frames: TargetState['frames'], state: SharedRenderState): 
     },
     endTransparencyGroup() {
       endTransparencyGroup(frames, state);
+    },
+    drawRepeatedGroup(group, paint) {
+      return keepingMaskBytes(state, () =>
+        drawRepeatedGroup(state, currentFrame(frames), paintDetached, group, paint),
+      );
     },
     setSoftMask(paintMask, options) {
       return keepingMaskBytes(state, () =>

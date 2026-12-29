@@ -29,6 +29,7 @@ export type FormState = {
   readonly failed: Set<PdfStream>;
   readonly streamBytes: Map<PdfStream, Uint8Array>;
   readonly chunked: Set<PdfStream>;
+  readonly looks: GraphicsState[];
   bytes: number;
 };
 

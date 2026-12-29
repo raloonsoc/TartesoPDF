@@ -1,0 +1,59 @@
+import { describe, expect, test } from 'bun:test';
+import { form, renderSpec } from './page-fixtures.ts';
+
+const DIAMOND = '500 0 m 1000 500 l 500 1000 l 0 500 l h';
+const HALF_COVERED = 127;
+const TOLERANCE = 6;
+const START = 20;
+const LENGTH = 20;
+
+function averageOfTiles(content: string, side: number): number {
+  const count = LENGTH / side;
+  const cells = Array.from({ length: count * count }, (_, index) => {
+    const x = START + (index % count) * side;
+    const y = START + Math.floor(index / count) * side;
+    return `q ${side / 1000} 0 0 ${side / 1000} ${x} ${y} cm /F Do Q`;
+  });
+  const page = renderSpec({
+    content: cells.join('\n'),
+    resources: '<< /XObject << /F 10 0 R >> >>',
+    objects: [[10, form(content, '/BBox [0 0 1000 1000] /Resources << >>')]],
+  });
+  let sum = 0;
+  for (let index = 0; index < LENGTH * LENGTH; index++) {
+    const x = START + (index % LENGTH);
+    sum += page.colorAt(x, START + Math.floor(index / LENGTH))[0] ?? 0;
+  }
+  return sum / (LENGTH * LENGTH);
+}
+
+describe('un formulario más pequeño que un píxel', () => {
+  test('pinta la misma cantidad de tinta que ampliado', () => {
+    const large = averageOfTiles(`0 g ${DIAMOND} f`, 4);
+    expect(Math.abs(large - HALF_COVERED)).toBeLessThanOrEqual(TOLERANCE);
+    const separate = 255 * (1 - 0.5 / 4) ** 4;
+    const small = averageOfTiles(`0 g ${DIAMOND} f`, 0.5);
+    expect(Math.abs(small - separate)).toBeLessThanOrEqual(TOLERANCE);
+  });
+
+  test('conserva una línea fina que ocupa toda su caja', () => {
+    const page = renderSpec({
+      content: 'q 1 0 0 0.25 0 50 cm /F Do Q',
+      resources: '<< /XObject << /F 10 0 R >> >>',
+      objects: [[10, form('0 g 0 0 100 1 re f', '/BBox [0 0 100 1] /Resources << >>')]],
+    });
+    const shade = page.colorAt(50, 50)[0] ?? 0;
+    expect(Math.abs(shade - 255 * 0.75)).toBeLessThanOrEqual(TOLERANCE);
+  });
+
+  test('sigue recortando con exactitud las cajas grandes', () => {
+    const page = renderSpec({
+      content: '/F Do',
+      resources: '<< /XObject << /F 10 0 R >> >>',
+      objects: [[10, form('0 g 0 0 100 100 re f', '/BBox [10 10 20.5 20] /Resources << >>')]],
+    });
+    expect(page.colorAt(19, 15)[0]).toBe(0);
+    expect(Math.abs((page.colorAt(20, 15)[0] ?? 0) - HALF_COVERED)).toBeLessThanOrEqual(TOLERANCE);
+    expect(page.colorAt(21, 15)[0]).toBe(255);
+  });
+});

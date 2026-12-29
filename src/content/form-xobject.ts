@@ -3,13 +3,19 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import { asDictionary } from '../cos/page-attributes.ts';
 import { PdfError, PdfStreamLimitError } from '../cos/pdf-error.ts';
-import type { DeviceBounds, DrawTarget } from './draw-target.ts';
+import type {
+  DeviceBounds,
+  DrawTarget,
+  RepeatableGroup,
+  TransparencyGroupRequest,
+} from './draw-target.ts';
 import {
-  createBBoxPath,
   type FormGeometry,
+  formClip,
   formDeviceBounds,
   readFormGeometry,
 } from './form-geometry.ts';
+import { formLook } from './form-look.ts';
 import type { GraphicsState } from './graphics-state.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
 import { multiply } from './matrix.ts';
@@ -118,14 +124,16 @@ export function drawFormXObject(
     if (bounds === undefined) {
       addProblem(context.recorder, `El /BBox del Form XObject /${name} no da límites finitos`);
     } else {
-      beginGroup.call(context.target, {
+      const request: TransparencyGroupRequest = {
         bounds,
         isolated: group.isolated,
         knockout: group.knockout,
         alpha: parentGraphics.fillAlpha,
         blendMode: parentGraphics.blendMode,
         softMask: parentGraphics.softMask,
-      });
+      };
+      if (drawAsRepeated(context, stream, prepared, localGraphics, request)) return;
+      beginGroup.call(context.target, request);
       groupStarted = true;
     }
   }
@@ -152,6 +160,35 @@ export function drawFormXObject(
     }
   }
   if (failure !== undefined) throw failure;
+}
+
+function drawAsRepeated(
+  context: InterpreterContext,
+  stream: PdfStream,
+  { geometry, bytes }: PreparedForm,
+  graphics: GraphicsState,
+  request: TransparencyGroupRequest,
+): boolean {
+  const { bbox, resources } = geometry;
+  if (!request.isolated || request.knockout || resources === undefined) return false;
+  const group: RepeatableGroup = {
+    request,
+    form: stream,
+    formWidth: bbox.right - bbox.left,
+    formHeight: bbox.top - bbox.bottom,
+    matrix: graphics.ctm,
+    look: () => formLook(context, graphics),
+  };
+  const drawn = context.target.drawRepeatedGroup?.(group, (target, ctm) => {
+    runNestedContent(
+      context,
+      { graphics: { ...graphics, ctm, defaultMatrix: ctm }, resources, target },
+      () => {
+        runForm(context, stream, geometry, bytes);
+      },
+    );
+  });
+  return drawn ?? false;
 }
 
 export function renderSoftMaskForm(
@@ -199,7 +236,8 @@ function runForm(
   const { active } = context.formState;
   active.add(stream);
   try {
-    context.target.clipPath?.(createBBoxPath(geometry.bbox), 'nonzero', context.graphics.ctm);
+    const { path, matrix } = formClip(geometry.bbox, context.graphics.ctm);
+    context.target.clipPath?.(path, 'nonzero', matrix);
     if (bytes === undefined) interpretByParts(context, stream);
     else context.interpretContent(bytes);
   } finally {
