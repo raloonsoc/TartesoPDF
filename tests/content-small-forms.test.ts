@@ -66,4 +66,59 @@ describe('un formulario más pequeño que un píxel', () => {
     expect(page.problems).toEqual([]);
     expect(page.colorAt(20, 50)[0]).toBe(255);
   });
+
+  const thinPage = (operators: string, box: string, around = '/F Do', extra = '') =>
+    renderSpec({
+      content: around,
+      resources: '<< /XObject << /F 10 0 R >> >>',
+      objects: [
+        [10, form(operators, `/BBox [${box}] /Resources << ${extra} >>`)],
+        [
+          11,
+          {
+            dictionary:
+              '/Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 8',
+            data: new Uint8Array(16),
+          },
+        ],
+      ],
+    });
+
+  test('conserva una imagen que sobresale de su caja', () => {
+    const page = thinPage(
+      'q 100 0 0 4 0 50 cm /Im Do Q',
+      '0 50 100 51',
+      '/F Do',
+      '/XObject << /Im 11 0 R >>',
+    );
+    expect(page.problems).toEqual([]);
+    expect(page.colorAt(20, 50)[0]).toBe(0);
+    expect(page.colorAt(20, 51)[0]).toBe(255);
+  });
+
+  test('no acumula la tinta que queda pegada por fuera', () => {
+    const touching = Array.from({ length: 40 }, () => '0 50.25 100 .125 re f').join('\n');
+    expect(thinPage(`0 g ${touching}`, '0 50 100 50.25').colorAt(20, 50)[0]).toBe(255);
+  });
+
+  test('corta las figuras por el borde exacto de la caja', () => {
+    const page = thinPage('0 g 0 50.125 100 .5 re f', '0 50 100 50.25');
+    expect(Math.abs((page.colorAt(20, 50)[0] ?? 0) - 255 * 0.875)).toBeLessThanOrEqual(1);
+  });
+
+  test('pinta una sola vez la cobertura de un trazo que llena la caja', () => {
+    const page = thinPage('.25 w 0 50.125 m 100 50.125 l S', '0 50 100 50.25');
+    expect(Math.abs((page.colorAt(20, 50)[0] ?? 0) - 255 * 0.75)).toBeLessThanOrEqual(1);
+  });
+
+  test('no pinta un sombreado recortado fuera de la caja', () => {
+    const page = thinPage(
+      '0 50.5 100 .5 re W n /Sh sh',
+      '0 50 100 50.25',
+      '/F Do',
+      '/Shading << /Sh << /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 100 0] /Extend [true true] /Function << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [0] /N 1 >> >> >>',
+    );
+    expect(page.problems).toEqual([]);
+    expect(page.colorAt(20, 50)[0]).toBe(255);
+  });
 });

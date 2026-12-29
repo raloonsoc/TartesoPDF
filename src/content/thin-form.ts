@@ -1,28 +1,51 @@
+import { cutToBox, hasCurves } from './box-cut.ts';
 import type { DrawTarget, StrokeStyle } from './draw-target.ts';
 import { createBBoxPath, type FormBBox, formDeviceBounds } from './form-geometry.ts';
 import { IDENTITY, invert, type Matrix, multiply } from './matrix.ts';
-import type { Path } from './path.ts';
+import { type Path, PathVerb } from './path.ts';
 
 const MIN_EXACT_CLIP_SIDE = 2;
-const MAX_OVERHANG_PX = 1 / 8;
-const UNIT_SQUARE = Float64Array.of(0, 0, 1, 0, 1, 1, 0, 1);
+const MAX_GROUP_OVERHANG_PX = 1 / 8;
+const MAX_CURVE_PX = 64;
+const MAX_CUT_POINTS = 4096;
+const POINT_WORK = 8;
+const EDGE_TOLERANCE = 1e-6;
+const NO_OVERHANG: Overhang = { x: 0, y: 0 };
+const SEGMENT = [PathVerb.move, PathVerb.line] as const;
 
 type Overhang = {
   readonly x: number;
   readonly y: number;
 };
 
-type Overlap = 'inside' | 'outside' | 'partial';
+type Placed = 'inside' | 'outside' | 'partial';
 
-export type FormClip = {
-  readonly path: Path;
-  readonly matrix: Matrix;
+type Extent = {
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
 };
 
-export function formClip(bbox: FormBBox, matrix: Matrix): FormClip {
+type ClipPath = NonNullable<DrawTarget['clipPath']>;
+
+const coarseClips = new WeakMap<DrawTarget, ClipPath>();
+
+export function clipToForm(
+  target: DrawTarget,
+  bbox: FormBBox,
+  matrix: Matrix,
+  charge: (units: number) => void,
+): DrawTarget {
   const whole = wholePixelBox(bbox, matrix);
-  if (whole === undefined) return { path: createBBoxPath(bbox), matrix };
-  return { path: createBBoxPath(whole), matrix: IDENTITY };
+  const guarded = whole === undefined ? undefined : guardThinForm(target, bbox, matrix, charge);
+  if (whole === undefined || guarded === undefined) {
+    target.clipPath?.(createBBoxPath(bbox), 'nonzero', matrix);
+    return target;
+  }
+  const clip = coarseClips.get(target) ?? target.clipPath;
+  clip?.(createBBoxPath(whole), 'nonzero', IDENTITY);
+  return guarded;
 }
 
 function wholePixelBox(bbox: FormBBox, matrix: Matrix): FormBBox | undefined {
@@ -40,21 +63,24 @@ function wholePixelBox(bbox: FormBBox, matrix: Matrix): FormBBox | undefined {
   };
 }
 
-export function guardThinForm(target: DrawTarget, bbox: FormBBox, matrix: Matrix): DrawTarget {
+function guardThinForm(
+  target: DrawTarget,
+  bbox: FormBBox,
+  matrix: Matrix,
+  charge: (units: number) => void,
+): DrawTarget | undefined {
   const { saveClip, restoreClip, clipPath, drawRepeatedGroup, paintShading } = target;
-  if (saveClip === undefined || restoreClip === undefined || clipPath === undefined) return target;
-  if (wholePixelBox(bbox, matrix) === undefined) return target;
+  if (saveClip === undefined || restoreClip === undefined || clipPath === undefined)
+    return undefined;
   const inverse = invert(matrix);
-  const overhang = {
-    x: MAX_OVERHANG_PX / Math.hypot(matrix.a, matrix.b),
-    y: MAX_OVERHANG_PX / Math.hypot(matrix.c, matrix.d),
+  if (inverse === undefined) return undefined;
+  const pixel = { x: Math.hypot(matrix.a, matrix.b), y: Math.hypot(matrix.c, matrix.d) };
+  const groupOverhang = {
+    x: MAX_GROUP_OVERHANG_PX / pixel.x,
+    y: MAX_GROUP_OVERHANG_PX / pixel.y,
   };
   const saved: boolean[] = [];
   let narrowed = false;
-  const overlapOf = (points: Float64Array, placement: Matrix, spread = 0): Overlap =>
-    inverse === undefined
-      ? 'partial'
-      : measureOverlap(bbox, overhang, points, multiply(placement, inverse), spread);
   const clipped = <Result>(draw: () => Result): Result => {
     if (narrowed) return draw();
     saveClip();
@@ -65,11 +91,22 @@ export function guardThinForm(target: DrawTarget, bbox: FormBBox, matrix: Matrix
       restoreClip();
     }
   };
-  const drawWithin = (overlap: Overlap, draw: () => void): void => {
-    if (overlap === 'inside') draw();
-    else if (overlap === 'partial') clipped(draw);
+  const place = (points: Float64Array, toBox: Matrix): Placed => {
+    charge(points.length * POINT_WORK);
+    return compare(measureExtent(points, toBox), bbox, NO_OVERHANG);
   };
-  return {
+  const cut = (path: Path, placement: Matrix): Path | undefined => {
+    if (path.points.length > MAX_CUT_POINTS) return undefined;
+    const toBox = multiply(placement, inverse);
+    let longest = 0;
+    if (hasCurves(path)) {
+      const { minX, minY, maxX, maxY } = measureExtent(path.points, toBox);
+      longest = Math.max((maxX - minX) * pixel.x, (maxY - minY) * pixel.y);
+      if (!(longest <= MAX_CURVE_PX)) return undefined;
+    }
+    return cutToBox(path, toBox, bbox, longest);
+  };
+  const guarded: DrawTarget = {
     ...target,
     saveClip() {
       saved.push(narrowed);
@@ -80,20 +117,38 @@ export function guardThinForm(target: DrawTarget, bbox: FormBBox, matrix: Matrix
       restoreClip();
     },
     clipPath(path, rule, placement) {
-      clipPath(path, rule, placement);
-      if (overlapOf(path.points, placement) === 'inside') narrowed = true;
+      if (narrowed || place(path.points, multiply(placement, inverse)) === 'inside') {
+        clipPath(path, rule, placement);
+        narrowed = true;
+        return;
+      }
+      const inner = cut(path, placement);
+      clipPath(inner ?? path, rule, inner === undefined ? placement : matrix);
+      if (inner !== undefined) narrowed = true;
     },
     fillPath(path, rule, placement, color, paint, source) {
-      drawWithin(overlapOf(path.points, placement), () => {
-        target.fillPath(path, rule, placement, color, paint, source);
-      });
+      const draw = (shape: Path, shapeMatrix: Matrix): void => {
+        target.fillPath(shape, rule, shapeMatrix, color, paint, source);
+      };
+      const placed = narrowed ? 'inside' : place(path.points, multiply(placement, inverse));
+      if (placed === 'outside') return;
+      if (placed === 'inside') {
+        draw(path, placement);
+        return;
+      }
+      const inner = cut(path, placement);
+      if (inner !== undefined) draw(inner, matrix);
+      else clipped(() => draw(path, placement));
     },
     strokePath(path, style, placement, color, paint, source) {
-      const overlap =
-        style.width > 0 ? overlapOf(path.points, placement, strokeReach(style)) : 'partial';
-      drawWithin(overlap, () => {
+      const draw = (): void => {
         target.strokePath(path, style, placement, color, paint, source);
-      });
+      };
+      const outline = segmentOutline(path, style);
+      const fits =
+        outline !== undefined && place(outline, multiply(placement, inverse)) === 'inside';
+      if (fits) draw();
+      else clipped(draw);
     },
     showGlyphs(run) {
       clipped(() => {
@@ -101,7 +156,7 @@ export function guardThinForm(target: DrawTarget, bbox: FormBBox, matrix: Matrix
       });
     },
     drawImage(image, placement, paint, stencil) {
-      drawWithin(overlapOf(UNIT_SQUARE, placement), () => {
+      clipped(() => {
         target.drawImage(image, placement, paint, stencil);
       });
     },
@@ -119,25 +174,42 @@ export function guardThinForm(target: DrawTarget, bbox: FormBBox, matrix: Matrix
       : {
           drawRepeatedGroup(group, paint) {
             const corners = createBBoxPath(group.box).points;
+            const extent = measureExtent(corners, multiply(group.matrix, inverse));
             const draw = (): boolean => drawRepeatedGroup(group, paint);
-            return overlapOf(corners, group.matrix) === 'inside' ? draw() : clipped(draw);
+            return compare(extent, bbox, groupOverhang) === 'inside' ? draw() : clipped(draw);
           },
         }),
   };
+  coarseClips.set(guarded, coarseClips.get(target) ?? clipPath);
+  return guarded;
 }
 
-function strokeReach({ width, cap, join, miterLimit }: StrokeStyle): number {
-  const corner = join === 'miter' ? Math.max(1, miterLimit) : 1;
-  return (width / 2) * Math.max(corner, cap === 'square' ? Math.SQRT2 : 1);
+function segmentOutline(path: Path, style: StrokeStyle): Float64Array | undefined {
+  const { verbs, points } = path;
+  const straight =
+    verbs.length === SEGMENT.length && SEGMENT.every((verb, at) => verbs[at] === verb);
+  if (!straight || style.dash.lengths.length > 0 || !(style.width > 0)) return undefined;
+  const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = points;
+  const length = Math.hypot(x1 - x0, y1 - y0);
+  if (!(length > 0)) return undefined;
+  const reach = style.width / 2 / length;
+  const [alongX, alongY] = [(x1 - x0) * reach, (y1 - y0) * reach];
+  const cap = style.cap === 'butt' ? 0 : 1;
+  const [fromX, fromY] = [x0 - alongX * cap, y0 - alongY * cap];
+  const [toX, toY] = [x1 + alongX * cap, y1 + alongY * cap];
+  return Float64Array.of(
+    fromX - alongY,
+    fromY + alongX,
+    toX - alongY,
+    toY + alongX,
+    toX + alongY,
+    toY - alongX,
+    fromX + alongY,
+    fromY - alongX,
+  );
 }
 
-function measureOverlap(
-  { left, bottom, right, top }: FormBBox,
-  overhang: Overhang,
-  points: Float64Array,
-  { a, b, c, d, e, f }: Matrix,
-  spread: number,
-): Overlap {
+function measureExtent(points: Float64Array, { a, b, c, d, e, f }: Matrix): Extent {
   let minX = Number.POSITIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
@@ -152,20 +224,21 @@ function measureOverlap(
     maxX = Math.max(maxX, across);
     maxY = Math.max(maxY, along);
   }
-  const spreadX = spread * Math.hypot(a, c);
-  const spreadY = spread * Math.hypot(b, d);
-  if (
-    minX - spreadX >= left - overhang.x &&
-    maxX + spreadX <= right + overhang.x &&
-    minY - spreadY >= bottom - overhang.y &&
-    maxY + spreadY <= top + overhang.y
-  ) {
-    return 'inside';
-  }
-  const apart =
-    maxX + spreadX <= left ||
-    minX - spreadX >= right ||
-    maxY + spreadY <= bottom ||
-    minY - spreadY >= top;
-  return apart ? 'outside' : 'partial';
+  return { minX, minY, maxX, maxY };
+}
+
+function compare(
+  { minX, minY, maxX, maxY }: Extent,
+  { left, bottom, right, top }: FormBBox,
+  overhang: Overhang,
+): Placed {
+  if (maxX <= left || minX >= right || maxY <= bottom || minY >= top) return 'outside';
+  const slackX = Math.max(overhang.x, (right - left) * EDGE_TOLERANCE);
+  const slackY = Math.max(overhang.y, (top - bottom) * EDGE_TOLERANCE);
+  const inside =
+    minX >= left - slackX &&
+    maxX <= right + slackX &&
+    minY >= bottom - slackY &&
+    maxY <= top + slackY;
+  return inside ? 'inside' : 'partial';
 }

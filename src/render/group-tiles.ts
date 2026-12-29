@@ -11,10 +11,10 @@ import { createTransparentSurface, paintsRow, type SurfaceSize } from '../raster
 import { compositeTransparencyLayer } from '../raster/transparency.ts';
 import type { DetachedPainter } from './frame-paint.ts';
 import {
+  acceptsTiles,
   findTile,
   type GroupPlacement,
   type GroupTile,
-  isRepeatedOften,
   placeGroup,
   storeTile,
 } from './group-tile-store.ts';
@@ -36,6 +36,11 @@ type PaintedTile = {
   readonly failure: unknown;
 };
 
+type TileArea = SurfaceSize & {
+  readonly left: number;
+  readonly top: number;
+};
+
 const MAX_TILE_SIDE = 64;
 
 export function drawRepeatedGroup(
@@ -45,17 +50,17 @@ export function drawRepeatedGroup(
   group: RepeatableGroup,
   paint: GroupPainter,
 ): boolean {
-  if (!isRepeatedOften(state.groupTiles, group.form)) return false;
-  const { bounds } = group.request;
-  if (bounds.right - bounds.left > MAX_TILE_SIDE || bounds.bottom - bounds.top > MAX_TILE_SIDE) {
-    return false;
-  }
+  if (!fitsInTile(group.request.bounds)) return false;
+  if (!acceptsTiles(state.groupTiles, group)) return false;
   if (frame.knockout !== undefined || frame.coverage !== undefined) return false;
-  if (!isShown(frame, bounds)) return true;
+  const placement = placeGroup(group);
+  const area = tileArea(group.box, placement.matrix);
+  if (!isShown(frame, placement, area)) return true;
   const look = group.look();
   if (look === undefined) return false;
-  const placement = placeGroup(group, look);
-  const known = findTile(state.groupTiles, group.form, placement.key);
+  const key = `${look} ${placement.key}`;
+  chargeLayerWork(state, area.width, area.height);
+  const known = findTile(state.groupTiles, group.form, key);
   if (known !== undefined) {
     composeTile(state, frame, group, placement, known);
     return true;
@@ -63,27 +68,30 @@ export function drawRepeatedGroup(
   const { tile, complete, failure } = paintGroupTile(
     state,
     paintDetached,
-    group.box,
+    area,
     placement.matrix,
     paint,
   );
-  if (complete) storeTile(state.groupTiles, group.form, placement.key, tile);
+  if (complete) storeTile(state.groupTiles, group.form, key, tile);
   composeTile(state, frame, group, placement, tile);
   if (failure !== undefined) throw failure;
   return true;
 }
 
-function isShown(frame: Frame, bounds: DeviceBounds): boolean {
+function fitsInTile({ left, top, right, bottom }: DeviceBounds): boolean {
+  return right - left <= MAX_TILE_SIDE && bottom - top <= MAX_TILE_SIDE;
+}
+
+function isShown(frame: Frame, { column, row }: GroupPlacement, tile: TileArea): boolean {
   const extent = frame.canvas?.extent;
   if (extent === undefined || isEmptyClip(frame.clip)) return false;
-  const area = frame.clip ?? { left: 0, top: 0, right: extent.width, bottom: extent.height };
-  const left = Math.floor(bounds.left) - frame.originX;
-  const right = Math.ceil(bounds.right) - frame.originX;
-  if (right <= area.left || left >= area.right) return false;
-  const first = Math.max(area.top, Math.floor(bounds.top) - frame.originY);
-  const last = Math.min(area.bottom, Math.ceil(bounds.bottom) - frame.originY);
-  for (let row = first; row < last; row++) {
-    if (paintsRow(extent, row)) return true;
+  const visible = frame.clip ?? { left: 0, top: 0, right: extent.width, bottom: extent.height };
+  const left = column + tile.left - frame.originX;
+  const top = row + tile.top - frame.originY;
+  if (left + tile.width <= visible.left || left >= visible.right) return false;
+  const last = Math.min(visible.bottom, top + tile.height);
+  for (let line = Math.max(visible.top, top); line < last; line++) {
+    if (paintsRow(extent, line)) return true;
   }
   return false;
 }
@@ -91,14 +99,14 @@ function isShown(frame: Frame, bounds: DeviceBounds): boolean {
 function paintGroupTile(
   state: SharedRenderState,
   paintDetached: DetachedPainter,
-  box: GroupBox,
+  { left, top, width, height }: TileArea,
   matrix: Matrix,
   paint: GroupPainter,
 ): PaintedTile {
-  const { left, top, width, height } = tileArea(box, matrix);
   chargeLayerWork(state, width, height);
   let complete = false;
   let failure: unknown;
+  const degraded = state.degradations;
   const layer = createTransparentSurface(width, height);
   state.groupTiles.painting += 1;
   try {
@@ -109,16 +117,14 @@ function paintGroupTile(
         failure = error;
       }
     });
-    return { tile: { surface, left, top }, complete, failure };
+    const sound = complete && state.degradations === degraded;
+    return { tile: { surface, left, top }, complete: sound, failure };
   } finally {
     state.groupTiles.painting -= 1;
   }
 }
 
-function tileArea(
-  { left, bottom, right, top }: GroupBox,
-  { a, b, c, d, e, f }: Matrix,
-): SurfaceSize & { readonly left: number; readonly top: number } {
+function tileArea({ left, bottom, right, top }: GroupBox, { a, b, c, d, e, f }: Matrix): TileArea {
   const x = a * left + c * bottom + e;
   const y = b * left + d * bottom + f;
   const [across, slant] = [a * (right - left), c * (top - bottom)];
@@ -146,7 +152,6 @@ function composeTile(
   if (canvas === undefined) return;
   const destinationLeft = column + tile.left - frame.originX;
   const destinationTop = row + tile.top - frame.originY;
-  chargeLayerWork(state, tile.surface.width, tile.surface.height);
   try {
     if (request.blendMode !== 'normal') showBackdrop(state, frame);
     compositeTransparencyLayer(

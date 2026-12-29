@@ -97,6 +97,7 @@ export type GroupBox = {
 export type RepeatableGroup = {
   readonly request: TransparencyGroupRequest;
   readonly form: object;
+  readonly repeatedBytes: number;
   readonly box: GroupBox;
   readonly matrix: Matrix;
   readonly look: () => number | undefined;

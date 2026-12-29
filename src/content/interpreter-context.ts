@@ -31,6 +31,8 @@ export type FormState = {
   readonly streamBytes: Map<PdfStream, Uint8Array>;
   readonly chunked: Set<PdfStream>;
   readonly looks: FormLook[];
+  readonly drawn: Set<PdfStream>;
+  repeatedBytes: number;
   bytes: number;
 };
 

@@ -16,7 +16,7 @@ import type { InterpreterContext } from './interpreter-context.ts';
 import { multiply } from './matrix.ts';
 import { runNestedContent } from './nested-content.ts';
 import { addProblem } from './problem-report.ts';
-import { formClip, guardThinForm } from './thin-form.ts';
+import { clipToForm } from './thin-form.ts';
 import { markTranslucentCell } from './transfer.ts';
 
 export const MAX_FORM_DEPTH = 64;
@@ -141,7 +141,6 @@ export function drawFormXObject(
       {
         graphics: localGraphics,
         resources: geometry.resources ?? context.resources,
-        target: guardThinForm(context.target, geometry.bbox, localGraphics.ctm),
       },
       () => {
         runForm(context, stream, geometry, bytes);
@@ -174,13 +173,13 @@ function drawAsRepeated(
   const group: RepeatableGroup = {
     request,
     form: stream,
+    repeatedBytes: context.formState.repeatedBytes,
     box: bbox,
     matrix: graphics.ctm,
     look: () => formLook(context, graphics),
   };
-  const drawn = context.target.drawRepeatedGroup?.(group, (tile, ctm) => {
+  const drawn = context.target.drawRepeatedGroup?.(group, (target, ctm) => {
     const known = context.recorder.problemCount;
-    const target = guardThinForm(tile, bbox, ctm);
     runNestedContent(
       context,
       { graphics: { ...graphics, ctm, defaultMatrix: ctm }, resources, target },
@@ -220,7 +219,7 @@ export function renderSoftMaskForm(
     {
       graphics,
       resources: prepared.geometry.resources ?? context.resources,
-      target: guardThinForm(maskTarget, prepared.geometry.bbox, ctm),
+      target: maskTarget,
       colorLocked: false,
     },
     () => {
@@ -235,11 +234,14 @@ function runForm(
   geometry: FormGeometry,
   bytes: Uint8Array | undefined,
 ): void {
-  const { active } = context.formState;
+  const { active, drawn } = context.formState;
   active.add(stream);
+  if (drawn.has(stream)) context.formState.repeatedBytes += bytes?.length ?? 0;
+  drawn.add(stream);
   try {
-    const { path, matrix } = formClip(geometry.bbox, context.graphics.ctm);
-    context.target.clipPath?.(path, 'nonzero', matrix);
+    context.target = clipToForm(context.target, geometry.bbox, context.graphics.ctm, (units) => {
+      context.document.chargeWork(units);
+    });
     if (bytes === undefined) interpretByParts(context, stream);
     else context.interpretContent(bytes);
   } finally {

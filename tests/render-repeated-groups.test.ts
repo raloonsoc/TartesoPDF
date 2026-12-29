@@ -1,12 +1,17 @@
 import { describe, expect, test } from 'bun:test';
-import type { RepeatableGroup } from '../src/content/draw-target.ts';
+import type { DrawTarget, RepeatableGroup } from '../src/content/draw-target.ts';
 import type { Matrix } from '../src/content/matrix.ts';
 import { PathVerb } from '../src/content/path.ts';
-import { createSurface } from '../src/raster/surface.ts';
+import { createSurface, STRIPE_SHIFT, withStripes } from '../src/raster/surface.ts';
+import { MIN_REPEATED_BYTES, MIN_REPEATED_DRAWS } from '../src/render/group-tile-store.ts';
 import { createRasterTarget } from '../src/render/raster-target.ts';
 import { form, renderSpec, WHITE } from './page-fixtures.ts';
 
 const DRAWS = 1000;
+const EXTREME = MIN_REPEATED_BYTES + 1;
+const WARM_UP = MIN_REPEATED_DRAWS + 44;
+const HEAVY = ' '.repeat(Math.ceil((MIN_REPEATED_BYTES * 1.1) / MIN_REPEATED_DRAWS));
+const RED = { red: 255, green: 0, blue: 0 };
 const SIDE = 200;
 const SQUARE = {
   verbs: Uint8Array.of(PathVerb.move, PathVerb.line, PathVerb.line, PathVerb.line, PathVerb.close),
@@ -15,8 +20,13 @@ const SQUARE = {
 const FORM = {};
 const ISOLATED = '/BBox [0 0 4 4] /Resources << >> /Group << /S /Transparency /I true >>';
 
-function groupAt(x: number, y: number, look: number | undefined): RepeatableGroup {
-  const matrix: Matrix = { a: 1, b: 0, c: 0, d: 1, e: x, f: y };
+function groupAt(
+  x: number,
+  y: number,
+  look: number | undefined,
+  repeatedBytes = EXTREME,
+  matrix: Matrix = { a: 1, b: 0, c: 0, d: 1, e: x, f: y },
+): RepeatableGroup {
   return {
     request: {
       bounds: { left: x, top: y, right: x + 4, bottom: y + 4 },
@@ -27,22 +37,23 @@ function groupAt(x: number, y: number, look: number | undefined): RepeatableGrou
       softMask: undefined,
     },
     form: FORM,
+    repeatedBytes,
     box: { left: 0, bottom: 0, right: 4, top: 4 },
     matrix,
     look: () => look,
   };
 }
 
-function drawMany(look: number | undefined, step: number) {
+function drawMany(look: number | undefined, step: number, repeatedBytes = EXTREME) {
   const surface = createSurface(SIDE, SIDE, { red: 255, green: 255, blue: 255 });
   const target = createRasterTarget(surface);
   let paints = 0;
   let drawn = 0;
   for (let index = 0; index < DRAWS; index++) {
-    const group = groupAt((index % 40) * step, Math.floor(index / 40) * step, look);
+    const group = groupAt((index % 40) * step, Math.floor(index / 40) * step, look, repeatedBytes);
     const done = target.drawRepeatedGroup?.(group, (tile, matrix) => {
       paints += 1;
-      tile.fillPath(SQUARE, 'nonzero', matrix, { red: 255, green: 0, blue: 0 });
+      tile.fillPath(SQUARE, 'nonzero', matrix, RED);
       return true;
     });
     if (done === true) drawn += 1;
@@ -58,7 +69,7 @@ function gridPage(operators: string, before = '') {
   return renderSpec({
     content: `${before} ${cells.join('\n')}`,
     resources: '<< /XObject << /F 10 0 R >> >>',
-    objects: [[10, form(operators, ISOLATED)]],
+    objects: [[10, form(`${operators}${HEAVY}`, ISOLATED)]],
   });
 }
 
@@ -75,6 +86,10 @@ describe('un grupo aislado pequeño que se repite muchas veces', () => {
     const { paints } = drawMany(0, 4.25);
     expect(paints).toBeGreaterThan(1);
     expect(paints).toBeLessThanOrEqual(16);
+  });
+
+  test('se dibuja siempre con exactitud mientras la página no repita demasiado contenido', () => {
+    expect(drawMany(0, 4.25, MIN_REPEATED_BYTES).drawn).toBe(0);
   });
 
   test('no se copia si lo que hereda no se puede comparar', () => {
@@ -101,20 +116,20 @@ describe('un grupo aislado pequeño que se repite muchas veces', () => {
     const page = renderSpec({
       content: `1 0 0 rg ${half} 0 0 1 rg 1 0 0 1 50 0 cm ${half}`,
       resources: '<< /XObject << /F 10 0 R >> >>',
-      objects: [[10, form('0 0 4 4 re f', ISOLATED)]],
+      objects: [[10, form(`0 0 4 4 re f${HEAVY}`, ISOLATED)]],
     });
     expect(page.colorAt(2, 2)).toEqual([255, 0, 0]);
     expect(page.colorAt(52, 2)).toEqual([0, 0, 255]);
   });
 });
 
-function groupForm(content: string, box: string, resources = '<< >>') {
+function groupForm(operators: string, box: string, resources = '<< >>') {
   const extra = `/BBox [${box}] /Resources ${resources} /Group << /S /Transparency /I true >>`;
-  return form(content, extra);
+  return form(`${operators}${HEAVY}`, extra);
 }
 
 describe('la copia de un grupo repetido', () => {
-  const warmUp = Array.from({ length: 300 }, () => 'q 1 0 0 1 -990 90 cm /F Do Q').join('\n');
+  const warmUp = Array.from({ length: WARM_UP }, () => 'q 1 0 0 1 -990 90 cm /F Do Q').join('\n');
 
   test('cae en su sitio aunque la caja esté lejos del origen y cambie un poco la escala', () => {
     const page = renderSpec({
@@ -129,7 +144,7 @@ describe('la copia de un grupo repetido', () => {
   });
 
   test('no mezcla el negro CMYK de una máscara con el de otra', () => {
-    const draws = Array.from({ length: 300 }, () => '/F Do').join('\n');
+    const draws = Array.from({ length: WARM_UP }, () => '/F Do').join('\n');
     const mask = (space: string, content: string) =>
       form(
         content,
@@ -157,7 +172,7 @@ describe('la copia de un grupo repetido', () => {
       const next = index + 1 === levels ? 10 : 21 + index;
       return [20 + index, form('/N Do', link(next))] as const;
     });
-    const draws = Array.from({ length: 256 }, () => '/F Do').join('\n');
+    const draws = Array.from({ length: MIN_REPEATED_DRAWS }, () => '/F Do').join('\n');
     const page = renderSpec({
       content: `${draws} q 1 0 0 1 50 50 cm /Deep Do Q q 1 0 0 1 20 0 cm /F Do Q`,
       resources: '<< /XObject << /F 10 0 R /Deep 20 0 R >> >>',
@@ -169,5 +184,127 @@ describe('la copia de un grupo repetido', () => {
     });
     expect(page.problems.join()).toContain('anidamiento');
     expect(page.colorAt(21, 2)).toEqual([0, 0, 0]);
+  });
+});
+
+describe('con muchas repeticiones de un grupo pequeño', () => {
+  const pageWith = (
+    last: string,
+    objects: readonly (readonly [number, ReturnType<typeof form>])[],
+  ) =>
+    renderSpec({
+      content: last,
+      resources: '<< /XObject << /F 10 0 R >> >>',
+      objects,
+    });
+  const lightForm = (operators: string, box: string, resources = '<< >>') =>
+    form(operators, `/BBox [${box}] /Resources ${resources} /Group << /S /Transparency /I true >>`);
+
+  test('los desplazamientos pequeños de los grupos anidados se suman', () => {
+    const levels = 20;
+    const nested = Array.from({ length: levels }, (_, index) => {
+      const last = index + 1 === levels;
+      const content = last ? '0 g 2 2 2 2 re f' : 'q 1 0 0 1 .12 0 cm /N Do Q';
+      const resources = last ? '<< >>' : `<< /XObject << /N ${11 + index} 0 R >> >>`;
+      return [10 + index, lightForm(content, '-10 -10 20 20', resources)] as const;
+    });
+    const repeated = Array.from({ length: WARM_UP }, () => 'q 1 0 0 1 50 50 cm /F Do Q');
+    const page = pageWith(`${repeated.join('\n')} /F Do`, nested);
+    expect(page.problems).toEqual([]);
+    expect(page.colorAt(2, 2)).toEqual([...WHITE]);
+    expect(page.colorAt(5, 2)).toEqual([0, 0, 0]);
+  });
+
+  test('un grupo finísimo no desaparece', () => {
+    const repeated = Array.from({ length: WARM_UP }, () => 'q 20 0 0 .025 10 50 cm /F Do Q');
+    const visible = Array.from({ length: 100 }, () => 'q 20 0 0 .025 10 10 cm /F Do Q');
+    const page = pageWith([...repeated, ...visible].join('\n'), [
+      [10, lightForm('0 g 0 0 1 1 re f', '0 0 1 1')],
+    ]);
+    expect(Math.abs((page.colorAt(20, 10)[0] ?? 0) - 255 * 0.975 ** 100)).toBeLessThan(6);
+  });
+});
+
+describe('la copia redondeada de un grupo', () => {
+  const tall: Matrix = { a: 1, b: 0, c: 0, d: -1.215, e: 20, f: 84.87 };
+
+  function drawTall(stripe: number | undefined): Uint8ClampedArray {
+    const paper = createSurface(SIDE, SIDE, { red: 255, green: 255, blue: 255 });
+    const surface =
+      stripe === undefined ? paper : withStripes(paper, { index: stripe, count: 2, offset: 0 });
+    const target = createRasterTarget(surface);
+    for (let index = 0; index < DRAWS; index++) {
+      const group = groupAt(20, 80.01, 0, EXTREME, tall);
+      target.drawRepeatedGroup?.(group, (tile, matrix) => {
+        tile.fillPath(SQUARE, 'nonzero', matrix, RED);
+        return true;
+      });
+    }
+    return target.finish().pixels;
+  }
+
+  test('sale igual en una pieza que repartida por franjas', () => {
+    const whole = drawTall(undefined);
+    const shares = [drawTall(0), drawTall(1)];
+    for (let row = 76; row < 88; row++) {
+      const at = (row * SIDE + 21) * 4 + 1;
+      expect(shares[(row >> STRIPE_SHIFT) % 2]?.[at]).toBe(whole[at] ?? -1);
+    }
+  });
+
+  function countPaints(paint: (tile: DrawTarget, matrix: Matrix) => boolean): number {
+    const surface = createSurface(SIDE, SIDE, { red: 255, green: 255, blue: 255 });
+    const target = createRasterTarget(surface, undefined, undefined, 0);
+    let paints = 0;
+    for (let index = 0; index < WARM_UP; index++) {
+      target.drawRepeatedGroup?.(groupAt(0, 0, 0), (tile, matrix) => {
+        paints += 1;
+        return paint(tile, matrix);
+      });
+    }
+    return paints;
+  }
+
+  test('no se guarda si se interpretó con problemas', () => {
+    expect(countPaints(() => true)).toBe(1);
+    expect(countPaints(() => false)).toBe(WARM_UP - MIN_REPEATED_DRAWS);
+  });
+
+  test('no se guarda si se dibujó degradada por falta de memoria', () => {
+    const style = {
+      width: 1,
+      cap: 'butt',
+      join: 'miter',
+      miterLimit: 10,
+      dash: { lengths: [], phase: 0 },
+    } as const;
+    const half = { alpha: 0.5, blendMode: 'normal', softMask: undefined } as const;
+    const paints = countPaints((tile, matrix) => {
+      tile.beginObject?.();
+      tile.fillPath(SQUARE, 'nonzero', matrix, RED, half);
+      tile.strokePath(SQUARE, style, matrix, RED, half);
+      tile.endObject?.();
+      return true;
+    });
+    expect(paints).toBe(WARM_UP - MIN_REPEATED_DRAWS);
+  });
+
+  test('conserva lo que ya se había pintado al agotarse el trabajo', () => {
+    const surface = createSurface(SIDE, SIDE, { red: 255, green: 255, blue: 255 });
+    let spent = false;
+    const target = createRasterTarget(surface, () => {
+      if (spent) throw new RangeError('agotado');
+    });
+    const draw = () => {
+      for (let index = 0; index < WARM_UP; index++) {
+        target.drawRepeatedGroup?.(groupAt(0, 0, 0), (tile, matrix) => {
+          tile.fillPath(SQUARE, 'nonzero', matrix, RED);
+          spent = true;
+          throw new RangeError('agotado');
+        });
+      }
+    };
+    expect(draw).toThrow('agotado');
+    expect([...target.finish().pixels.subarray(0, 4)]).toEqual([255, 0, 0, 255]);
   });
 });

@@ -80,6 +80,7 @@ export type SharedRenderState = {
   readonly charge: WorkCharge;
   readonly onPaintFailure: (() => void) | undefined;
   paints: number;
+  degradations: number;
 };
 
 export type TargetState = {
@@ -102,17 +103,20 @@ export function createSharedRenderState(
 ): SharedRenderState {
   let reported = false;
   let strokeReported = false;
-  return {
+  const state: SharedRenderState = {
     paints: 0,
+    degradations: 0,
     clipBudget: createClipBudget(charge),
     transparencyBudget: createTransparencyBudget(),
     backdropBudget,
     reportCutStroke() {
+      state.degradations += 1;
       if (strokeReported) return;
       strokeReported = true;
       report(CUT_STROKE_MESSAGE);
     },
     reportDegradation() {
+      state.degradations += 1;
       if (reported) return;
       reported = true;
       report(DEGRADATION_MESSAGE);
@@ -123,6 +127,7 @@ export function createSharedRenderState(
     charge,
     onPaintFailure,
   };
+  return state;
 }
 
 export function createRootFrame(surface: Surface, originX: number, originY: number): Frame {

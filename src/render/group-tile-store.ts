@@ -9,10 +9,10 @@ export type GroupTile = {
 };
 
 export type GroupTiles = {
-  readonly draws: WeakMap<object, number>;
   readonly byForm: WeakMap<object, Map<string, GroupTile>>;
   remainingBytes: number;
   painting: number;
+  readonly draws: WeakMap<object, number>;
 };
 
 export type GroupPlacement = {
@@ -22,30 +22,33 @@ export type GroupPlacement = {
   readonly row: number;
 };
 
-const MIN_REPEATED_DRAWS = 256;
+export const MIN_REPEATED_BYTES = 32 * 1024 * 1024;
+export const MIN_REPEATED_DRAWS = 256;
+const MAX_TILE_NESTING = 8;
 const MAX_TILE_BYTES = 64 * 1024 * 1024;
 const TILE_OVERHEAD_BYTES = 256;
 const CHANNELS = 4;
 const SHAPE_STEPS = 16;
+const MIN_SIDE_STEPS = 2;
 const PHASE_STEPS = 4;
 
 export function createGroupTiles(): GroupTiles {
   return {
-    draws: new WeakMap(),
     byForm: new WeakMap(),
     remainingBytes: MAX_TILE_BYTES,
     painting: 0,
+    draws: new WeakMap(),
   };
 }
 
-export function isRepeatedOften(tiles: GroupTiles, form: object): boolean {
-  if (tiles.painting > 0) return true;
-  const draws = (tiles.draws.get(form) ?? 0) + 1;
-  tiles.draws.set(form, draws);
-  return draws > MIN_REPEATED_DRAWS;
+export function acceptsTiles(tiles: GroupTiles, group: RepeatableGroup): boolean {
+  if (tiles.painting > 0) return tiles.painting < MAX_TILE_NESTING;
+  const draws = (tiles.draws.get(group.form) ?? 0) + 1;
+  tiles.draws.set(group.form, draws);
+  return draws > MIN_REPEATED_DRAWS && group.repeatedBytes > MIN_REPEATED_BYTES;
 }
 
-export function placeGroup({ matrix, box }: RepeatableGroup, look: number): GroupPlacement {
+export function placeGroup({ matrix, box }: RepeatableGroup): GroupPlacement {
   const width = box.right - box.left;
   const height = box.top - box.bottom;
   const x = Math.round(xOf(matrix, box) * PHASE_STEPS);
@@ -54,16 +57,18 @@ export function placeGroup({ matrix, box }: RepeatableGroup, look: number): Grou
   const row = Math.floor(y / PHASE_STEPS);
   const phaseX = x - column * PHASE_STEPS;
   const phaseY = y - row * PHASE_STEPS;
+  const across = scaleSteps(width, Math.hypot(matrix.a, matrix.b));
+  const down = scaleSteps(height, Math.hypot(matrix.c, matrix.d));
   const shape: Matrix = {
-    a: snapped(matrix.a, width),
-    b: snapped(matrix.b, width),
-    c: snapped(matrix.c, height),
-    d: snapped(matrix.d, height),
+    a: snapped(matrix.a, across),
+    b: snapped(matrix.b, across),
+    c: snapped(matrix.c, down),
+    d: snapped(matrix.d, down),
     e: 0,
     f: 0,
   };
   return {
-    key: [look, phaseX, phaseY, shape.a, shape.b, shape.c, shape.d].join(' '),
+    key: [phaseX, phaseY, shape.a, shape.b, shape.c, shape.d].join(' '),
     matrix: {
       ...shape,
       e: phaseX / PHASE_STEPS - xOf(shape, box),
@@ -74,8 +79,14 @@ export function placeGroup({ matrix, box }: RepeatableGroup, look: number): Grou
   };
 }
 
-function snapped(scale: number, side: number): number {
-  return side > 0 ? Math.round(scale * side * SHAPE_STEPS) / SHAPE_STEPS / side : 0;
+function scaleSteps(side: number, scale: number): number {
+  const length = side * scale;
+  if (!(length > 0)) return 1;
+  return side * Math.max(SHAPE_STEPS, MIN_SIDE_STEPS * 2 ** -Math.floor(Math.log2(length)));
+}
+
+function snapped(scale: number, steps: number): number {
+  return Math.round(scale * steps) / steps;
 }
 
 function xOf({ a, c, e }: Matrix, { left, bottom }: GroupBox): number {
