@@ -2,6 +2,7 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import { asDictionary } from '../cos/page-attributes.ts';
 import { PdfError } from '../cos/pdf-error.ts';
+import { isActiveMask, rememberMask } from './active-mask.ts';
 import { type ColorSpace, colorFromComponents, DEVICE_GRAY } from './color-space.ts';
 import { resolveColorSpace } from './color-space-parse.ts';
 import type { Color, SoftMaskHandle } from './draw-target.ts';
@@ -37,6 +38,7 @@ export function applyExtGStateSoftMask(
     addProblem(recorder, `Valor inválido para /SMask en el estado gráfico /${name}`);
     return current;
   }
+  if (isActiveMask(current, mask, context)) return current;
   const subtype = readMaskSubtype(document, mask, name, recorder);
   if (subtype === 'none') return undefined;
   if (subtype === undefined) return current;
@@ -67,7 +69,7 @@ export function applyExtGStateSoftMask(
   const setSoftMask = context.target.setSoftMask;
   if (setSoftMask === undefined) return current;
   try {
-    return setSoftMask.call(
+    const handle = setSoftMask.call(
       context.target,
       (maskTarget) => {
         const direct = subtype === 'luminosity' && maskForm.directCmyk;
@@ -83,6 +85,8 @@ export function applyExtGStateSoftMask(
       },
       { kind: subtype, backdrop, bounds, transfer },
     );
+    if (handle !== undefined) rememberMask(handle, mask, context);
+    return handle;
   } catch (error) {
     if (error instanceof PdfError) {
       addProblem(

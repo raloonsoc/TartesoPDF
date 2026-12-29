@@ -32,11 +32,11 @@ TartesoPDF compite en [PDF arena](https://pdf-arena.com/), una comparativa públ
 
 Los datos salen del [registro de mediciones de la arena](https://github.com/devruso-php-caca/pdf-arena/blob/main/LECTORES.md), que también detalla los fallos. La clasificación al día está en [pdf-arena.com](https://pdf-arena.com/).
 
-### Lo que viene en la próxima versión
+### Qué cambia en la 0.2.0
 
-`main` ya lleva los bucles críticos en Rust y la compilación por adelantado. Estas son mediciones propias, no de la arena, hechas el 29 de diciembre de 2026 en un Apple M4:
+La 0.2.0 lleva los bucles críticos en Rust y se compila por adelantado. La arena todavía no la ha medido: estas son mediciones propias, hechas el 29 de diciembre de 2026 en un Apple M4:
 
-| Mediana | 0.1.0 | `main` |
+| Mediana | 0.1.0 | 0.2.0 |
 |---|---:|---:|
 | Primera página de un PDF, desde que arranca el comando | 108 ms | 31 ms |
 | Memoria máxima de esa primera página | 98 MB | 47 MB |
@@ -44,7 +44,7 @@ Los datos salen del [registro de mediciones de la arena](https://github.com/devr
 | Abrir y ver una página | 50 ms | 7,6 ms |
 | Ampliar | 98 ms | 19 ms |
 
-Las dos primeras filas son de 371 PDFs reales a 1.000 px; las otras tres, de las sesiones de lectura con PDFs de internet que define la arena. En el mismo equipo, `main` también supera los 16 monstruos, aunque el más pesado puede agotar su plazo si otros programas ocupan el procesador.
+Las dos primeras filas son de 371 PDFs reales a 1.000 px; las otras tres, de las sesiones de lectura con PDFs de internet que define la arena. En el mismo equipo, la 0.2.0 también supera los 16 monstruos, aunque el más pesado puede agotar su plazo si otros programas ocupan el procesador.
 
 ## Primeros pasos
 
@@ -69,7 +69,7 @@ Escribe cada página en `PREFIJO_pN.ppm`, con `LADO_PX` píxeles en su lado mayo
 
 ```console
 $ dist/tartesopdf docs/brand/guia-de-marca.pdf 1000 guia 1
-{"paso":"motor","nombre":"TartesoPDF","version":"0.1.0"}
+{"paso":"motor","nombre":"TartesoPDF","version":"0.2.0"}
 {"paso":"abrir","s":0.0007,"paginas":8}
 {"paso":"pagina","n":1,"s":0.0043,"pt":[1440,810],"px":[1000,563]}
 ```

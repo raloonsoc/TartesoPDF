@@ -264,10 +264,10 @@ test('las imágenes repetidas cargan los píxeles que dibujan', () => {
 test('los grupos de transparencia y las máscaras suaves cargan sus píxeles', () => {
   const group = '/Group << /S /Transparency /CS /DeviceGray >>';
   const resources =
-    '<< /XObject << /G 4 0 R >> /ExtGState << /M << /SMask << /S /Luminosity /G 4 0 R >> >> >> >>';
+    '<< /XObject << /G 4 0 R >> /ExtGState << /M << /SMask << /S /Luminosity /G 4 0 R >> >> /N << /SMask /None >> >> >>';
   const extra: readonly (readonly [number, PdfFixture])[] = [[4, form('', '<< >>', group)]];
 
-  for (const repeated of ['/G Do ', '/M gs ']) {
+  for (const repeated of ['/G Do ', '/M gs /N gs ']) {
     const bytes = buildPages([`${FIRST_SQUARE}${repeated.repeat(100)}`], resources, extra);
     const result = renderFirst(bytes, { maxWork: 100_000 });
 
@@ -443,7 +443,7 @@ test('un form con miles de rectángulos usado más de mil veces no topa con un r
 }, 30_000);
 
 test('miles de líneas más gruesas que la página con guiones ínfimos acaban en el plazo', () => {
-  const content = `${FIRST_SQUARE}0 0 100 50 re W n 2000 w [0.02 0.02] 0 d ${'0 20 m 100 20 l S '.repeat(3000)}`;
+  const content = `${FIRST_SQUARE}0 0 100 50 re W n 2000 w [0.02 0.02] 0 d ${'0 20 m 100 20 l S '.repeat(100_000)}`;
 
   const result = renderFirst(buildPages([content]), { maxMilliseconds: 200 });
 
