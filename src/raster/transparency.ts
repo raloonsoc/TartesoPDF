@@ -79,6 +79,13 @@ export function allocateShapeMask(
   return new Uint8ClampedArray(pixels);
 }
 
+export function writeLayerShape(layer: Surface, shape: Uint8ClampedArray): void {
+  const { pixels } = layer;
+  for (let index = 0; index < shape.length; index++) {
+    shape[index] = pixels[index * CHANNELS + CHANNELS - 1] ?? 0;
+  }
+}
+
 export function validateTransparencyLayer(width: number, height: number): number {
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0) {
     throw new RasterError(`Dimensiones de capa de transparencia no válidas: ${width} × ${height}`);
