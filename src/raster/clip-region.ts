@@ -19,6 +19,34 @@ export function maskRowStart(clip: Clip, row: number): number {
   return maskRowIndex(clip, row) * clip.maskWidth - clip.maskLeft;
 }
 
+const solidColumns = new WeakMap<Clip, readonly [number, number]>();
+
+export function isSolidInside(
+  clip: Clip,
+  left: number,
+  top: number,
+  right: number,
+  bottom: number,
+): boolean {
+  const { maskTop, maskRepeats } = clip;
+  if (maskRepeats === 0 || top <= maskTop || bottom > maskTop + maskRepeats + 2) return false;
+  const [from, to] = findSolidColumns(clip);
+  return left >= from && right <= to;
+}
+
+function findSolidColumns(clip: Clip): readonly [number, number] {
+  const known = solidColumns.get(clip);
+  if (known !== undefined) return known;
+  const { mask, maskLeft, maskWidth } = clip;
+  let from = 0;
+  while (from < maskWidth && (mask?.[maskWidth + from] ?? 0) < 1) from++;
+  let to = from;
+  while (to < maskWidth && (mask?.[maskWidth + to] ?? 0) >= 1) to++;
+  const columns = [maskLeft + from, maskLeft + to] as const;
+  solidColumns.set(clip, columns);
+  return columns;
+}
+
 export function emptyClip(): Clip {
   return {
     left: 0,

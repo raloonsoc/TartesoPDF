@@ -13,7 +13,7 @@ const GRAY_UNIT: u32 = 0x01_0101;
 
 #[link(wasm_import_module = "env")]
 unsafe extern "C" {
-    pub safe fn mask(left: i32, top: i32, right: i32, bottom: i32);
+    safe fn mask(left: i32, top: i32, right: i32, bottom: i32) -> i32;
 }
 
 pub struct Target {
@@ -25,6 +25,13 @@ pub struct Target {
     pub bottom: i32,
     pub stripes: Stripes,
     pub masked: bool,
+}
+
+impl Target {
+    #[inline(always)]
+    pub fn weighs(&self, left: i32, top: i32, right: i32, bottom: i32) -> bool {
+        self.masked && mask(left, top, right, bottom) != 0
+    }
 }
 
 pub struct Ink {
@@ -141,23 +148,20 @@ fn paint_line(
     gray: bool,
 ) {
     for (pixel, coverage) in pixels.iter_mut().zip(coverages) {
-        if coverage <= MIN_COVERAGE {
-            continue;
-        }
-        let alpha = coverage * ink.opacity;
-        if alpha >= FULL_COVERAGE {
-            *pixel = ink.color | OPAQUE;
-            continue;
-        }
-        let backdrop = *pixel;
-        if backdrop < LEAST_ALPHA {
-            *pixel = ink.color | (((alpha * MAX_CHANNEL + 0.5) as u32) << 24);
-            continue;
-        }
-        if backdrop < OPAQUE {
-            *pixel = ink.over_any(backdrop, coverage);
-            continue;
-        }
+        paint_pixel(pixel, coverage, ink, levels, gray);
+    }
+}
+
+#[inline(always)]
+fn paint_pixel(pixel: &mut u32, coverage: f32, ink: &Ink, levels: [f32; 3], gray: bool) {
+    if coverage <= MIN_COVERAGE {
+        return;
+    }
+    let alpha = coverage * ink.opacity;
+    let backdrop = *pixel;
+    *pixel = if alpha >= FULL_COVERAGE {
+        ink.color | OPAQUE
+    } else if backdrop >= OPAQUE {
         let mixed = |channel: usize| {
             let below = level(backdrop, channel);
             (below + (levels[channel] - below) * alpha + 0.5) as u32
@@ -167,8 +171,12 @@ fn paint_line(
         } else {
             mixed(0) | (mixed(1) << 8) | (mixed(2) << 16)
         };
-        *pixel = color | OPAQUE;
-    }
+        color | OPAQUE
+    } else if backdrop < LEAST_ALPHA {
+        ink.color | (((alpha * MAX_CHANNEL + 0.5) as u32) << 24)
+    } else {
+        ink.over_any(backdrop, coverage)
+    };
 }
 
 #[inline(always)]
@@ -217,8 +225,7 @@ pub fn paint(target: &Target, cells: &mut [f32], bounds: &Bounds, ink: &Ink) {
     let first = (top - bounds.top) as usize;
     let last = (bottom - bounds.top) as usize;
     let visible = &mut cells[first * bounds.stride..last * bounds.stride];
-    if target.masked {
-        mask(left, top, right, bottom);
+    if target.weighs(left, top, right, bottom) {
         weigh(visible, bounds.stride, from, to);
     }
     let origin = top as usize * target.width + left as usize;

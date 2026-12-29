@@ -33,19 +33,17 @@ pub fn paint(target: &Target, words: &mut [f32], color: u32, opacity: f32) {
         let count = (to - from) as usize;
         let start = row as usize * target.width + from as usize;
         let pixels = &mut surface[start..start + count];
-        if target.masked {
-            blend::mask(from, row, to, row + 1);
-        }
+        let masked = target.weighs(from, row, to, row + 1);
         if !constant {
             let skipped = (from - first) as usize;
             let coverages = &mut coverages[skipped..skipped + count];
-            if target.masked {
+            if masked {
                 for (coverage, weight) in coverages.iter_mut().zip(layout::mask(count)) {
                     *coverage *= weight;
                 }
             }
             blend::tint(pixels, coverages, &ink);
-        } else if target.masked {
+        } else if masked {
             let thinned = Ink::new(color, opacity * coverages[0]);
             blend::tint(pixels, layout::mask(count), &thinned);
         } else {

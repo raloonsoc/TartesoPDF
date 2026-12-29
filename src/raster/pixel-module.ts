@@ -1,5 +1,5 @@
 import { NORMAL_BLEND_CODE, separableModeCode } from './blend.ts';
-import { type Clip, maskRowStart } from './clip-region.ts';
+import { type Clip, isSolidInside, maskRowStart } from './clip-region.ts';
 import type { PaintOptions } from './composite.ts';
 import type { WorkCharge } from './kernel.ts';
 import type { Matrix, Path } from './path.ts';
@@ -204,10 +204,11 @@ function copyMask(
   top: number,
   right: number,
   bottom: number,
-): void {
+): boolean {
   const { clip, mask } = target;
   const source = clip?.mask;
-  if (clip === undefined || source === undefined) return;
+  if (clip === undefined || source === undefined) return false;
+  if (isSolidInside(clip, left, top, right, bottom)) return false;
   let index = 0;
   for (let row = top; row < bottom; row++) {
     const start = maskRowStart(clip, row);
@@ -218,6 +219,7 @@ function copyMask(
     }
     for (let column = left; column < right; column++) mask[index++] = source[start + column] ?? 0;
   }
+  return true;
 }
 
 function instantiate(target: PixelMemory): PixelOperations {
@@ -225,9 +227,8 @@ function instantiate(target: PixelMemory): PixelOperations {
   const { exports } = new WebAssembly.Instance(compiled, {
     env: {
       memory: target.memory,
-      mask: (left: number, top: number, right: number, bottom: number) => {
-        copyMask(target, left, top, right, bottom);
-      },
+      mask: (left: number, top: number, right: number, bottom: number) =>
+        copyMask(target, left, top, right, bottom) ? 1 : 0,
     },
   });
   return {

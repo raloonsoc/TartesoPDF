@@ -1,4 +1,4 @@
-use crate::blend::{Ink, OPAQUE, Target, mask};
+use crate::blend::{Ink, OPAQUE, Target};
 use crate::float::whole_below;
 use crate::layout;
 use crate::outline::{Matrix, Point};
@@ -155,6 +155,7 @@ fn area(points: &[Point]) -> f64 {
 
 struct Window<'target> {
     target: &'target Target,
+    masked: bool,
     left: i32,
     top: i32,
     right: i32,
@@ -164,8 +165,9 @@ struct Window<'target> {
 impl<'target> Window<'target> {
     #[inline(always)]
     fn around(target: &'target Target, column: i32, row: i32) -> Option<Self> {
-        let window = Self {
+        let mut window = Self {
             target,
+            masked: false,
             left: target.left.max(0).max(column),
             top: target.top.max(0).max(row),
             right: target
@@ -180,9 +182,7 @@ impl<'target> Window<'target> {
         if window.left >= window.right || window.top >= window.bottom {
             return None;
         }
-        if target.masked {
-            mask(window.left, window.top, window.right, window.bottom);
-        }
+        window.masked = target.weighs(window.left, window.top, window.right, window.bottom);
         Some(window)
     }
 
@@ -207,7 +207,7 @@ impl<'target> Window<'target> {
 
     #[inline(always)]
     fn weight(&self, column: i32, row: i32) -> f64 {
-        if !self.target.masked {
+        if !self.masked {
             return 1.0;
         }
         let stride = self.right - self.left;

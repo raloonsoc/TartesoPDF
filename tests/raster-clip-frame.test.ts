@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { intersectPathClip } from '../src/raster/clip.ts';
-import { type Clip, clipCoverageAt } from '../src/raster/clip-region.ts';
+import { type Clip, clipCoverageAt, isSolidInside } from '../src/raster/clip-region.ts';
 import { type Path, PathVerb } from '../src/raster/path.ts';
 import { drawImage } from '../src/raster/draw-image.ts';
 import { createPageSurface } from '../src/raster/surface.ts';
@@ -83,5 +83,14 @@ describe('recortes rectangulares con bordes a medio píxel', () => {
         expect(Math.abs(red - 255 * (1 - boxCoverage(OUTER, x, y)))).toBeLessThanOrEqual(1);
       }
     }
+  });
+
+  test('solo son macizos lejos de sus bordes a medio píxel', () => {
+    const clip = clipTo(undefined, box(OUTER));
+    expect(isSolidInside(clip, 3, 4, 30, 55)).toBe(true);
+    expect(isSolidInside(clip, 2, 4, 30, 55)).toBe(false);
+    expect(isSolidInside(clip, 3, 3, 30, 55)).toBe(false);
+    expect(isSolidInside(clip, 3, 4, 31, 55)).toBe(false);
+    expect(isSolidInside(clip, 3, 4, 30, 56)).toBe(false);
   });
 });
