@@ -1,7 +1,9 @@
+use crate::apart::Piece;
 use crate::contours::{Reach, Segment};
 use crate::direct::{MAX_ROWS, RING_ROWS, Row};
 use crate::image::Span;
 use crate::outline::Point;
+use crate::speck::{Contour, PIECE_SLOTS, Scratch};
 use core::arch::wasm32::v128;
 use core::slice;
 
@@ -26,6 +28,10 @@ const RING_ROW_WORDS: usize = 3 * size_of::<v128>() / size_of::<u32>() / RING_RO
 
 const REACHES_ADDRESS: usize = CELLS_ADDRESS + MAX_SEGMENTS * size_of::<Segment>();
 
+const CONTOURS_ADDRESS: usize = CELLS_ADDRESS + PIECE_SLOTS * size_of::<Piece>();
+
+const _: () = assert!(CONTOURS_ADDRESS.is_multiple_of(size_of::<f64>()));
+const _: () = assert!(CONTOURS_ADDRESS + MAX_VERBS * size_of::<Contour>() <= MASK_ADDRESS);
 const _: () = assert!(POINTS_ADDRESS.is_multiple_of(size_of::<Point>()));
 const _: () = assert!(CELLS_ADDRESS.is_multiple_of(size_of::<v128>()));
 const _: () = assert!(REACHES_ADDRESS + MAX_SEGMENTS * size_of::<Reach>() <= MASK_ADDRESS);
@@ -57,6 +63,15 @@ pub fn proof_lines() -> ProofLines {
         ProofLines {
             segments: slice::from_raw_parts_mut(CELLS_ADDRESS as *mut Segment, MAX_SEGMENTS),
             reaches: slice::from_raw_parts_mut(REACHES_ADDRESS as *mut Reach, MAX_SEGMENTS),
+        }
+    }
+}
+
+pub fn speck_scratch() -> Scratch<'static> {
+    unsafe {
+        Scratch {
+            pieces: slice::from_raw_parts_mut(CELLS_ADDRESS as *mut Piece, PIECE_SLOTS),
+            contours: slice::from_raw_parts_mut(CONTOURS_ADDRESS as *mut Contour, MAX_VERBS),
         }
     }
 }

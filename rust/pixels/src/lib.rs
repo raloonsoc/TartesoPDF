@@ -1,5 +1,6 @@
 #![no_std]
 
+mod apart;
 mod area;
 mod blend;
 mod contours;
@@ -16,8 +17,10 @@ mod paper;
 mod phases;
 mod row;
 mod runs;
+mod speck;
 mod stripes;
 mod tiny;
+mod window;
 
 use blend::{Ink, Target};
 use contours::Contours;
@@ -25,10 +28,15 @@ use covered::{Across, Down, Planes};
 use footprint::{Source, Step};
 use image::Line;
 use mix::Sources;
-use outline::Matrix;
+use outline::{Matrix, Point};
+use speck::{Corners, Measure, Speck};
 use stripes::Stripes;
 
 const REJECTED: i32 = -1;
+const UNSUITABLE: i32 = 0;
+const MEASURED: i32 = 1;
+const TOO_LARGE: i32 = 2;
+const SPECK_COORDINATES: usize = 6;
 const CELLS_PER_WORK_UNIT: usize = 16;
 const COLOR_BYTES: usize = 4;
 
@@ -138,6 +146,91 @@ pub extern "C" fn paint_tiny(
     };
     let matrix = Matrix { a, b, c, d, e, f };
     i32::from(tiny::paint(shape, &matrix, &target, color, opacity))
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn measure_speck(
+    verb_count: usize,
+    coordinate_count: usize,
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+) -> i32 {
+    let (e, f) = (0.0, 0.0);
+    let measured = speck::measure(
+        layout::verbs(verb_count),
+        layout::points(coordinate_count),
+        layout::speck_scratch(),
+        &Matrix { a, b, c, d, e, f },
+    );
+    match measured {
+        Measure::Unsuitable => UNSUITABLE,
+        Measure::TooLarge => TOO_LARGE,
+        Measure::Measured(speck) => {
+            let result = layout::points(SPECK_COORDINATES);
+            result[0] = speck.corners.min;
+            result[1] = speck.corners.max;
+            result[2] = Point {
+                x: speck.area,
+                y: 0.0,
+            };
+            MEASURED
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn paint_speck(
+    min_x: f64,
+    min_y: f64,
+    max_x: f64,
+    max_y: f64,
+    area: f64,
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+    e: f64,
+    f: f64,
+    color: u32,
+    opacity: f64,
+    width: usize,
+    height: usize,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    stripe_index: i32,
+    stripe_count: i32,
+    stripe_offset: i32,
+    masked: i32,
+) -> i32 {
+    let speck = Speck {
+        area,
+        corners: Corners {
+            min: Point { x: min_x, y: min_y },
+            max: Point { x: max_x, y: max_y },
+        },
+    };
+    let target = Target {
+        width,
+        height,
+        left,
+        top,
+        right,
+        bottom,
+        stripes: Stripes {
+            index: stripe_index,
+            count: stripe_count,
+            offset: stripe_offset,
+        },
+        masked: masked != 0,
+    };
+    let matrix = Matrix { a, b, c, d, e, f };
+    i32::from(speck::paint(&speck, &matrix, &target, color, opacity))
 }
 
 #[unsafe(no_mangle)]

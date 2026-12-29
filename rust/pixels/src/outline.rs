@@ -10,11 +10,11 @@ const MAX_CURVE_SEGMENTS: usize = 512;
 const MAX_POSITION: f64 = 1e6;
 const SPARE_COLUMNS: usize = 2;
 
-const MOVE: u8 = 0;
-const LINE: u8 = 1;
-const QUADRATIC: u8 = 2;
-const CUBIC: u8 = 3;
-const CLOSE: u8 = 4;
+pub const MOVE: u8 = 0;
+pub const LINE: u8 = 1;
+pub const QUADRATIC: u8 = 2;
+pub const CUBIC: u8 = 3;
+pub const CLOSE: u8 = 4;
 
 #[derive(Clone, Copy, PartialEq)]
 #[repr(C)]

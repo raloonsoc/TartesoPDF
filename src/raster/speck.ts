@@ -1,14 +1,29 @@
 import type { Clip } from './clip-region.ts';
 import type { PaintOptions } from './composite.ts';
 import type { Matrix, Path } from './path.ts';
+import {
+  blendsPlainly,
+  MAX_COORDINATES,
+  MAX_VERBS,
+  type PixelMemory,
+  pixelMemory,
+  pixelOperations,
+} from './pixel-module.ts';
+import { packWord } from './pixel-words.ts';
 import type { Color, Surface } from './surface.ts';
-import { cover } from './tiny.ts';
-import { measureSpeck, type SpeckArea } from './speck-area.ts';
 
-const MAX_EXTENT_PX = 1;
-const MAX_SPECK_VERBS = 4096;
+const UNSUITABLE = 0;
+const MEASURED = 1;
 
-const measures = new WeakMap<Path, SpeckArea | null>();
+type Speck = {
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+  readonly area: number;
+};
+
+const measures = new WeakMap<Path, Speck | null>();
 
 export function fillSpeck(
   surface: Surface,
@@ -18,31 +33,61 @@ export function fillSpeck(
   clip?: Clip,
   paint?: PaintOptions,
 ): boolean {
-  if (path.verbs.length > MAX_SPECK_VERBS) return false;
-  let measure = measures.get(path);
-  if (measure === undefined) {
-    measure = measureSpeck(path);
-    measures.set(path, measure);
-  }
-  if (measure === null) return false;
-  const { a, b, c, d, e, f } = matrix;
-  const { minX, minY, maxX, maxY } = measure;
-  const left = e + Math.min(a * minX, a * maxX) + Math.min(c * minY, c * maxY);
-  const right = e + Math.max(a * minX, a * maxX) + Math.max(c * minY, c * maxY);
-  const top = f + Math.min(b * minX, b * maxX) + Math.min(d * minY, d * maxY);
-  const bottom = f + Math.max(b * minX, b * maxX) + Math.max(d * minY, d * maxY);
-  const width = right - left;
-  const height = bottom - top;
-  if (!(width <= MAX_EXTENT_PX && height <= MAX_EXTENT_PX)) return false;
-  const ink = measure.area * Math.abs(a * d - b * c);
-  if (!(ink > 0)) return true;
-  const column = Math.floor(left);
-  const row = Math.floor(top);
-  const nearX = width > 0 ? Math.min(1, (column + 1 - left) / width) : 1;
-  const nearY = height > 0 ? Math.min(1, (row + 1 - top) / height) : 1;
-  cover(surface, column, row, ink * nearX * nearY, color, clip, paint);
-  cover(surface, column + 1, row, ink * (1 - nearX) * nearY, color, clip, paint);
-  cover(surface, column, row + 1, ink * nearX * (1 - nearY), color, clip, paint);
-  cover(surface, column + 1, row + 1, ink * (1 - nearX) * (1 - nearY), color, clip, paint);
-  return true;
+  if (!blendsPlainly(paint)) return false;
+  const target = pixelMemory(surface);
+  if (target === undefined) return false;
+  const known = measures.get(path);
+  const speck = known === undefined ? measureSpeck(target, path, matrix) : known;
+  if (speck === undefined || speck === null) return false;
+  if (speck.area === 0) return true;
+  const { width, height, stripes } = surface;
+  target.clip = clip;
+  const painted = pixelOperations(target).paintSpeck(
+    speck.minX,
+    speck.minY,
+    speck.maxX,
+    speck.maxY,
+    speck.area,
+    matrix.a,
+    matrix.b,
+    matrix.c,
+    matrix.d,
+    matrix.e,
+    matrix.f,
+    packWord(color.red, color.green, color.blue, 0),
+    paint?.opacity ?? 1,
+    width,
+    height,
+    clip?.left ?? 0,
+    clip?.top ?? 0,
+    clip?.right ?? width,
+    clip?.bottom ?? height,
+    stripes?.index ?? 0,
+    stripes?.count ?? 1,
+    stripes?.offset ?? 0,
+    clip?.mask === undefined ? 0 : 1,
+  );
+  target.clip = undefined;
+  return painted === 1;
+}
+
+function measureSpeck(target: PixelMemory, path: Path, matrix: Matrix): Speck | undefined {
+  const { verbs, points } = path;
+  if (verbs.length > MAX_VERBS || points.length > MAX_COORDINATES) return undefined;
+  target.verbs.set(verbs);
+  target.points.set(points);
+  const { a, b, c, d } = matrix;
+  const outcome = pixelOperations(target).measureSpeck(verbs.length, points.length, a, b, c, d);
+  if (outcome === UNSUITABLE) measures.set(path, null);
+  if (outcome !== MEASURED) return undefined;
+  const result = target.points;
+  const speck = {
+    minX: result[0] ?? 0,
+    minY: result[1] ?? 0,
+    maxX: result[2] ?? 0,
+    maxY: result[3] ?? 0,
+    area: result[4] ?? 0,
+  };
+  measures.set(path, speck);
+  return speck;
 }

@@ -23,7 +23,7 @@ const AREAS = {
     'paper',
   ],
   aplanado: ['flatten', 'path', 'simplify'],
-  'formas diminutas': ['tiny', 'speck', 'speck-area', 'thin-stroke'],
+  'formas diminutas': ['tiny', 'speck', 'thin-stroke'],
   'trazos y guiones': [
     'stroke',
     'dash',

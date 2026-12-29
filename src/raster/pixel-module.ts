@@ -10,8 +10,8 @@ import type { Color, Surface } from './surface.ts';
 
 const PAGE_BYTES = 65536;
 const VERBS_ADDRESS = 128 * 1024;
-const MAX_VERBS = 1024;
-const MAX_COORDINATES = MAX_VERBS * 6;
+export const MAX_VERBS = 1024;
+export const MAX_COORDINATES = MAX_VERBS * 6;
 const POINTS_ADDRESS = VERBS_ADDRESS + MAX_VERBS;
 const CELLS_ADDRESS = POINTS_ADDRESS + MAX_COORDINATES * Float64Array.BYTES_PER_ELEMENT;
 const MASK_ADDRESS = 448 * 1024;
@@ -32,6 +32,8 @@ export type PixelOperations = {
   readonly accumulate: Operation;
   readonly blend: Operation;
   readonly paintTiny: Operation;
+  readonly measureSpeck: Operation;
+  readonly paintSpeck: Operation;
   readonly tint: Operation;
   readonly paintRuns: Operation;
   readonly measureMask: Operation;
@@ -242,6 +244,8 @@ function instantiate(target: PixelMemory): PixelOperations {
     accumulate: operation(exports, 'accumulate'),
     blend: operation(exports, 'blend'),
     paintTiny: operation(exports, 'paint_tiny'),
+    measureSpeck: operation(exports, 'measure_speck'),
+    paintSpeck: operation(exports, 'paint_speck'),
     tint: operation(exports, 'tint'),
     paintRuns: operation(exports, 'paint_runs'),
     measureMask: operation(exports, 'measure_mask'),
