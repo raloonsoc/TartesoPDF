@@ -20,6 +20,7 @@ El fichero se lee en el navegador, se manda por HTTP al servidor local y se abre
 - **Páginas:** las flechas de la barra, o las teclas de flecha izquierda y derecha, cambian de página. También puedes escribir el número en la barra y pulsar `Intro`.
 - **Zoom:** el porcentaje de la barra abre un menú con los ajustes a la anchura y a la página completa y varios tamaños fijos. Los ajustes se mantienen al cambiar el tamaño de la ventana o plegar el panel. También valen `Ctrl` o `Cmd` con `+`, `-` y `0`.
 - **Tono del papel:** el botón del círculo muestra las páginas en blanco, piedra o noche. Es solo una capa del visor: no cambia el dibujo ni lo que copias, y vuelve a blanco al recargar.
+- **Pantalla completa:** el botón de las cuatro esquinas o la tecla `F` dejan solo las páginas. La barra aparece al acercar el ratón al borde superior o al llegar a ella con el tabulador, y `Ctrl+F` o `Cmd+F` sigue abriendo el panel para buscar. Se sale con `F` o `Escape`, y el panel vuelve si estaba abierto. El botón no aparece en los navegadores que no admiten este modo.
 - **Copiar:** arrastra sobre el texto y pulsa **Copiar**, `Ctrl+C` o `Cmd+C`.
 - **Tema:** sigue el modo claro u oscuro del sistema.
 

@@ -1,0 +1,46 @@
+#fullscreen-toggle[aria-pressed="true"] {
+  background: var(--visor-hover);
+}
+
+.is-fullscreen .reading {
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.is-fullscreen .rail {
+  display: none;
+}
+
+.is-fullscreen .toolbar {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 56px;
+  background: var(--visor-stage);
+  translate: 0 -100%;
+  transition: translate var(--visor-medium) var(--visor-ease) var(--visor-slow);
+}
+
+.is-fullscreen .toolbar::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto;
+  height: 16px;
+}
+
+.is-fullscreen
+  .toolbar:is(:hover, :has(:focus-visible), :has([aria-haspopup][aria-expanded="true"])) {
+  translate: 0 0;
+  transition-delay: 0ms;
+}
+
+@media (max-width: 860px) {
+  .is-fullscreen .toolbar {
+    height: 112px;
+    padding-bottom: 56px;
+  }
+
+  .is-fullscreen .toolbar-controls .menu {
+    top: calc(100% + 8px);
+    bottom: auto;
+  }
+}

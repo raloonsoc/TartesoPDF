@@ -26,6 +26,8 @@ export function fakeEvent(values: Partial<ViewerEvent> = {}): ViewerEvent {
     ctrlKey: false,
     metaKey: false,
     shiftKey: false,
+    altKey: false,
+    repeat: false,
     key: '',
     deltaY: 0,
     deltaMode: 0,
@@ -125,6 +127,7 @@ export class FakeElement extends FakeListeners implements ViewerElement {
   }
   setPointerCapture(): void {}
   releasePointerCapture(): void {}
+  async requestFullscreen(): Promise<void> {}
 }
 
 export type FakePage = FakeListeners & {

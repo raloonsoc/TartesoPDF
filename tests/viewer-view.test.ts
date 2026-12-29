@@ -130,6 +130,57 @@ describe('ajuste de la página en el visor', () => {
     });
   });
 
+  test('al cambiar el tamaño de la zona de lectura no se mueve el principio de la página', () => {
+    withFakePage(() => {
+      const { view, stage } = openedView(1008, 736);
+      view.fitWidth();
+      const distanceToPage = (page: number): number =>
+        (view.getPageMetrics(page)?.top ?? Number.NaN) - stage.scrollTop;
+      for (const page of [0, 3]) {
+        view.scrollToPage(page);
+        const before = distanceToPage(page);
+        stage.clientWidth = 1304;
+        stage.clientHeight = 800;
+        view.resize();
+        expect(distanceToPage(page)).toBeCloseTo(before);
+        stage.clientWidth = 1008;
+        stage.clientHeight = 736;
+        view.resize();
+        expect(distanceToPage(page)).toBeCloseTo(before);
+      }
+    });
+  });
+
+  test('al estrechar y ensanchar la lectura sigue indicando la página a la que se saltó', () => {
+    withFakePage(() => {
+      const { view, stage } = openedView(1304, 800);
+      view.fitWidth();
+      for (let page = 0; page < PAGE_COUNT - 1; page += 1) {
+        view.scrollToPage(page);
+        const before = (view.getPageMetrics(page)?.top ?? Number.NaN) - stage.scrollTop;
+        for (const width of [1008, 390, 1304]) {
+          stage.clientWidth = width;
+          view.resize();
+          expect(view.getCurrentPage()).toBe(page);
+          const after = (view.getPageMetrics(page)?.top ?? Number.NaN) - stage.scrollTop;
+          expect(after).toBeCloseTo(before);
+        }
+      }
+    });
+  });
+
+  test('no salta de página si el cambio de tamaño llega con el hueco entre dos páginas arriba', () => {
+    withFakePage(() => {
+      const { view, stage } = openedView(1008, 736);
+      view.fitWidth();
+      stage.scrollTop = (view.getPageMetrics(4)?.top ?? Number.NaN) - 36;
+      stage.clientWidth = 1304;
+      view.resize();
+      const distance = (view.getPageMetrics(4)?.top ?? Number.NaN) - stage.scrollTop;
+      expect(distance).toBeCloseTo(36);
+    });
+  });
+
   test('elegir un tamaño fijo igual al actual desactiva el ajuste', () => {
     withFakePage(() => {
       const { view, stage } = openedView(FULL_WIDTH_ZOOM_AT_ONE, 736);
@@ -163,6 +214,7 @@ describe('soltar un PDF en el visor', () => {
           zoomBy: ignore,
           resetZoom: ignore,
           changePage: ignore,
+          toggleFullscreen: ignore,
           scroll: ignore,
           resize: ignore,
         },
@@ -191,6 +243,8 @@ describe('soltar un PDF en el visor', () => {
         ctrlKey: false,
         metaKey: false,
         shiftKey: false,
+        altKey: false,
+        repeat: false,
         key: '',
         deltaY: 0,
         deltaMode: 0,

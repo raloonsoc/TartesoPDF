@@ -11,6 +11,7 @@ export type ViewerInputActions = {
   zoomBy(factor: number, anchor?: { readonly clientX: number; readonly clientY: number }): void;
   resetZoom(): void;
   changePage(delta: number): void;
+  toggleFullscreen(): void;
   scroll(): void;
   resize(): void;
 };
@@ -91,6 +92,10 @@ export function bindViewerInput(elements: ViewerInputElements, actions: ViewerIn
     if (command && event.key === '0') {
       event.preventDefault();
       actions.resetZoom();
+      return;
+    }
+    if (event.key.toLowerCase() === 'f' && !command && !event.altKey && !event.repeat) {
+      actions.toggleFullscreen();
       return;
     }
     if (event.key === 'ArrowLeft') actions.changePage(-1);

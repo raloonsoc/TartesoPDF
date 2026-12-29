@@ -57,6 +57,7 @@ El comando imprime una dirección `http://127.0.0.1:<puerto>/#token=…`. Ábrel
 - **Selección y copia** del texto en orden de lectura, también en páginas con columnas.
 - **Miniaturas e índice** en un panel lateral plegable, y un carril con los capítulos y los resultados de la búsqueda.
 - **Tono del papel** blanco, piedra o noche.
+- **Pantalla completa** con la tecla `F`, que deja solo las páginas.
 - **Enlaces** internos y web; los enlaces web piden confirmación antes de abrirse.
 
 Admite documentos de hasta 64 MiB y 10.000 páginas. El resto de límites y su funcionamiento están en [`docs/visor.md`](docs/visor.md).

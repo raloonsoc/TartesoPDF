@@ -4,6 +4,7 @@ import { createDocumentOpener, validateUploadFile } from './document-open.ts';
 import { DocumentSession } from './document-session.ts';
 import { DocumentView } from './document-view.ts';
 import { isAbortError, messageOf, needElement } from './dom.ts';
+import { bindFullscreen } from './fullscreen.ts';
 import { createDestinationNavigator } from './link-destination.ts';
 import type { LinkDestination } from './links-model.ts';
 import { createPageControl } from './page-control.ts';
@@ -90,6 +91,11 @@ export function startApp(api: ViewerApi): Viewer {
     results: needElement('search-results'),
   });
   const notify = createToast(needElement('toast'));
+  const toggleFullscreen = bindFullscreen(
+    { button: needElement('fullscreen-toggle'), reader, stage },
+    panel,
+    { resize: () => view.resize(), notify },
+  );
 
   const replaceDocument = createDocumentOpener(api);
   let generation = 0;
@@ -263,6 +269,9 @@ export function startApp(api: ViewerApi): Viewer {
         const target = view.getCurrentPage() + delta;
         if (target < 0 || target >= documentInfo.pageCount) return;
         view.scrollToPage(target);
+      },
+      toggleFullscreen() {
+        if (view.getDocument() !== undefined) void toggleFullscreen();
       },
       scroll() {
         view.refreshVisible();
