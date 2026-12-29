@@ -66,7 +66,7 @@ export class ObjectParser {
           this.lexer.tokenStartsWithDigit &&
           this.lexer.tryReadUnsignedInteger() !== undefined &&
           this.lexer.consumeKeyword('obj');
-    if (found) this.lexer.position = start;
+    if (found) this.lexer.rewind(start);
     return found;
   }
 
@@ -112,7 +112,7 @@ export class ObjectParser {
     if (generation !== undefined && this.lexer.consumeKeyword('R')) {
       return { kind: 'reference', objectNumber: value, generation };
     }
-    this.lexer.position = position;
+    this.lexer.rewind(position);
     return value;
   }
 

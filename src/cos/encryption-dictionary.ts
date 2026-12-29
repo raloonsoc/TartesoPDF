@@ -18,9 +18,10 @@ import {
   requireString,
   resolveEntry,
 } from './encryption-values.ts';
+import type { FileBytes } from './file-bytes.ts';
 import type { PdfDictionary, PdfObject } from './objects.ts';
 import { PdfError, PdfOffsetError, PdfPasswordError } from './pdf-error.ts';
-import type { XrefLookup } from './xref-section.ts';
+import type { XrefLookup } from './xref-entries.ts';
 
 const FIRST_CRYPT_FILTER_REVISION = 4;
 const EMPTY_PASSWORD = new Uint8Array();
@@ -62,14 +63,14 @@ export type OpenedStandardSecurity = {
 };
 
 export function openStandardSecurity(
-  bytes: Uint8Array,
+  file: FileBytes,
   entries: XrefLookup,
   trailer: PdfDictionary,
 ): OpenedStandardSecurity | undefined {
-  const raw = readEncryptionDictionary(bytes, entries, trailer);
+  const raw = readEncryptionDictionary(file, entries, trailer);
   if (raw === undefined) return undefined;
   const { dictionary, objectNumber } = raw;
-  const resolve = createEncryptionResolver(bytes, entries);
+  const resolve = createEncryptionResolver(file, entries);
   const handlerName = requireName(dictionary, 'Filter', 'el diccionario de cifrado', resolve);
   if (handlerName !== 'Standard') {
     throw new PdfError(`Manejador de seguridad no admitido: /${handlerName}`);
@@ -137,7 +138,7 @@ export function passwordRequiredError(): PdfPasswordError {
 }
 
 function readEncryptionDictionary(
-  bytes: Uint8Array,
+  file: FileBytes,
   entries: XrefLookup,
   trailer: PdfDictionary,
 ): { dictionary: PdfDictionary; objectNumber: number | undefined } | undefined {
@@ -154,7 +155,7 @@ function readEncryptionDictionary(
   }
   let dictionary: PdfObject;
   try {
-    dictionary = readRawIndirectObject(bytes, entries, value);
+    dictionary = readRawIndirectObject(file, entries, value);
   } catch (error) {
     if (error instanceof PdfOffsetError) {
       throw new PdfOffsetError('Diccionario de cifrado inválido', undefined, { cause: error });

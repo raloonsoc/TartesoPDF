@@ -2,6 +2,7 @@ import { availableParallelism, totalmem } from 'node:os';
 import type { CompiledKernels } from '../content/calculator-kernel-cache.ts';
 import type { PageLimits } from '../cos/budget.ts';
 import type { DocumentLimits } from '../cos/document.ts';
+import type { FileBytes } from '../cos/file-bytes.ts';
 import { type PageReport, sharedNow } from './page-job.ts';
 import { planWorkers, residentCeiling } from './worker-plan.ts';
 import { drawWithTeam, type TeamOptions } from './worker-team.ts';
@@ -19,7 +20,7 @@ export type ParallelOptions = TeamOptions & {
 };
 
 export type SharedPage = {
-  readonly bytes: Uint8Array;
+  readonly file: FileBytes;
   readonly pageIndex: number;
   readonly longSidePixels: number;
   readonly width: number;
@@ -81,7 +82,7 @@ function drawWithWorkers(page: SharedPage, options: ParallelOptions): SharedResu
 }
 
 function workerCount(page: SharedPage, options: ParallelOptions, maxResidentBytes: number): number {
-  if (page.bytes.length > MAX_SHARED_DOCUMENT_BYTES) return 0;
+  if (page.file.length > MAX_SHARED_DOCUMENT_BYTES) return 0;
   return planWorkers({
     cores: availableParallelism(),
     residentBytes: process.memoryUsage.rss(),

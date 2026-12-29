@@ -128,8 +128,8 @@ function collect(team: Team): SharedResult | undefined {
 
 function startTeam(page: SharedPage, plan: TeamPlan, options: TeamOptions): Team | undefined {
   const { count } = plan;
-  const bytes = new Uint8Array(new SharedArrayBuffer(page.bytes.length));
-  bytes.set(page.bytes);
+  const bytes = new Uint8Array(new SharedArrayBuffer(page.file.length));
+  bytes.set(page.file.all());
   const status = new SharedArrayBuffer(statusBytes(count));
   const sharedPixels = new SharedArrayBuffer(page.width * page.height * CHANNELS);
   const report = new SharedArrayBuffer(REPORT_BYTES);

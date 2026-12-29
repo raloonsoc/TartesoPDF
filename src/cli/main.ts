@@ -1,4 +1,4 @@
-import { readFileSync, writeSync } from 'node:fs';
+import { writeSync } from 'node:fs';
 import manifest from '../../package.json';
 import {
   DocumentError,
@@ -6,6 +6,7 @@ import {
   openDocument,
   PageError,
 } from '../render/open-document.ts';
+import { type DocumentFile, readDocumentFile } from './document-file.ts';
 import type { RenderPageResult } from '../render/render-page.ts';
 import { parseArguments, type RenderRequest, UsageError } from './arguments.ts';
 import { pageDeadline } from './page-deadline.ts';
@@ -29,7 +30,7 @@ type OpenOutcome =
   | { readonly kind: 'failed'; readonly message: string };
 
 type ReadOutcome =
-  | { readonly kind: 'ok'; readonly bytes: Uint8Array }
+  | { readonly kind: 'ok'; readonly content: DocumentFile }
   | { readonly kind: 'failed'; readonly code: string };
 
 function emit(event: ArenaEvent): void {
@@ -123,7 +124,7 @@ function openRequest(request: RenderRequest): OpenOutcome {
     return { kind: 'failed', message: `no se puede leer el fichero (${read.code})` };
   }
   try {
-    const document = openDocument(read.bytes);
+    const document = openDocument(read.content);
     return {
       kind: 'opened',
       seconds: (performance.now() - start) / MILLISECONDS_PER_SECOND,
@@ -137,7 +138,7 @@ function openRequest(request: RenderRequest): OpenOutcome {
 
 function readFile(file: string): ReadOutcome {
   try {
-    return { kind: 'ok', bytes: readFileSync(file) };
+    return { kind: 'ok', content: readDocumentFile(file) };
   } catch (error) {
     if (isSystemError(error)) return { kind: 'failed', code: error.code };
     throw error;

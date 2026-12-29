@@ -1,16 +1,18 @@
+import type { FileBytes } from './file-bytes.ts';
 import { isWhitespace, Lexer } from './lexer.ts';
 import type { PdfDictionary, PdfObject } from './objects.ts';
 import { PdfError, PdfUnrecoverableError } from './pdf-error.ts';
 import { XrefEntries } from './xref-entries.ts';
 import { type XrefEntry, XrefEntryBudget } from './xref-section.ts';
 import { readXrefStream } from './xref-stream.ts';
-import { readXrefTable } from './xref-table.ts';
+import { readXrefTable, type XrefSection } from './xref-table.ts';
 
 const STARTXREF_SEARCH_BYTES = 1024;
 const MAX_XREF_SECTIONS = 1024;
+const XREF_WINDOWS = 64;
 
 export function readXref(
-  bytes: Uint8Array,
+  file: FileBytes,
   checkDeadline: () => void = () => {},
 ): {
   entries: XrefEntries;
@@ -19,18 +21,14 @@ export function readXref(
   const visited = new Set<number>();
   let entries: XrefEntries | undefined;
   const budget = new XrefEntryBudget(undefined, checkDeadline);
-  let offset: number | undefined = findStartXref(bytes);
+  let offset: number | undefined = findStartXref(file);
   let trailer: PdfDictionary | undefined;
   let sectionCount = 0;
 
   while (offset !== undefined && !visited.has(offset)) {
     sectionCount = nextSection(sectionCount);
     visited.add(offset);
-    const lexer = new Lexer(bytes, offset);
-    const isTable = lexer.consumeKeywordAtPosition('xref');
-    const section = isTable
-      ? readXrefTable(bytes, lexer, budget)
-      : readXrefStream(bytes, lexer, budget);
+    const { section, isTable } = readSection(file, offset, budget);
     trailer ??= section.trailer;
     const supplemental = isTable ? section.trailer.entries.get('XRefStm') : undefined;
     if (supplemental === undefined && entries === undefined) {
@@ -41,14 +39,14 @@ export function readXref(
     } else {
       entries ??= new XrefEntries();
       sectionCount = nextSection(sectionCount);
-      const supplementOffset = readOffset(supplemental, bytes.length, '/XRefStm');
-      const stream = readXrefStream(bytes, new Lexer(bytes, supplementOffset), budget);
+      const supplementOffset = readOffset(supplemental, file.length, '/XRefStm');
+      const stream = readXrefStream(file, supplementOffset, budget);
       mergeEntries(entries, section.entries, budget, 'offset');
       mergeEntries(entries, stream.entries, budget);
       mergeEntries(entries, section.entries, budget, 'free');
     }
     const previous = section.trailer.entries.get('Prev');
-    offset = previous === undefined ? undefined : readOffset(previous, bytes.length, '/Prev');
+    offset = previous === undefined ? undefined : readOffset(previous, file.length, '/Prev');
   }
 
   if (trailer === undefined || entries === undefined)
@@ -56,9 +54,30 @@ export function readXref(
   return { entries, trailer };
 }
 
-function findStartXref(bytes: Uint8Array): number {
+function readSection(
+  file: FileBytes,
+  offset: number,
+  budget: XrefEntryBudget,
+): { section: XrefSection; isTable: boolean } {
+  const before = budget.remainingEntries;
+  const table = file.parseAt(
+    offset,
+    (lexer) => {
+      budget.remainingEntries = before;
+      return lexer.consumeKeywordAtPosition('xref')
+        ? readXrefTable(file, lexer, budget)
+        : undefined;
+    },
+    XREF_WINDOWS,
+  );
+  if (table !== undefined) return { section: table, isTable: true };
+  return { section: readXrefStream(file, offset, budget), isTable: false };
+}
+
+function findStartXref(file: FileBytes): number {
   const keyword = 'startxref';
-  const start = Math.max(0, bytes.length - STARTXREF_SEARCH_BYTES);
+  const start = Math.max(0, file.length - STARTXREF_SEARCH_BYTES);
+  const bytes = file.upTo(start - 1, file.length);
   for (let offset = bytes.length - keyword.length; offset >= start; offset -= 1) {
     const previous = bytes[offset - 1];
     if (previous !== undefined && !isWhitespace(previous)) continue;

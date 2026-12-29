@@ -1,6 +1,8 @@
 import { PdfUnrecoverableError } from './pdf-error.ts';
 import { MAX_OBJECT_NUMBER, type XrefEntry } from './xref-section.ts';
 
+export type XrefLookup = XrefEntries | ReadonlyMap<number, XrefEntry>;
+
 const PAGE_ENTRIES = 256;
 
 const ABSENT = 0;
@@ -36,16 +38,38 @@ export class XrefEntries {
   }
 
   set(number: number, entry: XrefEntry): void {
-    const page = this.pageFor(number);
-    const slot = number % PAGE_ENTRIES;
-    if (entry.kind === 'free') {
-      page.kinds[slot] = FREE;
-      return;
+    if (entry.kind === 'free') this.setFree(number);
+    else if (entry.kind === 'offset') this.setOffset(number, entry.offset, entry.generation);
+    else this.setCompressed(number, entry.streamNumber, entry.index);
+  }
+
+  setFree(number: number): void {
+    this.pageFor(number).kinds[number % PAGE_ENTRIES] = FREE;
+  }
+
+  setOffset(number: number, offset: number, generation: number): void {
+    this.write(number, OFFSET, offset, generation);
+  }
+
+  setCompressed(number: number, streamNumber: number, index: number): void {
+    this.write(number, COMPRESSED, streamNumber, index);
+  }
+
+  offsets(): Float64Array {
+    let count = 0;
+    for (const page of this.pages) {
+      if (page !== undefined) count += countKind(page.kinds, OFFSET);
     }
-    const isOffset = entry.kind === 'offset';
-    page.kinds[slot] = isOffset ? OFFSET : COMPRESSED;
-    page.first[slot] = isOffset ? entry.offset : entry.streamNumber;
-    page.second[slot] = isOffset ? entry.generation : entry.index;
+    const offsets = new Float64Array(count);
+    let index = 0;
+    for (const page of this.pages) {
+      if (page === undefined) continue;
+      const { kinds, first } = page;
+      for (let slot = 0; slot < PAGE_ENTRIES; slot += 1) {
+        if (kinds[slot] === OFFSET) offsets[index++] = first[slot] ?? 0;
+      }
+    }
+    return offsets;
   }
 
   *entries(): Generator<[number, XrefEntry]> {
@@ -60,8 +84,12 @@ export class XrefEntries {
     }
   }
 
-  *values(): Generator<XrefEntry> {
-    for (const [, entry] of this.entries()) yield entry;
+  private write(number: number, kind: number, first: number, second: number): void {
+    const page = this.pageFor(number);
+    const slot = number % PAGE_ENTRIES;
+    page.kinds[slot] = kind;
+    page.first[slot] = first;
+    page.second[slot] = second;
   }
 
   private pageFor(number: number): EntryPage {
@@ -79,4 +107,24 @@ export class XrefEntries {
     this.pages[index] = page;
     return page;
   }
+}
+
+export function sortedOffsets(entries: XrefLookup): Float64Array {
+  return (entries instanceof XrefEntries ? entries.offsets() : listOffsets(entries)).sort();
+}
+
+function listOffsets(entries: ReadonlyMap<number, XrefEntry>): Float64Array {
+  const offsets: number[] = [];
+  for (const entry of entries.values()) {
+    if (entry.kind === 'offset') offsets.push(entry.offset);
+  }
+  return Float64Array.from(offsets);
+}
+
+function countKind(kinds: Uint8Array, wanted: number): number {
+  let count = 0;
+  for (let slot = 0; slot < kinds.length; slot += 1) {
+    if (kinds[slot] === wanted) count += 1;
+  }
+  return count;
 }

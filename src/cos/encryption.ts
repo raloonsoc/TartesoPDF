@@ -10,11 +10,12 @@ import {
   openStandardSecurity,
   passwordRequiredError,
 } from './encryption-dictionary.ts';
+import type { FileBytes } from './file-bytes.ts';
 import type { PdfDictionary, PdfObject } from './objects.ts';
 import { PdfError, PdfUnrecoverableError } from './pdf-error.ts';
 import { MAX_DECODED_STREAM_BYTES } from './stream-data.ts';
 import { MAX_FILTERS } from './stream-decoder.ts';
-import type { XrefLookup } from './xref-section.ts';
+import type { XrefLookup } from './xref-entries.ts';
 
 const AES_STREAM_OVERHEAD_BYTES = 2 * AES_BLOCK_BYTES;
 
@@ -35,11 +36,11 @@ export type OpenedEncryption = {
 };
 
 export function openDocumentEncryption(
-  bytes: Uint8Array,
+  file: FileBytes,
   entries: XrefLookup,
   trailer: PdfDictionary,
 ): OpenedEncryption | undefined {
-  const opened = openStandardSecurity(bytes, entries, trailer);
+  const opened = openStandardSecurity(file, entries, trailer);
   if (opened === undefined) return undefined;
   return {
     handler: createHandler(opened.config, opened.fileKey),

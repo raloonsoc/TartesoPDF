@@ -12,6 +12,7 @@ import {
   stateSlot,
   statusBytes,
 } from '../src/render/page-job.ts';
+import { FileBytes } from '../src/cos/file-bytes.ts';
 import { type OpenOptions, openDocument } from '../src/render/open-document.ts';
 import { shareDrawing } from '../src/render/shared-drawing.ts';
 import { planWorkers, residentCeiling } from '../src/render/worker-plan.ts';
@@ -214,7 +215,7 @@ describe('dibujo repartido entre varios núcleos', () => {
     const remainingMilliseconds = mock(() => 0);
     const shared = shareDrawing(
       {
-        bytes: ALL_FEATURES_PDF,
+        file: FileBytes.whole(ALL_FEATURES_PDF),
         pageIndex: 0,
         longSidePixels: SIDE,
         width: SIDE,

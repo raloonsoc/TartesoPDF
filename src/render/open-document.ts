@@ -5,6 +5,7 @@ import type { PageLink, PageLinksResult } from '../content/page-links.ts';
 import { type PageText, readPageText } from '../content/page-text.ts';
 import { BudgetExhaustedError, PageBudget, type PageLimits } from '../cos/budget.ts';
 import { CosDocument, type DocumentLimits } from '../cos/document.ts';
+import { FileBytes, type FileReader } from '../cos/file-bytes.ts';
 import { type Page, type PageTree, readPageTree } from '../cos/page-tree.ts';
 import { PdfError, PdfOffsetError } from '../cos/pdf-error.ts';
 import { RasterError } from '../raster/raster-error.ts';
@@ -36,16 +37,16 @@ export class PageError extends Error {
 }
 
 export function readDocument(
-  bytes: Uint8Array,
+  file: Uint8Array | FileBytes,
   options: DocumentLimits,
 ): { readonly document: CosDocument; readonly pages: PageTree } {
   try {
-    const document = CosDocument.open(bytes, options);
+    const document = CosDocument.open(file, options);
     try {
       return { document, pages: readPageTree(document) };
     } catch (error) {
       if (!(error instanceof PdfOffsetError)) throw error;
-      const rebuilt = CosDocument.openRebuilt(bytes, options, document.checkOpenDeadline);
+      const rebuilt = CosDocument.openRebuilt(file, options, document.checkOpenDeadline);
       if (rebuilt === undefined) throw error;
       return { document: rebuilt, pages: readPageTree(rebuilt) };
     }
@@ -55,9 +56,14 @@ export function readDocument(
   }
 }
 
-export function openDocument(bytes: Uint8Array, options: OpenOptions = {}): OpenedDocument {
-  const { document, pages } = readDocument(bytes, options);
-  const source: Source = { bytes, document, pages, options };
+export function openDocument(
+  content: Uint8Array | FileReader,
+  options: OpenOptions = {},
+): OpenedDocument {
+  const file =
+    content instanceof Uint8Array ? FileBytes.whole(content) : FileBytes.onDemand(content);
+  const { document, pages } = readDocument(file, options);
+  const source: Source = { file, document, pages, options };
   let fonts = createFontCache(document);
   const navigation = createDocumentNavigation(document, pages);
   return {
@@ -85,7 +91,7 @@ export function openDocument(bytes: Uint8Array, options: OpenOptions = {}): Open
 }
 
 type Source = {
-  readonly bytes: Uint8Array;
+  readonly file: FileBytes;
   readonly document: CosDocument;
   readonly pages: PageTree;
   readonly options: OpenOptions;
@@ -131,7 +137,7 @@ type DrawnPage = {
 };
 
 function renderIndexedPage(
-  { bytes, document, pages, options }: Source,
+  { file, document, pages, options }: Source,
   index: number,
   longSidePixels: number,
   fonts: FontCache,
@@ -165,7 +171,7 @@ function renderIndexedPage(
     if (options.parallel !== false && canShare(options)) {
       shared = shareDrawing(
         {
-          bytes,
+          file,
           pageIndex: index,
           longSidePixels,
           width: geometry.widthPixels,

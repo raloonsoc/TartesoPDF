@@ -1,8 +1,8 @@
-import { Lexer } from './lexer.ts';
+import type { FileBytes } from './file-bytes.ts';
 import { ObjectParser } from './object-parser.ts';
 import type { PdfObject, PdfReference } from './objects.ts';
 import { PdfError, PdfOffsetError } from './pdf-error.ts';
-import type { XrefLookup } from './xref-section.ts';
+import type { XrefLookup } from './xref-entries.ts';
 
 const MAX_ENCRYPTION_REFERENCES = 64;
 const MAX_ENCRYPTION_REFERENCE_CHAIN = 16;
@@ -10,7 +10,7 @@ const MAX_ENCRYPTION_REFERENCE_CHAIN = 16;
 export type EncryptionResolver = (object: PdfObject) => PdfObject;
 
 export function readRawIndirectObject(
-  bytes: Uint8Array,
+  file: FileBytes,
   entries: XrefLookup,
   reference: PdfReference,
 ): PdfObject {
@@ -29,13 +29,14 @@ export function readRawIndirectObject(
       'Entrada xref inválida para una referencia del diccionario de cifrado',
     );
   }
-  if (entry.offset < 0 || entry.offset >= bytes.length) {
+  if (entry.offset < 0 || entry.offset >= file.length) {
     throw new PdfOffsetError('Referencia del diccionario de cifrado fuera del fichero');
   }
   let parsed: { objectNumber: number; generation: number; value: PdfObject };
   try {
-    const lexer = new Lexer(bytes, entry.offset);
-    parsed = new ObjectParser(lexer).parseIndirectObject('at-offset');
+    parsed = file.parseAt(entry.offset, (lexer) =>
+      new ObjectParser(lexer).parseIndirectObject('at-offset'),
+    );
   } catch (error) {
     if (error instanceof PdfError) {
       throw new PdfOffsetError('Referencia del diccionario de cifrado inválida', undefined, {
@@ -52,10 +53,7 @@ export function readRawIndirectObject(
   return parsed.value;
 }
 
-export function createEncryptionResolver(
-  bytes: Uint8Array,
-  entries: XrefLookup,
-): EncryptionResolver {
+export function createEncryptionResolver(file: FileBytes, entries: XrefLookup): EncryptionResolver {
   const cache = new Map<string, PdfObject>();
   let resolved = 0;
   return (object) => {
@@ -77,7 +75,7 @@ export function createEncryptionResolver(
         if (resolved >= MAX_ENCRYPTION_REFERENCES) {
           throw new PdfError('Tope de referencias del diccionario de cifrado superado');
         }
-        value = readRawIndirectObject(bytes, entries, current);
+        value = readRawIndirectObject(file, entries, current);
         cache.set(key, value);
         resolved += 1;
       }
