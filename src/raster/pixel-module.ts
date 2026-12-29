@@ -14,7 +14,7 @@ const MAX_VERBS = 1024;
 const MAX_COORDINATES = MAX_VERBS * 6;
 const POINTS_ADDRESS = VERBS_ADDRESS + MAX_VERBS;
 const MASK_ADDRESS = 448 * 1024;
-const MAX_MASK_CELLS = 1 << 16;
+export const MAX_MASK_CELLS = 1 << 16;
 export const SURFACE_ADDRESS = 704 * 1024;
 const CHANNELS = 4;
 
@@ -27,6 +27,8 @@ export type PixelOperations = {
   readonly resample: Operation;
   readonly accumulate: Operation;
   readonly blend: Operation;
+  readonly paintTiny: Operation;
+  readonly tint: Operation;
   readonly blendColors: Operation;
   readonly blendBytes: Operation;
   readonly mergeBytes: Operation;
@@ -222,6 +224,8 @@ function instantiate(target: PixelMemory): PixelOperations {
     resample: operation(exports, 'resample'),
     accumulate: operation(exports, 'accumulate'),
     blend: operation(exports, 'blend'),
+    paintTiny: operation(exports, 'paint_tiny'),
+    tint: operation(exports, 'tint'),
     blendColors: operation(exports, 'blend_colors'),
     blendBytes: operation(exports, 'blend_bytes'),
     mergeBytes: operation(exports, 'merge_bytes'),

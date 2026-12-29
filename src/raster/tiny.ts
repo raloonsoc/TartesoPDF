@@ -1,6 +1,8 @@
 import { type Clip, clipCoverageAt } from './clip-region.ts';
 import { compositePixel, type PaintOptions } from './composite.ts';
 import { type Matrix, type Path, PathVerb } from './path.ts';
+import { blendsPlainly, pixelMemory, pixelOperations } from './pixel-module.ts';
+import { packWord } from './pixel-words.ts';
 import { circleSides } from './shape.ts';
 import type { StrokeStyle } from './stroke.ts';
 import { type Color, paintsRow, type Surface } from './surface.ts';
@@ -37,6 +39,8 @@ export function fillTiny(
   for (let index = 0; index < count; index++) {
     addVertex(points[index * 2] ?? Number.NaN, points[index * 2 + 1] ?? Number.NaN);
   }
+  const painted = paintInModule(surface, false, matrix, color, clip, paint);
+  if (painted !== undefined) return painted;
   applyMatrix(matrix);
   if (!isConvex()) return false;
   return paintPolygon(surface, color, clip, paint);
@@ -99,8 +103,51 @@ export function strokeTiny(
     addVertex(startX - normalX, startY - normalY);
     if (style.cap === 'round') addHalfCircle(x0, y0, alongY, -alongX, halfWidth, radius);
   }
-  applyMatrix({ a, b, c, d, e, f });
+  const placement = { a, b, c, d, e, f };
+  const painted = paintInModule(surface, true, placement, color, clip, paint);
+  if (painted !== undefined) return painted;
+  applyMatrix(placement);
   return paintPolygon(surface, color, clip, paint);
+}
+
+function paintInModule(
+  surface: Surface,
+  convex: boolean,
+  { a, b, c, d, e, f }: Matrix,
+  color: Color,
+  clip: Clip | undefined,
+  paint: PaintOptions | undefined,
+): boolean | undefined {
+  if (!blendsPlainly(paint)) return undefined;
+  const target = pixelMemory(surface);
+  if (target === undefined) return undefined;
+  for (let index = 0; index < vertices * 2; index++) target.points[index] = polygon[index] ?? 0;
+  const { width, height, stripes } = surface;
+  target.clip = clip;
+  const painted = pixelOperations(target).paintTiny(
+    vertices,
+    convex ? 1 : 0,
+    a,
+    b,
+    c,
+    d,
+    e,
+    f,
+    packWord(color.red, color.green, color.blue, 0),
+    paint?.opacity ?? 1,
+    width,
+    height,
+    clip?.left ?? 0,
+    clip?.top ?? 0,
+    clip?.right ?? width,
+    clip?.bottom ?? height,
+    stripes?.index ?? 0,
+    stripes?.count ?? 1,
+    stripes?.offset ?? 0,
+    clip?.mask === undefined ? 0 : 1,
+  );
+  target.clip = undefined;
+  return painted === 1;
 }
 
 function addVertex(x: number, y: number): void {

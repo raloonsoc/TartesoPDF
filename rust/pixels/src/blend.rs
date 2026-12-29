@@ -4,7 +4,7 @@ use crate::stripes::Stripes;
 use core::arch::wasm32::*;
 
 const FULL_COVERAGE: f32 = 1.0 - 1e-4;
-const OPAQUE: u32 = 0xff00_0000;
+pub const OPAQUE: u32 = 0xff00_0000;
 const LEAST_ALPHA: u32 = 0x0100_0000;
 const MAX_CHANNEL: f32 = 255.0;
 const LANES: usize = 4;
@@ -13,7 +13,7 @@ const GRAY_UNIT: u32 = 0x01_0101;
 
 #[link(wasm_import_module = "env")]
 unsafe extern "C" {
-    safe fn mask(left: i32, top: i32, right: i32, bottom: i32);
+    pub safe fn mask(left: i32, top: i32, right: i32, bottom: i32);
 }
 
 pub struct Target {
@@ -82,6 +82,14 @@ impl Ink {
         );
         let color = packed(f32x4_div(weighted, f32x4_splat(total))) & !OPAQUE;
         color | (((total * MAX_CHANNEL + 0.5) as u32) << 24)
+    }
+}
+
+pub fn tint(pixels: &mut [u32], coverages: &[f32], ink: &Ink) {
+    if pixels.len() >= WIDE_LINE {
+        paint_wide_line(pixels, coverages, ink);
+    } else {
+        paint_pixels(pixels, coverages, ink);
     }
 }
 

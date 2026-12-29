@@ -12,6 +12,7 @@ mod outline;
 mod paper;
 mod row;
 mod stripes;
+mod tiny;
 
 use blend::{Ink, Target};
 use contours::Contours;
@@ -85,6 +86,52 @@ pub extern "C" fn fill(
     };
     blend::paint(&target, cells, &bounds, &Ink::new(color, opacity));
     (segments + bounds.rows + cells.len() / CELLS_PER_WORK_UNIT) as i32
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn paint_tiny(
+    vertices: usize,
+    known_convex: i32,
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+    e: f64,
+    f: f64,
+    color: u32,
+    opacity: f64,
+    width: usize,
+    height: usize,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    stripe_index: i32,
+    stripe_count: i32,
+    stripe_offset: i32,
+    masked: i32,
+) -> i32 {
+    let shape = tiny::Shape {
+        vertices,
+        known_convex: known_convex != 0,
+    };
+    let target = Target {
+        width,
+        height,
+        left,
+        top,
+        right,
+        bottom,
+        stripes: Stripes {
+            index: stripe_index,
+            count: stripe_count,
+            offset: stripe_offset,
+        },
+        masked: masked != 0,
+    };
+    let matrix = Matrix { a, b, c, d, e, f };
+    i32::from(tiny::paint(shape, &matrix, &target, color, opacity))
 }
 
 #[unsafe(no_mangle)]
@@ -192,6 +239,12 @@ pub extern "C" fn blend_colors(
     let lines = layout::image_lines(capacity, 0);
     let target = &mut layout::surface(surface_pixels)[start..start + count];
     row::blend_colors(target, lines.total, lines.weights, opacity, mode);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn tint(count: usize, surface_pixels: usize, start: usize, color: u32) {
+    let target = &mut layout::surface(surface_pixels)[start..start + count];
+    blend::tint(target, layout::mask(count), &Ink::new(color, 1.0));
 }
 
 #[unsafe(no_mangle)]

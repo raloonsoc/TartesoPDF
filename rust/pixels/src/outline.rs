@@ -83,6 +83,16 @@ pub struct Matrix {
     pub f: f64,
 }
 
+impl Matrix {
+    #[inline(always)]
+    pub fn apply(&self, point: Point) -> Point {
+        Point {
+            x: self.a * point.x + self.c * point.y + self.e,
+            y: self.b * point.x + self.d * point.y + self.f,
+        }
+    }
+}
+
 pub struct Bounds {
     pub left: i32,
     pub top: i32,
