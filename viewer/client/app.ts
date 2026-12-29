@@ -5,6 +5,7 @@ import { DocumentSession } from './document-session.ts';
 import { DocumentView } from './document-view.ts';
 import { isAbortError, messageOf, needElement } from './dom.ts';
 import { createDestinationNavigator } from './link-destination.ts';
+import type { LinkDestination } from './links-model.ts';
 import { createPageControl } from './page-control.ts';
 import { createPanelTabs } from './panel-tabs.ts';
 import { bindPaperTone } from './paper-tone.ts';
@@ -138,6 +139,7 @@ export function startApp(api: ViewerApi): Viewer {
     }
   }
 
+  const arrivalListeners = new Set<(destination: LinkDestination) => void>();
   const viewer: Viewer = {
     panel,
     tabs,
@@ -168,6 +170,9 @@ export function startApp(api: ViewerApi): Viewer {
     },
     renderPage(page, side, signal) {
       return session.renderPage(page, side, signal);
+    },
+    isReadingIdle() {
+      return view.isReadingIdle();
     },
     whenReadingIdle() {
       return view.whenReadingIdle();
@@ -211,6 +216,10 @@ export function startApp(api: ViewerApi): Viewer {
     fromClientPoint(clientX, clientY) {
       return view.fromClientPoint(clientX, clientY);
     },
+    onArrive(listener) {
+      arrivalListeners.add(listener);
+      return () => arrivalListeners.delete(listener);
+    },
     onDocument(listener) {
       return view.onDocument(listener);
     },
@@ -228,7 +237,10 @@ export function startApp(api: ViewerApi): Viewer {
     },
   };
 
-  const navigator = createDestinationNavigator(viewer, () => panel.closeIfCovering());
+  const navigator = createDestinationNavigator(viewer, (destination) => {
+    panel.closeIfCovering();
+    for (const listener of arrivalListeners) listener(destination);
+  });
   view.onDocument(() => navigator.reset());
   view.onPageMounted(() => navigator.resume());
   view.onLayout(() => navigator.resume());

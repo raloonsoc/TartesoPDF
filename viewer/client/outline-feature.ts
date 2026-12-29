@@ -2,8 +2,10 @@ import { type Viewer, whenViewerReady } from './app.ts';
 import { createChapterRail } from './chapter-rail.ts';
 import { isAbortError, needElement } from './dom.ts';
 import { type LinkDestination, parseOutlinePayload } from './links-model.ts';
-import { createOutlineView, readingLine } from './outline-view.ts';
+import { type Arrival, createOutlineView, readingLine } from './outline-view.ts';
 import { responseError } from './response-error.ts';
+
+const SCROLL_ROUNDING = 1;
 
 function initOutline(viewer: Viewer): void {
   const navigate = (destination: LinkDestination): void => viewer.navigateTo(destination);
@@ -13,7 +15,7 @@ function initOutline(viewer: Viewer): void {
   );
   const rail = createChapterRail(needElement('rail-chapters'), navigate);
   let controller: AbortController | undefined;
-  let offsets: (number | undefined)[] = [];
+  let arrival: Arrival | undefined;
 
   function offsetOf(destination: LinkDestination): number | undefined {
     const page = viewer.getLayout()?.pages[destination.pageIndex];
@@ -26,18 +28,16 @@ function initOutline(viewer: Viewer): void {
 
   function follow(): void {
     const { scrollTop, clientHeight } = viewer.getStage();
-    const position = readingLine(offsets, scrollTop, clientHeight);
+    if (arrival !== undefined && Math.abs(scrollTop - arrival.scrollTop) > SCROLL_ROUNDING) {
+      arrival = undefined;
+    }
+    const position = readingLine(arrival, scrollTop, clientHeight);
     outline.follow(position);
     rail.follow(position);
   }
 
   function measure(): void {
-    offsets = [];
-    outline.measure((destination) => {
-      const offset = offsetOf(destination);
-      offsets.push(offset);
-      return offset;
-    });
+    outline.measure(offsetOf);
     rail.measure(offsetOf, viewer.getLayout()?.contentHeight ?? 0);
     follow();
   }
@@ -66,6 +66,7 @@ function initOutline(viewer: Viewer): void {
   function handleDocument(documentInfo: { readonly id: string } | undefined): void {
     controller?.abort();
     controller = undefined;
+    arrival = undefined;
     rail.render([]);
     if (documentInfo === undefined) outline.render({ kind: 'empty' });
     else void load(documentInfo.id);
@@ -73,6 +74,11 @@ function initOutline(viewer: Viewer): void {
 
   viewer.onDocument(handleDocument);
   viewer.onScroll(follow);
+  viewer.onArrive((destination) => {
+    const position = offsetOf(destination);
+    if (position !== undefined) arrival = { position, scrollTop: viewer.getStage().scrollTop };
+    follow();
+  });
   viewer.onLayout(measure);
   viewer.tabs.onChange(() => outline.reveal());
   handleDocument(viewer.getDocument());

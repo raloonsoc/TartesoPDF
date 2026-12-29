@@ -36,6 +36,7 @@ export type Viewer = {
   getVisiblePages(): readonly number[];
   getCurrentPage(): number;
   renderPage(page: number, side: number, signal: AbortSignal): Promise<RenderedPage>;
+  isReadingIdle(): boolean;
   whenReadingIdle(): Promise<void>;
   getPageMetrics(page: number): PageMetrics | undefined;
   getPageGeometry(page: number): PageGeometry;
@@ -59,6 +60,7 @@ export type Viewer = {
     yPoints: number,
   ): { readonly x: number; readonly y: number } | undefined;
   fromClientPoint(clientX: number, clientY: number): PagePoint | undefined;
+  onArrive(listener: (destination: LinkDestination) => void): () => void;
   onDocument(listener: (document: DocumentSummary | undefined) => void): () => void;
   onLayout(listener: (state: LayoutState) => void): () => void;
   onScroll(listener: () => void): () => void;

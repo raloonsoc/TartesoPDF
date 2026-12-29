@@ -111,13 +111,21 @@ describe('navegación de la interfaz del visor', () => {
   });
 
   test('al llegar arriba de una página marca el título que se ve, no la sección anterior', () => {
-    const offsets = [0, 7100];
-    expect(currentOutlineIndex(offsets, readingLine(offsets, 7000, 740))).toBe(1);
+    expect(currentOutlineIndex([0, 7100], readingLine(undefined, 7000, 740))).toBe(1);
   });
 
   test('al saltar a un apartado marca ese aunque el siguiente quede muy cerca', () => {
-    const offsets = [0, 7016, 7100];
-    expect(currentOutlineIndex(offsets, readingLine(offsets, 7000, 740))).toBe(1);
+    const arrival = { position: 7016, scrollTop: 7000 };
+    expect(currentOutlineIndex([0, 7016, 7100], readingLine(arrival, 7000, 740))).toBe(1);
+  });
+
+  test('al avanzar despacio nunca vuelve a una sección anterior', () => {
+    let previous = 0;
+    for (let scrollTop = 0; scrollTop <= 300; scrollTop += 1) {
+      const current = currentOutlineIndex([0, 100, 200], readingLine(undefined, scrollTop, 800));
+      expect(current).toBeGreaterThanOrEqual(previous);
+      previous = current ?? 0;
+    }
   });
 
   test('entre un capítulo y su primer apartado en el mismo punto marca el capítulo', () => {

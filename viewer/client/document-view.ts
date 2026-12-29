@@ -146,6 +146,10 @@ export class DocumentView {
     return [...this.currentVisible];
   }
 
+  isReadingIdle(): boolean {
+    return !this.rebuildQueued && (this.currentScheduler?.isIdle() ?? true);
+  }
+
   whenReadingIdle(): Promise<void> {
     return this.currentScheduler?.whenIdle() ?? Promise.resolve();
   }

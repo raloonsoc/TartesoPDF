@@ -133,7 +133,7 @@ export class PageScheduler {
     this.resolveIdle();
   }
 
-  private isIdle(): boolean {
+  isIdle(): boolean {
     return (
       this.disposed ||
       (this.active.size === 0 && this.pendingSharp.size === 0 && this.dueSharp.size === 0)

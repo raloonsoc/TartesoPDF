@@ -301,7 +301,7 @@ function initSearch(viewer: Viewer): void {
     if (token !== searchToken || searchController.signal.aborted) return;
     searching = false;
     controller = undefined;
-    if (results.length > 0) {
+    if (results.length > 0 && currentIndex < 0) {
       goToResult(0, true);
     } else {
       updateCount();

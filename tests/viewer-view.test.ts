@@ -7,8 +7,15 @@ import { FakeElement, withFakePage } from './viewer-fake-dom.ts';
 const PAGE_COUNT = 8;
 const FULL_WIDTH_ZOOM_AT_ONE = 595 * (96 / 72) + 48;
 
-function openedView(width: number, height: number): { view: DocumentView; stage: FakeElement } {
-  const pending = () => new Promise<never>(() => {});
+type RenderPage = ConstructorParameters<typeof DocumentSession>[0]['renderPage'];
+
+const pending = () => new Promise<never>(() => {});
+
+function openedView(
+  width: number,
+  height: number,
+  renderPage: RenderPage = pending,
+): { view: DocumentView; stage: FakeElement } {
   const stage = new FakeElement();
   stage.clientWidth = width;
   stage.clientHeight = height;
@@ -22,14 +29,21 @@ function openedView(width: number, height: number): { view: DocumentView; stage:
     x: 0,
     y: 0,
   });
+  const session = new DocumentSession({
+    request: pending,
+    renderPage,
+    readDocument: pending,
+    recoverDocument: pending,
+    deleteDocument: pending,
+  });
+  const summary = { id: 'doc', name: 'prueba.pdf', pageCount: PAGE_COUNT, size: 4 };
+  session.setDocument(summary, {
+    name: summary.name,
+    size: summary.size,
+    arrayBuffer: pending,
+  });
   const view = new DocumentView({
-    session: new DocumentSession({
-      request: pending,
-      renderPage: pending,
-      readDocument: pending,
-      recoverDocument: pending,
-      deleteDocument: pending,
-    }),
+    session,
     stage,
     strip: new FakeElement(),
     reader: new FakeElement(),
@@ -42,7 +56,7 @@ function openedView(width: number, height: number): { view: DocumentView; stage:
     alert: new FakeElement(),
     alertText: new FakeElement(),
   });
-  view.openDocumentSummary({ id: 'doc', name: 'prueba.pdf', pageCount: PAGE_COUNT, size: 4 });
+  view.openDocumentSummary(summary);
   return { view, stage };
 }
 
@@ -53,6 +67,46 @@ function expectWholePage(view: DocumentView, stage: FakeElement, page: number): 
   expect(metrics.top + metrics.height).toBeLessThanOrEqual(stage.scrollTop + stage.clientHeight);
   expect(view.getCurrentPage()).toBe(page);
 }
+
+describe('prioridad de la lectura en el visor', () => {
+  test('no está libre mientras el tamaño real de una página puede descubrir otra', async () => {
+    const requested: number[] = [];
+    let deliver = (): void => {};
+    const box = { left: 0, bottom: 0, right: 600, top: 300 };
+    await withFakePage(async () => {
+      const { view } = openedView(1008, 250, (_id, page) => {
+        requested.push(page);
+        if (page !== 0) return pending();
+        return new Promise((resolve) => {
+          deliver = () =>
+            resolve({
+              page,
+              side: 4096,
+              width: 1,
+              height: 1,
+              widthPoints: 600,
+              heightPoints: 300,
+              geometry: { cropBox: box, rotation: 0, userUnit: 1 },
+              pixels: new Uint8ClampedArray(4),
+              renderMs: 1,
+              partial: false,
+              problemCount: 0,
+            });
+        });
+      });
+      view.setZoom(0.25);
+      await Bun.sleep(1);
+      expect(requested).not.toContain(1);
+      deliver();
+      for (let turn = 0; !requested.includes(1) && turn < 100; turn += 1) {
+        expect(view.isReadingIdle()).toBe(false);
+        await Promise.resolve();
+      }
+      expect(requested).toContain(1);
+      expect(view.isReadingIdle()).toBe(false);
+    });
+  });
+});
 
 describe('ajuste de la página en el visor', () => {
   test('página completa deja entera en pantalla la página que se estaba leyendo', () => {

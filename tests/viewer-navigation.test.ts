@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { MAX_CHAPTERS, chapterSegments, chooseChapters } from '../viewer/client/chapter-rail.ts';
 import type { OutlineEntryData } from '../viewer/client/links-model.ts';
-import { parsePageNumber } from '../viewer/client/page-control.ts';
+import { createPageControl, parsePageNumber } from '../viewer/client/page-control.ts';
 import { resultMarks } from '../viewer/client/search-results-view.ts';
 import { buildPageLayout, type PageGlyphInput, searchPage } from '../viewer/client/text-layout.ts';
 import { matchSnippet } from '../viewer/client/text-snippet.ts';
@@ -11,6 +11,7 @@ import {
   visibleThumbnails,
 } from '../viewer/client/thumbnail-grid.ts';
 import { ThumbnailQueue } from '../viewer/client/thumbnail-queue.ts';
+import { FakeElement, fakeEvent } from './viewer-fake-dom.ts';
 
 function entry(title: string, children: readonly OutlineEntryData[] = []): OutlineEntryData {
   return {
@@ -19,6 +20,12 @@ function entry(title: string, children: readonly OutlineEntryData[] = []): Outli
     children,
   };
 }
+
+const IDLE_READING = {
+  isReadingIdle: () => true,
+  whenReadingIdle: () => Promise.resolve(),
+  onFailure: () => {},
+};
 
 function lineOf(text: string, y: number): PageGlyphInput[] {
   return [...text].map((char, index) => ({ text: char, x: index * 6, y, width: 6, height: 10 }));
@@ -59,11 +66,17 @@ describe('miniaturas del visor', () => {
     const requested: number[] = [];
     const finish: (() => void)[] = [];
     let readingDone = (): void => {};
+    let isIdle = false;
     const reading = new Promise<void>((resolve) => {
-      readingDone = resolve;
+      readingDone = () => {
+        isIdle = true;
+        resolve();
+      };
     });
     const queue = new ThumbnailQueue({
+      isReadingIdle: () => isIdle,
       whenReadingIdle: () => reading,
+      onFailure: () => {},
       draw: (page) => {
         requested.push(page);
         return new Promise((resolve) => {
@@ -86,7 +99,7 @@ describe('miniaturas del visor', () => {
     const requested: number[] = [];
     let release = (): void => {};
     const queue = new ThumbnailQueue({
-      whenReadingIdle: () => Promise.resolve(),
+      ...IDLE_READING,
       draw: (page) => {
         requested.push(page);
         if (page === 9) return Promise.reject(new Error('Página rota'));
@@ -106,10 +119,74 @@ describe('miniaturas del visor', () => {
     expect(requested).toEqual([1, 9]);
   });
 
+  test('vuelve a esperar si la lectura pide otra página justo al quedar libre', async () => {
+    const requested: number[] = [];
+    const waits: (() => void)[] = [];
+    let isIdle = false;
+    const queue = new ThumbnailQueue({
+      isReadingIdle: () => isIdle,
+      whenReadingIdle: () => new Promise((resolve) => waits.push(resolve)),
+      onFailure: () => {},
+      draw: async (page) => {
+        requested.push(page);
+      },
+    });
+    queue.want([11]);
+    waits.shift()?.();
+    await Bun.sleep(1);
+    expect(requested).toEqual([]);
+    isIdle = true;
+    waits.shift()?.();
+    await Bun.sleep(1);
+    expect(requested).toEqual([11]);
+  });
+
+  test('avisa de la que falla y la pide otra vez cuando se vuelve a ella', async () => {
+    const requested: number[] = [];
+    const failures: string[] = [];
+    const queue = new ThumbnailQueue({
+      ...IDLE_READING,
+      onFailure: (page, error) => failures.push(`${page}: ${String(error)}`),
+      draw: (page) => {
+        requested.push(page);
+        return Promise.reject(new Error('Sin conexión'));
+      },
+    });
+    queue.want([9]);
+    await Bun.sleep(1);
+    queue.want([9]);
+    await Bun.sleep(1);
+    expect(requested).toEqual([9]);
+    expect(failures).toEqual(['9: Error: Sin conexión']);
+    queue.want([]);
+    queue.want([9]);
+    await Bun.sleep(1);
+    expect(requested).toEqual([9, 9]);
+  });
+
+  test('pide de nuevo la que se canceló si se vuelve a ella antes de que termine', async () => {
+    const requested: number[] = [];
+    const queue = new ThumbnailQueue({
+      ...IDLE_READING,
+      draw: (page, signal) => {
+        requested.push(page);
+        return new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => setTimeout(() => reject(signal.reason), 1));
+        });
+      },
+    });
+    queue.want([1]);
+    await Bun.sleep(1);
+    queue.want([2]);
+    queue.want([1]);
+    await Bun.sleep(5);
+    expect(requested).toEqual([1, 1]);
+  });
+
   test('al cerrarse cancela la que está en curso', async () => {
     let signal: AbortSignal | undefined;
     const queue = new ThumbnailQueue({
-      whenReadingIdle: () => Promise.resolve(),
+      ...IDLE_READING,
       draw: (_page, abort) => {
         signal = abort;
         return new Promise(() => {});
@@ -119,6 +196,47 @@ describe('miniaturas del visor', () => {
     await Bun.sleep(1);
     queue.dispose();
     expect(signal?.aborted).toBe(true);
+  });
+});
+
+function pageField() {
+  const input = new FakeElement();
+  const jumps: number[] = [];
+  const control = createPageControl(
+    {
+      input,
+      total: new FakeElement(),
+      previous: new FakeElement(),
+      next: new FakeElement(),
+      stage: new FakeElement(),
+    },
+    (page) => jumps.push(page),
+  );
+  const emit = (type: string): void => input.emit(type, fakeEvent());
+  return { input, jumps, control, emit };
+}
+
+describe('número de página de la barra', () => {
+  test('salir del campo sin escribir no deshace el desplazamiento', () => {
+    const { input, jumps, control, emit } = pageField();
+    control.show(1, 10);
+    emit('focus');
+    control.show(7, 10);
+    emit('blur');
+    expect(jumps).toEqual([]);
+    expect(input.value).toBe('8');
+  });
+
+  test('lo que se está escribiendo no se pierde al desplazarse y lleva a su página', () => {
+    const { input, jumps, control, emit } = pageField();
+    control.show(1, 10);
+    emit('focus');
+    input.value = '5';
+    emit('input');
+    control.show(2, 10);
+    expect(input.value).toBe('5');
+    emit('blur');
+    expect(jumps).toEqual([4]);
   });
 });
 

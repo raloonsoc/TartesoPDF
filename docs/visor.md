@@ -28,7 +28,7 @@ El fichero se lee en el navegador, se manda por HTTP al servidor local y se abre
 - Subida máxima: 64 MiB por documento; 8 documentos abiertos y 256 MiB en total.
 - Documentos de hasta 10.000 páginas.
 - El lateral de dibujo se acota entre 32 y 3000 píxeles.
-- Las miniaturas se piden de una en una y solo cuando la lectura no espera ningún dibujo. Una ya empezada no se interrumpe, así que en una página muy pesada puede retrasar la siguiente.
+- Las miniaturas se piden de una en una y solo cuando la lectura no espera ningún dibujo. Una ya empezada no se interrumpe, así que en una página muy pesada puede retrasar la siguiente. Si una falla, lo dice en su hueco y se vuelve a pedir al regresar a ella.
 - Apertura: 10 s; dibujo de página: 15 s, además de los presupuestos propios del motor.
 - La subida se lee por trozos y se corta al superar el límite; el servidor no reserva memoria fiándose de `Content-Length`.
 

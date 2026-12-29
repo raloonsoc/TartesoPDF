@@ -11,6 +11,30 @@ const EMPTY_RECT: ViewerRect = {
   y: 0,
 };
 
+export function fakeEvent(values: Partial<ViewerEvent> = {}): ViewerEvent {
+  return {
+    preventDefault: () => {},
+    stopPropagation: () => {},
+    target: null,
+    currentTarget: null,
+    relatedTarget: null,
+    clientX: 0,
+    clientY: 0,
+    button: 0,
+    buttons: 0,
+    pointerId: 0,
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: false,
+    key: '',
+    deltaY: 0,
+    deltaMode: 0,
+    dataTransfer: null,
+    files: null,
+    ...values,
+  };
+}
+
 export class FakeListeners {
   private readonly listeners = new Map<string, Listener[]>();
 
@@ -103,11 +127,12 @@ export class FakeElement extends FakeListeners implements ViewerElement {
   releasePointerCapture(): void {}
 }
 
-export function withFakePage(run: (page: FakeListeners) => void): void {
+export function withFakePage<T>(run: (page: FakeListeners) => T): T {
   const page = new FakeListeners();
   const values = {
     document: Object.assign(page, { createElement: () => new FakeElement() }),
     window: Object.assign(new FakeListeners(), { devicePixelRatio: 1 }),
+    ImageData: class {},
   };
   const previous = Object.entries(values).map(([name, value]) => {
     const existed = Reflect.has(globalThis, name);
@@ -115,12 +140,20 @@ export function withFakePage(run: (page: FakeListeners) => void): void {
     Reflect.set(globalThis, name, value);
     return { name, existed, original };
   });
-  try {
-    run(page);
-  } finally {
+  function restore(): void {
     for (const { name, existed, original } of previous) {
       if (existed) Reflect.set(globalThis, name, original);
       else Reflect.deleteProperty(globalThis, name);
     }
   }
+  let result: T;
+  try {
+    result = run(page);
+  } catch (error) {
+    restore();
+    throw error;
+  }
+  if (result instanceof Promise) void result.then(restore, restore);
+  else restore();
+  return result;
 }

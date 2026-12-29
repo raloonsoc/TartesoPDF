@@ -161,14 +161,14 @@ type NavigatingViewer = DestinationViewer &
 
 export function createDestinationNavigator(
   viewer: NavigatingViewer,
-  onArrive: () => void,
+  onArrive: (destination: LinkDestination) => void,
 ): DestinationNavigator {
   let pending: LinkDestination | undefined;
 
   function arrive(destination: LinkDestination): void {
     pending = undefined;
     applyLinkDestination(viewer, destination);
-    onArrive();
+    onArrive(destination);
   }
 
   return {
@@ -187,7 +187,7 @@ export function createDestinationNavigator(
       }
       pending = destination;
       viewer.scrollToPage(pageIndex);
-      onArrive();
+      onArrive(destination);
     },
     resume() {
       if (pending !== undefined && viewer.hasPageGeometry(pending.pageIndex)) arrive(pending);

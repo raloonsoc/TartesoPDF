@@ -1,5 +1,5 @@
 import { type Viewer, whenViewerReady } from './app.ts';
-import { needElement } from './dom.ts';
+import { messageOf, needElement } from './dom.ts';
 import { ByteLruCache } from './page-cache.ts';
 import {
   scrollToShowThumbnail,
@@ -29,6 +29,7 @@ function initThumbnails(viewer: Viewer): void {
   let pageCount = 0;
   let currentPage = 0;
   let frame = 0;
+  let wasShown = false;
 
   function createCache(): ByteLruCache<number, ViewerCanvas> {
     return new ByteLruCache(
@@ -41,16 +42,22 @@ function initThumbnails(viewer: Viewer): void {
     return pageCount > 0 && viewer.panel.isOpen() && viewer.tabs.getActive() === 'pages';
   }
 
+  function describe({ button, paper }: Thumbnail, page: number, failure = ''): void {
+    const label = `Ir a la página ${page + 1}`;
+    button.setAttribute('aria-label', failure === '' ? label : `${label}, sin miniatura`);
+    button.title = failure;
+    paper.className = failure === '' ? 'thumbnail-paper' : 'thumbnail-paper is-failed';
+  }
+
   function mount(page: number): void {
     const button = document.createElement('button');
     button.className = 'thumbnail';
     button.setAttribute('type', 'button');
-    button.setAttribute('aria-label', `Ir a la página ${page + 1}`);
     const { left, top } = thumbnailPosition(page);
     button.style.setProperty('left', `${left}px`);
     button.style.setProperty('top', `${top}px`);
     const paper = document.createElement('span');
-    paper.className = 'thumbnail-paper';
+    describe({ button, paper }, page);
     const canvas = cache.get(page);
     if (canvas !== undefined) paper.append(canvas);
     button.append(paper, String(page + 1));
@@ -65,8 +72,13 @@ function initThumbnails(viewer: Viewer): void {
 
   function refresh(): void {
     if (!isShown()) {
+      wasShown = false;
       queue?.want([]);
       return;
+    }
+    if (!wasShown) {
+      wasShown = true;
+      panel.scrollTop = scrollToShowThumbnail(currentPage, panel.scrollTop, panel.clientHeight);
     }
     const { start, end } = visibleThumbnails(panel.scrollTop, panel.clientHeight, pageCount);
     for (const [page, { button }] of mounted) {
@@ -120,8 +132,16 @@ function initThumbnails(viewer: Viewer): void {
     cache.set(page, canvas);
     const thumbnail = mounted.get(page);
     if (thumbnail === undefined) return;
+    describe(thumbnail, page);
     thumbnail.paper.textContent = '';
     thumbnail.paper.append(canvas);
+  }
+
+  function showFailure(page: number, error: unknown): void {
+    const thumbnail = mounted.get(page);
+    if (thumbnail === undefined) return;
+    describe(thumbnail, page, messageOf(error));
+    thumbnail.paper.textContent = 'Sin miniatura';
   }
 
   function followReading(): void {
@@ -150,7 +170,12 @@ function initThumbnails(viewer: Viewer): void {
     pageCount = documentInfo?.pageCount ?? 0;
     grid.style.setProperty('height', `${thumbnailGridHeight(pageCount)}px`);
     if (documentInfo === undefined) return;
-    queue = new ThumbnailQueue({ whenReadingIdle: () => viewer.whenReadingIdle(), draw });
+    queue = new ThumbnailQueue({
+      isReadingIdle: () => viewer.isReadingIdle(),
+      whenReadingIdle: () => viewer.whenReadingIdle(),
+      draw,
+      onFailure: showFailure,
+    });
     scheduleRefresh();
   }
 
@@ -158,7 +183,7 @@ function initThumbnails(viewer: Viewer): void {
   viewer.onDocument(handleDocument);
   viewer.onScroll(followReading);
   viewer.onLayout(scheduleRefresh);
-  viewer.tabs.onChange(showCurrent);
+  viewer.tabs.onChange(scheduleRefresh);
   handleDocument(viewer.getDocument());
 }
 

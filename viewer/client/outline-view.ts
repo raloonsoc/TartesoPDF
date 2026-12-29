@@ -2,7 +2,6 @@ import type { LinkDestination, OutlineEntryData } from './links-model.ts';
 
 const MAX_RENDERED_OUTLINE = 2000;
 const MAX_OUTLINE_TITLE = 1024;
-const ARRIVAL_MARGIN = 24;
 const READING_LINE = 0.25;
 
 type OutlineState =
@@ -27,16 +26,17 @@ type OutlineRow = {
   readonly destination: LinkDestination;
 };
 
+export type Arrival = {
+  readonly position: number;
+  readonly scrollTop: number;
+};
+
 export function readingLine(
-  offsets: readonly (number | undefined)[],
+  arrival: Arrival | undefined,
   scrollTop: number,
   viewportHeight: number,
 ): number {
-  const arrival = scrollTop + ARRIVAL_MARGIN;
-  const hasArrived = offsets.some(
-    (offset) => offset !== undefined && offset >= scrollTop && offset <= arrival,
-  );
-  return hasArrived ? arrival : scrollTop + viewportHeight * READING_LINE;
+  return arrival?.position ?? scrollTop + viewportHeight * READING_LINE;
 }
 
 export function currentOutlineIndex(

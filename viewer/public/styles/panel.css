@@ -100,8 +100,13 @@
   height: 158px;
 }
 
-.thumbnail-paper:empty {
+.thumbnail-paper:empty,
+.thumbnail-paper.is-failed {
   background: var(--visor-panel-hover);
+}
+
+.thumbnail-paper.is-failed {
+  place-items: center;
 }
 
 .thumbnail-paper canvas {

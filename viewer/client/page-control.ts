@@ -24,12 +24,15 @@ export function createPageControl(
   const { input, total, previous, next, stage } = elements;
   let currentPage = 0;
   let pageCount = 0;
+  let isEdited = false;
 
   function restore(): void {
+    isEdited = false;
     input.value = String(currentPage + 1);
   }
 
   function submit(): void {
+    if (!isEdited) return;
     const page = parsePageNumber(input.value, pageCount);
     restore();
     if (page !== undefined && page !== currentPage) goToPage(page);
@@ -38,6 +41,9 @@ export function createPageControl(
   previous.addEventListener('click', () => goToPage(currentPage - 1));
   next.addEventListener('click', () => goToPage(currentPage + 1));
   input.addEventListener('focus', () => input.select());
+  input.addEventListener('input', () => {
+    isEdited = true;
+  });
   input.addEventListener('blur', submit);
   input.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') restore();
@@ -48,7 +54,7 @@ export function createPageControl(
     show(page, count) {
       currentPage = page;
       pageCount = count;
-      if (document.activeElement !== input) restore();
+      if (!isEdited) restore();
       total.textContent = `de ${count.toLocaleString('es-ES')}`;
       previous.disabled = page <= 0;
       next.disabled = page >= count - 1;
