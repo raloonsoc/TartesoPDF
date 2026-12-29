@@ -4,8 +4,9 @@ import { fillEdges, type WorkCharge } from './coverage.ts';
 import { buildPathEdges } from './edges.ts';
 import { fillEdgesByRow } from './fill-source.ts';
 import { chargeFlattening } from './flatten.ts';
+import { settleOpaqueObject } from './opaque-object.ts';
 import { type Matrix, type Path, transformPath } from './path.ts';
-import { blendsPlainly, fillInModule } from './pixel-module.ts';
+import { blendsPlainly, fillInModule, isSimpleOutline } from './pixel-module.ts';
 import { RasterError } from './raster-error.ts';
 import { type Color, type Surface, validateColor } from './surface.ts';
 
@@ -26,8 +27,9 @@ export function fillPath(
   if (rule !== 'nonzero' && rule !== 'even-odd') {
     throw new RasterError(`Regla de relleno desconocida: ${String(rule)}`);
   }
-  if (fillInModule(surface, path, IDENTITY, color, clip, paint, charge)) return;
-  fillPathExactly(surface, path, rule, color, clip, paint, charge);
+  const settled = settleOpaqueObject(surface, path, IDENTITY, clip, paint);
+  if (fillInModule(surface, path, IDENTITY, color, clip, settled, charge)) return;
+  fillPathExactly(surface, path, rule, color, clip, settled, charge);
 }
 
 export function fillPathExactly(
@@ -42,14 +44,15 @@ export function fillPathExactly(
   const edges = buildPathEdges(path, surface.height, chargeFlattening(charge));
   if (edges.count === 0) return;
   const evenOdd = rule === 'even-odd';
+  const settled = settleOpaqueObject(surface, path, IDENTITY, clip, paint);
   if (
-    paint !== undefined &&
-    !blendsPlainly(paint) &&
-    fillEdgesByRow(surface, edges, evenOdd, color, clip, paint, charge)
+    settled !== undefined &&
+    !blendsPlainly(settled) &&
+    fillEdgesByRow(surface, edges, evenOdd, color, clip, settled, charge)
   ) {
     return;
   }
-  fillEdges(surface, edges, evenOdd, color, clip, paint, charge);
+  fillEdges(surface, edges, evenOdd, color, clip, settled, charge);
 }
 
 export function fillGlyph(
@@ -62,6 +65,13 @@ export function fillGlyph(
   charge: WorkCharge | undefined,
 ): void {
   validateColor(color);
-  if (fillInModule(surface, outline, matrix, color, clip, paint, charge)) return;
-  fillPathExactly(surface, transformPath(outline, matrix), 'nonzero', color, clip, paint, charge);
+  const settled = settleOpaqueObject(surface, outline, matrix, clip, paint);
+  if (
+    blendsPlainly(settled) &&
+    isSimpleOutline(surface, outline, matrix) &&
+    fillInModule(surface, outline, matrix, color, clip, settled, charge, true)
+  ) {
+    return;
+  }
+  fillPathExactly(surface, transformPath(outline, matrix), 'nonzero', color, clip, settled, charge);
 }

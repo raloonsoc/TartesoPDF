@@ -1,4 +1,6 @@
+use crate::contours::Segment;
 use crate::image::Span;
+use crate::outline::Point;
 use core::arch::wasm32::v128;
 use core::slice;
 
@@ -7,6 +9,7 @@ pub const MAX_COORDINATES: usize = MAX_VERBS * 6;
 pub const MAX_CELLS: usize = 1 << 16;
 pub const MIN_COVERAGE: f32 = 1e-4;
 pub const SOURCE_PADDING: usize = 4;
+pub const MAX_SEGMENTS: usize = 2048;
 
 const VERBS_ADDRESS: usize = 128 * 1024;
 const POINTS_ADDRESS: usize = VERBS_ADDRESS + MAX_VERBS;
@@ -16,6 +19,11 @@ const SURFACE_ADDRESS: usize = 704 * 1024;
 const IMAGE_ADDRESS: usize = 192 * 1024;
 const IMAGE_CELL_BYTES: usize = 3 * size_of::<v128>() + size_of::<Span>() + size_of::<f32>();
 
+const REACHES_ADDRESS: usize = CELLS_ADDRESS + MAX_SEGMENTS * size_of::<Segment>();
+
+const _: () = assert!(POINTS_ADDRESS.is_multiple_of(size_of::<Point>()));
+const _: () = assert!(CELLS_ADDRESS.is_multiple_of(size_of::<v128>()));
+const _: () = assert!(REACHES_ADDRESS + MAX_SEGMENTS * size_of::<v128>() <= MASK_ADDRESS);
 const _: () = assert!(CELLS_ADDRESS + MAX_CELLS * 4 <= MASK_ADDRESS);
 const _: () = assert!(MASK_ADDRESS + MAX_CELLS * 4 <= SURFACE_ADDRESS);
 
@@ -24,14 +32,28 @@ pub fn verbs(count: usize) -> &'static [u8] {
     unsafe { slice::from_raw_parts(VERBS_ADDRESS as *const u8, count) }
 }
 
-pub fn points(count: usize) -> &'static [f64] {
-    assert!(count <= MAX_COORDINATES);
-    unsafe { slice::from_raw_parts(POINTS_ADDRESS as *const f64, count) }
+pub fn points(coordinates: usize) -> &'static mut [Point] {
+    assert!(coordinates <= MAX_COORDINATES);
+    unsafe { slice::from_raw_parts_mut(POINTS_ADDRESS as *mut Point, coordinates / 2) }
 }
 
 pub fn cells(count: usize) -> &'static mut [f32] {
     assert!(count <= MAX_CELLS);
     unsafe { slice::from_raw_parts_mut(CELLS_ADDRESS as *mut f32, count) }
+}
+
+pub struct ProofLines {
+    pub segments: &'static mut [Segment],
+    pub reaches: &'static mut [v128],
+}
+
+pub fn proof_lines() -> ProofLines {
+    unsafe {
+        ProofLines {
+            segments: slice::from_raw_parts_mut(CELLS_ADDRESS as *mut Segment, MAX_SEGMENTS),
+            reaches: slice::from_raw_parts_mut(REACHES_ADDRESS as *mut v128, MAX_SEGMENTS),
+        }
+    }
 }
 
 pub fn mask(count: usize) -> &'static [f32] {
@@ -80,12 +102,15 @@ pub fn image_lines(count: usize, source_bytes: usize) -> ImageLines {
     }
 }
 
-pub fn row_bytes(count: usize) -> &'static [u32] {
-    let lines = image_lines(count, count * size_of::<u32>());
-    unsafe { slice::from_raw_parts(lines.source.as_ptr().cast(), count) }
-}
+impl ImageLines {
+    pub fn colors(&self, count: usize) -> &'static [u32] {
+        let bytes = &self.source[..count * size_of::<u32>()];
+        assert!(bytes.as_ptr().cast::<u32>().is_aligned());
+        unsafe { slice::from_raw_parts(bytes.as_ptr().cast(), count) }
+    }
 
-pub fn row_shapes(count: usize) -> &'static [u8] {
-    let colors = count * size_of::<u32>();
-    &image_lines(count, colors + count).source[colors..colors + count]
+    pub fn shapes(&self, count: usize) -> &'static [u8] {
+        let colors = count * size_of::<u32>();
+        &self.source[colors..colors + count]
+    }
 }

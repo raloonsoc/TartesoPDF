@@ -5,7 +5,7 @@ use core::arch::wasm32::*;
 const STENCIL: usize = 1;
 const TRANSLUCENT: usize = 4;
 const MAX_CHANNEL: f32 = 255.0;
-const MIN_AREA: f32 = 1e-6;
+const MIN_SHARE: f32 = 1e-6;
 const MIN_RUN: f32 = 1.0 / 256.0;
 
 pub struct Source {
@@ -60,6 +60,13 @@ impl Footprint {
             high_y: b.max(0.0) + d.max(0.0),
             area: (a * d - b * c) as f32,
         }
+    }
+
+    fn lies_within(&self, source: &Source, u: f64, v: f64) -> bool {
+        u + self.low_x >= source.left
+            && u + self.high_x <= source.right
+            && v + self.low_y >= source.top
+            && v + self.high_y <= source.bottom
     }
 
     fn band(&self, x: v128, y: v128, low: f32, high: f32) -> Band {
@@ -134,14 +141,14 @@ pub fn average<'a>(
     let ink = channels(color);
     for (index, (output, weight)) in outputs.enumerate() {
         let distance = index as f64;
-        let (sum, area) = gather(
-            source,
-            &footprint,
-            u + step.a * distance,
-            v + step.b * distance,
-        );
-        let coverage = area / footprint.area.abs();
-        if area <= MIN_AREA || coverage.is_nan() {
+        let (u, v) = (u + step.a * distance, v + step.b * distance);
+        let (sum, area) = gather(source, &footprint, u, v);
+        let coverage = if area > 0.0 && footprint.lies_within(source, u, v) {
+            1.0
+        } else {
+            area / footprint.area.abs()
+        };
+        if !coverage.is_finite() || coverage <= MIN_SHARE {
             *weight = 0.0;
             continue;
         }
@@ -163,32 +170,48 @@ fn gather(source: &Source, footprint: &Footprint, u: f64, v: f64) -> (v128, f32)
     let (first_x, first_y) = (left as usize, top as usize);
     let end_x = (right as usize + 1).min(source.width);
     let end_y = (bottom as usize + 1).min(source.height);
-    let (base_x, base_y) = (first_x as f64, first_y as f64);
+    let base_x = nearest_edge(first_x, end_x);
+    let base_y = nearest_edge(first_y, end_y);
     let x = f32x4_splat((u - base_x) as f32);
     let y = f32x4_splat((v - base_y) as f32);
+    let value_at = |row: usize, column: usize| {
+        let offset = (row * source.width + column) * source.channels;
+        if source.channels == STENCIL {
+            f32x4_splat(f32::from(source.bytes[offset]))
+        } else {
+            color_at(source.bytes, offset)
+        }
+    };
+    if end_x == first_x + 1 && end_y == first_y + 1 && footprint.lies_within(source, u, v) {
+        let area = footprint.area.abs();
+        let value = value_at(first_y, first_x);
+        return (f32x4_mul(value, f32x4_splat(area)), area);
+    }
     let (edge_left, edge_right) = ((left - base_x) as f32, (right - base_x) as f32);
     let (edge_top, edge_bottom) = ((top - base_y) as f32, (bottom - base_y) as f32);
     for row in first_y..end_y {
-        let level = (row - first_y) as f32;
+        let level = (row as f64 - base_y) as f32;
         let band = footprint.band(x, y, level.max(edge_top), (level + 1.0).min(edge_bottom));
-        let start = row * source.width * source.channels;
         for column in first_x..end_x {
-            let cell = (column - first_x) as f32;
+            let cell = (column as f64 - base_x) as f32;
             let (from, to) = (cell.max(edge_left), (cell + 1.0).min(edge_right));
             if from >= to {
                 continue;
             }
             let area = band.area(from, to).abs();
             total += area;
-            let value = if source.channels == STENCIL {
-                f32x4_splat(f32::from(source.bytes[start + column]))
-            } else {
-                color_at(source.bytes, start + column * source.channels)
-            };
-            sum = f32x4_add(sum, f32x4_mul(value, f32x4_splat(area)));
+            sum = f32x4_add(sum, f32x4_mul(value_at(row, column), f32x4_splat(area)));
         }
     }
     (sum, total)
+}
+
+fn nearest_edge(first: usize, end: usize) -> f64 {
+    if end == first + 2 {
+        (first + 1) as f64
+    } else {
+        first as f64
+    }
 }
 
 fn color_at(source: &[u8], offset: usize) -> v128 {

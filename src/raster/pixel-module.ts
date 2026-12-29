@@ -22,6 +22,7 @@ type Operation = (...values: number[]) => number;
 
 export type PixelOperations = {
   readonly fill: Operation;
+  readonly proveSimple: Operation;
   readonly paper: Operation;
   readonly resample: Operation;
   readonly accumulate: Operation;
@@ -42,6 +43,10 @@ export type PixelMemory = {
   operations: PixelOperations | undefined;
 };
 
+type Proof = { readonly simple: boolean; readonly maxScale: number };
+
+const PROOF_DETAIL = 8;
+const proofs = new WeakMap<Path, Proof>();
 const memories = new WeakMap<Uint8ClampedArray, PixelMemory>();
 let compiled: WebAssembly.Module | undefined;
 
@@ -88,17 +93,20 @@ export function fillInModule(
   clip: Clip | undefined,
   paint: PaintOptions | undefined,
   charge: WorkCharge | undefined,
+  proven = false,
 ): boolean {
   const { verbs, points } = path;
   if (verbs.length > MAX_VERBS || points.length > MAX_COORDINATES) return false;
   if (!blendsPlainly(paint)) return false;
   const target = pixelMemory(surface);
   if (target === undefined) return false;
-  target.clip = clip;
+  const operations = pixelOperations(target);
   target.verbs.set(verbs);
+  if (!proven && !provesSimple(target, path, matrix)) return false;
   target.points.set(points);
   const { stripes } = surface;
-  const work = pixelOperations(target).fill(
+  target.clip = clip;
+  const work = operations.fill(
     verbs.length,
     points.length,
     matrix.a,
@@ -120,9 +128,44 @@ export function fillInModule(
     stripes?.offset ?? 0,
     clip?.mask === undefined ? 0 : 1,
   );
+  target.clip = undefined;
   if (work < 0) return false;
   charge?.(work);
   return true;
+}
+
+export function isSimpleOutline(surface: Surface, outline: Path, matrix: Matrix): boolean {
+  const { a, b, c, d } = matrix;
+  const scale = Math.max(Math.abs(a), Math.abs(b), Math.abs(c), Math.abs(d));
+  const known = proofs.get(outline);
+  if (known !== undefined && scale <= known.maxScale) return known.simple;
+  const target = pixelMemory(surface);
+  const { verbs, points } = outline;
+  if (target === undefined || verbs.length > MAX_VERBS || points.length > MAX_COORDINATES) {
+    return false;
+  }
+  target.verbs.set(verbs);
+  const detailed = {
+    a: a * PROOF_DETAIL,
+    b: b * PROOF_DETAIL,
+    c: c * PROOF_DETAIL,
+    d: d * PROOF_DETAIL,
+    e: 0,
+    f: 0,
+  };
+  const simple = provesSimple(target, outline, detailed);
+  proofs.set(outline, { simple, maxScale: scale * PROOF_DETAIL });
+  return simple;
+}
+
+function provesSimple(
+  target: PixelMemory,
+  { verbs, points }: Path,
+  { a, b, c, d, e, f }: Matrix,
+): boolean {
+  const { proveSimple } = pixelOperations(target);
+  target.points.set(points);
+  return proveSimple(verbs.length, points.length, a, b, c, d, e, f) === 1;
 }
 
 export function blendsPlainly(paint: PaintOptions | undefined): boolean {
@@ -174,6 +217,7 @@ function instantiate(target: PixelMemory): PixelOperations {
   });
   return {
     fill: operation(exports, 'fill'),
+    proveSimple: operation(exports, 'prove_simple'),
     paper: operation(exports, 'paper'),
     resample: operation(exports, 'resample'),
     accumulate: operation(exports, 'accumulate'),

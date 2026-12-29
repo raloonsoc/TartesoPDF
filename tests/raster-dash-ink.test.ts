@@ -338,16 +338,24 @@ test('en una superficie por franjas los guiones finos solo se pintan en las fila
 
 test('seiscientos mil guiones visibles se dibujan uno a uno', () => {
   const rows = 6000;
-  const commands = Array.from({ length: rows }, (_, row): readonly Point[] => [
-    [0, (row % 100) + 0.5],
-    [200, (row % 100) + 0.5],
+  const lastRow = 100;
+  const heights = Array.from({ length: rows }, (_, row) =>
+    row === rows - 1 ? lastRow : row % lastRow,
+  );
+  const commands = heights.map((height): readonly Point[] => [
+    [0, height + 0.5],
+    [200, height + 0.5],
   ]);
   const path: Path = {
     verbs: Uint8Array.from(commands.flatMap(() => [PathVerb.move, PathVerb.line])),
     points: Float64Array.from(commands.flat(2)),
   };
-  const surface = stroke(path, style([1, 1], 'butt', 1), IDENTITY, 200, 100);
+  const surface = stroke(path, style([1, 1], 'butt', 1), IDENTITY, 200, lastRow + 1);
 
-  expect(ink(surface, 10, 50)).toBeCloseTo(1, 2);
-  expect(ink(surface, 11, 50)).toBeCloseTo(0, 2);
+  for (const height of [0, 50, lastRow]) {
+    for (const column of [0, 10, 198]) {
+      expect(ink(surface, column, height)).toBeCloseTo(1, 2);
+      expect(ink(surface, column + 1, height)).toBeCloseTo(0, 2);
+    }
+  }
 });

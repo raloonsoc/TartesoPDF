@@ -14,6 +14,7 @@ mod row;
 mod stripes;
 
 use blend::{Ink, Target};
+use contours::Contours;
 use footprint::{Source, Step};
 use image::Line;
 use mix::Sources;
@@ -22,6 +23,7 @@ use stripes::Stripes;
 
 const REJECTED: i32 = -1;
 const CELLS_PER_WORK_UNIT: usize = 16;
+const COLOR_BYTES: usize = 4;
 
 #[panic_handler]
 fn stop(_: &core::panic::PanicInfo) -> ! {
@@ -58,17 +60,15 @@ pub extern "C" fn fill(
     let verbs = layout::verbs(verb_count);
     let points = layout::points(coordinate_count);
     let matrix = Matrix { a, b, c, d, e, f };
-    let Some(bounds) = outline::bounds(points, &matrix) else {
+    let Some(bounds) = outline::place(points, &matrix) else {
         return REJECTED;
     };
-    let cells = layout::cells(bounds.stride * bounds.rows);
+    let cells = layout::cells(bounds.cells);
     cells.fill(0.0);
-    let Some(segments) = outline::accumulate(verbs, points, &matrix, &bounds, cells) else {
+    let Some(segments) = outline::accumulate(verbs, points, &bounds, cells) else {
         return REJECTED;
     };
-    if !area::integrate(cells, bounds.stride) {
-        return REJECTED;
-    }
+    area::integrate(cells, bounds.stride);
     let target = Target {
         width: surface_width,
         height: surface_height,
@@ -85,6 +85,32 @@ pub extern "C" fn fill(
     };
     blend::paint(&target, cells, &bounds, &Ink::new(color, opacity));
     (segments + bounds.rows + cells.len() / CELLS_PER_WORK_UNIT) as i32
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn prove_simple(
+    verb_count: usize,
+    coordinate_count: usize,
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+    e: f64,
+    f: f64,
+) -> i32 {
+    if verb_count > layout::MAX_VERBS || coordinate_count > layout::MAX_COORDINATES {
+        return 0;
+    }
+    let verbs = layout::verbs(verb_count);
+    let points = layout::points(coordinate_count);
+    let matrix = Matrix { a, b, c, d, e, f };
+    let mut contours = Contours::new();
+    if outline::transform(points, &matrix).is_none() {
+        return 0;
+    }
+    let traced = outline::trace(verbs, points, outline::ORIGIN, &mut contours);
+    i32::from(traced.is_some() && contours.are_simple())
 }
 
 #[unsafe(no_mangle)]
@@ -177,12 +203,12 @@ pub extern "C" fn blend_bytes(
     opacity: f32,
     masked: i32,
 ) {
-    let weights = layout::image_lines(capacity, 0).weights;
+    let lines = layout::image_lines(capacity, capacity * COLOR_BYTES);
     let target = &mut layout::surface(surface_pixels)[start..start + count];
     row::blend_bytes(
         target,
-        layout::row_bytes(capacity),
-        (masked != 0).then_some(&*weights),
+        lines.colors(capacity),
+        (masked != 0).then_some(&*lines.weights),
         opacity,
     );
 }
@@ -195,12 +221,12 @@ pub extern "C" fn merge_bytes(
     opacity: f32,
     masked: i32,
 ) {
-    let weights = layout::image_lines(count, 0).weights;
+    let lines = layout::image_lines(count, count * COLOR_BYTES);
     let target = &mut layout::surface(surface_pixels)[start..start + count];
     row::merge_bytes(
         target,
-        layout::row_bytes(count),
-        (masked != 0).then_some(&*weights),
+        lines.colors(count),
+        (masked != 0).then_some(&*lines.weights),
         opacity,
     );
 }
@@ -217,11 +243,13 @@ pub extern "C" fn mix_bytes(
     masked: i32,
     shaped: i32,
 ) {
-    let weights = layout::image_lines(capacity, 0).weights;
+    let shaped = shaped != 0;
+    let bytes = COLOR_BYTES + usize::from(shaped);
+    let lines = layout::image_lines(capacity, capacity * bytes);
     let sources = Sources {
-        colors: layout::row_bytes(capacity),
-        shapes: (shaped != 0).then(|| layout::row_shapes(capacity)),
-        weights: (masked != 0).then_some(&*weights),
+        colors: lines.colors(capacity),
+        shapes: shaped.then(|| lines.shapes(capacity)),
+        weights: (masked != 0).then_some(&*lines.weights),
     };
     let target = &mut layout::surface(surface_pixels)[start..start + count];
     mix::mix_bytes(target, &sources, mode, opacity);

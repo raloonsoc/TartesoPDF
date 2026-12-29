@@ -9,8 +9,11 @@ pub const HALF_BYTE: f32 = 0.5 / 255.0;
 
 pub fn blend_colors(target: &mut [u32], colors: &[v128], weights: &[f32], opacity: f32, mode: u32) {
     for ((pixel, &color), &weight) in target.iter_mut().zip(colors).zip(weights) {
+        if weight <= 0.0 {
+            continue;
+        }
         let coverage = weight * f32x4_extract_lane::<3>(color);
-        if coverage <= MIN_COVERAGE {
+        if coverage.is_nan() || coverage <= MIN_COVERAGE {
             continue;
         }
         if mode != NORMAL {

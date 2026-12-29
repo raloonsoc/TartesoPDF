@@ -187,3 +187,26 @@ describe('un relleno con patrón sobre la página', () => {
     expect(pixelAt(page, 2, 0)).toEqual([255, 255, 255, 255]);
   });
 });
+
+test('lo que dejó una capa anterior no toca los píxeles que el recorte excluye', () => {
+  const page = pageOf(8, 32, 0, 0, 255, 255);
+  compose(page, layerOf(1, [255, 255, 255, 255]), {});
+  const mask = new Float32Array(8 * 32);
+  for (let row = 0; row < 32; row++) mask.fill(row === 31 ? 1 : 0, row * 8, row * 8 + 4);
+  const clip = {
+    left: 0,
+    top: 0,
+    right: 8,
+    bottom: 32,
+    maskLeft: 0,
+    maskTop: 0,
+    maskWidth: 8,
+    mask,
+  };
+  const red: PixelSource = { sample: (_x, _y, sample) => sample.set([1, 0, 0, 1]) };
+  fillPathWithSource(page, rectangle(0, 0, 8, 32), 'nonzero', red, clip);
+
+  expect(pixelAt(page, 4, 0)).toEqual([0, 0, 255, 255]);
+  expect(pixelAt(page, 7, 31)).toEqual([0, 0, 255, 255]);
+  expect(pixelAt(page, 0, 31)).toEqual([255, 0, 0, 255]);
+});

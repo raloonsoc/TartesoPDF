@@ -22,6 +22,7 @@ export type BackdropTile = {
   readonly touched: Uint8Array;
   coverage: Uint8ClampedArray | undefined;
   object: number;
+  complete: boolean;
 };
 
 export type ObjectBackdrop = {
@@ -75,6 +76,63 @@ export function accumulateCoverage(
   mask[index] = Math.round((added + previous * (1 - shape)) * MAX_CHANNEL);
 }
 
+export function rememberBackdrop(
+  backdrop: ObjectBackdrop,
+  surface: Surface,
+  left: number,
+  top: number,
+  right: number,
+  bottom: number,
+): void {
+  if (!(left < right && top < bottom)) return;
+  const lastColumn = (right - 1) >> TILE_SHIFT;
+  const lastRow = (bottom - 1) >> TILE_SHIFT;
+  for (let row = top >> TILE_SHIFT; row <= lastRow; row++) {
+    for (let column = left >> TILE_SHIFT; column <= lastColumn; column++) {
+      const tile = currentTile(backdrop, column, row);
+      if (!tile.complete) completeTile(tile, surface, column, row);
+    }
+  }
+}
+
+function currentTile(backdrop: ObjectBackdrop, column: number, row: number): BackdropTile {
+  const position = row * backdrop.columns + column;
+  let tile = backdrop.tiles[position];
+  if (tile === undefined) {
+    tile = createTile();
+    backdrop.tiles[position] = tile;
+  }
+  if (tile.object !== backdrop.current) {
+    tile.touched.fill(0);
+    tile.complete = false;
+    tile.object = backdrop.current;
+  }
+  return tile;
+}
+
+function completeTile(tile: BackdropTile, surface: Surface, column: number, row: number): void {
+  const left = column << TILE_SHIFT;
+  const top = row << TILE_SHIFT;
+  const width = Math.min(TILE_SIDE, surface.width - left);
+  const height = Math.min(TILE_SIDE, surface.height - top);
+  const untouched = !tile.touched.includes(1);
+  for (let line = 0; line < height; line++) {
+    const local = line << TILE_SHIFT;
+    const source = ((top + line) * surface.width + left) * CHANNELS;
+    if (untouched) {
+      tile.pixels.set(surface.pixels.subarray(source, source + width * CHANNELS), local * CHANNELS);
+      continue;
+    }
+    for (let index = 0; index < width; index++) {
+      if (tile.touched[local + index] === 1) continue;
+      const from = source + index * CHANNELS;
+      tile.pixels.set(surface.pixels.subarray(from, from + CHANNELS), (local + index) * CHANNELS);
+    }
+  }
+  tile.touched.fill(1);
+  tile.complete = true;
+}
+
 export function recallBackdrop(
   backdrop: ObjectBackdrop,
   surface: Surface,
@@ -83,16 +141,7 @@ export function recallBackdrop(
   shape: Uint8ClampedArray | undefined,
   coverage: Uint8ClampedArray | undefined,
 ): BackdropTile | undefined {
-  const position = (y >> TILE_SHIFT) * backdrop.columns + (x >> TILE_SHIFT);
-  let tile = backdrop.tiles[position];
-  if (tile === undefined) {
-    tile = createTile();
-    backdrop.tiles[position] = tile;
-  }
-  if (tile.object !== backdrop.current) {
-    tile.touched.fill(0);
-    tile.object = backdrop.current;
-  }
+  const tile = currentTile(backdrop, x >> TILE_SHIFT, y >> TILE_SHIFT);
   const local = backdropIndex(x, y);
   if (tile.touched[local] === 1) return tile;
   tile.touched[local] = 1;
@@ -126,5 +175,6 @@ function createTile(): BackdropTile {
     touched: new Uint8Array(TILE_PIXELS),
     coverage: undefined,
     object: 0,
+    complete: false,
   };
 }

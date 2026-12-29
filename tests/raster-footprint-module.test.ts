@@ -190,3 +190,32 @@ describe('imágenes giradas', () => {
     expect(surface.pixels[(300 * SIDE + 20) * 4]).toBe(255);
   });
 });
+
+describe('una imagen muy ampliada', () => {
+  test.each([2000, 200_000, 20_000_000])('de 1 × 1 píxel cubre la página a escala %d', (scale) => {
+    const surface = createSurface(SIDE, SIDE, WHITE);
+    const matrix = { a: scale, b: 1, c: 0, d: scale, e: -scale / 4, f: -scale / 4 };
+    drawImage(surface, imageOf(Uint8Array.of(255, 0, 0), 1, 1, 'rgb'), matrix);
+
+    expect([...surface.pixels.subarray(0, 4)]).toEqual([255, 0, 0, 255]);
+    expect([...surface.pixels.subarray(-4)]).toEqual([255, 0, 0, 255]);
+  });
+
+  test('no deja huecos en la frontera entre dos de sus píxeles', () => {
+    const surface = createSurface(SIDE, SIDE, WHITE);
+    const scale = 20_000_000;
+    const matrix = { a: scale, b: 1, c: 0, d: scale, e: -scale + SIDE / 2, f: -scale / 4 };
+    const image = imageOf(Uint8Array.of(255, 0, 0, 0, 0, 255), 2, 1, 'rgb');
+    drawImage(surface, image, matrix);
+    const middle = (SIDE / 2) * SIDE;
+    const colors = new Set<string>();
+    for (let x = 0; x < SIDE; x++) {
+      const pixel = (middle + x) * 4;
+      colors.add(surface.pixels.subarray(pixel, pixel + 2).join());
+    }
+
+    expect(surface.pixels[middle * 4]).toBe(255);
+    expect(surface.pixels[(middle + SIDE - 1) * 4 + 2]).toBe(255);
+    for (const color of colors) expect(color.endsWith(',0')).toBe(true);
+  });
+});

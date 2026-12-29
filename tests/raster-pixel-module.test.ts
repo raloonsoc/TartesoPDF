@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import type { Clip } from '../src/raster/clip-region.ts';
-import { fillPath } from '../src/raster/fill.ts';
-import { type Path, PathVerb } from '../src/raster/path.ts';
-import { fillInModule } from '../src/raster/pixel-module.ts';
+import { fillGlyph, fillPath } from '../src/raster/fill.ts';
+import { type Path, PathVerb, transformPath } from '../src/raster/path.ts';
+import { fillInModule, pixelMemory } from '../src/raster/pixel-module.ts';
 import { createPageSurface, type Surface } from '../src/raster/surface.ts';
 
 const IDENTITY = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
@@ -119,4 +119,91 @@ test('un relleno fuera de la página no toca ningún píxel', () => {
   expect(fills(surface, rectangle(-20, -20, -10, -10))).toBe(true);
   expect(fills(surface, rectangle(20, 20, 30, 30))).toBe(true);
   expect(surface.pixels.every((value) => value === 0)).toBe(true);
+});
+
+test('un rectángulo cuya caja desborda los 32 bits se pinta entero', () => {
+  const surface = createPageSurface(SIZE, SIZE);
+
+  expect(fills(surface, rectangle(0, 0, 65_534, 65_536))).toBe(false);
+  fillPath(surface, rectangle(0, 0, 65_534, 65_536), 'nonzero', INK);
+
+  expect(pixelAt(surface, 0, 0)).toEqual([200, 100, 50, 255]);
+  expect(pixelAt(surface, SIZE - 1, SIZE - 1)).toEqual([200, 100, 50, 255]);
+});
+
+test('un rectángulo fino recorrido dos veces respeta la regla de relleno', () => {
+  const twice = polygon(0, 0, 0.5, 0, 0.5, 8, 0, 8, 0, 0, 0.5, 0, 0.5, 8, 0, 8);
+  const evenOdd = createPageSurface(SIZE, SIZE);
+  const nonzero = createPageSurface(SIZE, SIZE);
+  fillPath(evenOdd, twice, 'even-odd', INK);
+  fillPath(nonzero, twice, 'nonzero', INK);
+
+  expect(pixelAt(evenOdd, 0, 4)[3]).toBe(0);
+  expect(pixelAt(nonzero, 0, 4)[3]).toBe(128);
+});
+
+test('dos triángulos opuestos dentro de un píxel no se anulan', () => {
+  const surface = createPageSurface(SIZE, SIZE);
+  fillPath(surface, polygon(0, 0, 1, 1, 0, 1, 1, 0), 'nonzero', INK);
+
+  expect(pixelAt(surface, 0, 0)[3]).toBeGreaterThanOrEqual(127);
+  expect(pixelAt(surface, 0, 0)[3]).toBeLessThanOrEqual(128);
+});
+
+test('dos contornos iguales y finos no suman su cobertura', () => {
+  const surface = createPageSurface(SIZE, SIZE);
+  const sliver = rectangle(2, 0, 2.25, 8);
+  fillPath(surface, joined(sliver, sliver), 'nonzero', INK);
+
+  expect(pixelAt(surface, 2, 3)[3]).toBe(64);
+});
+
+test('un agujero en sentido contrario se vacía y una isla dentro se rellena', () => {
+  const surface = createPageSurface(SIZE, SIZE);
+  const hole = polygon(1, 1, 1, 7, 7, 7, 7, 1);
+  const rings = joined(joined(rectangle(0, 0, 8, 8), hole), rectangle(3, 3, 5, 5));
+
+  expect(fills(surface, rings)).toBe(true);
+  expect(pixelAt(surface, 0, 0)[3]).toBe(255);
+  expect(pixelAt(surface, 2, 2)[3]).toBe(0);
+  expect(pixelAt(surface, 4, 4)[3]).toBe(255);
+});
+
+test('un contorno contrario fuera de la muesca que lo rodea se rechaza', () => {
+  const surface = createPageSurface(SIZE, SIZE);
+  const notched = polygon(0, 0, 8, 0, 8, 2, 2, 2, 2, 6, 8, 6, 8, 8, 0, 8);
+  const island = polygon(4, 3, 4, 5, 6, 5, 6, 3);
+
+  expect(fills(surface, joined(notched, island))).toBe(false);
+});
+
+test('la letra que se demuestra simple se rellena igual a cualquier tamaño', () => {
+  const crossed = polygon(0, 0, 1, 1, 0, 1, 1, 0);
+  for (const scale of [1, 4, 0.5, 8]) {
+    const matrix = { a: scale, b: 0, c: 0, d: scale, e: 0, f: 0 };
+    const glyph = createPageSurface(SIZE, SIZE);
+    const path = createPageSurface(SIZE, SIZE);
+    fillGlyph(glyph, crossed, matrix, INK, undefined, undefined, undefined);
+    fillPath(path, transformPath(crossed, matrix), 'nonzero', INK);
+
+    expect(glyph.pixels).toEqual(path.pixels);
+  }
+});
+
+test('la superficie no conserva el recorte cuando termina el relleno', () => {
+  const surface = createPageSurface(SIZE, SIZE);
+  const mask = new Float32Array(SIZE * SIZE).fill(1);
+  const clip = {
+    left: 0,
+    top: 0,
+    right: SIZE,
+    bottom: SIZE,
+    maskLeft: 0,
+    maskTop: 0,
+    maskWidth: SIZE,
+    mask,
+  };
+
+  expect(fills(surface, rectangle(0, 0, 4, 4), clip)).toBe(true);
+  expect(pixelMemory(surface)?.clip).toBeUndefined();
 });

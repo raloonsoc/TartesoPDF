@@ -18,6 +18,7 @@ El ADR 0001 dejaba los bucles críticos para WebAssembly con su propio ADR. El 0
 - **La superficie de la página vive en la memoria del módulo** `pixels`, para no copiar filas. Las capas de menos de 65 536 píxeles siguen en memoria corriente.
 - **Las funciones PostScript ya no generan WebAssembly.** Un intérprete en Rust ejecuta el programa preparado por `content`.
 - **El camino en TypeScript se conserva donde el módulo no llega**: recorte por objeto, grupos con recorte entre elementos, modos de fusión no separables y capas pequeñas.
+- **`pixels` solo rellena contornos que demuestra simples.** Suma áreas con signo, que solo valen si el contorno no se cruza ni se solapa. La demostración es geométrica, se guarda por glifo y, si no se consigue, el relleno va por el camino general.
 - **Las reglas de dependencias no cambian.** Cada módulo de Rust pertenece a la carpeta que lo carga.
 
 ## Ficheros hostiles

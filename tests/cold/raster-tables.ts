@@ -74,7 +74,7 @@ const AREAS = {
     'reduce-covered',
     'reduce-plane',
   ],
-  transparencia: ['transparency', 'layer-module', 'object-backdrop'],
+  transparencia: ['transparency', 'layer-module', 'object-backdrop', 'opaque-object'],
   'mallas y otros': ['mesh', 'mesh-canvas', 'paint-source', 'raster-error'],
 } as const;
 
