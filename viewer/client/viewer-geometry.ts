@@ -1,4 +1,4 @@
-import { type PageLayout, STAGE_PADDING, type StripLayout } from './layout.ts';
+import { PAGE_TOP_MARGIN, type PageLayout, type StripLayout } from './layout.ts';
 import type { PageGeometry } from './page-geometry.ts';
 import { displayPointToPage, pagePointToDisplay } from './page-geometry.ts';
 import type { PagePoint } from './viewer-types.ts';
@@ -48,12 +48,13 @@ export function captureAnchor(
   const contentY = stage.scrollTop + (clientY - rect.top);
   const page = firstPageEndingAt(layout, contentY);
   if (page === undefined) return undefined;
+  const gapAbove = Math.max(0, page.top - contentY);
   return {
     page: page.index,
     fractionX: (contentX - page.left) / page.width,
-    fractionY: (contentY - page.top) / page.height,
+    fractionY: (contentY + gapAbove - page.top) / page.height,
     offsetX: clientX - rect.left,
-    offsetY: clientY - rect.top,
+    offsetY: clientY - rect.top + gapAbove,
   };
 }
 
@@ -85,7 +86,7 @@ export function readingStartPoint(stage: ViewerElement): {
   readonly clientY: number;
 } {
   const { top } = stage.getBoundingClientRect();
-  return { clientX: centerPoint(stage).clientX, clientY: top + STAGE_PADDING };
+  return { clientX: centerPoint(stage).clientX, clientY: top + PAGE_TOP_MARGIN };
 }
 
 export function pagePointToCss(

@@ -142,11 +142,29 @@ describe('ajuste de la página en el visor', () => {
         stage.clientWidth = 1304;
         stage.clientHeight = 800;
         view.resize();
-        expect(Math.abs(distanceToPage(page) - before)).toBeLessThan(4);
+        expect(distanceToPage(page)).toBeCloseTo(before);
         stage.clientWidth = 1008;
         stage.clientHeight = 736;
         view.resize();
         expect(distanceToPage(page)).toBeCloseTo(before);
+      }
+    });
+  });
+
+  test('al estrechar y ensanchar la lectura sigue indicando la página a la que se saltó', () => {
+    withFakePage(() => {
+      const { view, stage } = openedView(1304, 800);
+      view.fitWidth();
+      for (let page = 0; page < PAGE_COUNT - 1; page += 1) {
+        view.scrollToPage(page);
+        const before = (view.getPageMetrics(page)?.top ?? Number.NaN) - stage.scrollTop;
+        for (const width of [1008, 390, 1304]) {
+          stage.clientWidth = width;
+          view.resize();
+          expect(view.getCurrentPage()).toBe(page);
+          const after = (view.getPageMetrics(page)?.top ?? Number.NaN) - stage.scrollTop;
+          expect(after).toBeCloseTo(before);
+        }
       }
     });
   });
@@ -159,7 +177,7 @@ describe('ajuste de la página en el visor', () => {
       stage.clientWidth = 1304;
       view.resize();
       const distance = (view.getPageMetrics(4)?.top ?? Number.NaN) - stage.scrollTop;
-      expect(Math.abs(distance - 36)).toBeLessThan(8);
+      expect(distance).toBeCloseTo(36);
     });
   });
 

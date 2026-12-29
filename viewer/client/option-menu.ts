@@ -56,6 +56,10 @@ export function bindOptionMenu(elements: OptionMenuElements, actions: OptionMenu
     event.preventDefault();
     moveFocus(event.key === 'ArrowDown' ? 1 : -1);
   });
+  menu.addEventListener('focusout', ({ relatedTarget }) => {
+    if (relatedTarget === null) return;
+    if (!menu.contains(relatedTarget) && !button.contains(relatedTarget)) close(false);
+  });
   document.addEventListener('pointerdown', (event) => {
     if (!menu.contains(event.target) && !button.contains(event.target)) close(false);
   });

@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { bindFullscreen } from '../viewer/client/fullscreen.ts';
+import { bindOptionMenu } from '../viewer/client/option-menu.ts';
 import { bindViewerInput } from '../viewer/client/viewer-input.ts';
-import { FakeElement, FakeListeners, withFakePage } from './viewer-fake-dom.ts';
+import { FakeElement, FakeListeners, fakeEvent, withFakePage } from './viewer-fake-dom.ts';
 
 function fakePanel(startsOpen: boolean) {
   let open = startsOpen;
@@ -45,7 +46,7 @@ function withFullscreen(
   });
   function browserSets(isFullscreen: boolean): void {
     page.fullscreenElement = isFullscreen ? page.documentElement : null;
-    page.emit('fullscreenchange', new Event('fullscreenchange') as unknown as ViewerEvent);
+    page.emit('fullscreenchange', fakeEvent());
   }
   Reflect.set(globalThis, 'document', page);
   const reader = new FakeElement();
@@ -125,10 +126,39 @@ function togglesAfterKey(event: Partial<ViewerEvent>, isWriting = false): number
     );
     const field = new FakeElement();
     const target = Object.assign(new FakeElement(), { closest: () => (isWriting ? field : null) });
-    page.emit('keydown', { target, ...event } as ViewerEvent);
+    page.emit('keydown', fakeEvent({ target, ...event }));
   });
   return toggles;
 }
+
+describe('menús de la barra', () => {
+  function openMenu(run: (menu: FakeElement, button: FakeElement) => void): void {
+    withFakePage(() => {
+      const menu = new FakeElement();
+      const button = new FakeElement();
+      menu.hidden = true;
+      bindOptionMenu({ menu, button }, { checked: () => undefined, choose: () => {} });
+      button.emit('click', fakeEvent());
+      expect(menu.hidden).toBe(false);
+      run(menu, button);
+    });
+  }
+
+  test('se cierran cuando el foco pasa a la lectura', () => {
+    openMenu((menu) => {
+      menu.emit('focusout', fakeEvent({ relatedTarget: new FakeElement() }));
+      expect(menu.hidden).toBe(true);
+    });
+  });
+
+  test('siguen abiertos si el foco va a su botón o la ventana pierde el foco', () => {
+    openMenu((menu, button) => {
+      menu.emit('focusout', fakeEvent({ relatedTarget: button }));
+      menu.emit('focusout', fakeEvent({ relatedTarget: null }));
+      expect(menu.hidden).toBe(false);
+    });
+  });
+});
 
 describe('tecla de pantalla completa', () => {
   test('la F cambia de modo, también en mayúscula', () => {
