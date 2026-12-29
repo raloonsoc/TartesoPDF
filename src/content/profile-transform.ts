@@ -14,11 +14,12 @@ export type ProfileRows = {
 
 const ENCODE_STEPS = 4096;
 const BYTE_MAX = 255;
+const SAMPLE_MASK = 0xffff;
 const WORK_PER_PREPARED_LEVEL = 16;
 
 export type ProfileSamples = {
   readonly maxSample: number;
-  readonly pixels: number;
+  readonly pixelCount: number;
   readonly chargeWork: (units: number) => void;
 };
 
@@ -52,7 +53,7 @@ export function createProfileRows(
   profile: ProfileTransform,
   ranges: Float64Array,
   decode: Float64Array,
-  { maxSample, pixels, chargeWork }: ProfileSamples,
+  { maxSample, pixelCount, chargeWork }: ProfileSamples,
 ): ProfileRows {
   const levels = maxSample + 1;
   const level: Level = (channel, sample) => {
@@ -63,7 +64,7 @@ export function createProfileRows(
     const top = ranges[2 * channel + 1] ?? 1;
     return linearize(profile, channel, Math.min(top, Math.max(bottom, value)));
   };
-  const prepare = pixels >= levels;
+  const prepare = pixelCount >= levels;
   if (prepare) chargeWork(levels * profile.curves.length * WORK_PER_PREPARED_LEVEL);
   const { matrix } = profile;
   if (matrix === undefined) return grayRows(level, levels, prepare);
@@ -118,9 +119,9 @@ function colorRows(
       writeMatrixBytes(bytes, matrix, first, second, third, output, offset);
       return;
     }
-    const first = (row[start] ?? 0) * 3;
-    const second = (levels + (row[start + 1] ?? 0)) * 3;
-    const third = (2 * levels + (row[start + 2] ?? 0)) * 3;
+    const first = ((row[start] ?? 0) & SAMPLE_MASK) * 3;
+    const second = (levels + ((row[start + 1] ?? 0) & SAMPLE_MASK)) * 3;
+    const third = (2 * levels + ((row[start + 2] ?? 0) & SAMPLE_MASK)) * 3;
     for (let channel = 0; channel < 3; channel++) {
       output[offset + channel] = encodeByte(
         bytes,

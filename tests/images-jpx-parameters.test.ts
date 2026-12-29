@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { createJpxBudget } from '../src/images/jpx-budget.ts';
-import { synthesizeIrreversible, synthesizeReversible } from '../src/images/jpx-dwt.ts';
+import { synthesize } from '../src/images/jpx-dwt.ts';
+import { openJpxModule, type Samples } from '../src/images/jpx-module.ts';
 import { buildTile } from '../src/images/jpx-geometry.ts';
 import { emptyParameters, readQuantizationDefault } from '../src/images/jpx-markers.ts';
 import { decodeJpx, type JpxImage } from '../src/images/jpx.ts';
@@ -114,29 +115,31 @@ describe('muestra única en una posición impar', () => {
     expect(read(image)).toEqual(expected);
   });
 
-  test.each([['reversible', new Int32Array([20]), synthesizeReversible]] as const)(
-    'la síntesis %s lo divide entre dos',
-    (_name, data, synthesize) => {
-      synthesize(data, { width: 1, height: 1, x0: 1, y0: 0 }, () => {});
+  test.each([
+    ['reversible', true, 1, 0, 10],
+    ['irreversible', false, 1, 1, 5],
+  ] as const)('la síntesis %s lo divide entre dos', (_name, reversible, x0, y0, expected) => {
+    const module = openJpxModule(1);
+    const data = filled(module.reserve(1, reversible), 20);
 
-      expect([...data]).toEqual([10]);
-    },
-  );
+    synthesize(module, data, { width: 1, height: 1, x0, y0 }, () => {});
 
-  test('la síntesis irreversible lo divide entre dos en cada dirección', () => {
-    const data = new Float32Array([20]);
-
-    synthesizeIrreversible(data, { width: 1, height: 1, x0: 1, y0: 1 }, () => {});
-
-    expect([...data]).toEqual([5]);
+    expect([...data]).toEqual([expected]);
   });
 });
 
+function filled(samples: Samples, value: number): Samples {
+  samples.fill(value);
+  return samples;
+}
+
 describe('cobro de la síntesis de ondículas', () => {
   test.each([
-    ['reversible', new Int32Array(64 * 256).fill(9), synthesizeReversible],
-    ['irreversible', new Float32Array(64 * 256).fill(9), synthesizeIrreversible],
-  ] as const)('la síntesis %s se detiene cuando el cobro falla', (_name, data, synthesize) => {
+    ['reversible', true],
+    ['irreversible', false],
+  ])('la síntesis %s se detiene cuando el cobro falla', (_name, reversible) => {
+    const module = openJpxModule(64 * 256);
+    const data = filled(module.reserve(64 * 256, reversible), 9);
     let charges = 0;
     const grid = { width: 64, height: 256, x0: 0, y0: 0 };
     const charge = () => {
@@ -144,9 +147,7 @@ describe('cobro de la síntesis de ondículas', () => {
       if (charges > 1) throw new Error('plazo');
     };
 
-    expect(() =>
-      (synthesize as typeof synthesizeReversible)(data as Int32Array, grid, charge),
-    ).toThrow('plazo');
+    expect(() => synthesize(module, data, grid, charge)).toThrow('plazo');
     expect([...data.subarray(64 * 255)]).toEqual(new Array(64).fill(9));
   });
 });

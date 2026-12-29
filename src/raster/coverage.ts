@@ -2,6 +2,7 @@ import { type Clip, clipCoverageAt } from './clip-region.ts';
 import { compositePixel, type PaintOptions } from './composite.ts';
 import type { Edges } from './edge-list.ts';
 import { acquireKernel, releaseKernel, type WorkCharge } from './kernel.ts';
+import { fillEdgesInRuns } from './run-fill.ts';
 import { paintSolidSpan, type SolidInk, solidInk } from './solid-span.ts';
 import type { Color, Stripes, Surface } from './surface.ts';
 
@@ -29,6 +30,7 @@ export function fillEdges(
   charge?: WorkCharge,
 ): void {
   if (edges.count === 0) return;
+  if (fillEdgesInRuns(surface, edges, evenOdd, color, clip, paint, charge)) return;
   const sink = fillSink(surface, color, clip, paint);
   rasterizeEdges(
     edges,
@@ -52,6 +54,7 @@ export function fillSink(
   const solid = solidInk(surface, color, paint);
   return {
     writeRow(row, rowArea, rowCover, startColumn, endColumn) {
+      if (clip !== undefined && (row < clip.top || row >= clip.bottom)) return;
       writeFillRow(
         surface,
         row,
@@ -82,7 +85,7 @@ export function rasterizeEdges(
   if (edges.count === 0) return;
   const kernel = acquireKernel();
   try {
-    kernel.charge = charge;
+    kernel.meter.charge = charge;
     if (!kernel.begin(edges, evenOdd, width, height, rowStart, rowEnd, stripes)) return;
     const { rowArea, rowCover, minColumn, maxColumn } = kernel;
     for (let row = kernel.nextRow(); row >= 0; row = kernel.nextRow()) {
@@ -105,7 +108,6 @@ function writeFillRow(
   clip: Clip | undefined,
   paint: PaintOptions | undefined,
 ): void {
-  if (clip !== undefined && (row < clip.top || row >= clip.bottom)) return;
   let running = 0;
   const sourceRed = color.red / MAX_CHANNEL;
   const sourceGreen = color.green / MAX_CHANNEL;

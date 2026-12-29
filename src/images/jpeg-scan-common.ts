@@ -37,6 +37,17 @@ export function checkBudget(blocks: number): void {
   }
 }
 
+export function checkedBlockCount(scan: JpegScan, frame: JpegFrame): number {
+  const interleaved = scan.components.length > 1;
+  const single = frame.components[scan.components[0]?.componentIndex ?? -1];
+  const mcus = interleaved
+    ? frame.mcuCols * frame.mcuRows
+    : (single?.blocksWide ?? 0) * (single?.blocksHigh ?? 0);
+  const blocks = mcus * blockCountForScan(scan, frame, interleaved);
+  checkBudget(blocks);
+  return blocks;
+}
+
 export function blockCountForScan(scan: JpegScan, frame: JpegFrame, interleaved: boolean): number {
   if (!interleaved) return 1;
   let count = 0;

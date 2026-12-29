@@ -12,6 +12,7 @@ import {
   stateSlot,
   statusBytes,
 } from '../src/render/page-job.ts';
+import { FileBytes } from '../src/cos/file-bytes.ts';
 import { type OpenOptions, openDocument } from '../src/render/open-document.ts';
 import { shareDrawing } from '../src/render/shared-drawing.ts';
 import { planWorkers, residentCeiling } from '../src/render/worker-plan.ts';
@@ -214,7 +215,7 @@ describe('dibujo repartido entre varios núcleos', () => {
     const remainingMilliseconds = mock(() => 0);
     const shared = shareDrawing(
       {
-        bytes: ALL_FEATURES_PDF,
+        file: FileBytes.whole(ALL_FEATURES_PDF),
         pageIndex: 0,
         longSidePixels: SIDE,
         width: SIDE,
@@ -412,7 +413,7 @@ describe('dibujo repartido entre varios núcleos', () => {
     const started = performance.now();
 
     const result = render(
-      heavyPdf(8000),
+      heavyPdf(60_000),
       { parallel: { ...SHARING_LATER, now: clock.now }, page: { maxMilliseconds: 1500 } },
       1000,
     );
@@ -581,7 +582,7 @@ describe('dibujo repartido entre varios núcleos', () => {
       stripeIndex: 0,
       stripeCount: 1,
       status,
-      pixels,
+      sharedPixels: pixels,
       report: new SharedArrayBuffer(REPORT_BYTES),
     };
     const slots = new Int32Array(status);
@@ -687,7 +688,7 @@ describe('dibujo repartido entre varios núcleos', () => {
       stripeIndex: 0,
       stripeCount: 1,
       status,
-      pixels,
+      sharedPixels: pixels,
       report: new SharedArrayBuffer(REPORT_BYTES),
     };
     const worker = new Worker(new URL('../src/render/page-worker.ts', import.meta.url), {

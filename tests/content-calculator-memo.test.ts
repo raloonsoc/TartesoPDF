@@ -21,15 +21,15 @@ function evaluator(source: string): (inputs: readonly [number, number]) => numbe
 }
 
 describe('funciones trascendentes compiladas', () => {
-  test('no vuelve a calcular el seno de un argumento repetido', () => {
-    const evaluate = evaluator('{ pop sin }');
-    const sine = spyOn(Math, 'sin');
+  test('no vuelve a calcular el logaritmo de un argumento repetido', () => {
+    const evaluate = evaluator('{ pop ln }');
+    const logarithm = spyOn(Math, 'log');
     try {
       const results = [30, 30, 45, 30].map((x) => evaluate([x, 0]));
-      expect(sine).toHaveBeenCalledTimes(2);
+      expect(logarithm).toHaveBeenCalledTimes(2);
       expect(results[3]).toBe(results[0] ?? Number.NaN);
     } finally {
-      sine.mockRestore();
+      logarithm.mockRestore();
     }
   });
 

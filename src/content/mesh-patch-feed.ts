@@ -49,7 +49,7 @@ function patchDrawer(level: number, sink: MeshSink): PatchVisit {
   const side = level + 1;
   const basis = bernsteinTable(level);
   const positions = new Float64Array(side * side * 2);
-  const vertices = new Float64Array(side * side * VERTEX_VALUES);
+  const vertices = sink.reserveVertices(side * side);
   for (let row = 0; row < side; row++) {
     for (let column = 0; column < side; column++) {
       const offset = (row * side + column) * VERTEX_VALUES;
@@ -69,12 +69,7 @@ function patchDrawer(level: number, sink: MeshSink): PatchVisit {
     }
     sink.beginPatch(corners);
     for (let row = 0; row < level; row++) {
-      for (let column = 0; column < level; column++) {
-        const corner = (row * side + column) * VERTEX_VALUES;
-        const right = corner + VERTEX_VALUES;
-        sink.draw(vertices, corner, right, right + across);
-        sink.draw(vertices, corner, right + across, corner + across);
-      }
+      sink.drawStrip(row * across, (row + 1) * across, level);
     }
   };
 }

@@ -14,6 +14,7 @@ const COS_6 = Math.cos((6 * Math.PI) / 16) / 2;
 const COS_7 = Math.cos((7 * Math.PI) / 16) / 2;
 
 const REDUCED_BASES: readonly Float64Array[] = [1, 2, 4, 8].map(createBasis);
+const WHOLE_SAMPLES = new Uint8Array(BLOCK_AREA);
 const TEMP = new Float64Array(BLOCK_AREA);
 const ROW = new Float64Array(BLOCK_SIZE);
 
@@ -156,6 +157,34 @@ function transform(
   out[at + 5 * step] = even2 - odd2;
   out[at + 6 * step] = even1 - odd1;
   out[at + 7 * step] = even0 - odd0;
+}
+
+export function idctAveragedBlock(
+  values: Int16Array,
+  offset: number,
+  quantization: Uint16Array,
+  pointsX: number,
+  pointsY: number,
+  destination: Uint8Array,
+  destinationStride: number,
+  destinationX: number,
+  destinationY: number,
+): void {
+  idctBlock(values, offset, quantization, WHOLE_SAMPLES, BLOCK_SIZE, 0, 0);
+  const across = BLOCK_SIZE / pointsX;
+  const down = BLOCK_SIZE / pointsY;
+  for (let y = 0; y < pointsY; y++) {
+    const row = (destinationY + y) * destinationStride + destinationX;
+    for (let x = 0; x < pointsX; x++) {
+      let sum = 0;
+      for (let v = y * down; v < (y + 1) * down; v++) {
+        for (let u = x * across; u < (x + 1) * across; u++) {
+          sum += WHOLE_SAMPLES[v * BLOCK_SIZE + u] ?? 0;
+        }
+      }
+      destination[row + x] = Math.round(sum / (across * down));
+    }
+  }
 }
 
 export function idctReducedBlock(

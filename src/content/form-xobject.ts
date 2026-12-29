@@ -3,18 +3,20 @@ import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import { asDictionary } from '../cos/page-attributes.ts';
 import { PdfError, PdfStreamLimitError } from '../cos/pdf-error.ts';
-import type { DeviceBounds, DrawTarget } from './draw-target.ts';
-import {
-  createBBoxPath,
-  type FormGeometry,
-  formDeviceBounds,
-  readFormGeometry,
-} from './form-geometry.ts';
+import type {
+  DeviceBounds,
+  DrawTarget,
+  RepeatableGroup,
+  TransparencyGroupRequest,
+} from './draw-target.ts';
+import { type FormGeometry, formDeviceBounds, readFormGeometry } from './form-geometry.ts';
+import { formLook } from './form-look.ts';
 import type { GraphicsState } from './graphics-state.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
 import { multiply } from './matrix.ts';
 import { runNestedContent } from './nested-content.ts';
 import { addProblem } from './problem-report.ts';
+import { clipToForm } from './thin-form.ts';
 import { markTranslucentCell } from './transfer.ts';
 
 export const MAX_FORM_DEPTH = 64;
@@ -118,14 +120,16 @@ export function drawFormXObject(
     if (bounds === undefined) {
       addProblem(context.recorder, `El /BBox del Form XObject /${name} no da límites finitos`);
     } else {
-      beginGroup.call(context.target, {
+      const request: TransparencyGroupRequest = {
         bounds,
         isolated: group.isolated,
         knockout: group.knockout,
         alpha: parentGraphics.fillAlpha,
         blendMode: parentGraphics.blendMode,
         softMask: parentGraphics.softMask,
-      });
+      };
+      if (drawAsRepeated(context, stream, prepared, localGraphics, request)) return;
+      beginGroup.call(context.target, request);
       groupStarted = true;
     }
   }
@@ -134,7 +138,10 @@ export function drawFormXObject(
   try {
     runNestedContent(
       context,
-      { graphics: localGraphics, resources: geometry.resources ?? context.resources },
+      {
+        graphics: localGraphics,
+        resources: geometry.resources ?? context.resources,
+      },
       () => {
         runForm(context, stream, geometry, bytes);
       },
@@ -152,6 +159,37 @@ export function drawFormXObject(
     }
   }
   if (failure !== undefined) throw failure;
+}
+
+function drawAsRepeated(
+  context: InterpreterContext,
+  stream: PdfStream,
+  { geometry, bytes }: PreparedForm,
+  graphics: GraphicsState,
+  request: TransparencyGroupRequest,
+): boolean {
+  const { bbox, resources } = geometry;
+  if (!request.isolated || request.knockout || resources === undefined) return false;
+  const group: RepeatableGroup = {
+    request,
+    form: stream,
+    repeatedBytes: context.formState.repeatedBytes,
+    box: bbox,
+    matrix: graphics.ctm,
+    look: () => formLook(context, graphics),
+  };
+  const drawn = context.target.drawRepeatedGroup?.(group, (target, ctm) => {
+    const known = context.recorder.problemCount;
+    runNestedContent(
+      context,
+      { graphics: { ...graphics, ctm, defaultMatrix: ctm }, resources, target },
+      () => {
+        runForm(context, stream, geometry, bytes);
+      },
+    );
+    return context.recorder.problemCount === known;
+  });
+  return drawn ?? false;
 }
 
 export function renderSoftMaskForm(
@@ -196,10 +234,14 @@ function runForm(
   geometry: FormGeometry,
   bytes: Uint8Array | undefined,
 ): void {
-  const { active } = context.formState;
+  const { active, drawn } = context.formState;
   active.add(stream);
+  if (drawn.has(stream)) context.formState.repeatedBytes += bytes?.length ?? 0;
+  drawn.add(stream);
   try {
-    context.target.clipPath?.(createBBoxPath(geometry.bbox), 'nonzero', context.graphics.ctm);
+    context.target = clipToForm(context.target, geometry.bbox, context.graphics.ctm, (units) => {
+      context.document.chargeWork(units);
+    });
     if (bytes === undefined) interpretByParts(context, stream);
     else context.interpretContent(bytes);
   } finally {

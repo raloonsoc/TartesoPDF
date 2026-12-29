@@ -1,3 +1,4 @@
+import type { FileBytes } from './file-bytes.ts';
 import { Lexer } from './lexer.ts';
 import { ObjectParser } from './object-parser.ts';
 import type { PdfDictionary } from './objects.ts';
@@ -13,18 +14,14 @@ export type XrefSection = {
   trailer: PdfDictionary;
 };
 
-export function readXrefTable(
-  bytes: Uint8Array,
-  lexer: Lexer,
-  budget: XrefEntryBudget,
-): XrefSection {
+export function readXrefTable(file: FileBytes, lexer: Lexer, budget: XrefEntryBudget): XrefSection {
   const entries = new XrefEntries();
   let isFirst = true;
   while (!lexer.consumeKeyword('trailer')) {
     const declared = readInteger(lexer);
     const count = readInteger(lexer);
     budget.reserve(declared, count);
-    const misnumbered = isFirst && declared === 1 && isOneTooHigh(bytes, lexer, declared, count);
+    const misnumbered = isFirst && declared === 1 && isOneTooHigh(file, lexer, declared, count);
     const start = misnumbered ? declared - 1 : declared;
     isFirst = false;
     for (let number = start; number < start + count; number += 1) {
@@ -44,7 +41,7 @@ export function readXrefTable(
   return { entries, trailer };
 }
 
-function isOneTooHigh(bytes: Uint8Array, lexer: Lexer, declared: number, count: number): boolean {
+function isOneTooHigh(file: FileBytes, lexer: Lexer, declared: number, count: number): boolean {
   const { position } = lexer;
   let found = false;
   for (let row = 0; row < Math.min(count, MAX_PROBED_ROWS); row += 1) {
@@ -53,16 +50,17 @@ function isOneTooHigh(bytes: Uint8Array, lexer: Lexer, declared: number, count: 
     if (offset === undefined || generation === undefined) break;
     if (lexer.consumeKeyword('f')) continue;
     if (!lexer.consumeKeyword('n')) break;
-    found = writtenNumber(bytes, offset) === declared + row - 1;
+    found = writtenNumber(file, offset) === declared + row - 1;
     if (!found) break;
   }
-  lexer.position = position;
+  lexer.rewind(position);
   return found;
 }
 
-function writtenNumber(bytes: Uint8Array, offset: number): number | undefined {
-  if (offset >= bytes.length) return undefined;
-  const header = new Lexer(bytes.subarray(offset, offset + MAX_OBJECT_HEADER_BYTES));
+function writtenNumber(file: FileBytes, offset: number): number | undefined {
+  if (offset >= file.length) return undefined;
+  const end = offset + MAX_OBJECT_HEADER_BYTES;
+  const header = new Lexer(file.upTo(offset, end).subarray(offset, end));
   const number = header.tryReadUnsignedInteger();
   const generation = header.tryReadUnsignedInteger();
   return generation !== undefined && header.consumeKeyword('obj') ? number : undefined;

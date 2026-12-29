@@ -6,13 +6,7 @@ import {
   receiveExtended,
 } from './jpeg-entropy.ts';
 import { type HuffmanTable, decodeHuffman } from './jpeg-huffman.ts';
-import {
-  BLOCK_AREA,
-  ZIGZAG,
-  blockCountForScan,
-  checkBudget,
-  requireTable,
-} from './jpeg-scan-common.ts';
+import { BLOCK_AREA, ZIGZAG, checkedBlockCount, requireTable } from './jpeg-scan-common.ts';
 import type { BaselineBlock, DecodeBudget, JpegFrame, JpegScan, JpegTables } from './jpeg-types.ts';
 import { MAX_JPEG_BLOCKS } from './image-limits.ts';
 
@@ -32,8 +26,7 @@ export function* iterateBaselineBlocks(
   const mcuRows = interleaved ? frame.mcuRows : (singleComponent?.blocksHigh ?? 0);
   const totalMcus = mcuCols * mcuRows;
   if (totalMcus <= 0) return;
-  const totalBlocks = totalMcus * blockCountForScan(scan, frame, interleaved);
-  checkBudget(totalBlocks);
+  const totalBlocks = checkedBlockCount(scan, frame);
   if (budget !== undefined) {
     budget.blocks += totalBlocks;
     if (budget.blocks > MAX_JPEG_BLOCKS) {

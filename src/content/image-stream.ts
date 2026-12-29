@@ -76,7 +76,7 @@ export function createStreamedImage(
       return closing(
         source,
         createConvertedRows(width, space, decode, rows, undefined, maxSample, undefined, {
-          pixels: width * height,
+          pixelCount: width * height,
           chargeWork: (units) => document.chargeWork(units),
         }),
       );

@@ -21,11 +21,15 @@ import {
   copyTransparencyRegion,
   createTransparencyBudget,
   MAX_TRANSPARENCY_DEPTH,
+  releaseTransparencyBytes,
   type TransparencyBudget,
   validateTransparencyLayer,
 } from '../raster/transparency.ts';
 import { Canvas } from './canvas.ts';
 import { translateClip } from './group-clip.ts';
+import { createGroupTiles, type GroupTiles } from './group-tile-store.ts';
+import { type HiddenBackdrop, revealBackdrop } from './hidden-backdrop.ts';
+import { createMaskReservation, type MaskReservation, releaseMasks } from './mask-reservation.ts';
 import {
   createObjectScope,
   type ObjectScope,
@@ -45,7 +49,7 @@ export type FrameGroup = {
   readonly opacity: number;
   readonly blendMode: RasterBlendMode;
   readonly softMask: SoftMaskHandle | undefined;
-  readonly sourceShape: Uint8ClampedArray | undefined;
+  reservedBytes: number;
 };
 
 export type Frame = {
@@ -56,10 +60,12 @@ export type Frame = {
   ownsClipMask: boolean;
   readonly clipStack: ClipFrame[];
   readonly knockout: KnockoutBackdrop | undefined;
-  readonly shape: Uint8ClampedArray | undefined;
+  shape: Uint8ClampedArray | undefined;
+  backdrop: HiddenBackdrop | undefined;
   readonly coverage: Uint8ClampedArray | undefined;
   readonly group: FrameGroup | undefined;
   readonly object: ObjectScope;
+  readonly masks: MaskReservation;
 };
 
 export type SharedRenderState = {
@@ -70,9 +76,11 @@ export type SharedRenderState = {
   readonly reportCutStroke: () => void;
   readonly masks: WeakMap<SoftMaskHandle, RasterSoftMask>;
   readonly paintSources: PaintSourceCache;
+  readonly groupTiles: GroupTiles;
   readonly charge: WorkCharge;
   readonly onPaintFailure: (() => void) | undefined;
   paints: number;
+  degradations: number;
 };
 
 export type TargetState = {
@@ -95,26 +103,31 @@ export function createSharedRenderState(
 ): SharedRenderState {
   let reported = false;
   let strokeReported = false;
-  return {
+  const state: SharedRenderState = {
     paints: 0,
+    degradations: 0,
     clipBudget: createClipBudget(charge),
     transparencyBudget: createTransparencyBudget(),
     backdropBudget,
     reportCutStroke() {
+      state.degradations += 1;
       if (strokeReported) return;
       strokeReported = true;
       report(CUT_STROKE_MESSAGE);
     },
     reportDegradation() {
+      state.degradations += 1;
       if (reported) return;
       reported = true;
       report(DEGRADATION_MESSAGE);
     },
     masks: new WeakMap(),
     paintSources: createPaintSourceCache(),
+    groupTiles: createGroupTiles(),
     charge,
     onPaintFailure,
   };
+  return state;
 }
 
 export function createRootFrame(surface: Surface, originX: number, originY: number): Frame {
@@ -127,9 +140,11 @@ export function createRootFrame(surface: Surface, originX: number, originY: numb
     clipStack: [],
     knockout: undefined,
     shape: undefined,
+    backdrop: undefined,
     coverage: undefined,
     group: undefined,
     object: createObjectScope(),
+    masks: createMaskReservation(),
   };
 }
 
@@ -148,10 +163,11 @@ export function resolvePaintOptions(
 ): PaintOptions | undefined {
   const opacity = clampUnit(alpha);
   const mask = resolveSoftMask(state, softMask, frame);
+  const object = frameBackdrop(state, frame);
+  if (blendMode !== 'normal' || object !== undefined) showBackdrop(state, frame);
   const knockout = frame.knockout;
   const shape = frame.shape;
   const coverageMask = frame.coverage;
-  const object = frameBackdrop(state, frame);
   if (
     object === undefined &&
     opacity >= 1 &&
@@ -220,18 +236,21 @@ export function beginTransparencyGroup(
   }
   const width = right - left;
   const height = bottom - top;
-  const parentBackdrop =
-    parent.knockout === undefined ? parent.canvas.surface() : parent.knockout.surface;
   let layer: Surface;
   let shape: Uint8ClampedArray | undefined;
   let coverage: Uint8ClampedArray | undefined;
   let knockoutBackdrop: Surface | undefined;
   let knockoutEnabled = false;
   const needsCoverage = parent.knockout !== undefined || parent.coverage !== undefined;
+  const hidesBackdrop = !request.isolated && !request.knockout && !needsCoverage;
+  if (!request.isolated && !hidesBackdrop) showBackdrop(state, parent);
+  const parentBackdrop =
+    parent.knockout === undefined ? parent.canvas.surface() : parent.knockout.surface;
   chargeLayerWork(state, width, height);
+  const availableBytes = state.transparencyBudget.remainingBytes;
   try {
     validateTransparencyLayer(width, height);
-    if (request.isolated) {
+    if (request.isolated || hidesBackdrop) {
       layer = allocateTransparencyLayer(width, height, state.transparencyBudget);
     } else {
       layer =
@@ -264,6 +283,7 @@ export function beginTransparencyGroup(
       }
     }
   } catch (error) {
+    state.transparencyBudget.remainingBytes = availableBytes;
     throw rasterFailure(error, 'No se pudo crear el grupo de transparencia');
   }
   const clip = translateClip(parent.clip, {
@@ -281,14 +301,18 @@ export function beginTransparencyGroup(
     clipStack: [],
     knockout: knockoutEnabled ? { surface: knockoutBackdrop } : undefined,
     shape,
+    backdrop: hidesBackdrop
+      ? { parent, left: left - parent.originX, top: top - parent.originY }
+      : undefined,
     coverage,
     object: createObjectScope(),
+    masks: createMaskReservation(),
     group: {
       isolated: request.isolated,
       opacity,
       blendMode,
       softMask: request.softMask,
-      sourceShape: shape,
+      reservedBytes: availableBytes - state.transparencyBudget.remainingBytes,
     },
   });
 }
@@ -299,6 +323,7 @@ export function endTransparencyGroup(frames: Frame[], state: SharedRenderState):
   const parent = frames[frames.length - 1];
   if (child === undefined || parent === undefined) return;
   releaseObjectScope(child.object, state.backdropBudget);
+  releaseMasks(child.masks, state.transparencyBudget);
   if (child.canvas === undefined || parent.canvas === undefined || child.group === undefined) {
     return;
   }
@@ -307,18 +332,19 @@ export function endTransparencyGroup(frames: Frame[], state: SharedRenderState):
   const destinationLeft = child.originX - parent.originX;
   const destinationTop = child.originY - parent.originY;
   try {
+    if (group.blendMode !== 'normal') showBackdrop(state, parent);
     compositeTransparencyLayer(
       parent.canvas.surface(),
       destinationLeft,
       destinationTop,
       child.canvas.surface(),
       {
-        isolated: group.isolated,
+        isolated: group.isolated || child.backdrop !== undefined,
         opacity: group.opacity,
         blendMode: group.blendMode,
         softMask: mask,
         knockout: parent.knockout,
-        sourceShape: group.sourceShape,
+        sourceShape: child.shape,
         destinationShape: parent.shape,
         sourceCoverage: child.coverage,
         destinationCoverage: parent.coverage,
@@ -329,6 +355,7 @@ export function endTransparencyGroup(frames: Frame[], state: SharedRenderState):
     throw rasterFailure(error, 'No se pudo componer el grupo de transparencia');
   } finally {
     child.canvas.release(state.clipBudget);
+    releaseTransparencyBytes(state.transparencyBudget, group.reservedBytes);
   }
 }
 
@@ -375,16 +402,27 @@ function createEmptyGroupFrame(
     clipStack: [],
     knockout: undefined,
     shape: undefined,
+    backdrop: undefined,
     coverage: undefined,
     object: createObjectScope(),
+    masks: createMaskReservation(),
     group: {
       isolated: request.isolated,
       opacity,
       blendMode,
       softMask: request.softMask,
-      sourceShape: undefined,
+      reservedBytes: 0,
     },
   };
+}
+
+export function showBackdrop(state: SharedRenderState, frame: Frame): void {
+  if (frame.backdrop === undefined) return;
+  try {
+    revealBackdrop(frame, state.transparencyBudget);
+  } catch (error) {
+    throw rasterFailure(error, 'No se pudo recuperar el fondo del grupo de transparencia');
+  }
 }
 
 function frameBackdrop(state: SharedRenderState, frame: Frame): ObjectBackdrop | undefined {
@@ -404,7 +442,7 @@ const ZERO_MASK: RasterSoftMask = {
   values: new Float32Array(0),
 };
 
-function resolveSoftMask(
+export function resolveSoftMask(
   state: SharedRenderState,
   handle: SoftMaskHandle | undefined,
   frame: Frame,

@@ -1,3 +1,4 @@
+import type { FileBytes } from './file-bytes.ts';
 import { isWhitespace, Lexer } from './lexer.ts';
 import type { PdfObject, PdfStream } from './objects.ts';
 import { PdfError } from './pdf-error.ts';
@@ -7,6 +8,9 @@ export const MAX_DECODED_STREAM_BYTES = 256 * 1024 * 1024;
 const ENDSTREAM = 'endstream';
 const LINE_FEED = 0x0a;
 const CARRIAGE_RETURN = 0x0d;
+const PERCENT = 0x25;
+const STREAM_END_BYTES = 4096;
+const MAX_GAP_BYTES = 64 * 1024;
 
 export type StreamData = {
   readonly data: Uint8Array;
@@ -15,12 +19,25 @@ export type StreamData = {
 };
 
 export function readStreamData(
-  bytes: Uint8Array,
+  file: FileBytes,
   stream: PdfStream,
   length: PdfObject | undefined,
-  limit = bytes.length,
+  limit = file.length,
 ): Uint8Array {
-  return locateStreamData(bytes, stream, length, limit).data;
+  const { dataStart } = stream;
+  const declaredEnd = dataStart + (validLength(length, file.length - dataStart) ?? 0);
+  if (declaredEnd <= limit) {
+    const end = declaredEnd + STREAM_END_BYTES;
+    const near = file.upTo(dataStart, end);
+    const exact = locateExactStreamData(near, stream, length, limit);
+    if (exact !== undefined && (exact.objectEnd < near.length || near.length === file.length)) {
+      return exact.data;
+    }
+  }
+  const searched = file.upTo(dataStart, Math.max(limit, dataStart) + MAX_GAP_BYTES);
+  if (declaredEnd <= limit) return locateStreamData(searched, stream, length, limit).data;
+  const reachable = file.upTo(declaredEnd, declaredEnd + MAX_GAP_BYTES);
+  return locateStreamData(reachable, stream, length, limit).data;
 }
 
 export function locateExactStreamData(
@@ -85,12 +102,38 @@ function validLength(length: PdfObject | undefined, available: number): number |
   return length;
 }
 
-function verifyStreamEnd(bytes: Uint8Array, dataEnd: number): number | undefined {
+type Gap = { from: number; to: number };
+
+function skipGap(bytes: Uint8Array, start: number, gap: Gap): number {
+  let position = start;
+  let inComment = false;
+  while (position < bytes.length) {
+    const byte = bytes[position] ?? -1;
+    const endsLine = byte === LINE_FEED || byte === CARRIAGE_RETURN;
+    if ((endsLine || byte === PERCENT) && position >= gap.from && position < gap.to) {
+      return gap.to;
+    }
+    if (endsLine) inComment = false;
+    else if (byte === PERCENT) inComment = true;
+    else if (!inComment && !isWhitespace(byte)) break;
+    position += 1;
+  }
+  gap.from = start;
+  gap.to = position;
+  return position;
+}
+
+function verifyStreamEnd(
+  bytes: Uint8Array,
+  dataEnd: number,
+  gap: Gap = { from: 0, to: 0 },
+): number | undefined {
   if (dataEnd < 0 || dataEnd > bytes.length) return undefined;
   const marker = skipWhitespace(bytes, dataEnd);
   const lexer = new Lexer(bytes, marker);
   if (!lexer.consumeKeywordAtPosition(ENDSTREAM)) return undefined;
-  if (!lexer.consumeKeyword('endobj')) return undefined;
+  lexer.position = skipGap(bytes, lexer.position, gap);
+  if (!lexer.consumeKeywordAtPosition('endobj')) return undefined;
   return lexer.position;
 }
 
@@ -100,12 +143,13 @@ function findVerifiedEnd(
   limit: number,
 ): { dataEnd: number; objectEnd: number } | undefined {
   const lastStart = limit - ENDSTREAM.length;
+  const gap: Gap = { from: 0, to: 0 };
   for (let marker = dataStart; marker <= lastStart; marker += 1) {
     if (bytes[marker] !== ENDSTREAM.charCodeAt(0)) continue;
     if (!matchesEndstream(bytes, marker)) continue;
     if (marker > dataStart && !isWhitespace(bytes[marker - 1] ?? -1)) continue;
     const dataEnd = trimLineEnding(bytes, dataStart, marker);
-    const objectEnd = verifyStreamEnd(bytes, dataEnd);
+    const objectEnd = verifyStreamEnd(bytes, dataEnd, gap);
     if (objectEnd !== undefined && objectEnd <= limit) return { dataEnd, objectEnd };
   }
   return undefined;

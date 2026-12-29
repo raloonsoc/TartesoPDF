@@ -98,9 +98,8 @@ No abre documentos que pidan contraseña ni los cifrados con clave pública, y l
 ```
 cli ──► render ──► content ──► cos ──► filters
            │          ├──────► fonts
-           │          ├──────► images
-           │          └──────► wasm
-           └──► raster ──────► wasm
+           │          └──────► images
+           └──► raster
 ```
 
 El visor vive en `viewer/`, fuera del motor, y lo usa directamente, sin pasar por el comando; el diseño está en el [ADR 0007](docs/adr/0007-visor-local-en-navegador.md).

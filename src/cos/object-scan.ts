@@ -17,6 +17,7 @@ const OBJECT_KEYWORD = 'obj';
 const TRAILER_KEYWORD = 'trailer';
 
 export const MAX_INDIRECT_NUMBER_CANDIDATES = 16_384;
+const MAX_FAILED_READ_BYTES = 128 * 1024 * 1024;
 export const MAX_INDIRECT_NUMBER_CANDIDATES_PER_KEY = 256;
 
 export type ScanCandidate =
@@ -36,6 +37,8 @@ export type ParsedIndirectObject = {
   value: PdfObject;
   end: number;
 };
+
+export type FailedReads = { remainingBytes: number };
 
 export type IndirectNumberCandidate = {
   offset: number;
@@ -163,9 +166,17 @@ function parseDecimal(bytes: Uint8Array, start: number, end: number): number | u
   return value;
 }
 
-export function parseIndirect(bytes: Uint8Array, offset: number): ParsedIndirectObject | undefined {
+export function createFailedReads(bytes: Uint8Array): FailedReads {
+  return { remainingBytes: MAX_FAILED_READ_BYTES + bytes.length };
+}
+
+export function parseIndirect(
+  bytes: Uint8Array,
+  offset: number,
+  failures?: FailedReads,
+): ParsedIndirectObject | undefined {
+  const lexer = new Lexer(bytes, offset);
   try {
-    const lexer = new Lexer(bytes, offset);
     const parsed = new ObjectParser(lexer).parseIndirectObject('at-offset');
     return {
       objectNumber: parsed.objectNumber,
@@ -175,8 +186,16 @@ export function parseIndirect(bytes: Uint8Array, offset: number): ParsedIndirect
     };
   } catch (error) {
     if (error instanceof PdfUnrecoverableError) throw error;
-    if (error instanceof PdfError) return undefined;
-    throw error;
+    if (!(error instanceof PdfError)) throw error;
+    if (failures !== undefined) spendFailedRead(failures, lexer.position - offset);
+    return undefined;
+  }
+}
+
+function spendFailedRead(failures: FailedReads, bytes: number): void {
+  failures.remainingBytes -= bytes;
+  if (failures.remainingBytes < 0) {
+    throw new PdfUnrecoverableError('Demasiados objetos dañados al reconstruir la xref');
   }
 }
 
@@ -205,13 +224,18 @@ export function isCatalog(value: PdfObject): value is PdfDictionary {
   return isDictionary(value) && dictionaryType(value) === 'Catalog';
 }
 
-export function containsStreamHeader(bytes: Uint8Array, start: number, end: number): boolean {
+export function containsStreamHeader(
+  bytes: Uint8Array,
+  start: number,
+  end: number,
+  failures: FailedReads,
+): boolean {
   let position = start;
   while (position < end) {
     const candidate = findNextCandidate(bytes, position);
     if (candidate === undefined || candidate.start >= end) break;
     if (candidate.kind === 'object') {
-      const parsed = parseIndirect(bytes, candidate.headerStart);
+      const parsed = parseIndirect(bytes, candidate.headerStart, failures);
       if (parsed !== undefined && isStream(parsed.value)) return true;
     }
     position = candidate.keywordEnd;
@@ -223,6 +247,7 @@ export function collectIndirectNumberCandidates(
   bytes: Uint8Array,
 ): Map<string, IndirectNumberCandidate[]> {
   const byKey = new Map<string, IndirectNumberCandidate[]>();
+  const failures = createFailedReads(bytes);
   let total = 0;
   let position = 0;
   while (position < bytes.length) {
@@ -232,7 +257,7 @@ export function collectIndirectNumberCandidates(
       position = candidate.keywordEnd;
       continue;
     }
-    const parsed = parseIndirect(bytes, candidate.headerStart);
+    const parsed = parseIndirect(bytes, candidate.headerStart, failures);
     if (parsed === undefined) {
       position = candidate.keywordEnd;
       continue;
@@ -253,7 +278,10 @@ export function collectIndirectNumberCandidates(
         }
         throw error;
       }
-      if (!located.exact && containsStreamHeader(bytes, value.dataStart, located.objectEnd)) {
+      if (
+        !located.exact &&
+        containsStreamHeader(bytes, value.dataStart, located.objectEnd, failures)
+      ) {
         throw new PdfError(
           'La reconstrucción de la xref es ambigua: hay otro stream antes del cierre',
         );

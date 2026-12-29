@@ -110,7 +110,7 @@ test('un hilo respeta el plazo que le da el principal', async () => {
     stripeIndex: 0,
     stripeCount: 1,
     status,
-    pixels: new SharedArrayBuffer(side * side * 4),
+    sharedPixels: new SharedArrayBuffer(side * side * 4),
     report: new SharedArrayBuffer(REPORT_BYTES),
   };
   const worker = new Worker(new URL('../src/render/page-worker.ts', import.meta.url), {

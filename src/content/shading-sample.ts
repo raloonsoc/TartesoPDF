@@ -1,9 +1,10 @@
 import { CHANNEL_MAX } from './color-space.ts';
+import type { FormBBox } from './form-geometry.ts';
 import type { ShadingHeader } from './shading.ts';
 
-export function outsideShadingBBox(shading: ShadingHeader, x: number, y: number): boolean {
-  const bbox = shading.bbox;
-  return bbox !== undefined && (x < bbox.left || x > bbox.right || y < bbox.bottom || y > bbox.top);
+export function outsideShadingBBox(bbox: FormBBox | undefined, x: number, y: number): boolean {
+  if (bbox === undefined) return false;
+  return x < bbox.left || x > bbox.right || y < bbox.bottom || y > bbox.top;
 }
 
 export function backgroundSample(

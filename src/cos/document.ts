@@ -8,7 +8,7 @@ import { chargeDecodedStage, decodeForPage, paceForPage } from './page-decoding.
 import { type DocumentSource, readDocumentSource } from './document-source.ts';
 import type { DocumentEncryption } from './encryption.ts';
 import { type ImageStream, withGlobals } from './jbig2-globals.ts';
-import { Lexer } from './lexer.ts';
+import { FileBytes } from './file-bytes.ts';
 import { ObjectParser } from './object-parser.ts';
 import { type ObjectStream, readCompressedObject, readObjectStream } from './object-stream.ts';
 import type { PdfDictionary, PdfObject, PdfStream } from './objects.ts';
@@ -17,7 +17,8 @@ import { MAX_DECODED_STREAM_BYTES, readStreamData } from './stream-data.ts';
 import { type DecodedImageStream, decodeStream, decodeStreamForImage } from './stream-decoder.ts';
 import { decryptObjectStrings } from './string-decryption.ts';
 import { rebuildXref } from './xref-recovery.ts';
-import type { XrefEntry, XrefLookup } from './xref-section.ts';
+import { sortedOffsets, type XrefLookup } from './xref-entries.ts';
+import type { XrefEntry } from './xref-section.ts';
 
 const MAX_RESOLUTION_DEPTH = 32;
 
@@ -74,7 +75,7 @@ export class CosDocument {
   readonly trailer: PdfDictionary;
 
   private constructor(
-    private readonly bytes: Uint8Array,
+    private readonly file: FileBytes,
     { entries, trailer, encryption }: DocumentSource,
     private readonly limits: DocumentLimits,
     readonly checkOpenDeadline: () => void,
@@ -83,25 +84,27 @@ export class CosDocument {
     this.trailer = trailer;
     this.remainingRetainedBytes = limits.maxRetainedBytes ?? MAX_DOCUMENT_RETAINED_BYTES;
     this.remainingDecryptedBytes =
-      limits.maxDecryptedBytes ?? this.remainingRetainedBytes + bytes.length;
+      limits.maxDecryptedBytes ?? this.remainingRetainedBytes + file.length;
     this.encryption = encryption?.handler;
     this.encryptedObjectNumber = encryption?.encryptObjectNumber;
   }
 
-  static open(bytes: Uint8Array, limits: DocumentLimits = {}): CosDocument {
+  static open(source: Uint8Array | FileBytes, limits: DocumentLimits = {}): CosDocument {
+    const file = asFileBytes(source);
     const checkDeadline = createOpenDeadline(limits);
-    const source = readDocumentSource(bytes, checkDeadline);
-    return new CosDocument(bytes, source, limits, checkDeadline);
+    const parts = readDocumentSource(file, checkDeadline);
+    return new CosDocument(file, parts, limits, checkDeadline);
   }
 
   static openRebuilt(
-    bytes: Uint8Array,
+    source: Uint8Array | FileBytes,
     limits: DocumentLimits = {},
     checkDeadline = createOpenDeadline(limits),
   ): CosDocument | undefined {
-    const rebuilt = rebuildXref(bytes, checkDeadline);
+    const file = asFileBytes(source);
+    const rebuilt = rebuildXref(file.all(), checkDeadline);
     if (rebuilt === undefined) return undefined;
-    return new CosDocument(bytes, rebuilt, limits, checkDeadline);
+    return new CosDocument(file, rebuilt, limits, checkDeadline);
   }
 
   resolve(object: PdfObject): PdfObject {
@@ -306,7 +309,7 @@ export class CosDocument {
     if (cached !== undefined) return cached;
     const length = this.resolve(stream.dictionary.entries.get('Length') ?? null);
     const data = readStreamData(
-      this.bytes,
+      this.file,
       stream,
       length,
       this.streamSearchLimit(stream.dataStart),
@@ -343,32 +346,17 @@ export class CosDocument {
   }
 
   private streamSearchLimit(dataStart: number): number {
-    const offsets = this.objectOffsets();
+    this.sortedObjectOffsets ??= sortedOffsets(this.entries);
+    const offsets = this.sortedObjectOffsets;
     let low = 0;
     let high = offsets.length;
     while (low < high) {
       const middle = (low + high) >>> 1;
-      const offset = offsets[middle] ?? this.bytes.length;
+      const offset = offsets[middle] ?? this.file.length;
       if (offset > dataStart) high = middle;
       else low = middle + 1;
     }
-    return offsets[low] ?? this.bytes.length;
-  }
-
-  private objectOffsets(): Float64Array {
-    if (this.sortedObjectOffsets !== undefined) return this.sortedObjectOffsets;
-    let count = 0;
-    for (const entry of this.entries.values()) {
-      if (entry.kind === 'offset') count += 1;
-    }
-    const offsets = new Float64Array(count);
-    let index = 0;
-    for (const entry of this.entries.values()) {
-      if (entry.kind === 'offset') offsets[index++] = entry.offset;
-    }
-    offsets.sort();
-    this.sortedObjectOffsets = offsets;
-    return offsets;
+    return offsets[low] ?? this.file.length;
   }
 
   private loadObjectStream(number: number): ObjectStream {
@@ -435,11 +423,12 @@ export class CosDocument {
     entry: Extract<XrefEntry, { kind: 'offset' }>,
   ): PdfObject {
     const { offset, generation } = entry;
-    if (offset >= this.bytes.length) {
+    if (offset >= this.file.length) {
       throw new PdfOffsetError('Objeto indirecto fuera del fichero', offset);
     }
-    const lexer = new Lexer(this.bytes, offset);
-    const object = new ObjectParser(lexer).parseIndirectObject('at-offset');
+    const object = this.file.parseAt(offset, (lexer) =>
+      new ObjectParser(lexer).parseIndirectObject('at-offset'),
+    );
     if (object.objectNumber !== number || object.generation !== generation) {
       throw new PdfOffsetError(
         `El objeto indirecto no coincide con la entrada xref de ${number}`,
@@ -479,6 +468,10 @@ export class CosDocument {
       this.loading.delete(number);
     }
   }
+}
+
+function asFileBytes(source: Uint8Array | FileBytes): FileBytes {
+  return source instanceof FileBytes ? source : FileBytes.whole(source);
 }
 
 function keepAlways(): boolean {

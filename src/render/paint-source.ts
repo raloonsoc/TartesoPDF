@@ -9,6 +9,7 @@ import { interpretTilingPattern } from '../content/interpreter.ts';
 import { invert, type Matrix } from '../content/matrix.ts';
 import { createShadingSpan, sampleShading } from '../content/parametric-shading.ts';
 import type { ParametricShading } from '../content/shading.ts';
+import { readShadingRow } from '../content/shading-ramp.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import type { WorkCharge } from '../raster/coverage.ts';
 import type { StencilInk } from '../raster/image-draw-pixels.ts';
@@ -18,6 +19,7 @@ import { createTransparentSurface, type Stripes, type Surface } from '../raster/
 import type { TilePainter } from './frame-paint.ts';
 import { createMeshCache, createMeshPixelSource, type MeshCache } from './mesh-source.ts';
 import { createWindowPixelSource } from './pattern-window.ts';
+import { createTileSource } from './tile-source.ts';
 import { transferPixels } from './transfer-source.ts';
 
 const MAX_PATTERN_TILE_DIMENSION = 2048;
@@ -99,18 +101,32 @@ function createShadingPixelSource(
   if (inverse === undefined) {
     throw new PdfError('La matriz de un sombreado es singular');
   }
-  const pixels: PixelSource = {
-    sample(x, y, out) {
-      const u = inverse.a * x + inverse.c * y + inverse.e;
-      const v = inverse.b * x + inverse.d * y + inverse.f;
-      sampleShading(shading, u, v, out, allowBackground);
-    },
+  const sample: PixelSource['sample'] = (x, y, out) => {
+    const u = inverse.a * x + inverse.c * y + inverse.e;
+    const v = inverse.b * x + inverse.d * y + inverse.f;
+    sampleShading(shading, u, v, out, allowBackground);
   };
+  if (shading.kind !== 'function') {
+    return {
+      sample,
+      readRow(row, from, words) {
+        const x = from + 0.5;
+        const y = row + 0.5;
+        const line = {
+          x: inverse.a * x + inverse.c * y + inverse.e,
+          y: inverse.b * x + inverse.d * y + inverse.f,
+          stepX: inverse.a,
+          stepY: inverse.b,
+        };
+        readShadingRow(shading, line, allowBackground, words);
+      },
+    };
+  }
   const span = createShadingSpan(shading);
-  if (span === undefined) return pixels;
+  if (span === undefined) return { sample };
   let local = new Float64Array(0);
   return {
-    ...pixels,
+    sample,
     sampleSpan(points, count, out) {
       if (local.length < 2 * count) local = new Float64Array(2 * count);
       for (let index = 0; index < count; index++) {
@@ -130,15 +146,15 @@ export function createShadingFill(
   originY: number,
   cache: PaintSourceCache,
   area: PaintArea,
-): { readonly pixels: PixelSource; readonly area: PixelWindow } {
+): { readonly painted: PixelSource; readonly area: PixelWindow } {
   const localMatrix = translateSourceMatrix(source.matrix, originX, originY);
   const { shading, allowBackground, transfer } = source;
   if (shading.kind !== 'mesh') {
     const pixels = createShadingPixelSource(shading, allowBackground, localMatrix);
-    return { pixels: transferPixels(transfer, pixels), area: area.visible };
+    return { painted: transferPixels(transfer, pixels), area: area.visible };
   }
   const pixels = createMeshPixelSource(shading, allowBackground, localMatrix, area, cache.meshes);
-  return { pixels: transferPixels(transfer, pixels), area: pixels.window };
+  return { painted: transferPixels(transfer, pixels), area: pixels.window };
 }
 
 function createTilingPixelSource(
@@ -188,7 +204,7 @@ function createTilingPixelSource(
       paintTile,
       area.charge,
     );
-    return paintedWith(source, window.pixels, window.opaque);
+    return paintedWith(source, window.cells, window.opaque);
   }
   if (tile === undefined) {
     const surface = createTransparentSurface(width, height);
@@ -211,7 +227,10 @@ function createTilingPixelSource(
         for (let column = 1 - columns; column <= 0; column++) {
           area.charge(OVERLAPPING_CELL_WORK);
           const matrix: Matrix = {
-            ...tileMatrix,
+            a: tileMatrix.a,
+            b: tileMatrix.b,
+            c: tileMatrix.c,
+            d: tileMatrix.d,
             e: tileMatrix.e + tileMatrix.a * column * pattern.xStep,
             f: tileMatrix.f + tileMatrix.d * row * pattern.yStep,
           };
@@ -226,35 +245,13 @@ function createTilingPixelSource(
     tile = { surface, opaque };
     tiles.set(key, tile);
   }
-  const tileSurface = tile.surface;
-  const tileScaleX = width / pattern.xStep;
-  const tileScaleY = height / pattern.yStep;
-  const xStep = pattern.xStep;
-  const yStep = pattern.yStep;
-  const originU = pattern.bbox.left;
-  const originV = pattern.bbox.bottom;
-  const cells: PixelSource = {
-    sample(x, y, out) {
-      const u = inverse.a * x + inverse.c * y + inverse.e;
-      const v = inverse.b * x + inverse.d * y + inverse.f;
-      const relativeU = u - originU;
-      const cellU = relativeU - Math.floor(relativeU / xStep) * xStep;
-      const relativeV = v - originV;
-      const cellV = relativeV - Math.floor(relativeV / yStep) * yStep;
-      let tileX = Math.floor(cellU * tileScaleX);
-      if (tileX < 0) tileX = 0;
-      else if (tileX >= width) tileX = width - 1;
-      let tileY = Math.floor((yStep - cellV) * tileScaleY);
-      if (tileY < 0) tileY = 0;
-      else if (tileY >= height) tileY = height - 1;
-      const offset = (tileY * width + tileX) * 4;
-      const pixels = tileSurface.pixels;
-      out[0] = (pixels[offset] ?? 0) / 255;
-      out[1] = (pixels[offset + 1] ?? 0) / 255;
-      out[2] = (pixels[offset + 2] ?? 0) / 255;
-      out[3] = (pixels[offset + 3] ?? 0) / 255;
-    },
-  };
+  const cells = createTileSource(tile.surface, {
+    inverse,
+    originU: pattern.bbox.left,
+    originV: pattern.bbox.bottom,
+    xStep: pattern.xStep,
+    yStep: pattern.yStep,
+  });
   return paintedWith(source, cells, tile.opaque);
 }
 

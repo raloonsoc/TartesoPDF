@@ -35,6 +35,8 @@ export const BLEND_MODES: readonly BlendMode[] = [
   'luminosity',
 ];
 
+export const NORMAL_BLEND_CODE = BLEND_MODES.indexOf('normal');
+const LAST_SEPARABLE_MODE = BLEND_MODES.indexOf('exclusion');
 const LUMINANCE_RED = 0.3;
 const LUMINANCE_GREEN = 0.59;
 const LUMINANCE_BLUE = 0.11;
@@ -49,6 +51,11 @@ export function isBlendMode(value: string): value is BlendMode {
     if (mode === value) return true;
   }
   return false;
+}
+
+export function separableModeCode(mode: BlendMode): number | undefined {
+  const code = BLEND_MODES.indexOf(mode);
+  return code <= LAST_SEPARABLE_MODE ? code : undefined;
 }
 
 export function blendRgb(

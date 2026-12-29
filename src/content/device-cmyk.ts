@@ -1,3 +1,5 @@
+import { type InkModule, type LatticeNode, openInkModule } from './ink-module.ts';
+
 const DEGREE = 4;
 const INKS = 4;
 const CHANNELS = 3;
@@ -90,6 +92,7 @@ const BLACK_STRIDE = CHANNELS;
 const lattice = new Uint16Array(NODES ** INKS * CHANNELS);
 const ready = new Uint8Array(lattice.length);
 const strides = Int32Array.of(CYAN_STRIDE, MAGENTA_STRIDE, YELLOW_STRIDE, BLACK_STRIDE);
+let module: InkModule | undefined;
 
 export function writeCmykRgb(
   cyan: number,
@@ -105,24 +108,14 @@ export function writeCmykRgb(
 }
 
 export function writeCmykRow(row: Uint8Array, output: Uint8Array, width: number): void {
-  let inks = -1;
-  let packed = 0;
-  for (let x = 0; x < width; x++) {
-    const source = x * INKS;
-    const cyan = row[source] ?? 0;
-    const magenta = row[source + 1] ?? 0;
-    const yellow = row[source + 2] ?? 0;
-    const black = row[source + 3] ?? 0;
-    const next = ((cyan << 24) | (magenta << 16) | (yellow << 8) | black) >>> 0;
-    if (next !== inks) {
-      inks = next;
-      packed = convert(cyan, magenta, yellow, black);
-    }
-    const destination = x * CHANNELS;
-    output[destination] = packed >>> 16;
-    output[destination + 1] = packed >>> 8;
-    output[destination + 2] = packed;
-  }
+  module ??= openInkModule(latticeNode);
+  module.convertRow(row, output, width);
+}
+
+function latticeNode(index: number): LatticeNode {
+  const offset = index * CHANNELS;
+  if (ready[offset] !== 1) fillNode(offset);
+  return [lattice[offset] ?? 0, lattice[offset + 1] ?? 0, lattice[offset + 2] ?? 0];
 }
 
 function toByte(value: number): number {

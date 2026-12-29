@@ -4,7 +4,7 @@ El motor es código propio, sin paquetes de npm ni piezas de otros lectores de P
 
 | Recurso | Para qué | Licencia | Texto |
 |---|---|---|---|
-| Bun 1.4.5 | Entorno de ejecución. Incluye JavaScriptCore y otras bibliotecas | MIT; JavaScriptCore, LGPL-2 | [Licencias de Bun](https://bun.com/docs/project/license) |
+| Bun 1.5.0 | Entorno de ejecución. Incluye JavaScriptCore y otras bibliotecas | MIT; JavaScriptCore, LGPL-2 | [Licencias de Bun](https://bun.com/docs/project/license) |
 | Liberation Sans, Serif y Mono | Sustituir las fuentes estándar sin incrustar | SIL OFL 1.1 | [`LICENSE-SIL`](../src/fonts/fallback/LICENSE-SIL) |
 | XITS | Símbolos y texto científico | SIL OFL 1.1 | [`XITS-OFL.txt`](../src/fonts/fallback/XITS-OFL.txt) |
 | Noto Sans Math | Símbolos matemáticos | SIL OFL 1.1 | [`NotoSansMath-OFL.txt`](../src/fonts/fallback/NotoSansMath-OFL.txt) |

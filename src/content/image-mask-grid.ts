@@ -42,10 +42,12 @@ export function alignMask(mask: ImageMaskSet, base: ImageGrid): ImageMaskSet {
   const columns = spansOf(base.width, extent.left, extent.width, mask.width, own.left, own.width);
   const rows = spansOf(base.height, extent.top, extent.height, mask.height, own.top, own.height);
   return {
-    ...mask,
     width: base.width,
     height: base.height,
     extent: base.extent,
+    problem: mask.problem,
+    matte: mask.matte,
+    declared: mask.declared,
     rows: () => averageRows(mask.rows(), columns, rows),
   };
 }

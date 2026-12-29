@@ -8,7 +8,8 @@ import { parseCalculatorProgram } from '../src/content/calculator-program.ts';
 import { differences, generate } from './calculator-differential.ts';
 import { openPage, stream } from './page-fixtures.ts';
 
-const PROGRAMS = 4000;
+const LOTS = 8;
+const PROGRAMS_PER_LOT = 500;
 const UNIT = [0, 1];
 const encode = (source: string) => new TextEncoder().encode(source);
 
@@ -74,23 +75,29 @@ describe('la función compilada no da por cierto lo que no está demostrado', ()
 });
 
 describe('programas generados con una semilla fija', () => {
-  test('dan bit a bit lo mismo que el intérprete, por lotes', () => {
-    const found: string[] = [];
-    let compiled = 0;
-    for (let seed = 1; seed <= PROGRAMS; seed++) {
-      const { source, domain, outputCount, batch } = generate(seed);
-      try {
-        for (const difference of differences(source, domain, outputCount, batch)) {
-          found.push(`semilla ${seed}: ${source} en [${domain}] ${difference}`);
+  const lots = Array.from({ length: LOTS }, (_, lot) => lot * PROGRAMS_PER_LOT);
+
+  test.each(lots)(
+    'dan bit a bit lo mismo que el intérprete tras la semilla %d',
+    (base) => {
+      const found: string[] = [];
+      let compiled = 0;
+      for (let seed = base + 1; seed <= base + PROGRAMS_PER_LOT; seed++) {
+        const { source, domain, outputCount, batch } = generate(seed);
+        try {
+          for (const difference of differences(source, domain, outputCount, batch)) {
+            found.push(`semilla ${seed}: ${source} en [${domain}] ${difference}`);
+          }
+          compiled += 1;
+        } catch (error) {
+          if (!(error instanceof UncompilableError)) throw error;
         }
-        compiled += 1;
-      } catch (error) {
-        if (!(error instanceof UncompilableError)) throw error;
       }
-    }
-    expect(found.slice(0, 5)).toEqual([]);
-    expect(compiled).toBeGreaterThan(PROGRAMS / 2);
-  }, 60_000);
+      expect(found.slice(0, 5)).toEqual([]);
+      expect(compiled).toBeGreaterThan(PROGRAMS_PER_LOT / 2);
+    },
+    60_000,
+  );
 });
 
 describe('el plazo de la página y la función compilada', () => {
@@ -116,9 +123,10 @@ describe('el plazo de la página y la función compilada', () => {
 
   test('da la página por incompleta si el plazo vence durante el último lote', () => {
     let now = 0;
-    const slowRun = (memory: WebAssembly.Memory, run: (count: number) => void) => ({
+    const slowRun = (memory: WebAssembly.Memory, reset: unknown, run: (count: number) => void) => ({
       exports: {
         memory,
+        reset,
         run: (count: number) => {
           run(count);
           now = 1000;
@@ -128,12 +136,11 @@ describe('el plazo de la página y la función compilada', () => {
     const Instance = WebAssembly.Instance;
     let instances = 0;
     function SlowInstance(...parameters: ConstructorParameters<typeof Instance>) {
+      const instance = new Instance(...parameters);
+      const { memory, reset, run } = instance.exports;
+      if (typeof run !== 'function' || !(memory instanceof WebAssembly.Memory)) return instance;
       instances += 1;
-      const { memory, run } = new Instance(...parameters).exports;
-      if (typeof run !== 'function' || !(memory instanceof WebAssembly.Memory)) {
-        throw new TypeError('módulo inesperado');
-      }
-      return slowRun(memory, (count) => run(count));
+      return slowRun(memory, reset, (count) => run(count));
     }
     Reflect.set(WebAssembly, 'Instance', SlowInstance);
     try {

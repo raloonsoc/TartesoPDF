@@ -1,6 +1,6 @@
 # 0004. Funciones PostScript compiladas a WebAssembly
 
-- Estado: Aceptado
+- Estado: Sustituido por el ADR 0011
 - Fecha: 2026-12-27
 
 ## Contexto

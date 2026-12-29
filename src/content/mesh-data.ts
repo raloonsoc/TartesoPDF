@@ -52,13 +52,26 @@ export type StoredMesh = ParsedMesh & { readonly geometry: StoredMeshGeometry };
 export const TRUNCATED_MESH = 'Los datos de la malla están truncados';
 export const INVALID_MESH_FLAG = 'La malla tiene un flag no válido';
 
+const COORDINATE_PAIRS = 2;
+
 export class MeshBitReader {
+  private readonly lows: Float64Array;
+  private readonly spans: Float64Array;
+  private readonly coordinateMaximum: number;
+  private readonly componentMaximum: number;
   private position = 0;
 
   constructor(
     private readonly data: Uint8Array,
     private readonly format: MeshFormat,
-  ) {}
+  ) {
+    const { decode, bitsPerCoordinate, bitsPerComponent } = format;
+    const pairs = COORDINATE_PAIRS + format.components;
+    this.lows = Float64Array.from({ length: pairs }, (_, pair) => decode[2 * pair] ?? 0);
+    this.spans = Float64Array.from(this.lows, (low, pair) => (decode[2 * pair + 1] ?? 0) - low);
+    this.coordinateMaximum = 2 ** bitsPerCoordinate - 1;
+    this.componentMaximum = 2 ** bitsPerComponent - 1;
+  }
 
   remainingBits(): number {
     return this.data.length * 8 - this.position;
@@ -78,30 +91,31 @@ export class MeshBitReader {
 
   readPoint(target: Float64Array, offset: number): void {
     const width = this.format.bitsPerCoordinate;
-    target[offset] = this.decoded(width, 0);
-    target[offset + 1] = this.decoded(width, 1);
+    const maximum = this.coordinateMaximum;
+    target[offset] = this.decoded(this.read(width), maximum, 0);
+    target[offset + 1] = this.decoded(this.read(width), maximum, 1);
   }
 
   readColor(target: Float32Array, offset: number): void {
-    const width = this.format.bitsPerComponent;
-    for (let index = 0; index < this.format.components; index++) {
-      target[offset + index] = this.decoded(width, 2 + index);
+    const { bitsPerComponent: width, components } = this.format;
+    const maximum = this.componentMaximum;
+    for (let index = 0; index < components; index++) {
+      target[offset + index] = this.decoded(this.read(width), maximum, COORDINATE_PAIRS + index);
     }
   }
 
-  private decoded(width: number, pair: number): number {
-    const low = this.format.decode[2 * pair] ?? 0;
-    const high = this.format.decode[2 * pair + 1] ?? 0;
-    return low + (this.read(width) * (high - low)) / (2 ** width - 1);
+  private decoded(sample: number, maximum: number, pair: number): number {
+    return (this.lows[pair] ?? 0) + (sample * (this.spans[pair] ?? 0)) / maximum;
   }
 
   private read(width: number): number {
     let value = 0;
-    if (width % 8 === 0 && this.position % 8 === 0) {
-      const end = this.position + width;
-      for (let at = this.position / 8; at < end / 8; at++)
-        value = value * 256 + (this.data[at] ?? 0);
-      this.position = end;
+    if (((width | this.position) & 7) === 0) {
+      const { data } = this;
+      const start = this.position / 8;
+      const end = start + width / 8;
+      for (let at = start; at < end; at++) value = value * 256 + (data[at] ?? 0);
+      this.position += width;
       return value;
     }
     let left = width;

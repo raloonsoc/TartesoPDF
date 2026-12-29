@@ -1,3 +1,4 @@
+import { createModulePixels } from './pixel-module.ts';
 import { RasterError } from './raster-error.ts';
 
 export type Color = {
@@ -24,31 +25,46 @@ export type SurfaceSize = Pick<Surface, 'width' | 'height'>;
 export const STRIPE_SHIFT = 4;
 
 const MAX_SURFACE_PIXELS = 1 << 26;
+const MIN_MODULE_PIXELS = 1 << 14;
 const CHANNELS = 4;
 const MAX_CHANNEL = 255;
 
 export function createSurface(width: number, height: number, background: Color): Surface {
   validateDimensions(width, height);
   validateColor(background);
-  const pixels = new Uint8ClampedArray(width * height * CHANNELS);
-  for (let index = 0; index < pixels.length; index += CHANNELS) {
-    pixels[index] = background.red;
-    pixels[index + 1] = background.green;
-    pixels[index + 2] = background.blue;
-    pixels[index + 3] = MAX_CHANNEL;
+  const pixels = transparentPixels(width, height);
+  pixels.set([background.red, background.green, background.blue, MAX_CHANNEL]);
+  for (let filled = CHANNELS; filled < pixels.length; filled *= 2) {
+    pixels.copyWithin(filled, 0, filled);
   }
-  return { width, height, pixels };
+  return { width, height, pixels, stripes: undefined };
 }
 
 export function createTransparentSurface(width: number, height: number): Surface {
   validateDimensions(width, height);
-  return { width, height, pixels: new Uint8ClampedArray(width * height * CHANNELS) };
+  return { width, height, pixels: transparentPixels(width, height), stripes: undefined };
+}
+
+function transparentPixels(width: number, height: number): Uint8ClampedArray {
+  return width * height >= MIN_MODULE_PIXELS
+    ? createModulePixels(width, height)
+    : new Uint8ClampedArray(width * height * CHANNELS);
+}
+
+export function createPageSurface(width: number, height: number): Surface {
+  validateDimensions(width, height);
+  return { width, height, pixels: createModulePixels(width, height), stripes: undefined };
 }
 
 export function paintsRow(surface: Pick<Surface, 'stripes'>, row: number): boolean {
   const stripes = surface.stripes;
   if (stripes === undefined) return true;
   return ((row + stripes.offset) >> STRIPE_SHIFT) % stripes.count === stripes.index;
+}
+
+export function withStripes(surface: Surface, stripes: Stripes): Surface {
+  const { width, height, pixels } = surface;
+  return { width, height, pixels, stripes };
 }
 
 export function stripedLike(
@@ -58,7 +74,8 @@ export function stripedLike(
 ): Surface {
   const stripes = parent.stripes;
   if (stripes === undefined) return surface;
-  return { ...surface, stripes: { ...stripes, offset: stripes.offset + top } };
+  const { index, count, offset } = stripes;
+  return withStripes(surface, { index, count, offset: offset + top });
 }
 
 function validateDimensions(width: number, height: number): void {

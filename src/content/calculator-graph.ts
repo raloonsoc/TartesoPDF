@@ -208,6 +208,10 @@ export class Graph {
     }
   }
 
+  isBoolean(id: number): boolean {
+    return this.kindOf(id) === Kind.boolean;
+  }
+
   private kindOf(id: number): Kind {
     return this.kinds[id] ?? Kind.number;
   }

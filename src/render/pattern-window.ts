@@ -7,13 +7,14 @@ import type { PixelWindow } from '../raster/mesh.ts';
 import type { PixelSource } from '../raster/paint-source.ts';
 import { createTransparentSurface } from '../raster/surface.ts';
 import type { TilePainter } from './frame-paint.ts';
+import { createWindowSource } from './tile-source.ts';
 
 const PATTERN_CELL_WORK = 1024;
 const PATTERN_ROW_WORK = 64;
 const WINDOW_PIXEL_WORK = 4;
 const STEP_TOLERANCE = 1e-9;
-const CHANNELS = 4;
-const MAX_CHANNEL = 255;
+const MAX_SNAPPED_POSITION = 2 ** 31;
+const MAX_PATTERN_CELLS = 2 ** 26;
 
 export function createWindowPixelSource(
   source: TilingPaintSource,
@@ -22,7 +23,7 @@ export function createWindowPixelSource(
   window: PixelWindow,
   paintTile: TilePainter,
   charge: WorkCharge,
-): { readonly pixels: PixelSource; readonly opaque: boolean } {
+): { readonly cells: PixelSource; readonly opaque: boolean } {
   const width = window.right - window.left;
   const height = window.bottom - window.top;
   if (!(width > 0) || !(height > 0)) {
@@ -31,7 +32,7 @@ export function createWindowPixelSource(
         out.fill(0);
       },
     };
-    return { pixels: empty, opaque: true };
+    return { cells: empty, opaque: true };
   }
   charge(width * height * WINDOW_PIXEL_WORK);
   const surface = createTransparentSurface(width, height);
@@ -39,23 +40,7 @@ export function createWindowPixelSource(
   paintTile(surface, (target) => {
     opaque = paintPatternCells(source, localMatrix, inverse, window, target, charge);
   });
-  const pixels = surface.pixels;
-  const cells: PixelSource = {
-    sample(x, y, out) {
-      const column = Math.floor(x) - window.left;
-      const row = Math.floor(y) - window.top;
-      if (column < 0 || row < 0 || column >= width || row >= height) {
-        out.fill(0);
-        return;
-      }
-      const offset = (row * width + column) * CHANNELS;
-      out[0] = (pixels[offset] ?? 0) / MAX_CHANNEL;
-      out[1] = (pixels[offset + 1] ?? 0) / MAX_CHANNEL;
-      out[2] = (pixels[offset + 2] ?? 0) / MAX_CHANNEL;
-      out[3] = (pixels[offset + 3] ?? 0) / MAX_CHANNEL;
-    },
-  };
-  return { pixels: cells, opaque };
+  return { cells: createWindowSource(surface, window), opaque };
 }
 
 function paintPatternCells(
@@ -87,11 +72,18 @@ function paintPatternCells(
   const firstRow = Math.floor((minV - bbox.top) / yStep) + 1;
   const lastRow = Math.ceil((maxV - bbox.bottom) / yStep) - 1;
   if (lastColumn < firstColumn || lastRow < firstRow) return true;
-  if (![firstColumn, lastColumn, firstRow, lastRow].every(Number.isSafeInteger)) {
+  const cells = (lastColumn - firstColumn + 1) * (lastRow - firstRow + 1);
+  if (
+    cells > MAX_PATTERN_CELLS ||
+    ![firstColumn, lastColumn, firstRow, lastRow].every(Number.isSafeInteger)
+  ) {
     throw new PdfError('El paso de un patrón es demasiado pequeño para recorrer sus celdas');
   }
   const origin: Matrix = {
-    ...localMatrix,
+    a: localMatrix.a,
+    b: localMatrix.b,
+    c: localMatrix.c,
+    d: localMatrix.d,
     e: localMatrix.e - window.left,
     f: localMatrix.f - window.top,
   };
@@ -116,7 +108,10 @@ function cellMatrix(
   const u = column * xStep;
   const v = row * yStep;
   const cell: Matrix = {
-    ...matrix,
+    a: matrix.a,
+    b: matrix.b,
+    c: matrix.c,
+    d: matrix.d,
     e: matrix.a * u + matrix.c * v + matrix.e,
     f: matrix.b * u + matrix.d * v + matrix.f,
   };
@@ -126,10 +121,11 @@ function cellMatrix(
   const x = snapToPixels(horizontal, matrix.a, matrix.e);
   const y = snapToPixels(vertical, matrix.d, matrix.f);
   return {
-    ...cell,
     a: x?.scale ?? cell.a,
-    e: x?.offset ?? cell.e,
+    b: cell.b,
+    c: cell.c,
     d: y?.scale ?? cell.d,
+    e: x?.offset ?? cell.e,
     f: y?.offset ?? cell.f,
   };
 }
@@ -150,7 +146,9 @@ function snapToPixels(
   if (Math.abs(extent - step) > step * STEP_TOLERANCE) return undefined;
   const near = Math.round(scale * (low + index * step) + offset);
   const far = Math.round(scale * (low + (index + 1) * step) + offset);
-  if (near === far) return undefined;
+  if (near === far || Math.max(Math.abs(near), Math.abs(far)) > MAX_SNAPPED_POSITION) {
+    return undefined;
+  }
   const snapped = (far - near) / extent;
   return { scale: snapped, offset: near - snapped * low };
 }

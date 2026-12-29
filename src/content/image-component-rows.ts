@@ -3,7 +3,7 @@ import type { PdfStream } from '../cos/objects.ts';
 import { MAX_DECODED_STREAM_BYTES } from '../cos/stream-data.ts';
 import { ImageError } from '../images/image-error.ts';
 import type { ImageExtent } from '../images/image-extent.ts';
-import { decodeJpeg } from '../images/jpeg.ts';
+import { decodeJpeg, type JpegImage } from '../images/jpeg.ts';
 import { completeTruncatedRows, unpackSamples, unpackWideSamples } from '../images/samples.ts';
 import { readImageData } from './image-samples.ts';
 
@@ -16,6 +16,8 @@ export type ComponentRows = {
   readonly validRows: number;
   rows(): Iterator<Uint8Array>;
   readonly problem?: string | undefined;
+  readonly averaged?: (halvings: number) => ComponentRows | undefined;
+  readonly isSaturated?: () => boolean;
 };
 
 export type SampleRows = {
@@ -28,6 +30,7 @@ export type SampleRows = {
   rows(): Iterator<Uint8Array | Uint16Array>;
 };
 
+const BYTE_BITS = 8;
 const WIDE_BITS = 16;
 const MAX_WIDE_SAMPLE = 65_535;
 
@@ -58,14 +61,7 @@ export function createComponentRows(
         `El JPEG tiene ${jpeg.components} componentes y el espacio de color espera ${options.components}`,
       );
     }
-    const { width, height, extent } = jpeg;
-    return {
-      width,
-      height,
-      extent,
-      validRows: height,
-      rows: () => applyDecodeToRows(jpeg.rows(), { ...options, width }),
-    };
+    return jpegComponentRows(jpeg, options);
   }
   const { data, rows } = completeRows(document, streamData, options);
   const samples = unpackSamples(data, {
@@ -82,6 +78,34 @@ export function createComponentRows(
     validRows: rows,
     rows: () => samples.rows(),
     problem: streamData.problem,
+    isSaturated: () => rows === height && isSaturated(data, options),
+  };
+}
+
+function isSaturated(
+  data: Uint8Array,
+  { width, height, components, bitsPerComponent, decode }: ComponentRowsOptions,
+): boolean {
+  if (bitsPerComponent !== BYTE_BITS || !isIdentityDecode(decode)) return false;
+  const samples = data.subarray(0, width * height * components);
+  if (samples.length < width * height * components || samples[0] !== MAX_COMPONENT_VALUE) {
+    return false;
+  }
+  return Buffer.compare(samples.subarray(1), samples.subarray(0, -1)) === 0;
+}
+
+function jpegComponentRows(jpeg: JpegImage, options: ComponentRowsOptions): ComponentRows {
+  const { width, height, extent } = jpeg;
+  return {
+    width,
+    height,
+    extent,
+    validRows: height,
+    rows: () => applyDecodeToRows(jpeg.rows(), { ...options, width }),
+    averaged: (halvings) => {
+      const reduced = jpeg.averaged(halvings);
+      return reduced === undefined ? undefined : jpegComponentRows(reduced, options);
+    },
   };
 }
 
@@ -136,7 +160,7 @@ function applyDecodeToRows(
   options: ComponentRowsOptions,
 ): Iterator<Uint8Array> {
   const { width, components, decode } = options;
-  if (decode.every((value, index) => value === index % 2)) return rows;
+  if (isIdentityDecode(decode)) return rows;
   return {
     next(): IteratorResult<Uint8Array> {
       const next = rows.next();
@@ -157,6 +181,10 @@ function applyDecodeToRows(
       return { done: false, value: output };
     },
   };
+}
+
+function isIdentityDecode(decode: readonly number[]): boolean {
+  return decode.every((value, index) => value === index % 2);
 }
 
 function clamp01(value: number): number {

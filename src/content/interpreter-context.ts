@@ -2,13 +2,15 @@ import type { ContentSource } from '../cos/content-source.ts';
 import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfStream } from '../cos/objects.ts';
 import type { Page } from '../cos/page-tree.ts';
+import type { ContentTokenizer } from './content-tokenizer.ts';
 import type { DrawTarget } from './draw-target.ts';
 import type { FontCache } from './font-cache.ts';
+import type { FormLook } from './form-look.ts';
 import type { GraphicsState, GraphicsStateStack } from './graphics-state.ts';
 import type { PageImageState } from './image-cache.ts';
 import type { MarkedContent } from './marked-content.ts';
 import type { OptionalContent } from './optional-content.ts';
-import { lastNumbers, type OperatorBudget } from './operator-reader.ts';
+import { lastNumbers, type OperatorBudget, type OperatorConsumer } from './operator-reader.ts';
 import type { Operand } from './operand-parser.ts';
 import type { PathState } from './path-builder.ts';
 import type { PatternState } from './pattern.ts';
@@ -28,6 +30,9 @@ export type FormState = {
   readonly failed: Set<PdfStream>;
   readonly streamBytes: Map<PdfStream, Uint8Array>;
   readonly chunked: Set<PdfStream>;
+  readonly looks: FormLook[];
+  readonly drawn: Set<PdfStream>;
+  repeatedBytes: number;
   bytes: number;
 };
 
@@ -59,7 +64,8 @@ export type InterpreterContext = {
   lockedColorProblemReported: boolean;
   interpretContent: (bytes: Uint8Array) => void;
   interpretChunked: (source: ContentSource) => void;
-  runOperator: (operator: string, operands: readonly Operand[]) => void;
+  runOperator: OperatorConsumer;
+  reader: ContentTokenizer | undefined;
 };
 
 export function readNumbers(

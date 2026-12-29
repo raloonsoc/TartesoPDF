@@ -1,33 +1,35 @@
 import type { DrawTarget, SoftMaskHandle, SoftMaskOptions } from '../content/draw-target.ts';
 import { PdfError } from '../cos/pdf-error.ts';
-import { clipCoverageAt } from '../raster/clip-region.ts';
+import {
+  clipMask,
+  luminanceOf,
+  transferMask,
+  transferValue,
+  turnIntoMask,
+} from '../raster/mask-values.ts';
 import { RasterError } from '../raster/raster-error.ts';
 import {
   createSurface,
   createTransparentSurface,
-  paintsRow,
   type Surface,
   stripedLike,
 } from '../raster/surface.ts';
 import {
   chargeTransparencyBudget,
+  releaseTransparencyBytes,
   type TransparencyBudget,
   validateTransparencyLayer,
 } from '../raster/transparency.ts';
 import type { DetachedPaint, DetachedPainter } from './frame-paint.ts';
+import { replaceMask } from './mask-reservation.ts';
 import {
   chargeLayerWork,
-  clampUnit,
   rasterFailure,
   type SharedRenderState,
   type TargetState,
 } from './raster-transparency.ts';
 
 const CHANNELS = 4;
-const MAX_CHANNEL = 255;
-const LUMINANCE_RED = 0.3;
-const LUMINANCE_GREEN = 0.59;
-const LUMINANCE_BLUE = 0.11;
 
 export function createSoftMask(
   frames: TargetState['frames'],
@@ -59,10 +61,11 @@ export function createSoftMask(
   const width = right - left;
   const height = bottom - top;
   chargeLayerWork(state, width, height);
+  const budget = state.transparencyBudget;
+  const layerBytes = width * height * CHANNELS;
   let maskSurface: Surface;
   try {
-    const pixels = validateTransparencyLayer(width, height);
-    chargeMaskBudget(state.transparencyBudget, pixels);
+    chargeMaskBudget(budget, validateTransparencyLayer(width, height));
     maskSurface =
       options.kind === 'alpha'
         ? createTransparentSurface(width, height)
@@ -75,30 +78,15 @@ export function createSoftMask(
   try {
     painted = paintDetached(maskSurface, left, top, paintMask);
   } catch (error) {
+    releaseTransparencyBytes(budget, 2 * layerBytes);
     throw rasterFailure(error, 'No se pudo dibujar la máscara suave');
   }
   const { clip } = painted;
-  const values = new Float32Array(width * height);
-  const pixels = painted.surface.pixels;
-  for (let y = 0; y < height; y++) {
-    if (!paintsRow(maskSurface, y)) continue;
-    for (let x = 0; x < width; x++) {
-      const index = y * width + x;
-      const offset = index * CHANNELS;
-      let value: number;
-      if (options.kind === 'alpha') {
-        value = (pixels[offset + 3] ?? 0) / MAX_CHANNEL;
-      } else {
-        const red = (pixels[offset] ?? 0) / MAX_CHANNEL;
-        const green = (pixels[offset + 1] ?? 0) / MAX_CHANNEL;
-        const blue = (pixels[offset + 2] ?? 0) / MAX_CHANNEL;
-        value = clampUnit(LUMINANCE_RED * red + LUMINANCE_GREEN * green + LUMINANCE_BLUE * blue);
-      }
-      if (options.transfer !== undefined) value = transferValue(options.transfer, value);
-      if (clip !== undefined) value = outside + (value - outside) * clipCoverageAt(clip, x, y);
-      values[index] = value;
-    }
-  }
+  const values = turnIntoMask(painted.surface, options.kind);
+  if (options.transfer !== undefined) transferMask(values, options.transfer);
+  if (clip !== undefined) clipMask(values, maskSurface, clip, outside);
+  releaseTransparencyBytes(budget, layerBytes);
+  replaceMask(frame.masks, budget, layerBytes);
   const handle: SoftMaskHandle = { kind: 'soft-mask' };
   state.masks.set(handle, { left, top, width, height, values, outside });
   return handle;
@@ -114,14 +102,8 @@ function chargeMaskBudget(budget: TransparencyBudget, pixels: number): void {
 }
 
 function outsideMaskValue(options: SoftMaskOptions): number {
-  const { red, green, blue } = options.backdrop;
-  const luminance = LUMINANCE_RED * red + LUMINANCE_GREEN * green + LUMINANCE_BLUE * blue;
-  const value = options.kind === 'alpha' ? 0 : clampUnit(luminance / MAX_CHANNEL);
+  const value = options.kind === 'alpha' ? 0 : luminanceOf(options.backdrop);
   return options.transfer === undefined ? value : transferValue(options.transfer, value);
-}
-
-function transferValue(transfer: Float32Array, value: number): number {
-  return transfer[Math.round(value * (transfer.length - 1))] ?? 0;
 }
 
 function storeEmptyMask(state: SharedRenderState, outside = 0): SoftMaskHandle {

@@ -27,6 +27,11 @@ import {
   translateMatrix,
 } from './raster-transparency.ts';
 
+const MIN_SAMPLES_PER_PIXEL = 2;
+const MAX_AVERAGED_HALVINGS = 3;
+
+type PlacedImage = { readonly image: DrawImage; readonly matrix: Matrix };
+
 export function drawFrameImage(
   state: SharedRenderState,
   frame: Frame,
@@ -43,7 +48,8 @@ export function drawFrameImage(
     drawFittedImage(state, frame, paintTile, reduced.image, reduced.matrix, paint, stencil);
     return;
   }
-  drawFittedImage(state, frame, paintTile, image, matrix, paint, stencil);
+  const averaged = averageForFrame(image, matrix);
+  drawFittedImage(state, frame, paintTile, averaged.image, averaged.matrix, paint, stencil);
 }
 
 function drawFittedImage(
@@ -120,6 +126,23 @@ function drawFittedImage(
   }
 }
 
+function averageForFrame(image: DrawImage, matrix: Matrix): PlacedImage {
+  const { a, b, c, d } = matrix;
+  const samplesPerPixel = 1 / Math.max(Math.hypot(a, b), Math.hypot(c, d));
+  const halvings = Math.floor(Math.log2(samplesPerPixel / MIN_SAMPLES_PER_PIXEL));
+  if (!(halvings >= 1) || image.shownRows !== undefined) return { image, matrix };
+  const count = Math.min(halvings, MAX_AVERAGED_HALVINGS);
+  let averaged: DrawImage | undefined;
+  try {
+    averaged = image.averaged?.(count);
+  } catch (error) {
+    throw drawingFailure(error);
+  }
+  if (averaged === undefined) return { image, matrix };
+  const factor = 2 ** count;
+  return { image: averaged, matrix: scaleMatrix(matrix, factor, factor) };
+}
+
 function needsReduction(
   surface: SurfaceExtent,
   frame: Frame,
@@ -138,7 +161,7 @@ function reduceForFrame(
   frame: Frame,
   image: DrawImage,
   matrix: Matrix,
-): { readonly image: DrawImage; readonly matrix: Matrix } {
+): PlacedImage {
   const localMatrix = translateMatrix(matrix, frame.originX, frame.originY);
   const size = reducedImageSize(surface, image, localMatrix, frame.clip);
   if (size === undefined) {

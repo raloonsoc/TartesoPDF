@@ -5,12 +5,11 @@ const SOURCE_ROOT = resolve(import.meta.dir, '../src');
 
 const ALLOWED_IMPORTS: Readonly<Record<string, readonly string[]>> = {
   filters: [],
-  raster: ['wasm'],
-  wasm: [],
+  raster: [],
   fonts: [],
   images: [],
   cos: ['filters'],
-  content: ['cos', 'fonts', 'images', 'wasm'],
+  content: ['cos', 'fonts', 'images'],
   render: ['cos', 'content', 'fonts', 'images', 'raster'],
   cli: ['render'],
 };

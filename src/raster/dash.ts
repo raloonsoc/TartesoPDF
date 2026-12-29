@@ -13,8 +13,8 @@ import type { Matrix } from './path.ts';
 import type { Join, Turn } from './shape.ts';
 import type { StrokeStyle } from './stroke.ts';
 
-const MAX_DASHES = 200_000;
-const MAX_DASHES_PER_STROKE = 1 << 19;
+const MAX_DASHES = 1 << 20;
+const MAX_DASHES_PER_STROKE = 1 << 20;
 const MAX_DASH_VERBS = 1 << 23;
 const DENSE_PERIOD_PX = 0.125;
 const SOLID_INK = 1 - 0.5 / 255;

@@ -7,10 +7,14 @@ import { createProfileRows, type ProfileSamples } from './profile-transform.ts';
 
 const RGB_CHANNELS = 3;
 const RGBA_CHANNELS = 4;
+const BYTE_MASK = 0xff;
+const SAMPLE_MASK = 0xffff;
 const CACHE_BITS = 12;
 const CACHE_SIZE = 1 << CACHE_BITS;
+const PALETTE_SIZE = 256;
+const UNKNOWN_COLOR = -1;
 const HASH_FACTOR = 0x9e3779b1;
-const UNKNOWN_COST = { pixels: Number.POSITIVE_INFINITY, chargeWork: () => {} };
+const UNKNOWN_COST = { pixelCount: Number.POSITIVE_INFINITY, chargeWork: () => {} };
 
 type Samples = Uint8Array | Uint16Array;
 
@@ -37,7 +41,7 @@ export function createConvertedRows(
   masks: ImageMaskSet | undefined,
   maxSample: number = CHANNEL_MAX,
   colorKey?: ColorKey,
-  cost: Pick<ProfileSamples, 'pixels' | 'chargeWork'> = UNKNOWN_COST,
+  cost: Pick<ProfileSamples, 'pixelCount' | 'chargeWork'> = UNKNOWN_COST,
 ): Iterator<Uint8Array> {
   const table = Float64Array.from(decode);
   const profile =
@@ -49,6 +53,7 @@ export function createConvertedRows(
   const alphaRows = masks?.rows();
   const matted = masks?.matte !== undefined;
   const opaque = masks === undefined && colorKey === undefined && space.kind !== 'none';
+  const palette = new Int32Array(PALETTE_SIZE).fill(UNKNOWN_COLOR);
   const channels = opaque ? RGB_CHANNELS : RGBA_CHANNELS;
   return {
     next(): IteratorResult<Uint8Array> {
@@ -65,22 +70,80 @@ export function createConvertedRows(
         profile.convert(row, output, width);
         return { done: false, value: output };
       }
-      for (let x = 0; x < width; x++) {
-        const destination = x * channels;
-        if (colorKey !== undefined && matchesColorKey(colorKey, row, x * space.components))
-          continue;
-        const alphaByte = alphaRow === undefined ? CHANNEL_MAX : (alphaRow[x] ?? 0);
-        if (channels === RGBA_CHANNELS) output[destination + 3] = alphaByte;
-        if (matted && alphaByte === 0) continue;
-        const color = colors.find(row, x * space.components, alphaByte);
-        const scale = matted ? 1 : alphaByte / CHANNEL_MAX;
-        for (let channel = 0; channel < RGB_CHANNELS; channel++) {
-          output[destination + channel] = Math.round((colors.table[color + channel] ?? 0) * scale);
-        }
-      }
+      if (opaque && space.components === 1 && row instanceof Uint8Array) {
+        writePaletteRow(row, output, width, palette, colors);
+      } else if (opaque) writeOpaqueRow(row, output, width, space.components, colors);
+      else writeMaskedRow(row, output, width, space.components, colors, alphaRow, matted, colorKey);
       return { done: false, value: output };
     },
   };
+}
+
+function writePaletteRow(
+  row: Uint8Array,
+  output: Uint8Array,
+  width: number,
+  palette: Int32Array,
+  colors: ColorCache,
+): void {
+  let destination = 0;
+  for (let x = 0; x < width; x++) {
+    const sample = row[x] ?? 0;
+    let color = palette[sample] ?? UNKNOWN_COLOR;
+    if (color === UNKNOWN_COLOR) {
+      const { table } = colors;
+      const entry = colors.find(row, x, CHANNEL_MAX);
+      color =
+        ((table[entry] ?? 0) << 16) | ((table[entry + 1] ?? 0) << 8) | (table[entry + 2] ?? 0);
+      palette[sample] = color;
+    }
+    output[destination] = color >> 16;
+    output[destination + 1] = color >> 8;
+    output[destination + 2] = color;
+    destination += RGB_CHANNELS;
+  }
+}
+
+function writeOpaqueRow(
+  row: Samples,
+  output: Uint8Array,
+  width: number,
+  components: number,
+  colors: ColorCache,
+): void {
+  const { table } = colors;
+  for (let x = 0; x < width; x++) {
+    const color = colors.find(row, x * components, CHANNEL_MAX);
+    const destination = x * RGB_CHANNELS;
+    output[destination] = table[color] ?? 0;
+    output[destination + 1] = table[color + 1] ?? 0;
+    output[destination + 2] = table[color + 2] ?? 0;
+  }
+}
+
+function writeMaskedRow(
+  row: Samples,
+  output: Uint8Array,
+  width: number,
+  components: number,
+  colors: ColorCache,
+  alphaRow: Uint8Array | undefined,
+  matted: boolean,
+  colorKey: ColorKey | undefined,
+): void {
+  const { table } = colors;
+  for (let x = 0; x < width; x++) {
+    if (colorKey !== undefined && matchesColorKey(colorKey, row, x * components)) continue;
+    const destination = x * RGBA_CHANNELS;
+    const alphaByte = alphaRow === undefined ? CHANNEL_MAX : (alphaRow[x] ?? 0) & BYTE_MASK;
+    output[destination + 3] = alphaByte;
+    if (matted && alphaByte === 0) continue;
+    const color = colors.find(row, x * components, alphaByte);
+    const scale = matted ? 1 : alphaByte / CHANNEL_MAX;
+    output[destination] = Math.round((table[color] ?? 0) * scale);
+    output[destination + 1] = Math.round((table[color + 1] ?? 0) * scale);
+    output[destination + 2] = Math.round((table[color + 2] ?? 0) * scale);
+  }
 }
 
 function readAlphaRow(rows: Iterator<Uint8Array>, width: number): Uint8Array {
@@ -122,7 +185,7 @@ function createColorCache(converter: Converter): ColorCache {
       const alphaKey = matted ? alphaByte : 0;
       let hash = alphaKey;
       for (let index = 0; index < components; index++) {
-        hash = Math.imul(hash ^ (row[start + index] ?? 0), HASH_FACTOR);
+        hash = Math.imul(hash ^ ((row[start + index] ?? 0) & SAMPLE_MASK), HASH_FACTOR);
       }
       const slot =
         components === 1 && !matted
@@ -131,7 +194,7 @@ function createColorCache(converter: Converter): ColorCache {
       const key = slot * stride;
       let hit = known[slot] === 1 && keys[key + components] === alphaKey;
       for (let index = 0; hit && index < components; index++) {
-        hit = keys[key + index] === row[start + index];
+        hit = keys[key + index] === ((row[start + index] ?? 0) & SAMPLE_MASK);
       }
       const offset = slot * RGB_CHANNELS;
       if (hit) return offset;

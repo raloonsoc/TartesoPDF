@@ -28,6 +28,7 @@ export function translateClip(
     maskLeft: clip.maskLeft - offsetX,
     maskTop: clip.maskTop - offsetY,
     maskWidth: clip.maskWidth,
+    maskRepeats: clip.maskRepeats,
     mask: clip.mask,
   };
 }

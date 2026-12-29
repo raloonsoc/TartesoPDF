@@ -145,9 +145,11 @@ export function buildTile(
     for (const resolution of resolutions) {
       for (const precinct of resolution.precincts) precincts.push(precinct);
     }
-    return { ...bounds, style, quantization, shift, resolutions };
+    const { x0, y0, x1, y1 } = bounds;
+    return { x0, y0, x1, y1, style, quantization, shift, resolutions };
   });
-  return { tile: { ...area, components, precincts }, bytes: building.bytes };
+  const { x0, y0, x1, y1 } = area;
+  return { tile: { x0, y0, x1, y1, components, precincts }, bytes: building.bytes };
 }
 
 function reserve(building: Building, bytes: number): void {
@@ -166,12 +168,13 @@ function buildResolution(
   reserve(building, RESOLUTION_BYTES);
   const { resolution, levelScale } = placement;
   const area = scaleArea(component, levelScale, levelScale);
+  const { x0, y0, x1, y1 } = area;
   const bands = buildBands(component, style, quantization, resolution);
   const size = style.precincts?.[resolution];
   const exponentX = size === undefined ? DEFAULT_PRECINCT_EXPONENT : size & 0x0f;
   const exponentY = size === undefined ? DEFAULT_PRECINCT_EXPONENT : size >> 4;
   const precincts: Precinct[] = [];
-  if (area.x1 <= area.x0 || area.y1 <= area.y0) return { ...area, bands, precincts };
+  if (area.x1 <= area.x0 || area.y1 <= area.y0) return { x0, y0, x1, y1, bands, precincts };
   const firstX = Math.floor(area.x0 / 2 ** exponentX);
   const firstY = Math.floor(area.y0 / 2 ** exponentY);
   const wide = Math.ceil(area.x1 / 2 ** exponentX) - firstX;
@@ -215,7 +218,7 @@ function buildResolution(
       });
     }
   }
-  return { ...area, bands, precincts };
+  return { x0, y0, x1, y1, bands, precincts };
 }
 
 function buildBands(

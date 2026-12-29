@@ -1,14 +1,18 @@
 import { CHARGE_BATCH } from './clip-budget.ts';
 import { maskShape, ROW_FIELDS, SOLID_RUNS } from './clip-mask.ts';
-import type { Clip } from './clip-region.ts';
+import { type Clip, maskRowIndex, maskRowStart } from './clip-region.ts';
 import { detectAxisAlignedRectangle } from './clip-rectangle.ts';
 import { compositePixel, type PaintOptions } from './composite.ts';
 import type { WorkCharge } from './coverage.ts';
 import type { Path } from './path.ts';
+import { MAX_MASK_CELLS, pixelMemory, type PixelMemory, pixelOperations } from './pixel-module.ts';
+import { packWord } from './pixel-words.ts';
 import { type Color, paintsRow, type Surface, validateColor } from './surface.ts';
 
 const MAX_CHANNEL = 255;
+const HALF = 0.5;
 const CHANNELS = 4;
+const MIN_MODULE_SPAN = 24;
 const ROW_SPANS = SOLID_RUNS * 2;
 
 export type Flood = {
@@ -16,6 +20,7 @@ export type Flood = {
   readonly shape: Uint8ClampedArray | undefined;
   readonly paint: PaintOptions | undefined;
   readonly spans: Int32Array;
+  readonly target: PixelMemory | undefined;
   top: number;
   bottom: number;
   color: Color;
@@ -48,6 +53,7 @@ export function createFlood(surface: Surface, shape?: Uint8ClampedArray): Flood 
         ? undefined
         : { opacity: 1, blendMode: 'normal', softMask: undefined, knockout: undefined, shape },
     spans: new Int32Array(surface.height * ROW_SPANS),
+    target: shape === undefined ? pixelMemory(surface) : undefined,
     top: 0,
     bottom: 0,
     color: { red: 0, green: 0, blue: 0 },
@@ -79,7 +85,7 @@ export function floodClip(flood: Flood, clip: MaskedClip, color: Color, charge?:
     let high = 0;
     for (let run = 0; run < ROW_SPANS; run++) solid[run] = 0;
     if (row >= top && row < bottom) {
-      const field = (row - clip.maskTop) * ROW_FIELDS;
+      const field = maskRowIndex(clip, row) * ROW_FIELDS;
       low = Math.max(clip.left, clip.maskLeft + (shape.rows[field] ?? 0), 0);
       high = Math.min(clip.right, clip.maskLeft + (shape.rows[field + 1] ?? 0), surface.width);
       let kept = 0;
@@ -93,7 +99,7 @@ export function floodClip(flood: Flood, clip: MaskedClip, color: Color, charge?:
       }
     }
     work += flushOutside(flood, row, solid);
-    const rowStart = (row - clip.maskTop) * clip.maskWidth - clip.maskLeft;
+    const rowStart = maskRowStart(clip, row);
     let column = low;
     for (let run = 0; run <= ROW_SPANS; run += 2) {
       const open = run < ROW_SPANS && (solid[run + 1] ?? 0) > (solid[run] ?? 0);
@@ -171,27 +177,38 @@ function blendSpan(
   rowStart: number,
   color: Color,
 ): number {
-  const { surface, shape, paint } = flood;
+  const { surface, shape, paint, target } = flood;
   const length = to > from ? to - from : 0;
   if (!paintsRow(surface, row)) return length;
-  const pixels = surface.pixels;
+  const { pixels, width } = surface;
   const { red, green, blue } = color;
+  const rowOffset = row * width;
+  if (target !== undefined && length >= MIN_MODULE_SPAN && length <= MAX_MASK_CELLS) {
+    target.mask.set(mask.subarray(rowStart + from, rowStart + to));
+    pixelOperations(target).tint(
+      length,
+      width * surface.height,
+      rowOffset + from,
+      packWord(red, green, blue, 0),
+    );
+    return length;
+  }
   for (let column = from; column < to; column++) {
     const coverage = mask[rowStart + column] ?? 0;
     if (coverage <= 0) continue;
-    const offset = (row * surface.width + column) * CHANNELS;
+    const index = rowOffset + column;
+    const offset = index * CHANNELS;
     if (coverage < 1 && pixels[offset + 3] === MAX_CHANNEL) {
       if (shape !== undefined) {
-        const index = offset / CHANNELS;
         const previous = (shape[index] ?? 0) / MAX_CHANNEL;
-        shape[index] = Math.round((coverage + previous * (1 - coverage)) * MAX_CHANNEL);
+        shape[index] = roundPositive((coverage + previous * (1 - coverage)) * MAX_CHANNEL);
       }
       const oldRed = pixels[offset] ?? 0;
       const oldGreen = pixels[offset + 1] ?? 0;
       const oldBlue = pixels[offset + 2] ?? 0;
-      pixels[offset] = Math.round(oldRed + (red - oldRed) * coverage);
-      pixels[offset + 1] = Math.round(oldGreen + (green - oldGreen) * coverage);
-      pixels[offset + 2] = Math.round(oldBlue + (blue - oldBlue) * coverage);
+      pixels[offset] = roundPositive(oldRed + (red - oldRed) * coverage);
+      pixels[offset + 1] = roundPositive(oldGreen + (green - oldGreen) * coverage);
+      pixels[offset + 2] = roundPositive(oldBlue + (blue - oldBlue) * coverage);
       continue;
     }
     compositePixel(
@@ -225,4 +242,8 @@ function paintSpan(flood: Flood, row: number, start: number, end: number): numbe
     pixels[offset + 3] = MAX_CHANNEL;
   }
   return end - start;
+}
+
+function roundPositive(value: number): number {
+  return (value + HALF) | 0;
 }

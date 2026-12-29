@@ -668,3 +668,74 @@ test('el patrón se compone con la máscara suave del estado gráfico', () => {
   expectRgb(result.surface, 20, 50, RED);
   expectRgb(result.surface, 70, 50, BLUE);
 });
+
+function radialPage(coords: string): ReturnType<typeof render> {
+  return render({
+    content: '/Sh1 sh',
+    resources: '<< /Shading << /Sh1 10 0 R >> >>',
+    extraObjects: [
+      [
+        10,
+        stream(
+          `/ShadingType 3 /ColorSpace /DeviceRGB /Coords [${coords}] /Function 11 0 R /Extend [false false]`,
+          '',
+        ),
+      ],
+      [11, axialFunction([0, 0, 1], [1, 0, 0])],
+    ],
+  });
+}
+
+test('un radial de radio constante pinta también el círculo inicial', () => {
+  const { surface } = radialPage('30 50 20 70 50 20');
+
+  expectRgb(surface, 12, 50, [16, 0, 239]);
+  expectRgb(surface, 45, 50, [226, 0, 29]);
+  expectRgb(surface, 55, 50, [35, 0, 220]);
+  expectRgb(surface, 88, 50, [245, 0, 10]);
+  expectRgb(surface, 50, 75, WHITE);
+});
+
+test('un radial cónico extendido no pinta donde el radio sería negativo', () => {
+  const extended = (coords: string): Surface =>
+    render({
+      content: '/Sh1 sh',
+      resources: '<< /Shading << /Sh1 10 0 R >> >>',
+      extraObjects: [
+        [
+          10,
+          stream(
+            `/ShadingType 3 /ColorSpace /DeviceRGB /Coords [${coords}] /Function 11 0 R /Extend [true true]`,
+            '',
+          ),
+        ],
+        [11, axialFunction([0, 0, 1], [1, 0, 0])],
+      ],
+    }).surface;
+
+  expectRgb(extended('40 50 5 60 50 10'), 5, 50, WHITE);
+  expectRgb(extended('40 50 5 60 50 10'), 95, 50, RED);
+  expectRgb(extended('60 50 5 40 50 10'), 95, 50, WHITE);
+});
+
+test('veinticuatro patrones anidados llegan a pintar el más hondo', () => {
+  const depth = 24;
+  const box = '/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 100 100] /XStep 100 /YStep 100';
+  const extraObjects = Array.from({ length: depth }, (_, index): readonly [number, PdfFixture] => [
+    10 + index,
+    index === depth - 1
+      ? stream(`${box} /Resources << >>`, '1 0 0 rg 0 0 100 100 re f')
+      : stream(
+          `${box} /Resources << /Pattern << /P ${11 + index} 0 R >> >>`,
+          '/Pattern cs /P scn 0 0 100 100 re f',
+        ),
+  ]);
+  const result = render({
+    content: '/Pattern cs /P scn 0 0 100 100 re f',
+    resources: '<< /Pattern << /P 10 0 R >> >>',
+    extraObjects,
+  });
+
+  expect(result.problems).toEqual([]);
+  expectRgb(result.surface, 50, 50, RED);
+});

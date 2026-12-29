@@ -15,7 +15,7 @@ export type SurfaceExtent = SurfaceSize & Pick<Surface, 'stripes'>;
 export class Canvas {
   readonly extent: SurfaceExtent;
   readonly #surface: Surface;
-  readonly #shape: Uint8ClampedArray | undefined;
+  #shape: Uint8ClampedArray | undefined;
   #flood: Flood | undefined;
 
   constructor(surface: Surface, shape?: Uint8ClampedArray) {
@@ -31,6 +31,12 @@ export class Canvas {
     }
     floodClip(this.#flood, clip, color, charge);
     return true;
+  }
+
+  trackShape(shape: Uint8ClampedArray): void {
+    this.surface();
+    this.#shape = shape;
+    if (this.#flood !== undefined) this.#flood = createFlood(this.#surface, shape);
   }
 
   release(budget: ClipBudget): void {

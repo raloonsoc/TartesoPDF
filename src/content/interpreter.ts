@@ -88,6 +88,9 @@ export function interpretPage(
     failed: new Set<PdfStream>(),
     streamBytes: new Map<PdfStream, Uint8Array>(),
     chunked: new Set<PdfStream>(),
+    looks: [],
+    drawn: new Set<PdfStream>(),
+    repeatedBytes: 0,
     bytes: 0,
   };
   const context: InterpreterContext = {
@@ -119,6 +122,7 @@ export function interpretPage(
     interpretContent: () => {},
     interpretChunked: () => {},
     runOperator: () => {},
+    reader: undefined,
   };
   attachExecutors(context);
   let completion: PageCompletion = { kind: 'complete' };
@@ -172,7 +176,8 @@ function streamedBytes(limit = MAX_STREAMED_CONTENT_BYTES): StreamedBytes {
 }
 
 function attachExecutors(context: InterpreterContext): void {
-  context.runOperator = (operator, operands) => {
+  context.runOperator = (operator, operands, tokenizer) => {
+    context.reader = tokenizer;
     dispatch(context, operator, operands);
   };
   context.interpretContent = (contentBytes) => {
@@ -323,6 +328,7 @@ export function interpretTilingPattern(
     interpretContent: () => {},
     interpretChunked: () => {},
     runOperator: () => {},
+    reader: undefined,
   };
   attachExecutors(context);
   state.active.add(pattern.object);

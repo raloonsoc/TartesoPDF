@@ -135,7 +135,7 @@ export function createImageXObjectSource(
   const inBand = softMask === null ? jpx?.opacity(matteComponents) : undefined;
   const stored =
     inBand ?? readImageMasks(document, stream, dictionary, matteComponents, resources, budget);
-  const mask = stored === undefined ? undefined : alignMask(stored, grid);
+  const mask = stored === undefined || stored.opaque ? undefined : alignMask(stored, grid);
   const sameGrid = mask !== undefined && sharesGrid(mask, grid);
   const masks = sameGrid ? mask : undefined;
   const coverage = sameGrid ? undefined : mask;
@@ -162,7 +162,7 @@ export function createImageXObjectSource(
           samples.maxSample,
           bounds,
           {
-            pixels: size.width * size.height,
+            pixelCount: size.width * size.height,
             chargeWork: (units) => document.chargeWork(units),
           },
         ),
@@ -176,6 +176,10 @@ export function createImageXObjectSource(
       format: 'rgb',
       problem: direct.problem ?? mask?.problem,
       rows: () => createRgbRows(size.width, components, kind, direct.rows()),
+      averaged:
+        reducible && coverage === undefined && kind !== 'cmyk'
+          ? (halvings) => averagedImage(direct, components, kind, halvings)
+          : undefined,
     });
   }
   return hideMissingRows(direct.validRows, {
@@ -184,6 +188,25 @@ export function createImageXObjectSource(
     problem: direct.problem ?? mask?.problem,
     rows: () => createMaskedRows(size.width, components, kind, direct, masks),
   });
+}
+
+function averagedImage(
+  whole: ComponentRows,
+  components: number,
+  device: DeviceKind,
+  halvings: number,
+): DrawImage | undefined {
+  const reduced = whole.averaged?.(halvings);
+  if (reduced === undefined) return undefined;
+  const { width, height, extent } = reduced;
+  return {
+    width,
+    height,
+    extent,
+    format: 'rgb',
+    problem: whole.problem,
+    rows: () => createRgbRows(width, components, device, reduced.rows()),
+  };
 }
 
 function declaredSpace(

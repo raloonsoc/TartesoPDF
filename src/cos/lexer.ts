@@ -127,11 +127,21 @@ class StringBytes {
 
 export class Lexer {
   private start = 0;
+  private reached = 0;
 
   constructor(
     private readonly bytes: Uint8Array,
     public position = 0,
   ) {}
+
+  get furthest(): number {
+    return Math.max(this.reached, this.position);
+  }
+
+  rewind(position: number): void {
+    this.reached = this.furthest;
+    this.position = position;
+  }
 
   get tokenStart(): number {
     return this.start;

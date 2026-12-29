@@ -158,7 +158,8 @@ function buildImage(
 }
 
 function materializeImage(source: DrawImage): DrawImage {
-  const { coverage } = source;
+  const { averaged, coverage } = source;
+  if (averaged !== undefined) return materializeOnUse(source, averaged);
   return {
     width: source.width,
     height: source.height,
@@ -177,6 +178,28 @@ function materializeImage(source: DrawImage): DrawImage {
             problem: coverage.problem,
             rows: materializeRows(coverage, coverage.width),
           },
+  };
+}
+
+function materializeOnUse(
+  source: DrawImage,
+  averaged: NonNullable<DrawImage['averaged']>,
+): DrawImage {
+  const reductions = new Map<number, DrawImage | undefined>();
+  let whole: (() => Iterator<Uint8Array>) | undefined;
+  return {
+    ...source,
+    rows: () => {
+      whole ??= materializeRows(source, source.width * channelCount(source));
+      return whole();
+    },
+    averaged: (halvings) => {
+      if (reductions.has(halvings)) return reductions.get(halvings);
+      const reduced = averaged(halvings);
+      const kept = reduced === undefined ? undefined : materializeImage(reduced);
+      reductions.set(halvings, kept);
+      return kept;
+    },
   };
 }
 

@@ -11,9 +11,17 @@ import {
 import type { ImageExtent } from './image-extent.ts';
 import { allocateCoefficients, type CoefficientPlane, storeBlock } from './jpeg-coefficients.ts';
 import { decodeProgressiveScan } from './jpeg-progressive-scan.ts';
-import { createJpegRowBuffers, generateJpegRows } from './jpeg-rows.ts';
-import { chooseJpegScale, fullScale, type JpegReduction, type JpegScale } from './jpeg-scale.ts';
+import { type JpegModule, openJpegModule } from './jpeg-module.ts';
+import { createJpegRowBuffers, generateJpegRows, type JpegRowBuffers } from './jpeg-rows.ts';
+import {
+  averagedScale,
+  chooseJpegScale,
+  fullScale,
+  type JpegReduction,
+  type JpegScale,
+} from './jpeg-scale.ts';
 import { iterateBaselineBlocks } from './jpeg-scan.ts';
+import { checkedBlockCount } from './jpeg-scan-common.ts';
 import type { DecodeBudget, JpegFrame, JpegScan, JpegTables } from './jpeg-types.ts';
 import { MAX_JPEG_SCANS, MAX_JPEG_SEGMENTS } from './image-limits.ts';
 
@@ -33,6 +41,7 @@ export type JpegImage = {
   readonly sourceHeight: number;
   readonly extent: ImageExtent | undefined;
   rows(): Iterator<Uint8Array>;
+  averaged(halvings: number): JpegImage | undefined;
 };
 
 export function decodeJpeg(
@@ -48,6 +57,16 @@ export function decodeJpeg(
   }
   const streamable = isStreamableBaseline(frame, header.firstScan);
   const scale = streamable ? fullScale(frame) : chooseJpegScale(frame, reduction);
+  return imageAt(data, header, scale, streamable);
+}
+
+function imageAt(
+  data: Uint8Array,
+  header: ParsedJpegHeader,
+  scale: JpegScale,
+  streamable: boolean,
+): JpegImage {
+  const { frame } = header;
   return {
     width: scale.width,
     height: scale.height,
@@ -58,6 +77,10 @@ export function decodeJpeg(
     rows() {
       if (streamable) return streamBaseline(data, header, scale);
       return streamCoefficients(data, header, scale);
+    },
+    averaged(halvings) {
+      const reduced = streamable ? averagedScale(frame, halvings) : undefined;
+      return reduced === undefined ? undefined : imageAt(data, header, reduced, streamable);
     },
   };
 }
@@ -81,15 +104,47 @@ function* streamBaseline(
   header: ParsedJpegHeader,
   scale: JpegScale,
 ): Generator<Uint8Array, void, void> {
+  validateQuantizationTables(header.frame, header.tables);
+  checkedBlockCount(header.firstScan, header.frame);
+  const module = openJpegModule(data, header, scale);
+  try {
+    yield* baselineRows(data, header, scale, module);
+  } finally {
+    module?.release();
+  }
+}
+
+function baselineRows(
+  data: Uint8Array,
+  header: ParsedJpegHeader,
+  scale: JpegScale,
+  module: JpegModule | undefined,
+): Generator<Uint8Array, void, void> {
+  const { frame } = header;
+  const buffers = createJpegRowBuffers(frame, scale, 'averaged', module);
+  let fillRow: ((mcuRow: number) => void) | undefined;
+  return generateJpegRows(frame, buffers, scale, (mcuRow) => {
+    if (fillRow === undefined) {
+      if (module?.decodeRow()) return;
+      fillRow = baselineRowFiller(data, header, buffers);
+      for (let row = 0; row < mcuRow; row++) fillRow(row);
+    }
+    fillRow(mcuRow);
+  });
+}
+
+function baselineRowFiller(
+  data: Uint8Array,
+  header: ParsedJpegHeader,
+  buffers: JpegRowBuffers,
+): (mcuRow: number) => void {
   const { frame, tables, firstScan: scan } = header;
-  validateQuantizationTables(frame, tables);
   const entropy = createEntropyState(data, scan.dataStart);
   const blocks = iterateBaselineBlocks(scan, frame, tables, entropy);
-  const buffers = createJpegRowBuffers(frame, scale);
   const blocksPerMcu = countBlocksPerMcu(scan, frame);
   const blocksPerRow = frame.mcuCols * blocksPerMcu;
   const interleaved = scan.components.length > 1;
-  yield* generateJpegRows(frame, buffers, scale, (mcuRow) => {
+  return (mcuRow) => {
     buffers.clear();
     for (let index = 0; index < blocksPerRow; index++) {
       const next = blocks.next();
@@ -107,7 +162,7 @@ function* streamBaseline(
         requireQuantization(component.quantizationId, tables),
       );
     }
-  });
+  };
 }
 
 function* streamCoefficients(
@@ -119,7 +174,7 @@ function* streamCoefficients(
   const coefficients = allocateCoefficients(frame, scale.shapes);
   decodeAllScans(data, header, coefficients);
   validateQuantizationTables(frame, tables);
-  const buffers = createJpegRowBuffers(frame, scale);
+  const buffers = createJpegRowBuffers(frame, scale, 'truncated');
   yield* generateJpegRows(frame, buffers, scale, (mcuRow) => {
     buffers.clear();
     for (let componentIndex = 0; componentIndex < frame.components.length; componentIndex++) {

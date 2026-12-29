@@ -46,7 +46,7 @@ export type TeamPlan = {
 type Team = {
   readonly workers: readonly Worker[];
   readonly status: Int32Array;
-  readonly pixels: SharedArrayBuffer;
+  readonly sharedPixels: SharedArrayBuffer;
   readonly report: SharedArrayBuffer;
 };
 
@@ -120,7 +120,7 @@ function collect(team: Team): SharedResult | undefined {
   if (report === undefined) return undefined;
   return {
     ...report,
-    pixels: new Uint8ClampedArray(team.pixels).slice(),
+    pixels: new Uint8ClampedArray(team.sharedPixels).slice(),
     workers: team.workers.length,
     partial: Atomics.load(team.status, PARTIAL_SLOT) !== 0,
   };
@@ -128,10 +128,10 @@ function collect(team: Team): SharedResult | undefined {
 
 function startTeam(page: SharedPage, plan: TeamPlan, options: TeamOptions): Team | undefined {
   const { count } = plan;
-  const bytes = new Uint8Array(new SharedArrayBuffer(page.bytes.length));
-  bytes.set(page.bytes);
+  const bytes = new Uint8Array(new SharedArrayBuffer(page.file.length));
+  bytes.set(page.file.all());
   const status = new SharedArrayBuffer(statusBytes(count));
-  const pixels = new SharedArrayBuffer(page.width * page.height * CHANNELS);
+  const sharedPixels = new SharedArrayBuffer(page.width * page.height * CHANNELS);
   const report = new SharedArrayBuffer(REPORT_BYTES);
   const specifier = options.workerSpecifier ?? workerSpecifier();
   const workers: Worker[] = [];
@@ -148,7 +148,7 @@ function startTeam(page: SharedPage, plan: TeamPlan, options: TeamOptions): Team
       stripeIndex: index,
       stripeCount: count,
       status,
-      pixels,
+      sharedPixels,
       report,
     };
     const worker = startWorker(specifier, job);
@@ -158,7 +158,7 @@ function startTeam(page: SharedPage, plan: TeamPlan, options: TeamOptions): Team
     }
     workers.push(worker);
   }
-  return { workers, status: new Int32Array(status), pixels, report };
+  return { workers, status: new Int32Array(status), sharedPixels, report };
 }
 
 function startWorker(specifier: string, job: PageJob): Worker | undefined {

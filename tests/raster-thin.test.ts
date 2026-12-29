@@ -2,7 +2,12 @@ import { expect, test } from 'bun:test';
 import { PathVerb, type Matrix, type Path, transformPath } from '../src/raster/path.ts';
 import { fillSpeck } from '../src/raster/speck.ts';
 import type { StrokeStyle } from '../src/raster/stroke.ts';
-import { createSurface, type Color, type Surface } from '../src/raster/surface.ts';
+import {
+  createPageSurface,
+  createSurface,
+  type Color,
+  type Surface,
+} from '../src/raster/surface.ts';
 import { strokeThin, THIN_PATH_VERBS } from '../src/raster/thin-stroke.ts';
 import { fillPath } from '../src/raster/fill.ts';
 
@@ -10,6 +15,12 @@ const SIZE = 16;
 const WHITE: Color = { red: 255, green: 255, blue: 255 };
 const BLACK: Color = { red: 0, green: 0, blue: 0 };
 const IDENTITY: Matrix = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+function createWhitePage(width: number, height: number): Surface {
+  const page = createPageSurface(width, height);
+  page.pixels.fill(255);
+  return page;
+}
+
 const STYLE: StrokeStyle = {
   width: 1 / 32,
   cap: 'butt',
@@ -69,7 +80,7 @@ test('un trazo grueso, discontinuo, curvo o corto va por el camino general', () 
 });
 
 test('una mancha menor que un píxel deja tanta tinta como su área', () => {
-  const surface = createSurface(SIZE, SIZE, WHITE);
+  const surface = createWhitePage(SIZE, SIZE);
   const square = path(
     [PathVerb.move, PathVerb.line, PathVerb.line, PathVerb.line, PathVerb.close],
     [0, 0, 1, 0, 1, 1, 0, 1],
@@ -81,7 +92,7 @@ test('una mancha menor que un píxel deja tanta tinta como su área', () => {
 });
 
 test('la mancha descuenta los huecos y sigue las curvas', () => {
-  const surface = createSurface(SIZE, SIZE, WHITE);
+  const surface = createWhitePage(SIZE, SIZE);
   const ring = path(
     [
       PathVerb.move,
@@ -106,7 +117,7 @@ test('la mancha descuenta los huecos y sigue las curvas', () => {
 });
 
 test('una mancha a caballo entre píxeles reparte su área y una mayor que un píxel no es mancha', () => {
-  const surface = createSurface(SIZE, SIZE, WHITE);
+  const surface = createWhitePage(SIZE, SIZE);
   const square = path(
     [PathVerb.move, PathVerb.line, PathVerb.line, PathVerb.line, PathVerb.close],
     [0, 0, 1, 0, 1, 1, 0, 1],
@@ -154,8 +165,8 @@ test('la mancha nunca pinta distinto del camino general por la orientación o lo
   const matrix: Matrix = { ...IDENTITY, e: 3, f: 3 };
 
   for (const [index, shape] of shapes.entries()) {
-    const speck = createSurface(SIZE, SIZE, WHITE);
-    const general = createSurface(SIZE, SIZE, WHITE);
+    const speck = createWhitePage(SIZE, SIZE);
+    const general = createWhitePage(SIZE, SIZE);
     fillPath(general, transformPath(shape, matrix), 'nonzero', BLACK);
     if (!fillSpeck(speck, shape, matrix, BLACK)) continue;
     expect([index, ink(speck, 3, 3)]).toEqual([index, ink(general, 3, 3)]);
@@ -163,7 +174,7 @@ test('la mancha nunca pinta distinto del camino general por la orientación o lo
 });
 
 test('la mancha sigue aceptando huecos y piezas separadas', () => {
-  const surface = createSurface(SIZE, SIZE, WHITE);
+  const surface = createWhitePage(SIZE, SIZE);
   const separate = polygons(rectangle(0, 0, 0.25, 1), rectangle(0.5, 0, 1, 1, true));
   const holed = polygons(rectangle(0, 0, 1, 1), rectangle(0.25, 0.25, 0.75, 0.75, true));
 
@@ -195,7 +206,7 @@ test('la mancha no acepta contornos que se cruzan sin que lo delaten sus vértic
   ];
 
   for (const [index, shape] of shapes.entries()) {
-    const surface = createSurface(SIZE, SIZE, WHITE);
+    const surface = createWhitePage(SIZE, SIZE);
 
     expect([index, fillSpeck(surface, shape, { ...IDENTITY, e: 3, f: 3 }, BLACK)]).toEqual([
       index,
@@ -235,7 +246,7 @@ test('la mancha acepta un anillo de curvas como el de una letra', () => {
     PathVerb.close,
   ];
   const shape = path([...ringVerbs, ...ringVerbs], [...disc(0.5, false), ...disc(0.25, true)]);
-  const surface = createSurface(SIZE, SIZE, WHITE);
+  const surface = createWhitePage(SIZE, SIZE);
 
   expect(fillSpeck(surface, shape, { ...IDENTITY, e: 3, f: 3 }, BLACK)).toBe(true);
   expect(ink(surface, 3, 3)).toBeGreaterThan(Math.round(0.5 * 255));
@@ -243,8 +254,8 @@ test('la mancha acepta un anillo de curvas como el de una letra', () => {
 });
 
 function expectSameInk(shape: Path, matrix: Matrix): void {
-  const speck = createSurface(2, 2, WHITE);
-  const general = createSurface(2, 2, WHITE);
+  const speck = createWhitePage(2, 2);
+  const general = createWhitePage(2, 2);
   fillPath(general, transformPath(shape, matrix), 'nonzero', BLACK);
 
   expect(fillSpeck(speck, shape, matrix, BLACK)).toBe(true);
@@ -262,8 +273,8 @@ test('una mancha que empieza con una curva cerrada sobre sí misma no desaparece
   );
 
   for (const each of [shape, closed]) {
-    const speck = createSurface(2, 2, WHITE);
-    const general = createSurface(2, 2, WHITE);
+    const speck = createWhitePage(2, 2);
+    const general = createWhitePage(2, 2);
     fillPath(general, each, 'nonzero', BLACK);
     if (!fillSpeck(speck, each, IDENTITY, BLACK)) continue;
     expect(ink(general, 0, 0)).toBeGreaterThan(0);
@@ -294,7 +305,7 @@ test('la mancha no acepta una curva que hace un bucle dentro de una de sus mitad
       [...extended, 9, 9, 9, -9].map((value) => value / 40),
     );
 
-    expect(fillSpeck(createSurface(2, 2, WHITE), shape, IDENTITY, BLACK)).toBe(false);
+    expect(fillSpeck(createWhitePage(2, 2), shape, IDENTITY, BLACK)).toBe(false);
   }
 });
 
@@ -311,3 +322,27 @@ function extendCubic(corners: readonly number[]): number[] {
     }),
   );
 }
+
+test.each([1, 0.25])(
+  'una forma en L entre dos píxeles no reparte su tinta a partes iguales (escala %d)',
+  (scale) => {
+    const corners = [0.5, 0, 1.5, 0, 1.5, 0.125, 1, 0.125, 1, 1, 0.5, 1];
+    const shape = path(
+      [
+        PathVerb.move,
+        PathVerb.line,
+        PathVerb.line,
+        PathVerb.line,
+        PathVerb.line,
+        PathVerb.line,
+        PathVerb.close,
+      ],
+      corners.map((value, index) => (index % 2 === 0 ? 1 + (value - 1) * scale : value * scale)),
+    );
+    const speck = createWhitePage(SIZE, SIZE);
+    if (!fillSpeck(speck, shape, IDENTITY, BLACK)) fillPath(speck, shape, 'nonzero', BLACK);
+
+    expect(Math.abs(ink(speck, 0, 0) - 0.5 * 255 * scale ** 2)).toBeLessThanOrEqual(1);
+    expect(Math.abs(ink(speck, 1, 0) - 0.0625 * 255 * scale ** 2)).toBeLessThanOrEqual(1);
+  },
+);

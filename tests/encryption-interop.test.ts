@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { deflateSync } from 'node:zlib';
 import { CosDocument } from '../src/cos/document.ts';
 import { openDocumentEncryption } from '../src/cos/encryption.ts';
+import { FileBytes } from '../src/cos/file-bytes.ts';
 import type { PdfDictionary, PdfObject, PdfStream } from '../src/cos/objects.ts';
 import { PdfError, PdfUnrecoverableError } from '../src/cos/pdf-error.ts';
 import { MAX_DECODED_STREAM_BYTES } from '../src/cos/stream-data.ts';
@@ -292,8 +293,9 @@ test('rechaza un stream con más de MAX_FILTERS filtros antes de recorrerlos', (
 test('rechaza descifrar un stream por encima del tope antes de copiarlo', () => {
   const security = createSecurityFixture({ family: 'r4-aes' });
   const bytes = buildClassicEncryptedPdf(security, sampleObjects(security));
-  const { entries, trailer } = readXref(bytes);
-  const opened = openDocumentEncryption(bytes, entries, trailer);
+  const file = FileBytes.whole(bytes);
+  const { entries, trailer } = readXref(file);
+  const opened = openDocumentEncryption(file, entries, trailer);
   if (opened === undefined) throw new Error('Se esperaba cifrado en la prueba');
   const dictionary: PdfDictionary = {
     kind: 'dictionary',

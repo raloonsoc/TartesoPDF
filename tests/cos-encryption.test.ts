@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import { deflateSync } from 'node:zlib';
 import { CosDocument } from '../src/cos/document.ts';
 import type { PdfDictionary, PdfObject, PdfStream } from '../src/cos/objects.ts';
-import { readPages } from './page-list.ts';
 import { PdfError } from '../src/cos/pdf-error.ts';
 import { openDocument } from '../src/render/open-document.ts';
 import {
@@ -13,6 +12,7 @@ import {
   type SecurityFamily,
   type SecurityFixture,
 } from './encryption-fixtures.ts';
+import { readPages } from './page-list.ts';
 import { buildClassicPdf, type PdfFixture } from './pdf-builder.ts';
 import {
   BAR_GLYPH,
@@ -168,6 +168,27 @@ test.each(FAMILIES)(
     const bytes = buildClassicEncryptedPdf(security, sampleObjects(security));
     expect(() => CosDocument.open(bytes)).toThrow(PdfError);
     expect(() => CosDocument.open(bytes)).toThrow(/contraseña/);
+  },
+);
+
+test.each(METADATA_FAMILIES)(
+  'abre sin contraseña un documento %s que solo cifra lo que lleva su propio filtro',
+  (family) => {
+    const security = createSecurityFixture({
+      family,
+      userPassword: 'secreta',
+      streamFilter: 'Identity',
+      stringFilter: 'Identity',
+    });
+    const objects = new Map(sampleObjects(security));
+    objects.set(6, {
+      dictionary: '/Filter [/Crypt] /DecodeParms [<< /Name /StdCF >>]',
+      data: encoder.encode('adjunto'),
+      cryptFilter: 'StdCF',
+    });
+    const document = CosDocument.open(buildClassicEncryptedPdf(security, objects));
+    expect(decoder.decode(document.readStream(resolveStream(document, 4)))).toBe(CONTENT);
+    expect(() => document.readStream(resolveStream(document, 6))).toThrow(/contraseña/);
   },
 );
 

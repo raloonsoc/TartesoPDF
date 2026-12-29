@@ -1,23 +1,23 @@
-import type { StreamedBytes } from './content-stream.ts';
 import type { CosDocument } from '../cos/document.ts';
 import type { PdfDictionary, PdfObject, PdfStream } from '../cos/objects.ts';
 import { asDictionary } from '../cos/page-attributes.ts';
-import { PdfError } from '../cos/pdf-error.ts';
 import type { Page } from '../cos/page-tree.ts';
+import { PdfError } from '../cos/pdf-error.ts';
+import type { StreamedBytes } from './content-stream.ts';
 import type { Color } from './draw-target.ts';
 import type { FontCache } from './font-cache.ts';
 import type { FormBBox } from './form-geometry.ts';
-import type { FormState } from './interpreter-context.ts';
 import type { PageImageState } from './image-cache.ts';
+import type { FormState } from './interpreter-context.ts';
 import { IDENTITY, type Matrix } from './matrix.ts';
-import type { OptionalContent } from './optional-content.ts';
 import type { OperatorBudget } from './operator-reader.ts';
+import type { OptionalContent } from './optional-content.ts';
 import { usesDirectCmyk } from './page-scope.ts';
 import { addProblem, type ProblemRecorder } from './problem-report.ts';
-import { type Shading, resolveShading } from './shading.ts';
+import { resolveShading, type Shading } from './shading.ts';
 import type { GlyphState } from './type3-glyphs.ts';
 
-export const MAX_PATTERN_DEPTH = 16;
+export const MAX_PATTERN_DEPTH = 64;
 export const MAX_PATTERN_STREAM_BYTES = 16 * 1024 * 1024;
 export const MAX_PATTERN_TOTAL_BYTES = 64 * 1024 * 1024;
 

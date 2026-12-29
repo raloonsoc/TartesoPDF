@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { ImageError } from '../src/images/image-error.ts';
 import type { JpxBudget } from '../src/images/jpx-budget.ts';
 import type { TileComponent } from '../src/images/jpx-geometry.ts';
+import { openJpxModule } from '../src/images/jpx-module.ts';
 import { planeTile } from '../src/images/jpx-plane.ts';
 import { visitPackets } from '../src/images/jpx-progression.ts';
 import { createTagTree } from '../src/images/jpx-tag-tree.ts';
@@ -204,8 +205,10 @@ describe('reservas de JPEG 2000 que dependen del fichero', () => {
   test('cobra los trozos de un segmento antes de juntarlos', () => {
     const { budget } = budgetOf(64 * 1024);
     const scratch = createScratch(budget);
-    const decode = () =>
-      decodeComponent(scratch, chunkedComponent(), 8, new Int32Array(4096), new Int32Array(0));
+    const module = openJpxModule(4096);
+    const full = module.reserve(4096, true);
+    const half = module.reserve(0, true);
+    const decode = () => decodeComponent(scratch, module, chunkedComponent(), 8, full, half);
 
     expect(decode).toThrow(ImageError);
   });

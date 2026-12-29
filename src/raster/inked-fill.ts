@@ -47,7 +47,7 @@ function beginRows(
 ): boolean {
   const edges = buildPathEdges(path, height);
   if (edges.count === 0) return false;
-  kernel.charge = charge;
+  kernel.meter.charge = charge;
   return kernel.begin(edges, false, width, height, top, bottom, stripes);
 }
 

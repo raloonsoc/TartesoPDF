@@ -1,7 +1,7 @@
 import type { Color, GlyphRun } from '../content/draw-target.ts';
 import { type Matrix, multiply } from '../content/matrix.ts';
 import { isEmptyClip } from '../raster/clip-region.ts';
-import { fillPath as fillRasterPath } from '../raster/fill.ts';
+import { fillGlyph } from '../raster/fill.ts';
 import { fillPathWithSource } from '../raster/fill-source.ts';
 import { transformPath } from '../raster/path.ts';
 import { fillSpeck } from '../raster/speck.ts';
@@ -71,12 +71,7 @@ export function showGlyphRun(
       if (countPaint(state) && onlyFills) {
         const x = offset;
         const y = rise + yOffset;
-        speck ??= {
-          ...multiply(
-            { a: fontSize * horizontalScale, b: 0, c: 0, d: fontSize, e: 0, f: 0 },
-            multiply(textMatrix, matrix),
-          ),
-        };
+        speck ??= speckMatrix(fontSize, horizontalScale, multiply(textMatrix, matrix));
         speck.e = x * textMatrix.a + y * textMatrix.c + textMatrix.e;
         speck.f = x * textMatrix.b + y * textMatrix.d + textMatrix.f;
         const deviceX = speck.e * matrix.a + speck.f * matrix.c + matrix.e;
@@ -102,11 +97,10 @@ export function showGlyphRun(
       if (run.fill !== undefined || run.fillSource !== undefined) {
         const pixelMatrix = multiply(glyphMatrix, matrix);
         try {
-          const deviceOutline = transformPath(outline, pixelMatrix);
           if (fillSource !== undefined) {
             fillPathWithSource(
               canvas.surface(state.charge),
-              deviceOutline,
+              transformPath(outline, pixelMatrix),
               'nonzero',
               fillSource,
               frame.clip,
@@ -114,10 +108,10 @@ export function showGlyphRun(
               state.charge,
             );
           } else {
-            fillRasterPath(
+            fillGlyph(
               canvas.surface(state.charge),
-              deviceOutline,
-              'nonzero',
+              outline,
+              pixelMatrix,
               fillColor,
               frame.clip,
               fillPaint,
@@ -150,4 +144,20 @@ export function showGlyphRun(
   } finally {
     if (separate) endObject(frame.object);
   }
+}
+
+function speckMatrix(
+  fontSize: number,
+  horizontalScale: number,
+  text: Matrix,
+): Record<keyof Matrix, number> {
+  const width = fontSize * horizontalScale;
+  return {
+    a: width * text.a,
+    b: width * text.b,
+    c: fontSize * text.c,
+    d: fontSize * text.d,
+    e: text.e,
+    f: text.f,
+  };
 }

@@ -5,7 +5,7 @@ import type { Codestream } from './jpx-codestream.ts';
 import { type Area, scaleArea } from './jpx-geometry.ts';
 import type { ImageSize } from './jpx-markers.ts';
 import type { Plane } from './jpx-plane.ts';
-import type { Samples } from './jpx-tile-component.ts';
+import type { Samples } from './jpx-module.ts';
 
 const AVERAGE_WORK = 4;
 
@@ -73,7 +73,10 @@ export function createPlanes({ size }: Codestream, halvings: number): Plane[] {
       halvings,
     );
     return {
-      ...area,
+      x0: area.x0,
+      y0: area.y0,
+      x1: area.x1,
+      y1: area.y1,
       depth,
       xStep: xStep >> sharedX,
       yStep: yStep >> sharedY,

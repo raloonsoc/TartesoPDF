@@ -7,8 +7,8 @@ import {
 } from './clip-bounds.ts';
 import {
   allocateMask,
-  chargeClipWork,
   type ClipBudget,
+  chargeClipWork,
   findRecent,
   forgetRecent,
   releaseMask,
@@ -21,16 +21,19 @@ import {
   isNearInteger,
   type Rectangle,
 } from './clip-rectangle.ts';
-import { type Clip, clipCoverageAt, emptyClip } from './clip-region.ts';
-import { type CoverageSink, rasterizeEdges } from './coverage.ts';
+import { type Clip, emptyClip, maskRowStart } from './clip-region.ts';
 import type { Edges } from './edge-list.ts';
 import { buildPathEdges } from './edges.ts';
 import type { FillRule } from './fill.ts';
 import type { Path } from './path.ts';
 import { RasterError } from './raster-error.ts';
+import { writeRectangleMask } from './rectangle-mask.ts';
+import { coverMask } from './run-mask.ts';
 import type { SurfaceSize } from './surface.ts';
 
-export const MAX_CLIP_PATH_SEGMENTS = 250_000;
+export const MAX_CLIP_PATH_SEGMENTS = 1 << 23;
+
+const FRAME_ROWS = 3;
 
 export type PathClip = {
   readonly clip: Clip;
@@ -84,21 +87,26 @@ export function intersectPathClip(
   const region = edgesRegion(surface, base, edges);
   if (region === undefined) return emptiedClip(base, reusable, budget);
   if (budget !== undefined) forgetRecent(budget);
-  const owned = reusable ? { ...base, mask: base.mask } : copyMask(base, region, budget);
+  const inPlace = reusable && !repeatsRows(base);
+  const owned = inPlace ? { ...base, mask: base.mask } : copyMask(base, region, budget);
   let clip: Clip | undefined;
   try {
     clip = narrowMaskClip(owned, edges, evenOdd, region, surface.width, surface.height, (units) =>
       chargeClipWork(budget, units),
     );
   } finally {
-    if (!reusable && clip?.mask !== owned.mask) releaseMask(budget, owned.mask);
+    if (!inPlace && clip?.mask !== owned.mask) releaseMask(budget, owned.mask);
   }
   if (reusable) releaseReplaced(base, clip, budget);
   return { clip, owned: clip.mask === owned.mask };
 }
 
+function repeatsRows({ maskRepeats }: Clip): boolean {
+  return maskRepeats > 0;
+}
+
 function narrowsInPlace(base: Clip | undefined, rectangle: Rectangle): boolean {
-  if (base === undefined || base.mask === undefined) return false;
+  if (base === undefined || base.mask === undefined || repeatsRows(base)) return false;
   if (covers(rectangle, base)) return false;
   const { left, top, right, bottom } = rectangle;
   if (!(right > left) || !(bottom > top)) return false;
@@ -135,11 +143,18 @@ function copyMask(
   const source = base.mask;
   if (source !== undefined) {
     for (let row = region.top; row < region.bottom; row++) {
-      const start = (row - base.maskTop) * base.maskWidth + region.left - base.maskLeft;
+      const start = maskRowStart(base, row) + region.left;
       mask.set(source.subarray(start, start + width), (row - region.top) * width);
     }
   }
-  return { ...region, maskLeft: region.left, maskTop: region.top, maskWidth: width, mask };
+  return {
+    ...region,
+    maskLeft: region.left,
+    maskTop: region.top,
+    maskWidth: width,
+    maskRepeats: 0,
+    mask,
+  };
 }
 
 function reuseRectangleClip(
@@ -196,36 +211,30 @@ function intersectRectangleClip(
   if (bounds === undefined) return emptyClip();
   const width = bounds.right - bounds.left;
   const height = bounds.bottom - bounds.top;
-  const mask = allocateMask(width, height, width * height, budget);
+  const rows =
+    base === undefined || base.mask === undefined || repeatsRows(base)
+      ? Math.min(height, FRAME_ROWS)
+      : height;
+  const mask = allocateMask(width, rows, width * rows, budget);
+  writeRectangleMask(mask, rows, bounds, rectangle, base);
+  return maskedClip(bounds, mask, budget, height - rows);
+}
+
+function maskedClip(
+  bounds: Bounds,
+  mask: Float32Array,
+  budget: ClipBudget | undefined,
+  repeats = 0,
+): Clip {
   let anyCoverage = false;
   let fullCoverage = true;
-  for (let row = bounds.top; row < bounds.bottom; row++) {
-    const overlapY = Math.min(bottom, row + 1) - Math.max(top, row);
-    for (let column = bounds.left; column < bounds.right; column++) {
-      if (overlapY <= 0) {
-        fullCoverage = false;
-        continue;
-      }
-      const overlapX = Math.min(right, column + 1) - Math.max(left, column);
-      if (overlapX <= 0) {
-        fullCoverage = false;
-        continue;
-      }
-      let coverage = overlapX * overlapY;
-      if (coverage > 1) coverage = 1;
-      if (base !== undefined && base.mask !== undefined) {
-        coverage *= clipCoverageAt(base, column, row);
-      }
-      if (coverage <= 0) {
-        fullCoverage = false;
-        continue;
-      }
-      if (coverage < 1) fullCoverage = false;
-      anyCoverage = true;
-      mask[(row - bounds.top) * width + (column - bounds.left)] = coverage;
-    }
+  for (let index = 0; index < mask.length; index++) {
+    const value = mask[index] ?? 0;
+    if (value > 0) anyCoverage = true;
+    if (value < 1) fullCoverage = false;
+    if (anyCoverage && !fullCoverage) break;
   }
-  return keptClip(finishMaskedClip(bounds, mask, anyCoverage, fullCoverage), mask, budget);
+  return keptClip(finishMaskedClip(bounds, mask, anyCoverage, fullCoverage, repeats), mask, budget);
 }
 
 function keptClip(clip: Clip, mask: Float32Array, budget: ClipBudget | undefined): Clip {
@@ -282,42 +291,11 @@ function intersectEdgesClip(
   const width = bounds.right - bounds.left;
   const height = bounds.bottom - bounds.top;
   const mask = allocateMask(width, height, width * height + edges.count * height, budget);
-  const sink: CoverageSink = {
-    writeRow(row, rowArea, rowCover, startColumn, endColumn) {
-      if (row < bounds.top || row >= bounds.bottom) return;
-      let running = 0;
-      for (let column = startColumn; column < endColumn; column++) {
-        running += rowCover[column] ?? 0;
-        if (column < bounds.left || column >= bounds.right) continue;
-        let coverage = running + (rowArea[column] ?? 0);
-        if (coverage <= 0) continue;
-        if (coverage > 1) coverage = 1;
-        mask[(row - bounds.top) * width + (column - bounds.left)] = coverage;
-      }
-    },
-  };
   try {
-    rasterizeEdges(
-      edges,
-      evenOdd,
-      surface.width,
-      surface.height,
-      sink,
-      bounds.top,
-      bounds.bottom,
-      budget?.charge,
-    );
+    coverMask(mask, bounds, edges, evenOdd, surface, budget?.charge);
   } catch (error) {
     releaseMask(budget, mask);
     throw error;
   }
-  let anyCoverage = false;
-  let fullCoverage = true;
-  for (let index = 0; index < mask.length; index++) {
-    const value = mask[index] ?? 0;
-    if (value > 0) anyCoverage = true;
-    if (value < 1) fullCoverage = false;
-    if (anyCoverage && !fullCoverage) break;
-  }
-  return keptClip(finishMaskedClip(bounds, mask, anyCoverage, fullCoverage), mask, budget);
+  return maskedClip(bounds, mask, budget);
 }

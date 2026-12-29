@@ -133,7 +133,7 @@ describe('binario compilado', () => {
           'build',
           '--compile',
           '--minify',
-          '--bytecode',
+          '--aot',
           '--format=esm',
           '--outfile',
           probe,

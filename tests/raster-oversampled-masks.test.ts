@@ -157,6 +157,7 @@ const OUTSIDE_CLIP: Clip = {
   maskLeft: 0,
   maskTop: 0,
   maskWidth: 0,
+  maskRepeats: 0,
   mask: undefined,
 };
 const EMPTY_MASK: Clip = {
@@ -164,6 +165,7 @@ const EMPTY_MASK: Clip = {
   right: SURFACE_SIDE,
   bottom: SURFACE_SIDE,
   maskWidth: SURFACE_SIDE,
+  maskRepeats: 0,
   mask: new Float32Array(SURFACE_SIDE * SURFACE_SIDE),
 };
 const PLACED: RasterMatrix = { a: 1 / 32, b: 0, c: 1 / SIDE, d: 1 / 32, e: 0, f: 0 };

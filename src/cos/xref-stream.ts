@@ -1,4 +1,4 @@
-import type { Lexer } from './lexer.ts';
+import type { FileBytes } from './file-bytes.ts';
 import { ObjectParser } from './object-parser.ts';
 import type { PdfObject } from './objects.ts';
 import { PdfError } from './pdf-error.ts';
@@ -12,12 +12,13 @@ const MAX_FIELD_BYTES = 8;
 const BYTE_RADIX = 256;
 
 export function readXrefStream(
-  bytes: Uint8Array,
-  lexer: Lexer,
+  file: FileBytes,
+  offset: number,
   budget: XrefEntryBudget,
 ): XrefSection {
-  const offset = lexer.position;
-  const { value } = new ObjectParser(lexer).parseIndirectObject('at-offset');
+  const { value } = file.parseAt(offset, (lexer) =>
+    new ObjectParser(lexer).parseIndirectObject('at-offset'),
+  );
   if (typeof value !== 'object' || value?.kind !== 'stream') {
     throw new PdfError('Se esperaba un stream xref', offset);
   }
@@ -46,7 +47,7 @@ export function readXrefStream(
   const ranges = index?.items ?? [0, size];
   if (ranges.length % 2 !== 0) throw new PdfError('/Index debe contener pares de enteros', offset);
 
-  const encoded = readStreamData(bytes, value, trailer.entries.get('Length'));
+  const encoded = readStreamData(file, value, trailer.entries.get('Length'));
   const limit = Math.min(MAX_DECODED_STREAM_BYTES, budget.remainingDecodedBytes);
   const data = decodeStream(encoded, trailer, requireDirect, limit, false, {
     work: budget.checkDeadline,
@@ -76,10 +77,9 @@ export function readXrefStream(
       const kind = typeWidth === 0 ? 1 : readField(data, row, typeWidth);
       const first = readField(data, row + typeWidth, firstWidth);
       const second = readField(data, row + typeWidth + firstWidth, secondWidth);
-      if (kind === 1) entries.set(number, { kind: 'offset', offset: first, generation: second });
-      else if (kind === 2) {
-        entries.set(number, { kind: 'compressed', streamNumber: first, index: second });
-      } else entries.set(number, { kind: 'free' });
+      if (kind === 1) entries.setOffset(number, first, second);
+      else if (kind === 2) entries.setCompressed(number, first, second);
+      else entries.setFree(number);
       row += rowBytes;
     }
   }

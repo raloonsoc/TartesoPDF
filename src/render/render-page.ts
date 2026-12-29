@@ -8,9 +8,10 @@ import type { Page } from '../cos/page-tree.ts';
 import { compositeOverPaper } from '../raster/paper.ts';
 import {
   type Color,
-  createTransparentSurface,
+  createPageSurface,
   type Stripes,
   type Surface,
+  withStripes,
 } from '../raster/surface.ts';
 import { computePageGeometry } from './page-geometry.ts';
 import { createRasterTarget } from './raster-target.ts';
@@ -46,8 +47,8 @@ export function renderPage(
   share?: PageShare,
 ): RenderPageResult {
   const geometry = computePageGeometry(page.cropBox, page.rotation, page.userUnit, longSidePixels);
-  const whole = createTransparentSurface(geometry.widthPixels, geometry.heightPixels);
-  const surface = share?.stripes === undefined ? whole : { ...whole, stripes: share.stripes };
+  const whole = createPageSurface(geometry.widthPixels, geometry.heightPixels);
+  const surface = share?.stripes === undefined ? whole : withStripes(whole, share.stripes);
   const degradations: string[] = [];
   const target = createRasterTarget(
     surface,

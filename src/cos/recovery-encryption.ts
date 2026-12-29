@@ -3,6 +3,7 @@ import {
   type OpenedEncryption,
   openDocumentEncryption,
 } from './encryption.ts';
+import { FileBytes } from './file-bytes.ts';
 import type { PdfDictionary, PdfObject } from './objects.ts';
 import { PdfError, PdfPasswordError, PdfUnrecoverableError } from './pdf-error.ts';
 import { hasReadableStream } from './recovery-evidence.ts';
@@ -142,13 +143,13 @@ function authenticate(
     ]),
   };
   if (offset === undefined || typeof encrypt !== 'object' || encrypt?.kind !== 'reference') {
-    return openDocumentEncryption(bytes, entries, trailer);
+    return openDocumentEncryption(FileBytes.whole(bytes), entries, trailer);
   }
   const { objectNumber, generation } = encrypt;
   const current = entries.get(objectNumber);
   entries.set(objectNumber, { kind: 'offset', offset, generation });
   try {
-    const opened = openDocumentEncryption(bytes, entries, trailer);
+    const opened = openDocumentEncryption(FileBytes.whole(bytes), entries, trailer);
     if (opened === undefined || (current?.kind === 'offset' && current.offset === offset)) {
       return opened;
     }

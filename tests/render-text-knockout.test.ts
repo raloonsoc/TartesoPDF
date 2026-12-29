@@ -140,18 +140,27 @@ describe('coste del text knockout', () => {
     expect(countTextObjects(`/GS gs BT ${OVERLAPPING} 2 Tr (A) Tj ET`, opaque)).toBe(0);
   });
 
-  test('con transparencia declarada en los recursos, el texto opaco abre uno por si acaso', () => {
-    expect(countTextObjects(`BT ${OVERLAPPING} ET`)).toBe(1);
+  test('con transparencia declarada, el texto opaco no abre ninguno si nada la activa antes del ET', () => {
+    expect(countTextObjects(`BT ${OVERLAPPING} ET /GS gs`)).toBe(0);
+    expect(countTextObjects(`BT ${OVERLAPPING} (gs \\) gs) Tj <67> Tj /gs 1 Tf %gs\n ET`)).toBe(0);
+  });
+
+  test('con transparencia declarada, el texto opaco abre uno si puede activarse antes del ET', () => {
+    expect(countTextObjects(`BT ${OVERLAPPING} /GS gs ET`)).toBe(1);
+    expect(countTextObjects(`q BT ${OVERLAPPING} Q ET`)).toBe(1);
+    expect(countTextObjects(`BT ${OVERLAPPING} (ET) Tj <</A(ET)>> gs ET`)).toBe(1);
+    expect(countTextObjects(`BT ${OVERLAPPING}`)).toBe(1);
   });
 
   test('de una lista de /BM cuenta el primer modo reconocido, como al pintar', () => {
-    const declared = (modes: string) => countTextObjects(`BT ${OVERLAPPING} ET`, `/BM ${modes}`);
+    const declared = (modes: string) =>
+      countTextObjects(`BT ${OVERLAPPING} /GS gs ET`, `/BM ${modes}`);
     expect(declared('[/Normal /Multiply]')).toBe(0);
     expect(declared('[/Inventado /Multiply]')).toBe(1);
   });
 
   test('un nombre de /BM desconocido cuenta como Normal, como al pintar', () => {
-    expect(countTextObjects(`BT ${OVERLAPPING} ET`, '/BM /Inventado')).toBe(0);
+    expect(countTextObjects(`BT ${OVERLAPPING} /GS gs ET`, '/BM /Inventado')).toBe(0);
   });
 
   test('un texto translúcido abre uno solo por objeto de texto', () => {
@@ -197,4 +206,15 @@ describe('modos de texto que rellenan y trazan', () => {
     const { problems } = openDocument(bytes).renderPage(0, PAGE_SIDE);
     expect(problems).toEqual(['Valor inválido para /TK en el estado gráfico /GS']);
   });
+});
+
+test('un diccionario con cadenas no engaña a la búsqueda de cambios de estado', () => {
+  for (const text of ['(> ET )', '(ET)', '<4554>']) {
+    expectRow(
+      {
+        content: `BT /F1 40 Tf 20 20 Td /Span << /ActualText ${text} >> BDC (A) Tj EMC /GS gs 10 0 Td (A) Tj ET`,
+      },
+      [[35, GRAY]],
+    );
+  }
 });

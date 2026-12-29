@@ -13,6 +13,7 @@ export function finishMaskedClip(
   mask: Float32Array,
   anyCoverage: boolean,
   fullCoverage: boolean,
+  maskRepeats: number,
 ): Clip {
   if (!anyCoverage) return emptyClip();
   if (fullCoverage) return boundsClip(bounds);
@@ -24,6 +25,7 @@ export function finishMaskedClip(
     maskLeft: bounds.left,
     maskTop: bounds.top,
     maskWidth: bounds.right - bounds.left,
+    maskRepeats,
     mask,
   };
 }
@@ -37,6 +39,7 @@ export function boundsClip(bounds: Bounds): Clip {
     maskLeft: 0,
     maskTop: 0,
     maskWidth: 0,
+    maskRepeats: 0,
     mask: undefined,
   };
 }
@@ -58,6 +61,7 @@ export function clipWithBounds(clip: Clip, bounds: Bounds): Clip {
     maskLeft: clip.maskLeft,
     maskTop: clip.maskTop,
     maskWidth: clip.maskWidth,
+    maskRepeats: clip.maskRepeats,
     mask: clip.mask,
   };
 }

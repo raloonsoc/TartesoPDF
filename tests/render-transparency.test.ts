@@ -1061,3 +1061,56 @@ describe('límites de transparencia', () => {
     expectRgb(result.surface, 10, 10, [0, 255, 0]);
   });
 });
+
+test('cuarenta grupos seguidos a página entera se pintan todos', () => {
+  const side = 1200;
+  const count = 40;
+  const names = Array.from({ length: count }, (_, index) => index);
+  const extraObjects = names.map((index): readonly [number, PdfFixture] => [
+    10 + index,
+    {
+      dictionary: `/Type /XObject /Subtype /Form /BBox [0 0 40 40] /Group << /S /Transparency >>`,
+      data: encoder.encode(`1 0 0 rg 0 ${index} 40 1 re f`),
+    },
+  ]);
+  const resources = `<< /XObject << ${names.map((index) => `/G${index} ${10 + index} 0 R`).join(' ')} >> >>`;
+  const content = names.map((index) => `/G${index} Do`).join('\n');
+  const result = openDocument(buildPdf(content, { resources, extraObjects })).renderPage(0, side);
+
+  expect(result.problems).toEqual([]);
+  for (const index of names) {
+    expect(pixel(result.surface, side / 2, side - (index + 0.5) * (side / count))).toEqual([
+      255, 0, 0,
+    ]);
+  }
+});
+
+test.each([
+  ['cada una entre q y Q', (index: number) => `q /M${index} gs 0 ${index} 40 1 re f Q`],
+  ['una detrás de otra', (index: number) => `/M${index} gs 0 ${index} 40 1 re f`],
+])('cuarenta máscaras suaves a página entera, %s, se aplican todas', (_, paint) => {
+  const side = 1200;
+  const count = 40;
+  const names = Array.from({ length: count }, (_value, index) => index);
+  const extraObjects = names.map((index): readonly [number, PdfFixture] => [
+    10 + index,
+    {
+      dictionary:
+        '/Type /XObject /Subtype /Form /BBox [0 0 40 40] /Group << /S /Transparency /CS /DeviceGray >>',
+      data: encoder.encode('1 g 0 0 20 40 re f'),
+    },
+  ]);
+  const states = names.map(
+    (index) => `/M${index} << /SMask << /S /Luminosity /G ${10 + index} 0 R >> >>`,
+  );
+  const resources = `<< /ExtGState << ${states.join(' ')} >> >>`;
+  const content = `1 0 0 rg\n${names.map(paint).join('\n')}`;
+  const result = openDocument(buildPdf(content, { resources, extraObjects })).renderPage(0, side);
+
+  expect(result.problems).toEqual([]);
+  for (const index of names) {
+    const y = side - (index + 0.5) * (side / count);
+    expect(pixel(result.surface, side / 4, y)).toEqual([255, 0, 0]);
+    expect(pixel(result.surface, (3 * side) / 4, y)).toEqual([255, 255, 255]);
+  }
+});

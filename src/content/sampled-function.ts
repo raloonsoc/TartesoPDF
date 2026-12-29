@@ -32,6 +32,7 @@ const MAX_SAMPLED_FUNCTION_BYTES = 32 * 1024 * 1024;
 const MAX_SAMPLES_PER_EVALUATION = 1 << 8;
 const COMBINATIONS_PER_CHARGE = 1 << 12;
 const CHARGE_MASK = COMBINATIONS_PER_CHARGE - 1;
+const MAX_MEASURED_SAMPLES = 1 << 14;
 const SINGLE_TAP = 1;
 const LINEAR_ORDER = 1;
 const CUBIC_ORDER = 3;
@@ -162,6 +163,26 @@ export function compileSampledFunction(
         }
       }
       clampRange(outputs, outputOffset, outputCount, range);
+    },
+    steepness() {
+      const [size = 1] = sizes;
+      if (inputCount !== 1 || order !== LINEAR_ORDER || size > MAX_MEASURED_SAMPLES) {
+        return undefined;
+      }
+      const width = (domain[1] ?? 1) - (domain[0] ?? 0);
+      if (!(width > 0)) return 0;
+      const reach = Math.abs((encode[1] ?? 0) - (encode[0] ?? 0)) / width;
+      let steepest = 0;
+      for (let channel = 0; channel < outputCount; channel++) {
+        const span = Math.abs((decode[2 * channel + 1] ?? 1) - (decode[2 * channel] ?? 0));
+        let previous = readBits(bytes, channel * bits, bits);
+        for (let sample = 1; sample < size; sample++) {
+          const raw = readBits(bytes, (sample * outputCount + channel) * bits, bits);
+          steepest = Math.max(steepest, (Math.abs(raw - previous) / maxRaw) * span);
+          previous = raw;
+        }
+      }
+      return steepest * reach;
     },
   };
 }

@@ -72,10 +72,8 @@ test('una subsección xref mayor que /Size se resuelve reconstruyendo la xref', 
   expectOnePage(xrefStreamPdf('2004 1', 1));
 });
 
-test('una subsección xref fuera de los números de objeto posibles sigue siendo irrecuperable', () => {
-  expect(() => CosDocument.open(xrefStreamPdf('8388607 2', 8_388_608))).toThrow(
-    PdfUnrecoverableError,
-  );
+test('una subsección xref fuera de los números de objeto posibles se resuelve reconstruyendo la xref', () => {
+  expectOnePage(xrefStreamPdf('8388607 2', 8_388_608));
 });
 
 test.each(['xref\n', 'trailer\n', 'startxref\n', '9 0 obj\nnull\nendobj\n'])(
@@ -358,3 +356,27 @@ test('comprobar la numeración de una subsección no recorre todas sus filas', (
 
   expect(count).toBeLessThan(rows * 2 + 100);
 });
+
+function streamOf(content: string): Uint8Array {
+  return latin1(
+    `%PDF-1.7\n${CATALOG}${PAGES}${PAGE}4 0 obj\n<< /Length 3 >>\nstream\n${content}\nendstream\nendobj\n`,
+  );
+}
+
+test('muchas marcas endstream seguidas de comentarios se recorren una sola vez', () => {
+  expectOnePage(streamOf('endstream % '.repeat(HOSTILE_REPETITIONS * 4)));
+}, 2000);
+
+test('un endstream dentro de un comentario sigue cerrando su stream', () => {
+  const document = CosDocument.open(
+    streamOf('a\nendstream % b\n% endstream\nendobj\n5 0 obj\n7\nendobj'),
+  );
+
+  expect(document.resolve(reference(5))).toBe(7);
+});
+
+test('muchos objetos con una cadena sin cerrar cortan la reconstrucción a tiempo', () => {
+  const bytes = streamOf('1 0 obj ('.repeat(HOSTILE_REPETITIONS * 2));
+
+  expect(() => CosDocument.open(bytes)).toThrow(PdfUnrecoverableError);
+}, 10_000);

@@ -7,7 +7,7 @@ import {
 } from './jpeg-coefficients.ts';
 import type { JpegFrame } from './jpeg-types.ts';
 
-const MAX_HALVINGS = 3;
+export const MAX_HALVINGS = 3;
 
 export type JpegScale = {
   readonly width: number;
@@ -35,6 +35,14 @@ export function chooseJpegScale(frame: JpegFrame, reduction: JpegReduction): Jpe
     scale = scaleBy(frame, halvings);
   }
   return scale;
+}
+
+export function averagedScale(frame: JpegFrame, halvings: number): JpegScale | undefined {
+  if (!Number.isInteger(halvings) || halvings < 1 || halvings > MAX_HALVINGS) return undefined;
+  const scale = scaleBy(frame, halvings);
+  const factor = 2 ** halvings;
+  const whole = frame.width % factor === 0 && frame.height % factor === 0;
+  return whole ? { ...scale, extent: undefined } : scale;
 }
 
 function scaleBy(frame: JpegFrame, halvings: number): JpegScale {

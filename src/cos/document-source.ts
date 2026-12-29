@@ -1,9 +1,10 @@
 import { type OpenedEncryption, openDocumentEncryption } from './encryption.ts';
+import type { FileBytes } from './file-bytes.ts';
 import type { PdfDictionary } from './objects.ts';
 import { PdfError, PdfOffsetError, PdfUnrecoverableError } from './pdf-error.ts';
 import { readXref } from './xref.ts';
 import { rebuildXref } from './xref-recovery.ts';
-import type { XrefLookup } from './xref-section.ts';
+import type { XrefLookup } from './xref-entries.ts';
 
 export type DocumentSource = {
   readonly entries: XrefLookup;
@@ -11,29 +12,29 @@ export type DocumentSource = {
   readonly encryption: OpenedEncryption | undefined;
 };
 
-export function readDocumentSource(bytes: Uint8Array, checkDeadline: () => void): DocumentSource {
+export function readDocumentSource(file: FileBytes, checkDeadline: () => void): DocumentSource {
   let xref: ReturnType<typeof readXref>;
   try {
-    xref = readXref(bytes, checkDeadline);
+    xref = readXref(file, checkDeadline);
   } catch (error) {
     if (!(error instanceof PdfError) || error instanceof PdfUnrecoverableError) throw error;
-    return rebuildOrThrow(bytes, checkDeadline, error);
+    return rebuildOrThrow(file, checkDeadline, error);
   }
   const { entries, trailer } = xref;
   try {
-    return { entries, trailer, encryption: openDocumentEncryption(bytes, entries, trailer) };
+    return { entries, trailer, encryption: openDocumentEncryption(file, entries, trailer) };
   } catch (error) {
     if (!(error instanceof PdfOffsetError)) throw error;
-    return rebuildOrThrow(bytes, checkDeadline, error);
+    return rebuildOrThrow(file, checkDeadline, error);
   }
 }
 
 function rebuildOrThrow(
-  bytes: Uint8Array,
+  file: FileBytes,
   checkDeadline: () => void,
   cause: PdfError,
 ): DocumentSource {
-  const rebuilt = rebuildXref(bytes, checkDeadline);
+  const rebuilt = rebuildXref(file.all(), checkDeadline);
   if (rebuilt === undefined) throw cause;
   return rebuilt;
 }
