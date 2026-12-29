@@ -2,8 +2,19 @@ import { describe, expect, test } from 'bun:test';
 import type { DrawTarget, RepeatableGroup } from '../src/content/draw-target.ts';
 import type { Matrix } from '../src/content/matrix.ts';
 import { PathVerb } from '../src/content/path.ts';
-import { createSurface, STRIPE_SHIFT, withStripes } from '../src/raster/surface.ts';
-import { MIN_REPEATED_BYTES, MIN_REPEATED_DRAWS } from '../src/render/group-tile-store.ts';
+import {
+  createSurface,
+  createTransparentSurface,
+  STRIPE_SHIFT,
+  withStripes,
+} from '../src/raster/surface.ts';
+import {
+  createGroupTiles,
+  findTile,
+  MIN_REPEATED_BYTES,
+  MIN_REPEATED_DRAWS,
+  storeTile,
+} from '../src/render/group-tile-store.ts';
 import { createRasterTarget } from '../src/render/raster-target.ts';
 import { form, renderSpec, WHITE } from './page-fixtures.ts';
 
@@ -121,6 +132,34 @@ describe('un grupo aislado pequeño que se repite muchas veces', () => {
     expect(page.colorAt(2, 2)).toEqual([255, 0, 0]);
     expect(page.colorAt(52, 2)).toEqual([0, 0, 255]);
   });
+
+  test('cada copia respeta su opacidad y su escala', () => {
+    const cells = (offset: number) =>
+      Array.from(
+        { length: DRAWS / 2 },
+        (_, index) =>
+          `q .5 0 0 .5 ${offset + (index % 20) * 2} ${Math.floor(index / 20) * 2} cm /F Do Q`,
+      ).join('\n');
+    const page = renderSpec({
+      content: `${cells(0)} /Half gs ${cells(50)} q 1 0 0 1 50 60 cm /F Do Q`,
+      resources: '<< /XObject << /F 10 0 R >> /ExtGState << /Half << /ca .5 >> >> >>',
+      objects: [[10, form(`0 0 1 rg 0 0 2 4 re f${HEAVY}`, ISOLATED)]],
+    });
+    expect(page.problems).toEqual([]);
+    expect(page.colorAt(38, 48)).toEqual([0, 0, 255]);
+    expect(page.colorAt(39, 48)).toEqual([...WHITE]);
+    for (const [x, y] of [
+      [88, 48],
+      [50, 62],
+      [51, 62],
+    ] as const) {
+      const [red = 0, , blue] = page.colorAt(x, y);
+      expect(Math.abs(red - 127.5)).toBeLessThanOrEqual(1);
+      expect(blue).toBe(255);
+    }
+    expect(page.colorAt(89, 48)).toEqual([...WHITE]);
+    expect(page.colorAt(52, 62)).toEqual([...WHITE]);
+  });
 });
 
 function groupForm(operators: string, box: string, resources = '<< >>') {
@@ -223,6 +262,17 @@ describe('con muchas repeticiones de un grupo pequeño', () => {
     ]);
     expect(Math.abs((page.colorAt(20, 10)[0] ?? 0) - 255 * 0.975 ** 100)).toBeLessThan(6);
   });
+});
+
+test('las copias guardadas de los grupos no pasan de 64 MiB', () => {
+  const limit = 64 * 1024 * 1024;
+  const surface = createTransparentSurface(64, 64);
+  const tiles = createGroupTiles();
+  const keys = Array.from({ length: 5000 }, (_, index) => `${index}`);
+  for (const key of keys) storeTile(tiles, FORM, key, { surface, left: 0, top: 0 });
+  const kept = keys.filter((key) => findTile(tiles, FORM, key) !== undefined).length;
+  expect(kept).toBeGreaterThan(0);
+  expect(kept * surface.pixels.byteLength).toBeLessThanOrEqual(limit);
 });
 
 describe('la copia redondeada de un grupo', () => {
