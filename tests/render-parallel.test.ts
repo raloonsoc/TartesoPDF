@@ -413,7 +413,7 @@ describe('dibujo repartido entre varios núcleos', () => {
     const started = performance.now();
 
     const result = render(
-      heavyPdf(8000),
+      heavyPdf(60_000),
       { parallel: { ...SHARING_LATER, now: clock.now }, page: { maxMilliseconds: 1500 } },
       1000,
     );
