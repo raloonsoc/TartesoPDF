@@ -13,6 +13,7 @@ const PATTERN_CELL_WORK = 1024;
 const PATTERN_ROW_WORK = 64;
 const WINDOW_PIXEL_WORK = 4;
 const STEP_TOLERANCE = 1e-9;
+const MAX_SNAPPED_POSITION = 2 ** 31;
 
 export function createWindowPixelSource(
   source: TilingPaintSource,
@@ -140,7 +141,9 @@ function snapToPixels(
   if (Math.abs(extent - step) > step * STEP_TOLERANCE) return undefined;
   const near = Math.round(scale * (low + index * step) + offset);
   const far = Math.round(scale * (low + (index + 1) * step) + offset);
-  if (near === far) return undefined;
+  if (near === far || Math.max(Math.abs(near), Math.abs(far)) > MAX_SNAPPED_POSITION) {
+    return undefined;
+  }
   const snapped = (far - near) / extent;
   return { scale: snapped, offset: near - snapped * low };
 }
