@@ -6,13 +6,14 @@
 [![Licencia: MIT o Apache 2.0](https://img.shields.io/badge/licencia-MIT%20o%20Apache%202.0-4a1942)](#licencia)
 [![PDF arena](https://img.shields.io/badge/PDF%20arena-participante-4a1942)](https://pdf-arena.com/)
 
-**Un motor de PDF escrito desde cero en TypeScript, sobre Bun.** Lee un PDF y dibuja sus páginas como imágenes. Incluye un comando y un visor local que se abre en el navegador.
+**Un motor de PDF escrito desde cero en TypeScript, sobre Bun, con los bucles críticos en Rust.** Lee un PDF y dibuja sus páginas como imágenes. Incluye un comando y un visor local que se abre en el navegador.
 
 [Resultados](#resultados) · [Primeros pasos](#primeros-pasos) · [Visor](#visor) · [Qué admite](#qué-admite) · [Arquitectura](#arquitectura) · [PDF arena](#pdf-arena) · [Contribuir](#contribuir)
 
 ---
 
-- **Motor propio.** Sin MuPDF, PDFium ni pdf.js, y sin paquetes de npm en ejecución. Bun pone el entorno y su Deflate.
+- **Motor propio.** Sin MuPDF, PDFium ni pdf.js, y sin paquetes de npm ni de Rust en ejecución. Bun pone el entorno y su Deflate.
+- **Rápido desde la primera página.** El ejecutable se compila por adelantado, y los bucles que recorren píxeles, muestras o bits están en Rust.
 - **Pensado para leer a diario.** Los documentos normales van primero, y el motor conserva el texto de cada página para buscarlo, seleccionarlo y copiarlo.
 - **Preparado para ficheros hostiles.** El tiempo, el trabajo y la memoria tienen límite, y un objeto roto no se lleva por delante la página.
 
@@ -31,9 +32,23 @@ TartesoPDF compite en [PDF arena](https://pdf-arena.com/), una comparativa públ
 
 Los datos salen del [registro de mediciones de la arena](https://github.com/devruso-php-caca/pdf-arena/blob/main/LECTORES.md), que también detalla los fallos. La clasificación al día está en [pdf-arena.com](https://pdf-arena.com/).
 
+### Lo que viene en la próxima versión
+
+`main` ya lleva los bucles críticos en Rust y la compilación por adelantado. Estas son mediciones propias, no de la arena, hechas el 29 de diciembre de 2026 en un Apple M4:
+
+| Mediana | 0.1.0 | `main` |
+|---|---:|---:|
+| Primera página de un PDF, desde que arranca el comando | 108 ms | 31 ms |
+| Memoria máxima de esa primera página | 98 MB | 47 MB |
+| Pasar de página | 26 ms | 4,6 ms |
+| Abrir y ver una página | 50 ms | 7,6 ms |
+| Ampliar | 98 ms | 19 ms |
+
+Las dos primeras filas son de 371 PDFs reales a 1.000 px; las otras tres, de las sesiones de lectura con PDFs de internet que define la arena. En el mismo equipo, `main` también supera los 16 monstruos, aunque el más pesado puede agotar su plazo si otros programas ocupan el procesador.
+
 ## Primeros pasos
 
-Necesitas [Bun](https://bun.sh/), en la versión de [`.bun-version`](.bun-version), y [`just`](https://github.com/casey/just). El CI prueba cada cambio en Linux y macOS.
+Necesitas [Bun](https://bun.sh/), en la versión de [`.bun-version`](.bun-version), y [`just`](https://github.com/casey/just). No hace falta instalar Rust: sus módulos van ya compilados en el repositorio. El CI prueba cada cambio en Linux y macOS.
 
 ```bash
 git clone https://github.com/raloonsoc/TartesoPDF.git
@@ -55,11 +70,13 @@ Escribe cada página en `PREFIJO_pN.ppm`, con `LADO_PX` píxeles en su lado mayo
 ```console
 $ dist/tartesopdf docs/brand/guia-de-marca.pdf 1000 guia 1
 {"paso":"motor","nombre":"TartesoPDF","version":"0.1.0"}
-{"paso":"abrir","s":0.0033,"paginas":8}
-{"paso":"pagina","n":1,"s":0.0413,"pt":[1440,810],"px":[1000,563]}
+{"paso":"abrir","s":0.0007,"paginas":8}
+{"paso":"pagina","n":1,"s":0.0043,"pt":[1440,810],"px":[1000,563]}
 ```
 
 `s` son los segundos de cada paso, aquí redondeados; `pt`, el tamaño de la página en puntos, y `px`, el de la imagen. El comando termina con código 0 si escribe todas las páginas, 1 si falla el documento o alguna página y 2 si los argumentos no son válidos. Una página que agota su presupuesto se escribe a medias y también cuenta como escrita: el aviso, `dibujada en parte`, sale por la salida de errores.
+
+Los ficheros de más de 4 MB no se cargan enteros: se leen solo los trozos que hacen falta ([ADR 0012](docs/adr/0012-lectura-del-fichero-por-trozos.md)).
 
 ## Visor
 
@@ -85,10 +102,10 @@ Admite documentos de hasta 64 MiB y 10.000 páginas. El resto de límites y su f
 
 | Área | Funciones |
 |---|---|
-| Documento | Tablas y streams xref, object streams, cifrado estándar sin contraseña de apertura y reparación de ficheros rotos |
+| Documento | Tablas y streams xref, object streams, cifrado estándar sin contraseña de apertura, PDFs que solo cifran sus adjuntos y reparación de ficheros rotos |
 | Fuentes | TrueType, CFF, Type 1, Type 3 y compuestas, con sustitutas libres para las que no vienen incrustadas, también en chino, japonés y coreano |
 | Imágenes | JPEG, JPEG 2000, JBIG2 y CCITT |
-| Color y dibujo | ICC, Separation, DeviceN, degradados, mallas, patrones, transparencia y máscaras suaves |
+| Color y dibujo | ICC, Separation, DeviceN, degradados, mallas, patrones anidados, transparencia y máscaras suaves |
 | Interactivo | Anotaciones, campos de formulario y capas |
 
 No abre documentos que pidan contraseña ni los cifrados con clave pública, y los perfiles ICC de tabla, habituales en CMYK, se aproximan. La lista completa de límites está en [`docs/conformidad.md`](docs/conformidad.md#límites-conocidos).
@@ -105,6 +122,27 @@ cli ──► render ──► content ──► cos ──► filters
 El visor vive en `viewer/`, fuera del motor, y lo usa directamente, sin pasar por el comando; el diseño está en el [ADR 0007](docs/adr/0007-visor-local-en-navegador.md).
 
 Cada módulo tiene una sola responsabilidad, descrita en [`AGENTS.md`](AGENTS.md#arquitectura), y un test vigila qué puede importar cada uno. Las decisiones se registran en [`docs/adr/`](docs/adr/).
+
+### Qué está en Rust
+
+TypeScript lee el PDF, interpreta las páginas, pone los límites y decide cómo se dibuja cada cosa. Rust solo hace los bucles que se repiten por cada píxel, muestra o bit, y se ejecuta como WebAssembly, aislado del resto:
+
+| Módulo de `rust/` | Qué hace |
+|---|---|
+| `pixels` | Rellena letras y formas simples, y pinta imágenes y capas |
+| `coverage` | Calcula cuánto cubre cada píxel el resto de formas |
+| `mesh` | Pinta los degradados de malla |
+| `jpeg` y `jpx` | Hacen el trabajo pesado de decodificar JPEG y JPEG 2000 |
+| `inks` | Convierte las tintas CMYK a color de pantalla |
+| `calculator` | Ejecuta las funciones PostScript de los PDFs |
+
+Si cambias alguno, necesitas Rust, en la versión de [`rust/rust-toolchain.toml`](rust/rust-toolchain.toml), y volver a generar el código que se guarda en `src/`:
+
+```bash
+bun scripts/generate-rust-modules.ts
+```
+
+El motivo del reparto y lo que se descartó están en el [ADR 0011](docs/adr/0011-bucles-criticos-en-rust-y-compilacion-anticipada.md).
 
 ## PDF arena
 
