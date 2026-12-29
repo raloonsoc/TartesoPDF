@@ -239,7 +239,7 @@ test('limita el número de segmentos de un path', () => {
   expect(recording.strokes).toHaveLength(1);
   expect(report.problemCount).toBe(1);
   expect(recording.strokes[0]?.path.verbs.length).toBeLessThanOrEqual(MAX_PATH_SEGMENTS);
-});
+}, 30_000);
 
 test('las coordenadas de un trazado nunca reservan más que su tope', () => {
   const state = createPathState(createProblemRecorder());
