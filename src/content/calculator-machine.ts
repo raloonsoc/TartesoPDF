@@ -1,9 +1,9 @@
+import { cosineOfDegrees, DEGREES_PER_RADIAN, sineOfDegrees } from './circular-functions.ts';
 import { type CalculatorProgram, Opcode } from './calculator-program.ts';
 import { clamp } from './function-values.ts';
 
 export const STACK_SIZE = 256;
 export const MAX_STEPS = 1 << 22;
-export const DEGREES_PER_RADIAN = 180 / Math.PI;
 export const FULL_TURN = 360;
 export const MIN_INTEGER = -(2 ** 31);
 export const MAX_INTEGER = 2 ** 31 - 1;
@@ -170,8 +170,8 @@ export class Machine {
     const value = this.pop();
     let result = value;
     if (code === Opcode.sqrt) result = Math.sqrt(value);
-    else if (code === Opcode.sin) result = Math.sin(value / DEGREES_PER_RADIAN);
-    else if (code === Opcode.cos) result = Math.cos(value / DEGREES_PER_RADIAN);
+    else if (code === Opcode.sin) result = sineOfDegrees(value);
+    else if (code === Opcode.cos) result = cosineOfDegrees(value);
     else if (code === Opcode.ln) result = Math.log(value);
     else if (code === Opcode.log) result = Math.log10(value);
     this.push(result, Tag.real);

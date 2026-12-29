@@ -1,10 +1,12 @@
 use crate::chain;
+use crate::circular::{self, Phase};
 use crate::integer;
 use crate::layout::{Instruction, MAX_LANES, Program, slice_at, slice_at_mut};
 use crate::memo;
 use crate::natural;
 use crate::operation::Operation;
 use core::arch::wasm32::*;
+use core::slice;
 
 const LANES_PER_VECTOR: usize = 2;
 const VECTORS_PER_ROUND: usize = 8;
@@ -165,6 +167,31 @@ impl Frame {
         });
     }
 
+    #[inline(never)]
+    fn circular(&self, operation: Operation, phase: Phase, lanes: usize) {
+        let left = self.left;
+        let used = if left.constant { 1 } else { self.vectors };
+        if !circular::within_reach(unsafe { slice::from_raw_parts(left.address, used) }) {
+            return self.remembered(operation, lanes);
+        }
+        for vector in 0..self.vectors {
+            unsafe {
+                let degrees = v128_load(left.address.add(vector * left.step()));
+                v128_store(self.target.add(vector), circular::circular(degrees, phase));
+            }
+        }
+    }
+
+    fn remembered(&self, operation: Operation, lanes: usize) {
+        memo::unary(
+            operation,
+            self.target.cast(),
+            self.left.address.cast(),
+            self.left.step(),
+            lanes,
+        );
+    }
+
     fn select(&self, condition: Operand) {
         let chosen = |position: Position| f64x2_ne(condition.at(position), f64x2_splat(0.0));
         let left = self.left;
@@ -305,13 +332,9 @@ fn perform(operation: Operation, instruction: &Instruction, lanes: usize) {
         Operation::Ne => frame.compare(|left, right| f64x2_ne(left, right)),
         Operation::Lt => frame.compare(|left, right| f64x2_lt(left, right)),
         Operation::Le => frame.compare(|left, right| f64x2_le(left, right)),
-        Operation::Sin | Operation::Cos | Operation::Ln | Operation::Log => memo::unary(
-            operation,
-            frame.target.cast(),
-            frame.left.address.cast(),
-            frame.left.step(),
-            lanes,
-        ),
+        Operation::Sin => frame.circular(operation, Phase::Sine, lanes),
+        Operation::Cos => frame.circular(operation, Phase::Cosine, lanes),
+        Operation::Ln | Operation::Log => frame.remembered(operation, lanes),
         Operation::Exp | Operation::Atan => memo::binary(
             operation,
             frame.target.cast(),

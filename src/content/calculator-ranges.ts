@@ -39,7 +39,7 @@ export function rangeOf(
         first.negativeZero && containsZero(second),
       );
     case Opcode.mul:
-      return multiplied(first, second);
+      return left === right ? squared(first) : multiplied(first, second);
     case Opcode.neg:
       return finite(-first.high, -first.low, first.integer, containsZero(first));
     case Opcode.abs: {
@@ -133,7 +133,16 @@ function checked(low: number, high: number, integer: boolean, negativeZero: bool
   if (low >= -SAFE_MAGNITUDE && high <= SAFE_MAGNITUDE) {
     return finite(low, high, integer, negativeZero);
   }
-  return unknown(integer, negativeZero);
+  return {
+    ...unknown(integer, negativeZero),
+    low: low >= 0 ? 0 : Number.NEGATIVE_INFINITY,
+    high: high <= 0 ? 0 : Number.POSITIVE_INFINITY,
+  };
+}
+
+function squared(bounds: Bounds): Range {
+  const least = containsZero(bounds) ? 0 : Math.min(bounds.low ** 2, bounds.high ** 2);
+  return checked(least, Math.max(bounds.low ** 2, bounds.high ** 2), bounds.integer, false);
 }
 
 function multiplied(first: Bounds, second: Bounds): Range {

@@ -1,3 +1,4 @@
+import { whileAssuming } from './calculator-assumptions.ts';
 import { Graph, Kind, NONE, UncompilableError } from './calculator-graph.ts';
 import { MAX_STEPS, STACK_SIZE, toInteger } from './calculator-machine.ts';
 import { type CalculatorProgram, Opcode } from './calculator-program.ts';
@@ -132,10 +133,14 @@ function conditional(lowering: Lowering, start: number, target: number): number 
   if (lowering.mergeWork > MAX_MERGE_WORK) throw new UncompilableError('demasiadas ramas');
   const { id, branch } = graph.branch(condition);
   const before = lowering.stack.slice();
-  graph.within(branch.taken, () => lower(lowering, start, thenEnd));
+  whileAssuming(graph, condition, true, () => {
+    graph.within(branch.taken, () => lower(lowering, start, thenEnd));
+  });
   const thenStack = lowering.stack;
   lowering.stack = before;
-  graph.within(branch.skipped, () => lower(lowering, target, end));
+  whileAssuming(graph, condition, false, () => {
+    graph.within(branch.skipped, () => lower(lowering, target, end));
+  });
   const stack = lowering.stack;
   if (stack.length !== thenStack.length) {
     throw new UncompilableError('las ramas dejan pilas de distinta altura');

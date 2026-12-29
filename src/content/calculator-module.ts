@@ -1,6 +1,7 @@
 import { CALCULATOR_CODE } from './calculator-code.ts';
-import { DEGREES_PER_RADIAN, FULL_TURN } from './calculator-machine.ts';
+import { FULL_TURN } from './calculator-machine.ts';
 import { Operation } from './calculator-operations.ts';
+import { cosineOfDegrees, DEGREES_PER_RADIAN, sineOfDegrees } from './circular-functions.ts';
 
 const PROGRAM_ADDRESS = 128 * 1024;
 export const HEAP_ADDRESS = PROGRAM_ADDRESS + 1024 + 32 * 1024 + 16 * 1024;
@@ -51,14 +52,10 @@ function evaluate(operation: Operation, values: Float64Array, first: number, cou
   const end = first + count;
   switch (operation) {
     case Operation.sin:
-      for (let at = first; at < end; at++) {
-        values[at] = Math.sin((values[at] ?? 0) / DEGREES_PER_RADIAN);
-      }
+      for (let at = first; at < end; at++) values[at] = sineOfDegrees(values[at] ?? 0);
       return;
     case Operation.cos:
-      for (let at = first; at < end; at++) {
-        values[at] = Math.cos((values[at] ?? 0) / DEGREES_PER_RADIAN);
-      }
+      for (let at = first; at < end; at++) values[at] = cosineOfDegrees(values[at] ?? 0);
       return;
     case Operation.ln:
       for (let at = first; at < end; at++) values[at] = Math.log(values[at] ?? 0);

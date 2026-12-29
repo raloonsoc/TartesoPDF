@@ -1,6 +1,7 @@
 #![no_std]
 
 mod chain;
+mod circular;
 mod integer;
 mod layout;
 mod machine;
