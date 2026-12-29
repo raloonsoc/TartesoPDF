@@ -51,3 +51,19 @@ test('una trama fina muy reducida conserva su gris medio', () => {
     expect(Math.abs((page.colorAt(column, 97)[0] ?? 0) - 85)).toBeLessThanOrEqual(TOLERANCE);
   }
 });
+
+test.each(['.0000000000000000000000000000000000000001', '.0000000001', '.00001'])(
+  'una foto inclinada %s píxeles se dibuja y conserva su color',
+  (slant) => {
+    const page = renderSpec({
+      content: `q 8 ${slant} 1 8 20 20 cm /Im Do Q`,
+      resources: '<< /XObject << /Im 10 0 R >> >>',
+      objects: [[10, plainPhoto(32, 32)]],
+    });
+    expect(page.problems).toEqual([]);
+    for (const [channel, value] of COLOR.entries()) {
+      const drawn = page.colorAt(24, 24)[channel] ?? 0;
+      expect(Math.abs(drawn - value)).toBeLessThanOrEqual(TOLERANCE);
+    }
+  },
+);

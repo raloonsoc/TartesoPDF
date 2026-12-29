@@ -7,6 +7,7 @@ const STENCIL: usize = 1;
 const TRANSLUCENT: usize = 4;
 const MAX_CHANNEL: f32 = 255.0;
 const MIN_SHARE: f32 = 1e-6;
+const MIN_RISE: f64 = 1e-6;
 const MIN_RUN: f32 = 1.0 / 256.0;
 
 pub struct Source {
@@ -114,7 +115,7 @@ impl Band {
 }
 
 fn slope(run: f64, rise: f64) -> f32 {
-    if rise == 0.0 {
+    if rise.abs() < MIN_RISE {
         0.0
     } else {
         (run / rise) as f32

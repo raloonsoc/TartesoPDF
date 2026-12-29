@@ -339,6 +339,8 @@ test.each([1, 16])(
 test.each([
   ['casi regular', 2049, 4, (column: number) => 0.24 + (column % 5) * 0.002],
   ['muy fina', 500, 16, () => 0.3],
+  ['de treinta bandas', 100, 30, () => 0.25],
+  ['de veintiocho bandas', 300, 28, () => 0.25],
 ] as const)(
   'una trama %s de figuras sueltas conserva la media cobertura',
   (_, columns, bands, shift) => {

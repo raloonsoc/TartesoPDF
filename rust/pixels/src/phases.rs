@@ -10,6 +10,7 @@ const THIRD_FIELD: u32 = 42;
 const MIN_AREA: f32 = 1.0;
 const SPARE_CELLS: usize = 2;
 const MAX_CELLS: usize = 1 << 12;
+const SETTLE_ROUNDS: usize = 4;
 const SCATTER: u32 = 0x9e37_79b1;
 const READY: u8 = 1;
 pub const PENDING: f32 = -1.0;
@@ -125,7 +126,7 @@ impl Grid {
                 heaviest = index;
             }
         }
-        settle(weights, left);
+        settle(weights, left, heaviest);
     }
 }
 
@@ -135,18 +136,21 @@ fn scattered(index: usize) -> f64 {
     f64::from(mixed ^ mixed >> 13) / (f64::from(u32::MAX) + 1.0)
 }
 
-fn settle(weights: &mut [u16], mut left: i32) {
+fn settle(weights: &mut [u16], mut left: i32, heaviest: usize) {
     let count = weights.len();
-    let mut index = 0;
-    while left != 0 && count > 0 {
+    for index in 0..count * SETTLE_ROUNDS {
+        if left == 0 {
+            return;
+        }
         let weight = &mut weights[(scattered(index) * count as f64) as usize];
         if *weight > 0 {
             let change = left.signum();
             *weight = (i32::from(*weight) + change) as u16;
             left -= change;
         }
-        index += 1;
     }
+    let weight = &mut weights[heaviest];
+    *weight = (i32::from(*weight) + left).clamp(0, i32::from(WHOLE)) as u16;
 }
 
 fn centre(phase: usize, per_axis: usize) -> f64 {
