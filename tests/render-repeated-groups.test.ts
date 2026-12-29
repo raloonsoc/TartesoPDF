@@ -265,6 +265,17 @@ describe('la copia redondeada de un grupo', () => {
     return paints;
   }
 
+  test('se renuncia a la copia si el redondeo deformaría mucho el grupo', () => {
+    const target = createRasterTarget(
+      createSurface(SIDE, SIDE, { red: 255, green: 255, blue: 255 }),
+    );
+    const flat: Matrix = { a: 5, b: 0, c: 5, d: 0.00625, e: 0, f: 50 };
+    for (let index = 0; index < WARM_UP; index++) {
+      const done = target.drawRepeatedGroup?.(groupAt(0, 50, 0, EXTREME, flat), () => true);
+      expect(done).toBe(false);
+    }
+  });
+
   test('no se guarda si se interpretó con problemas', () => {
     expect(countPaints(() => true)).toBe(1);
     expect(countPaints(() => false)).toBe(WARM_UP - MIN_REPEATED_DRAWS);

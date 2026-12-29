@@ -29,6 +29,7 @@ const MAX_TILE_BYTES = 64 * 1024 * 1024;
 const TILE_OVERHEAD_BYTES = 256;
 const CHANNELS = 4;
 const SHAPE_STEPS = 16;
+const MAX_AREA_CHANGE = 0.5;
 const MIN_SIDE_STEPS = 2;
 const PHASE_STEPS = 4;
 
@@ -48,7 +49,7 @@ export function acceptsTiles(tiles: GroupTiles, group: RepeatableGroup): boolean
   return draws > MIN_REPEATED_DRAWS && group.repeatedBytes > MIN_REPEATED_BYTES;
 }
 
-export function placeGroup({ matrix, box }: RepeatableGroup): GroupPlacement {
+export function placeGroup({ matrix, box }: RepeatableGroup): GroupPlacement | undefined {
   const width = box.right - box.left;
   const height = box.top - box.bottom;
   const x = Math.round(xOf(matrix, box) * PHASE_STEPS);
@@ -67,6 +68,8 @@ export function placeGroup({ matrix, box }: RepeatableGroup): GroupPlacement {
     e: 0,
     f: 0,
   };
+  const area = determinant(matrix);
+  if (Math.abs(determinant(shape) - area) > Math.abs(area) * MAX_AREA_CHANGE) return undefined;
   return {
     key: [phaseX, phaseY, shape.a, shape.b, shape.c, shape.d].join(' '),
     matrix: {
@@ -87,6 +90,10 @@ function scaleSteps(side: number, scale: number): number {
 
 function snapped(scale: number, steps: number): number {
   return Math.round(scale * steps) / steps;
+}
+
+function determinant({ a, b, c, d }: Matrix): number {
+  return a * d - b * c;
 }
 
 function xOf({ a, c, e }: Matrix, { left, bottom }: GroupBox): number {

@@ -56,10 +56,10 @@ function wholePixelBox(bbox: FormBBox, matrix: Matrix): FormBBox | undefined {
   const upright = (matrix.b === 0 && matrix.c === 0) || (matrix.a === 0 && matrix.d === 0);
   if (!(thinAcross && thinDown) && !(upright && (thinAcross || thinDown))) return undefined;
   return {
-    left: thinAcross ? Math.floor(bounds.left) : bounds.left,
-    bottom: thinDown ? Math.floor(bounds.top) : bounds.top,
-    right: thinAcross ? Math.ceil(bounds.right) : bounds.right,
-    top: thinDown ? Math.ceil(bounds.bottom) : bounds.bottom,
+    left: Math.floor(bounds.left),
+    bottom: Math.floor(bounds.top),
+    right: Math.ceil(bounds.right),
+    top: Math.ceil(bounds.bottom),
   };
 }
 
@@ -98,13 +98,12 @@ function guardThinForm(
   const cut = (path: Path, placement: Matrix): Path | undefined => {
     if (path.points.length > MAX_CUT_POINTS) return undefined;
     const toBox = multiply(placement, inverse);
-    let longest = 0;
     if (hasCurves(path)) {
       const { minX, minY, maxX, maxY } = measureExtent(path.points, toBox);
-      longest = Math.max((maxX - minX) * pixel.x, (maxY - minY) * pixel.y);
+      const longest = Math.max((maxX - minX) * pixel.x, (maxY - minY) * pixel.y);
       if (!(longest <= MAX_CURVE_PX)) return undefined;
     }
-    return cutToBox(path, toBox, bbox, longest);
+    return cutToBox(path, toBox, bbox, pixel);
   };
   const guarded: DrawTarget = {
     ...target,
@@ -117,7 +116,7 @@ function guardThinForm(
       restoreClip();
     },
     clipPath(path, rule, placement) {
-      if (narrowed || place(path.points, multiply(placement, inverse)) === 'inside') {
+      if (place(path.points, multiply(placement, inverse)) === 'inside') {
         clipPath(path, rule, placement);
         narrowed = true;
         return;
@@ -130,9 +129,9 @@ function guardThinForm(
       const draw = (shape: Path, shapeMatrix: Matrix): void => {
         target.fillPath(shape, rule, shapeMatrix, color, paint, source);
       };
-      const placed = narrowed ? 'inside' : place(path.points, multiply(placement, inverse));
+      const placed = place(path.points, multiply(placement, inverse));
       if (placed === 'outside') return;
-      if (placed === 'inside') {
+      if (narrowed || placed === 'inside') {
         draw(path, placement);
         return;
       }

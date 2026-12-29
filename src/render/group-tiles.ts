@@ -54,6 +54,7 @@ export function drawRepeatedGroup(
   if (!acceptsTiles(state.groupTiles, group)) return false;
   if (frame.knockout !== undefined || frame.coverage !== undefined) return false;
   const placement = placeGroup(group);
+  if (placement === undefined) return false;
   const area = tileArea(group.box, placement.matrix);
   if (!isShown(frame, placement, area)) return true;
   const look = group.look();

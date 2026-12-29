@@ -121,4 +121,28 @@ describe('un formulario más pequeño que un píxel', () => {
     expect(page.problems).toEqual([]);
     expect(page.colorAt(20, 50)[0]).toBe(255);
   });
+
+  test.each([
+    ['sigue un trazado después de cerrarlo', '0 50 100 2 re 100 50 l f*', '0 50 100 51', 20, 0],
+    ['no aplica dos veces el borde lateral', '-5 49 110 4 re f', '.5 50 99.5 51', 0, 127.5],
+    [
+      'no corta dos veces una figura recortada',
+      '0 49 100 2 re W n 0 49 100 3 re f',
+      '0 50.5 100 51.5',
+      20,
+      127.5,
+    ],
+    ['conserva un lazo diminuto', '0 50 m 1 50 1 51 0 50 c f', '0 50 .99 51', 0, 217],
+    [
+      'no acumula tinta exterior dentro de un recorte igual a la caja',
+      `0 50 100 .25 re W n ${'0 50.25 100 .125 re f '.repeat(40)}`,
+      '0 50 100 50.25',
+      20,
+      255,
+    ],
+  ] as const)('%s', (_, operators, box, column, expected) => {
+    const page = thinPage(`0 g ${operators}`, box);
+    expect(page.problems).toEqual([]);
+    expect(Math.abs((page.colorAt(column, 50)[0] ?? 0) - expected)).toBeLessThanOrEqual(2);
+  });
 });

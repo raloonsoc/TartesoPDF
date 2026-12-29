@@ -10,12 +10,14 @@ import {
   PathVerb,
 } from './path.ts';
 
-const PIECES_PER_PIXEL = 2;
 const MIN_PIECES = 2;
 const MAX_PIECES = 16;
+const MAX_CURVE_ERROR_PX = 1 / 64;
+const CUBIC_BEND_SHARE = 6 / 8;
 const SIDES = 4;
 
 type Corner = { readonly x: number; readonly y: number };
+type Curve = readonly [Corner, Corner, Corner, Corner];
 
 export function hasCurves({ verbs }: Path): boolean {
   return verbs.includes(PathVerb.quadratic) || verbs.includes(PathVerb.cubic);
@@ -25,10 +27,9 @@ export function cutToBox(
   path: Path,
   toBox: Matrix,
   box: FormBBox,
-  pixels: number,
+  pixel: Corner,
 ): Path | undefined {
-  const pieces = Math.min(MAX_PIECES, Math.max(MIN_PIECES, Math.ceil(pixels * PIECES_PER_PIXEL)));
-  const contours = flatten(path, toBox, pieces);
+  const contours = flatten(path, toBox, pixel);
   if (contours === undefined) return undefined;
   const builder = createPathBuilder();
   for (const contour of contours) {
@@ -46,10 +47,11 @@ export function cutToBox(
 function flatten(
   { verbs, points }: Path,
   { a, b, c, d, e, f }: Matrix,
-  pieces: number,
+  pixel: Corner,
 ): Corner[][] | undefined {
   const contours: Corner[][] = [];
   let contour: Corner[] = [];
+  let closed = false;
   let next = 0;
   const take = (): Corner => {
     const x = points[next] ?? Number.NaN;
@@ -58,17 +60,26 @@ function flatten(
     return { x: a * x + c * y + e, y: b * x + d * y + f };
   };
   for (const verb of verbs) {
-    if (verb === PathVerb.close) continue;
+    if (verb === PathVerb.close) {
+      closed = true;
+      continue;
+    }
     if (verb === PathVerb.move) {
+      closed = false;
       contour = [take()];
       contours.push(contour);
       continue;
     }
-    const start = contour.at(-1);
+    const start = closed ? contour[0] : contour.at(-1);
     if (start === undefined) return undefined;
+    if (closed) {
+      contour = [start];
+      contours.push(contour);
+      closed = false;
+    }
     if (verb === PathVerb.line) contour.push(take());
-    else if (verb === PathVerb.quadratic) bend(contour, [start, take(), take()], pieces);
-    else bend(contour, [start, take(), take(), take()], pieces);
+    else if (verb === PathVerb.quadratic) bend(contour, raised(start, take(), take()), pixel);
+    else bend(contour, [start, take(), take(), take()], pixel);
   }
   const finite = contours.every((corners) =>
     corners.every(({ x, y }) => Number.isFinite(x) && Number.isFinite(y)),
@@ -76,16 +87,39 @@ function flatten(
   return finite ? contours : undefined;
 }
 
-function bend(contour: Corner[], controls: readonly Corner[], pieces: number): void {
-  for (let piece = 1; piece <= pieces; piece++) {
-    let points = controls;
-    while (points.length > 1) {
-      const from = points;
-      points = from.slice(1).map((to, index) => between(from[index] ?? to, to, piece / pieces));
-    }
-    const [end] = points;
-    if (end !== undefined) contour.push(end);
+function raised(start: Corner, control: Corner, end: Corner): Curve {
+  return [start, between(start, control, 2 / 3), between(end, control, 2 / 3), end];
+}
+
+function bend(contour: Corner[], curve: Curve, pixel: Corner): void {
+  const [start, first, second, end] = curve;
+  const pieces = pieceCount(curve, pixel);
+  for (let piece = 1; piece < pieces; piece++) {
+    const share = piece / pieces;
+    const rest = 1 - share;
+    const atStart = rest * rest * rest;
+    const atFirst = 3 * rest * rest * share;
+    const atSecond = 3 * rest * share * share;
+    const atEnd = share * share * share;
+    contour.push({
+      x: start.x * atStart + first.x * atFirst + second.x * atSecond + end.x * atEnd,
+      y: start.y * atStart + first.y * atFirst + second.y * atSecond + end.y * atEnd,
+    });
   }
+  contour.push(end);
+}
+
+function pieceCount([start, first, second, end]: Curve, pixel: Corner): number {
+  const bent = Math.max(bendPx(start, first, second, pixel), bendPx(first, second, end, pixel));
+  const needed = Math.ceil(Math.sqrt((bent * CUBIC_BEND_SHARE) / MAX_CURVE_ERROR_PX));
+  return Math.min(MAX_PIECES, Math.max(MIN_PIECES, needed));
+}
+
+function bendPx(from: Corner, middle: Corner, to: Corner, pixel: Corner): number {
+  return Math.hypot(
+    (from.x - 2 * middle.x + to.x) * pixel.x,
+    (from.y - 2 * middle.y + to.y) * pixel.y,
+  );
 }
 
 function between(from: Corner, to: Corner, share: number): Corner {
