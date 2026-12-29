@@ -59,7 +59,7 @@ $ dist/tartesopdf docs/brand/guia-de-marca.pdf 1000 guia 1
 {"paso":"pagina","n":1,"s":0.0413,"pt":[1440,810],"px":[1000,563]}
 ```
 
-`s` son los segundos de cada paso, aquí redondeados; `pt`, el tamaño de la página en puntos, y `px`, el de la imagen. El comando termina con código 0 si todo va bien, 1 si falla el documento o alguna página y 2 si los argumentos no son válidos.
+`s` son los segundos de cada paso, aquí redondeados; `pt`, el tamaño de la página en puntos, y `px`, el de la imagen. El comando termina con código 0 si escribe todas las páginas, 1 si falla el documento o alguna página y 2 si los argumentos no son válidos. Una página que agota su presupuesto se escribe a medias y también cuenta como escrita: el aviso, `dibujada en parte`, sale por la salida de errores.
 
 ## Visor
 
