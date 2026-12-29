@@ -1,8 +1,9 @@
-use crate::blend::{channels, packed};
+use crate::blend::{OPAQUE, channels, packed};
 use crate::row::{HALF_BYTE, MAX_CHANNEL, premultiplied};
 use core::arch::wasm32::*;
 
 pub const NORMAL: u32 = 0;
+const MULTIPLY: u32 = 1;
 
 pub struct Sources<'a> {
     pub colors: &'a [u32],
@@ -10,6 +11,7 @@ pub struct Sources<'a> {
     pub weights: Option<&'a [f32]>,
 }
 
+#[inline(never)]
 pub fn mix_bytes(target: &mut [u32], sources: &Sources, mode: u32, opacity: f32) {
     for (index, (pixel, &color)) in target.iter_mut().zip(sources.colors).enumerate() {
         let shape = match sources.shapes {
@@ -25,13 +27,34 @@ pub fn mix_bytes(target: &mut [u32], sources: &Sources, mode: u32, opacity: f32)
         if alpha <= 0.0 {
             continue;
         }
-        let source = if sources.shapes.is_some() {
-            recovered(*pixel, color, shape)
+        *pixel = if sources.shapes.is_some() {
+            recovered_over(*pixel, color, shape, alpha, mode)
+        } else if mode == MULTIPLY && *pixel >= OPAQUE {
+            multiplied(*pixel, color, alpha)
         } else {
-            unit(color)
+            color_over(*pixel, color, alpha, mode)
         };
-        *pixel = over(*pixel, source, alpha, mode);
     }
+}
+
+#[inline(always)]
+fn multiplied(backdrop: u32, color: u32, alpha: f32) -> u32 {
+    let channel = |shift: u32| {
+        let below = ((backdrop >> shift) & 0xff) as f32;
+        let above = ((color >> shift) & 0xff) as f32 / MAX_CHANNEL;
+        ((below * (1.0 - alpha + alpha * above) + 0.5) as u32) << shift
+    };
+    channel(0) | channel(8) | channel(16) | OPAQUE
+}
+
+#[inline(never)]
+fn color_over(backdrop: u32, color: u32, alpha: f32, mode: u32) -> u32 {
+    over(backdrop, unit(color), alpha, mode)
+}
+
+#[inline(never)]
+fn recovered_over(backdrop: u32, layer: u32, shape: f32, alpha: f32, mode: u32) -> u32 {
+    over(backdrop, recovered(backdrop, layer, shape), alpha, mode)
 }
 
 fn recovered(backdrop: u32, layer: u32, shape: f32) -> v128 {
@@ -63,7 +86,7 @@ pub fn over(backdrop: u32, source: v128, alpha: f32, mode: u32) -> u32 {
 fn mix(below: v128, above: v128, mode: u32) -> v128 {
     let one = f32x4_splat(1.0);
     match mode {
-        1 => f32x4_mul(below, above),
+        MULTIPLY => f32x4_mul(below, above),
         2 => screen(below, above),
         3 => hard_light(above, below),
         4 => f32x4_min(below, above),
