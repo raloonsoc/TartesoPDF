@@ -321,9 +321,19 @@ function narrowedClip(narrowing: Narrowing): Clip {
   }
   if (top >= bottom) return emptyClip();
   if (isRectangle(narrowing, left, right, top, bottom)) {
-    return { left, top, right, bottom, maskLeft: 0, maskTop: 0, maskWidth: 0, mask: undefined };
+    return {
+      left,
+      top,
+      right,
+      bottom,
+      maskLeft: 0,
+      maskTop: 0,
+      maskWidth: 0,
+      maskRepeats: 0,
+      mask: undefined,
+    };
   }
-  return { left, top, right, bottom, maskLeft, maskTop, maskWidth, mask };
+  return { left, top, right, bottom, maskLeft, maskTop, maskWidth, maskRepeats: 0, mask };
 }
 
 function isRectangle(

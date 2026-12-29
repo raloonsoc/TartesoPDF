@@ -1,4 +1,4 @@
-import type { Clip } from './clip-region.ts';
+import { type Clip, maskRowStart } from './clip-region.ts';
 import { compositePixel, isPlainPaint, type PaintOptions } from './composite.ts';
 import { packWord, pixelWords } from './pixel-words.ts';
 import type { Color, Surface } from './surface.ts';
@@ -56,7 +56,7 @@ function blendMasked(
   mask: Float32Array,
 ): void {
   const { surface, color, paint } = ink;
-  const rowStart = (row - clip.maskTop) * clip.maskWidth - clip.maskLeft;
+  const rowStart = maskRowStart(clip, row);
   let column = from;
   while (column < to) {
     const coverage = mask[rowStart + column] ?? 0;

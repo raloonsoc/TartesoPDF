@@ -1,5 +1,5 @@
 import type { AlignedDrawing, AlignedLines, InnerSpans } from './aligned-lines.ts';
-import type { Clip } from './clip-region.ts';
+import { type Clip, maskRowStart } from './clip-region.ts';
 import type { StencilInk } from './image-draw-pixels.ts';
 import { lineMemory, SPAN_FIELDS } from './line-memory.ts';
 import { pixelMemory, pixelOperations, rowBlendCode } from './pixel-module.ts';
@@ -99,15 +99,12 @@ function copyWeights(
   outer: number,
   swapped: boolean,
 ): void {
-  const { maskLeft, maskTop, maskWidth } = clip;
   if (!swapped) {
-    const start = (outer - maskTop) * maskWidth + innerLow - maskLeft;
+    const start = maskRowStart(clip, outer) + innerLow;
     weights.set(mask.subarray(start, start + weights.length));
     return;
   }
-  let index = (innerLow - maskTop) * maskWidth + outer - maskLeft;
   for (let cell = 0; cell < weights.length; cell++) {
-    weights[cell] = mask[index] ?? 0;
-    index += maskWidth;
+    weights[cell] = mask[maskRowStart(clip, innerLow + cell) + outer] ?? 0;
   }
 }

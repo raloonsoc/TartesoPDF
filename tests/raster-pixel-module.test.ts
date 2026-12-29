@@ -70,6 +70,7 @@ test('la máscara de recorte multiplica la cobertura', () => {
     maskLeft: 2,
     maskTop: 2,
     maskWidth: 2,
+    maskRepeats: 0,
     mask,
   };
 
@@ -201,6 +202,7 @@ test('la superficie no conserva el recorte cuando termina el relleno', () => {
     maskLeft: 0,
     maskTop: 0,
     maskWidth: SIZE,
+    maskRepeats: 0,
     mask,
   };
 

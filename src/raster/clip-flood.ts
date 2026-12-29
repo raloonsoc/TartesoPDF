@@ -1,6 +1,6 @@
 import { CHARGE_BATCH } from './clip-budget.ts';
 import { maskShape, ROW_FIELDS, SOLID_RUNS } from './clip-mask.ts';
-import type { Clip } from './clip-region.ts';
+import { type Clip, maskRowIndex, maskRowStart } from './clip-region.ts';
 import { detectAxisAlignedRectangle } from './clip-rectangle.ts';
 import { compositePixel, type PaintOptions } from './composite.ts';
 import type { WorkCharge } from './coverage.ts';
@@ -85,7 +85,7 @@ export function floodClip(flood: Flood, clip: MaskedClip, color: Color, charge?:
     let high = 0;
     for (let run = 0; run < ROW_SPANS; run++) solid[run] = 0;
     if (row >= top && row < bottom) {
-      const field = (row - clip.maskTop) * ROW_FIELDS;
+      const field = maskRowIndex(clip, row) * ROW_FIELDS;
       low = Math.max(clip.left, clip.maskLeft + (shape.rows[field] ?? 0), 0);
       high = Math.min(clip.right, clip.maskLeft + (shape.rows[field + 1] ?? 0), surface.width);
       let kept = 0;
@@ -99,7 +99,7 @@ export function floodClip(flood: Flood, clip: MaskedClip, color: Color, charge?:
       }
     }
     work += flushOutside(flood, row, solid);
-    const rowStart = (row - clip.maskTop) * clip.maskWidth - clip.maskLeft;
+    const rowStart = maskRowStart(clip, row);
     let column = low;
     for (let run = 0; run <= ROW_SPANS; run += 2) {
       const open = run < ROW_SPANS && (solid[run + 1] ?? 0) > (solid[run] ?? 0);

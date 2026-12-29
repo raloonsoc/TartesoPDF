@@ -201,6 +201,7 @@ test('lo que dejó una capa anterior no toca los píxeles que el recorte excluye
     maskLeft: 0,
     maskTop: 0,
     maskWidth: 8,
+    maskRepeats: 0,
     mask,
   };
   const red: PixelSource = { sample: (_x, _y, sample) => sample.set([1, 0, 0, 1]) };

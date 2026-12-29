@@ -89,6 +89,7 @@ test('lo opaco con un recorte parcial mezcla con el fondo del objeto', () => {
     maskLeft: 0,
     maskTop: 0,
     maskWidth: SIDE,
+    maskRepeats: 0,
     mask: new Float32Array(SIDE * SIDE).fill(HALF),
   };
 

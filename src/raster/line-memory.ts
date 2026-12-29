@@ -1,4 +1,4 @@
-import type { Clip } from './clip-region.ts';
+import { type Clip, maskRowStart } from './clip-region.ts';
 import { type PixelMemory, SURFACE_ADDRESS } from './pixel-module.ts';
 
 const IMAGE_ADDRESS = 192 * 1024;
@@ -43,7 +43,7 @@ export function maskRow(
   from: number,
   count: number,
 ): void {
-  const start = (row - clip.maskTop) * clip.maskWidth + from - clip.maskLeft;
+  const start = maskRowStart(clip, row) + from;
   for (let index = 0; index < count; index++) {
     weights[index] = (weights[index] ?? 0) * (mask[start + index] ?? 0);
   }

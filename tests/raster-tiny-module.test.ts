@@ -86,6 +86,7 @@ function diskClip(random: () => number): Clip & { readonly mask: Float32Array } 
     maskLeft: 0,
     maskTop: 0,
     maskWidth: SIZE,
+    maskRepeats: 0,
   };
 }
 

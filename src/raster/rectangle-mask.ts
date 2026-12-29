@@ -1,9 +1,10 @@
 import type { Bounds } from './clip-bounds.ts';
 import type { Rectangle } from './clip-rectangle.ts';
-import type { Clip } from './clip-region.ts';
+import { type Clip, maskRowStart } from './clip-region.ts';
 
 export function writeRectangleMask(
   mask: Float32Array,
+  rows: number,
   bounds: Bounds,
   rectangle: Rectangle,
   base: Clip | undefined,
@@ -18,12 +19,12 @@ export function writeRectangleMask(
   let solidTo = solidFrom;
   while (solidTo < width && (columns[solidTo] ?? 0) >= 1) solidTo += 1;
   const weights = base?.mask;
-  for (let row = bounds.top; row < bounds.bottom; row++) {
+  for (let index = 0; index < rows; index++) {
+    const row = index > 0 && index === rows - 1 ? bounds.bottom - 1 : bounds.top + index;
     const height = overlap(rectangle.top, rectangle.bottom, row);
     if (height <= 0) continue;
-    const start = (row - bounds.top) * width;
-    const weightsStart =
-      base === undefined ? 0 : (row - base.maskTop) * base.maskWidth + bounds.left - base.maskLeft;
+    const start = index * width;
+    const weightsStart = base === undefined ? 0 : maskRowStart(base, row) + bounds.left;
     if (height < 1) {
       weighCells(mask, start, columns, 0, width, height, weights, weightsStart);
       continue;

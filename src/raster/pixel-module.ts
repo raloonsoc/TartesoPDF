@@ -1,5 +1,5 @@
 import { NORMAL_BLEND_CODE, separableModeCode } from './blend.ts';
-import type { Clip } from './clip-region.ts';
+import { type Clip, maskRowStart } from './clip-region.ts';
 import type { PaintOptions } from './composite.ts';
 import type { WorkCharge } from './kernel.ts';
 import type { Matrix, Path } from './path.ts';
@@ -203,7 +203,7 @@ function copyMask(
   if (clip === undefined || source === undefined) return;
   let index = 0;
   for (let row = top; row < bottom; row++) {
-    const start = (row - clip.maskTop) * clip.maskWidth - clip.maskLeft;
+    const start = maskRowStart(clip, row);
     for (let column = left; column < right; column++) mask[index++] = source[start + column] ?? 0;
   }
 }
