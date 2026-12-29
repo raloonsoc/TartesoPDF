@@ -30,7 +30,11 @@ const LOOKAHEAD_BYTES = 64 * 1024;
 const INLINE_IMAGE_BYTES = 256 * 1024;
 const TAIL_BYTES = 512;
 
-export type OperatorConsumer = (operator: string, operands: readonly Operand[]) => void;
+export type OperatorConsumer = (
+  operator: string,
+  operands: readonly Operand[],
+  tokenizer?: ContentTokenizer,
+) => void;
 
 export type OperatorBudget = {
   readonly limit: number;
@@ -259,7 +263,7 @@ function readWindow(reading: Reading, tokenizer: ContentTokenizer, final: boolea
           chargeContent(OPERATOR_WORK);
           copyRing(ring, operands);
           clearRing(ring);
-          consume(operator, operands);
+          consume(operator, operands, tokenizer);
         }
         if (budget.stop?.() === true) return STOPPED;
         if (!resumable) continue;

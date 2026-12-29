@@ -5,6 +5,7 @@ import type { DrawTarget } from './draw-target.ts';
 import { blendModeFromName, firstBlendMode } from './extgstate.ts';
 import { fillPaintFromState, strokePaintFromState } from './graphics-state.ts';
 import type { InterpreterContext } from './interpreter-context.ts';
+import { textMayChangeState } from './text-lookahead.ts';
 import type { TextObjectState } from './text-state.ts';
 
 const MAX_SCANNED_STATES = 256;
@@ -21,7 +22,7 @@ export function beginTextKnockout(context: InterpreterContext): void {
     textObject.knockout &&
     (fillPaintFromState(context.graphics) !== undefined ||
       strokePaintFromState(context.graphics) !== undefined ||
-      declaresTransparency(context));
+      (declaresTransparency(context) && mayTurnTranslucent(context)));
 }
 
 export function composesSingleObjects(context: InterpreterContext): boolean {
@@ -41,6 +42,12 @@ export function endTextKnockout(textObject: TextObjectState, target: DrawTarget)
   if (!textObject.knockoutStarted) return;
   textObject.knockoutStarted = false;
   target.endObject?.();
+}
+
+function mayTurnTranslucent({ reader }: InterpreterContext): boolean {
+  if (reader === undefined) return true;
+  const { bytes, lexer } = reader;
+  return textMayChangeState({ bytes, position: lexer.position });
 }
 
 function declaresTransparency(context: InterpreterContext): boolean {

@@ -53,7 +53,7 @@ const BRACE_CLOSE = 0x7d;
 const LINE_FEED = 0x0a;
 const CARRIAGE_RETURN = 0x0d;
 
-const TOKEN_BOUNDARY = new Uint8Array(BYTE_VALUES);
+export const TOKEN_BOUNDARY = new Uint8Array(BYTE_VALUES);
 for (let byte = 0; byte < TOKEN_BOUNDARY.length; byte += 1) {
   if (isWhitespace(byte) || isDelimiter(byte)) TOKEN_BOUNDARY[byte] = 1;
 }
