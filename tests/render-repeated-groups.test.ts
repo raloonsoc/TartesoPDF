@@ -264,16 +264,25 @@ describe('con muchas repeticiones de un grupo pequeño', () => {
   });
 });
 
-test('las copias guardadas de los grupos no pasan de 64 MiB', () => {
-  const limit = 64 * 1024 * 1024;
-  const surface = createTransparentSurface(64, 64);
-  const tiles = createGroupTiles();
-  const keys = Array.from({ length: 5000 }, (_, index) => `${index}`);
-  for (const key of keys) storeTile(tiles, FORM, key, { surface, left: 0, top: 0 });
-  const kept = keys.filter((key) => findTile(tiles, FORM, key) !== undefined).length;
-  expect(kept).toBeGreaterThan(0);
-  expect(kept * surface.pixels.byteLength).toBeLessThanOrEqual(limit);
-});
+test.each([
+  ['grandes', 64, 5000],
+  ['de un píxel', 1, 300_000],
+])(
+  'las copias guardadas %s no pasan de 64 MiB, contando lo que ocupa cada entrada',
+  (_, side, count) => {
+    const limit = 64 * 1024 * 1024;
+    const entryBytes = 256;
+    const surface = createTransparentSurface(side, side);
+    const tiles = createGroupTiles();
+    let kept = 0;
+    for (let index = 0; index < count; index++) {
+      storeTile(tiles, FORM, `${index}`, { surface, left: 0, top: 0 });
+      if (findTile(tiles, FORM, `${index}`) !== undefined) kept += 1;
+    }
+    expect(kept).toBeGreaterThan(0);
+    expect(kept * (surface.pixels.byteLength + entryBytes)).toBeLessThanOrEqual(limit);
+  },
+);
 
 describe('la copia redondeada de un grupo', () => {
   const tall: Matrix = { a: 1, b: 0, c: 0, d: -1.215, e: 20, f: 84.87 };
