@@ -34,6 +34,7 @@ export type PixelOperations = {
   readonly mergeBytes: Operation;
   readonly mixBytes: Operation;
   readonly average: Operation;
+  readonly cover: Operation;
 };
 
 export type PixelMemory = {
@@ -231,6 +232,7 @@ function instantiate(target: PixelMemory): PixelOperations {
     mergeBytes: operation(exports, 'merge_bytes'),
     mixBytes: operation(exports, 'mix_bytes'),
     average: operation(exports, 'average'),
+    cover: operation(exports, 'cover'),
   };
 }
 

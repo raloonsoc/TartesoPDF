@@ -1,8 +1,7 @@
 use crate::blend::channels;
-use crate::layout::SOURCE_PADDING;
+use crate::layout::{SOURCE_PADDING, channels_of};
 use crate::phases::{self, PENDING};
 use core::arch::wasm32::*;
-use core::slice;
 
 const STENCIL: usize = 1;
 const TRANSLUCENT: usize = 4;
@@ -170,10 +169,6 @@ pub fn average(
         *weight = coverage.min(1.0);
         *output = finish(f32x4_div(sum, f32x4_splat(area)), source.channels, ink);
     }
-}
-
-fn channels_of(lines: &mut [v128]) -> &mut [[f32; 4]] {
-    unsafe { slice::from_raw_parts_mut(lines.as_mut_ptr().cast(), lines.len()) }
 }
 
 fn gather(source: &Source, footprint: &Footprint, u: f64, v: f64) -> (v128, f32) {

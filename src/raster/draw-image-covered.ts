@@ -1,12 +1,14 @@
 import type { WorkCharge } from './coverage.ts';
 import { type Clip, clipCoverageAt } from './clip-region.ts';
 import type { PaintOptions } from './composite.ts';
+import { type Spans, withCoveredRows } from './covered-module.ts';
 import { footprintAreaWithin, setPixelFootprint } from './image-cell-area.ts';
 import { blendPixel, type StencilInk } from './image-draw-pixels.ts';
 import {
   bufferRows,
   checkImageWork,
   deviceBounds,
+  type ImageChannels,
   type ImagePlane,
   imageChannels,
   imageExtent,
@@ -17,6 +19,7 @@ import {
   type RasterMatrix,
 } from './image-draw-types.ts';
 import { firstSegment, lastSegment, type MergedAxis, mergeGrids } from './image-grid.ts';
+import { drawRows, inkWord, type RowTarget } from './image-rows.ts';
 import { RasterError } from './raster-error.ts';
 import { reducePlane } from './reduce-plane.ts';
 import { paintsRow, type Surface } from './surface.ts';
@@ -32,7 +35,7 @@ type Sampler = {
   readonly plane: ImagePlane;
   readonly width: number;
   readonly height: number;
-  readonly channels: number;
+  readonly channels: ImageChannels;
   readonly charge: WorkCharge | undefined;
   red: number;
   green: number;
@@ -41,24 +44,6 @@ type Sampler = {
   area: number;
   colors: Uint8Array;
   values: Uint8Array;
-};
-
-type Spans = {
-  readonly low: number;
-  readonly start: Float64Array;
-  readonly end: Float64Array;
-  readonly coverage: Float64Array;
-  readonly first: Int32Array;
-  readonly last: Int32Array;
-  readonly total: number;
-};
-
-type Target = {
-  readonly surface: Surface;
-  readonly clip: Clip | undefined;
-  readonly paint: PaintOptions | undefined;
-  readonly ink: StencilInk | undefined;
-  readonly bounds: ReturnType<typeof deviceBounds>;
 };
 
 export function drawCovered(
@@ -122,8 +107,7 @@ export function drawCovered(
   drawStraight(target, sampler, placed, orientation === 'swapped');
 }
 
-function loadPlanes(sampler: Sampler, samplingWork: number): void {
-  const { image, plane, channels, charge } = sampler;
+function checkPlanes({ image, plane, channels, charge }: Sampler, samplingWork: number): void {
   const loadWork = image.width * image.height + plane.width * plane.height;
   checkImageWork(samplingWork + loadWork);
   charge?.(loadWork);
@@ -131,12 +115,17 @@ function loadPlanes(sampler: Sampler, samplingWork: number): void {
   if (!Number.isSafeInteger(bytes) || bytes > MAX_BUFFERED_SOURCE_BYTES) {
     throw new RasterError('La imagen con máscara supera el tope de memoria intermedia');
   }
+}
+
+function loadPlanes(sampler: Sampler, samplingWork: number): void {
+  checkPlanes(sampler, samplingWork);
+  const { image, plane, channels } = sampler;
   sampler.colors = bufferRows(image.rows(), image.width * channels, image.height);
   sampler.values = bufferRows(plane.rows(), plane.width, plane.height);
 }
 
 function drawStraight(
-  target: Target,
+  target: RowTarget,
   sampler: Sampler,
   matrix: RasterMatrix,
   swapped: boolean,
@@ -150,20 +139,27 @@ function drawStraight(
     ? createSpans(rows, matrix.e, matrix.c * height, minimumX, maximumX)
     : createSpans(rows, matrix.f, matrix.d * height, minimumY, maximumY);
   const samplingWork = across.total * down.total;
-  loadPlanes(sampler, samplingWork);
+  checkPlanes(sampler, samplingWork);
   const rowWork = Math.ceil(samplingWork / (maximumY - minimumY));
-  for (let y = minimumY; y < maximumY; y++) {
-    charge?.(rowWork);
-    if (!paintsRow(target.surface, y)) continue;
-    for (let x = minimumX; x < maximumX; x++) {
-      const column = (swapped ? y : x) - across.low;
-      const row = (swapped ? x : y) - down.low;
-      const coverage = (across.coverage[column] ?? 0) * (down.coverage[row] ?? 0);
-      if (coverage <= 0) continue;
-      sampleRectangle(sampler, across, column, down, row);
-      emitPixel(target, sampler, x, y, coverage);
-    }
-  }
+  const { image, plane, channels } = sampler;
+  const byColumn = { axis: columns, spans: across, imageStride: channels, planeStride: 1 };
+  const byRow = {
+    axis: rows,
+    spans: down,
+    imageStride: image.width * channels,
+    planeStride: plane.width,
+  };
+  const covered = {
+    image,
+    plane,
+    channels,
+    across: swapped ? byRow : byColumn,
+    down: swapped ? byColumn : byRow,
+    color: inkWord(target.ink),
+  };
+  withCoveredRows(covered, (lines) => {
+    drawRows(target, lines, rowWork, charge);
+  });
 }
 
 function createSpans(
@@ -196,30 +192,7 @@ function createSpans(
   return { low, start, end, coverage, first, last, total };
 }
 
-function sampleRectangle(
-  sampler: Sampler,
-  across: Spans,
-  column: number,
-  down: Spans,
-  row: number,
-): void {
-  const { columns, rows } = sampler;
-  const left = across.start[column] ?? 0;
-  const right = across.end[column] ?? 0;
-  const top = down.start[row] ?? 0;
-  const bottom = down.end[row] ?? 0;
-  for (let j = down.first[row] ?? 0; j <= (down.last[row] ?? 0); j++) {
-    const height = Math.min(rows.edges[j + 1] ?? 0, bottom) - Math.max(rows.edges[j] ?? 0, top);
-    if (!(height > 0)) continue;
-    for (let i = across.first[column] ?? 0; i <= (across.last[column] ?? 0); i++) {
-      const width =
-        Math.min(columns.edges[i + 1] ?? 0, right) - Math.max(columns.edges[i] ?? 0, left);
-      if (width > 0) addCell(sampler, i, j, width * height);
-    }
-  }
-}
-
-function drawOblique(target: Target, sampler: Sampler, matrix: RasterMatrix): void {
+function drawOblique(target: RowTarget, sampler: Sampler, matrix: RasterMatrix): void {
   const { width, height, plane, columns, rows, charge } = sampler;
   const { minimumX, maximumX, minimumY, maximumY } = target.bounds;
   const determinant = matrix.a * matrix.d - matrix.b * matrix.c;
@@ -305,7 +278,7 @@ function addCell(sampler: Sampler, column: number, row: number, area: number): v
 }
 
 function emitPixel(
-  { surface, clip, paint, ink }: Target,
+  { surface, clip, paint, ink }: RowTarget,
   sampler: Sampler,
   x: number,
   y: number,

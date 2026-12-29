@@ -3,6 +3,7 @@
 mod area;
 mod blend;
 mod contours;
+mod covered;
 mod float;
 mod footprint;
 mod image;
@@ -17,6 +18,7 @@ mod tiny;
 
 use blend::{Ink, Target};
 use contours::Contours;
+use covered::{Across, Down, Planes};
 use footprint::{Source, Step};
 use image::Line;
 use mix::Sources;
@@ -347,6 +349,49 @@ pub extern "C" fn average(
         &Step { a, b, c, d },
         u,
         v,
+        color,
+    );
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn cover(
+    capacity: usize,
+    count: usize,
+    channels: usize,
+    color_bytes: usize,
+    coverage: usize,
+    coverage_bytes: usize,
+    starts: usize,
+    pieces: usize,
+    piece_count: usize,
+    weights: usize,
+    rows: usize,
+    row_count: usize,
+    row_weight: f32,
+    color: u32,
+) {
+    let lines = layout::image_lines(capacity, 0);
+    let planes = Planes {
+        colors: layout::surface_bytes(color_bytes),
+        coverage: layout::table(coverage, coverage_bytes),
+        channels,
+    };
+    let across = Across {
+        starts: layout::table(starts, count + 1),
+        pieces: layout::table(pieces, piece_count),
+        weights: layout::table(weights, count),
+    };
+    let down = Down {
+        pieces: layout::table(rows, row_count),
+        weight: row_weight,
+    };
+    covered::sample(
+        layout::channels_of(&mut lines.total[..count]),
+        &mut lines.weights[..count],
+        &planes,
+        &across,
+        &down,
         color,
     );
 }

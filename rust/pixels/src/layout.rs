@@ -63,6 +63,19 @@ pub fn mask(count: usize) -> &'static [f32] {
     unsafe { slice::from_raw_parts(MASK_ADDRESS as *const f32, count) }
 }
 
+pub fn channels_of(lines: &mut [v128]) -> &mut [[f32; 4]] {
+    unsafe { slice::from_raw_parts_mut(lines.as_mut_ptr().cast(), lines.len()) }
+}
+
+pub fn table<Item>(address: usize, count: usize) -> &'static [Item] {
+    let end = core::arch::wasm32::memory_size(0) * 65536;
+    assert!(address >= SURFACE_ADDRESS && address <= end);
+    assert!(count <= (end - address) / size_of::<Item>());
+    let first = address as *const Item;
+    assert!(first.is_aligned());
+    unsafe { slice::from_raw_parts(first, count) }
+}
+
 pub fn phase_marks(phases: usize) -> &'static mut [u8] {
     assert!(phases <= PHASE_BYTES);
     unsafe { slice::from_raw_parts_mut((SURFACE_ADDRESS - phases) as *mut u8, phases) }
