@@ -72,7 +72,7 @@ function feedFreeForm(
   sink: MeshSink,
 ): string | undefined {
   const stride = POSITION_VALUES + mesh.components;
-  const vertices = new Float64Array(VERTEX_SLOTS * stride);
+  const vertices = sink.reserveVertices(VERTEX_SLOTS);
   let first = -1;
   let second = -1;
   let third = -1;
@@ -101,7 +101,7 @@ function feedFreeForm(
       second = third;
     }
     third = slot;
-    sink.draw(vertices, first * stride, second * stride, third * stride);
+    sink.draw(first * stride, second * stride, third * stride);
   }
   return source.records.leftover > 0 || pending > 0 ? TRUNCATED_MESH : undefined;
 }
@@ -113,7 +113,7 @@ function feedLattice(mesh: StreamedMesh, source: VertexReader, sink: MeshSink): 
   if (rowValues > MAX_STREAMED_ROW_VALUES) {
     throw new PdfError('Las filas de la malla superan el tope de memoria');
   }
-  const vertices = new Float64Array(2 * rowValues);
+  const vertices = sink.reserveVertices(2 * verticesPerRow);
   let rows = 0;
   let column = 0;
   while (source.records.has(source.bytes)) {
@@ -124,13 +124,7 @@ function feedLattice(mesh: StreamedMesh, source: VertexReader, sink: MeshSink): 
     column = 0;
     rows++;
     if (rows < 2) continue;
-    const above = rowValues - row;
-    for (let cell = 0; cell + 1 < verticesPerRow; cell++) {
-      const corner = above + cell * stride;
-      const below = row + cell * stride;
-      sink.draw(vertices, corner, corner + stride, below);
-      sink.draw(vertices, corner + stride, below, below + stride);
-    }
+    sink.drawStrip(rowValues - row, row, verticesPerRow - 1);
   }
   const complete = rows >= 2 && column === 0 && source.records.leftover === 0;
   return complete ? undefined : TRUNCATED_MESH;

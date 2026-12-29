@@ -13,7 +13,7 @@ El ADR 0001 dejaba los bucles críticos para WebAssembly con su propio ADR. El 0
 
 - **El ejecutable se compila con `--aot`** y Bun 1.5.0.
 - **Los bucles por píxel, muestra o bit se escriben en Rust** y se compilan a WebAssembly con SIMD. Todo lo demás sigue en TypeScript: objetos del PDF, fuentes, intérprete de contenidos, límites y decisiones.
-- **Un módulo por tarea** en `rust/`: `pixels` (relleno de contornos simples, formas diminutas, imágenes y composición), `coverage` (cobertura del resto de contornos), `jpeg`, `jpx`, `inks` (tintas CMYK) y `calculator` (funciones PostScript). Ninguno usa paquetes externos ni la biblioteca estándar.
+- **Un módulo por tarea** en `rust/`: `pixels` (relleno de contornos simples, formas diminutas, imágenes y composición), `coverage` (cobertura del resto de contornos), `mesh` (triángulos y parches de los degradados de malla), `jpeg`, `jpx`, `inks` (tintas CMYK) y `calculator` (funciones PostScript). Ninguno usa paquetes externos ni la biblioteca estándar.
 - **El módulo se guarda generado**, en base64, junto a quien lo usa (`src/raster/pixel-code.ts` y similares). Se escribe con `bun scripts/generate-rust-modules.ts`. Quien no toque Rust no necesita instalarlo, y Bun compila a código máquina los módulos que encuentra en base64.
 - **La superficie de la página vive en la memoria del módulo** `pixels`, para no copiar filas. Las capas de menos de 65 536 píxeles siguen en memoria corriente.
 - **Las funciones PostScript ya no generan WebAssembly.** Un intérprete en Rust ejecuta el programa preparado por `content`. El seno y el coseno son propios, iguales en Rust y en TypeScript, así que no dependen del sistema.

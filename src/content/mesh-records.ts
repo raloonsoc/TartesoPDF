@@ -42,7 +42,9 @@ export class MeshRecords {
 }
 
 export type MeshSink = {
-  draw(vertices: Float64Array, a: number, b: number, c: number): void;
+  reserveVertices(count: number): Float64Array;
+  draw(a: number, b: number, c: number): void;
+  drawStrip(above: number, below: number, cells: number): void;
   beginPatch(corners: Float64Array): void;
 };
 

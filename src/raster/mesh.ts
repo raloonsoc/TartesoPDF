@@ -25,8 +25,8 @@ export type PixelWindow = {
 
 export const MESH_PIXEL_WORK = 4;
 const TRIANGLE_SETUP_WORK = 16;
-export const EDGE_TOLERANCE_PIXELS = 1e-7;
-export const MINIMUM_DOUBLE_AREA = 1e-12;
+const EDGE_TOLERANCE_PIXELS = 1e-7;
+const MINIMUM_DOUBLE_AREA = 1e-12;
 const PARAMETER_TOLERANCE = 1e-6;
 
 export function rasterizeTriangles(
@@ -109,7 +109,7 @@ function parameterAt(
   );
 }
 
-export function isHidden(parameters: Float32Array, pixel: number, u: number, v: number): boolean {
+function isHidden(parameters: Float32Array, pixel: number, u: number, v: number): boolean {
   const above = v - (parameters[2 * pixel + 1] ?? 0);
   if (above < -PARAMETER_TOLERANCE) return true;
   return above <= PARAMETER_TOLERANCE && u <= (parameters[2 * pixel] ?? 0);
