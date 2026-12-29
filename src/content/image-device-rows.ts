@@ -4,7 +4,12 @@ import type { ComponentRows } from './image-component-rows.ts';
 import type { ImageMaskSet } from './image-mask.ts';
 
 const MAX_COMPONENT_VALUE = 255;
-const HALF_SCALE = 128;
+const HALF_PAIR = 0x0080_0080;
+const PAIR_MASK = 0x00ff_00ff;
+const GREEN_SHIFT = 8;
+const BLUE_SHIFT = 16;
+const ALPHA_SHIFT = 24;
+const OPAQUE_WORD = 0xff << ALPHA_SHIFT;
 const SCALE_BITS = 8;
 const CHANNELS = 3;
 const RGBA_CHANNELS = 4;
@@ -145,26 +150,34 @@ export function createMaskedRows(
   };
 }
 
-function premultiplyRow(
+export function premultiplyRow(
   colors: Uint8Array,
   alphaRow: Uint8Array,
-  output: Uint8Array,
+  output: Uint8Array<ArrayBuffer>,
   width: number,
 ): void {
+  const words = new Int32Array(output.buffer, output.byteOffset, width);
   for (let x = 0; x < width; x++) {
     const alpha = alphaRow[x] ?? 0;
+    if (alpha === 0) {
+      words[x] = 0;
+      continue;
+    }
     const source = x * CHANNELS;
-    const destination = x * RGBA_CHANNELS;
-    output[destination] = scaledByte((colors[source] ?? 0) * alpha);
-    output[destination + 1] = scaledByte((colors[source + 1] ?? 0) * alpha);
-    output[destination + 2] = scaledByte((colors[source + 2] ?? 0) * alpha);
-    output[destination + 3] = alpha;
+    const redBlue = (colors[source] ?? 0) | ((colors[source + 2] ?? 0) << BLUE_SHIFT);
+    const green = colors[source + 1] ?? 0;
+    words[x] =
+      alpha === MAX_COMPONENT_VALUE
+        ? redBlue | (green << GREEN_SHIFT) | OPAQUE_WORD
+        : scaledPair(redBlue, alpha) |
+          (scaledPair(green, alpha) << GREEN_SHIFT) |
+          (alpha << ALPHA_SHIFT);
   }
 }
 
-function scaledByte(product: number): number {
-  const rounded = product + HALF_SCALE;
-  return (rounded + (rounded >> SCALE_BITS)) >> SCALE_BITS;
+function scaledPair(pair: number, alpha: number): number {
+  const rounded = Math.imul(pair, alpha) + HALF_PAIR;
+  return ((rounded + ((rounded >>> SCALE_BITS) & PAIR_MASK)) >>> SCALE_BITS) & PAIR_MASK;
 }
 
 function normalizedComponent(
