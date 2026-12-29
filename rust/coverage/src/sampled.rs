@@ -14,6 +14,7 @@ pub struct SampledRow {
     pub event_y: Table<f64>,
     pub event_count: usize,
     pub top: f64,
+    pub outside: i32,
 }
 
 impl SampledRow {
@@ -69,7 +70,7 @@ impl SampledRow {
         }
         charge(count as i32);
         bands.sort_ordered(count);
-        bands.each_side(count, |index, sign| {
+        bands.each_side(count, self.outside, |index, sign| {
             let x = bands.cells.clamp(bands.keys.get(index));
             let from = End { t: start, x };
             let to = End {

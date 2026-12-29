@@ -1,6 +1,7 @@
 use crate::band::{Bands, MAX_CROSSINGS};
 use crate::cells::{BLOCK_CELLS, Cells};
 use crate::edges::Edges;
+use crate::groups::Ranges;
 use crate::rows::{Events, RowTables};
 use crate::table::Table;
 
@@ -82,7 +83,11 @@ impl Layout {
             end_row: shelf.table(edges),
             position: shelf.table(edges),
             alive: shelf.table(active),
-            in_row: shelf.table(active),
+            ranges: Ranges {
+                low: shelf.table(active),
+                high: shelf.table(active),
+                edge: shelf.table(active),
+            },
             events: Events {
                 y: shelf.table(events),
                 edge: shelf.table(events),

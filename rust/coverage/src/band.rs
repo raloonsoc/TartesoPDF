@@ -32,8 +32,8 @@ struct Side {
 
 impl Bands {
     #[inline(never)]
-    pub fn add(&self, active: usize, band: Band, row: f64) {
-        if active == 2 && self.add_pair(band, row) {
+    pub fn add(&self, active: usize, band: Band, row: f64, outside: i32) {
+        if active == 2 && self.add_pair(band, row, outside) {
             return;
         }
         for index in 0..active {
@@ -47,18 +47,18 @@ impl Bands {
         for index in 0..splits {
             let bottom = self.splits.get(index);
             if bottom > top {
-                self.add_uncrossed(active, Band { top, bottom }, row);
+                self.add_uncrossed(active, Band { top, bottom }, row, outside);
                 top = bottom;
             }
         }
         if band.bottom > top {
             let bottom = band.bottom;
-            self.add_uncrossed(active, Band { top, bottom }, row);
+            self.add_uncrossed(active, Band { top, bottom }, row, outside);
         }
     }
 
     #[inline(always)]
-    fn add_pair(&self, band: Band, row: f64) -> bool {
+    fn add_pair(&self, band: Band, row: f64, outside: i32) -> bool {
         let edges = [self.active.get(0) as usize, self.active.get(1) as usize];
         let sides = edges.map(|edge| Side {
             top: self.edges.x_at(edge, band.top),
@@ -73,12 +73,26 @@ impl Bands {
         } else {
             return false;
         };
-        let direction = |edge| self.edges.direction.get(edge);
-        self.contribute(sides[first], band, row, 1.0);
-        if self.even_odd || direction(edges[0]) + direction(edges[1]) == 0 {
-            self.contribute(sides[1 - first], band, row, -1.0);
+        let mut winding = outside;
+        for index in [first, 1 - first] {
+            let before = winding;
+            let direction = self.edges.direction.get(edges[index]);
+            winding = self.wound(winding, i32::from(direction));
+            if (before == 0) != (winding == 0) {
+                let sign = if before == 0 { 1.0 } else { -1.0 };
+                self.contribute(sides[index], band, row, sign);
+            }
         }
         true
+    }
+
+    #[inline(always)]
+    pub fn wound(&self, winding: i32, turns: i32) -> i32 {
+        if self.even_odd {
+            (winding + turns) & 1
+        } else {
+            winding + turns
+        }
     }
 
     #[inline(always)]
@@ -104,7 +118,7 @@ impl Bands {
     }
 
     #[inline(always)]
-    fn add_uncrossed(&self, active: usize, band: Band, row: f64) {
+    fn add_uncrossed(&self, active: usize, band: Band, row: f64, outside: i32) {
         let center = (band.top + band.bottom) / 2.0;
         for index in 0..active {
             let edge = self.active.get(index);
@@ -112,7 +126,7 @@ impl Bands {
             self.keys.set(index, self.edges.x_at(edge as usize, center));
         }
         self.sort_ordered(active);
-        self.each_side(active, |index, sign| {
+        self.each_side(active, outside, |index, sign| {
             let edge = self.ordered.get(index) as usize;
             let side = Side {
                 top: self.edges.x_at(edge, band.top),
@@ -132,16 +146,12 @@ impl Bands {
     }
 
     #[inline(always)]
-    pub fn each_side(&self, count: usize, mut apply: impl FnMut(usize, f64)) {
-        let mut winding = 0;
+    pub fn each_side(&self, count: usize, outside: i32, mut apply: impl FnMut(usize, f64)) {
+        let mut winding = outside;
         for index in 0..count {
             let edge = self.ordered.get(index) as usize;
             let before = winding;
-            winding = if self.even_odd {
-                1 - winding
-            } else {
-                winding + i32::from(self.edges.direction.get(edge))
-            };
+            winding = self.wound(winding, i32::from(self.edges.direction.get(edge)));
             if (before == 0) != (winding == 0) {
                 apply(index, if before == 0 { 1.0 } else { -1.0 });
             }

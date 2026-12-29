@@ -2,6 +2,7 @@ use crate::band::{Band, Bands, MAX_CROSSINGS};
 use crate::charge;
 use crate::edges::Bounds;
 use crate::float::at_most;
+use crate::groups::Ranges;
 use crate::sampled::SampledRow;
 use crate::sort::{Sortable, sort};
 use crate::stripes::Stripes;
@@ -10,6 +11,8 @@ use crate::table::Table;
 const ROW_EDGE_WORK: usize = 16;
 const MAX_ROW_WORK: usize = 4096;
 const MAX_EXACT_EDGES: usize = 64;
+const MAX_CROSSING_WORK: usize = MAX_ROW_WORK * MAX_EXACT_EDGES;
+const PAIR: usize = 2;
 const NO_EDGE: u32 = u32::MAX;
 const EMPTY_BYTE: u8 = 0xff;
 pub const NO_ROW: i32 = -1;
@@ -45,7 +48,7 @@ pub struct RowTables {
     pub end_row: Table<i32>,
     pub position: Table<u32>,
     pub alive: Table<u32>,
-    pub in_row: Table<u32>,
+    pub ranges: Ranges,
     pub events: Events,
 }
 
@@ -58,11 +61,28 @@ pub struct Rows {
     pub alive: usize,
 }
 
-struct Row {
-    top: f64,
-    edges: usize,
-    active: usize,
-    events: usize,
+pub struct Row {
+    pub top: f64,
+    pub first: usize,
+    pub end: usize,
+    pub active: usize,
+    pub events: usize,
+    pub outside: i32,
+    spare_work: usize,
+}
+
+impl Row {
+    pub fn new(top: f64) -> Self {
+        Self {
+            top,
+            first: 0,
+            end: 0,
+            active: 0,
+            events: 0,
+            outside: 0,
+            spare_work: MAX_CROSSING_WORK,
+        }
+    }
 }
 
 impl Rows {
@@ -104,13 +124,17 @@ impl Rows {
             self.row += 1;
             self.enter(row);
             let edges = self.collect(f64::from(row));
+            let paints = self.stripes.paints(row);
+            if paints && edges > PAIR {
+                self.order_edges(f64::from(row), edges);
+            }
             self.retire(row);
             if edges == 0 {
                 continue;
             }
             let columns = self.bounds.max_column - self.bounds.min_column;
             charge((edges * ROW_EDGE_WORK) as i32 + columns);
-            if self.stripes.paints(row) {
+            if paints {
                 self.paint(f64::from(row), edges);
                 return row;
             }
@@ -137,7 +161,7 @@ impl Rows {
         for index in 0..self.alive {
             let edge = self.tables.alive.get(index);
             if edges.touches(edge as usize, top, top + 1.0, width) {
-                self.tables.in_row.set(count, edge);
+                self.tables.ranges.edge.set(count, edge);
                 count += 1;
             }
         }
@@ -159,38 +183,48 @@ impl Rows {
 
     #[inline(always)]
     fn paint(&self, top: f64, edges: usize) {
-        let mut row = Row {
-            top,
-            edges,
-            active: 0,
-            events: 0,
-        };
-        self.list_events(&mut row);
         self.bands
             .cells
             .clear(self.bounds.min_column, self.bounds.max_column);
+        if edges > PAIR {
+            self.paint_groups(top, edges);
+            return;
+        }
+        let mut row = Row::new(top);
+        row.end = edges;
+        self.list_events(&mut row);
+        self.paint_group(&mut row);
+    }
+
+    #[inline(always)]
+    pub fn paint_group(&self, row: &mut Row) {
+        let edges = row.end - row.first;
         if edges <= MAX_EXACT_EDGES {
-            sort(&self.tables.events, row.events);
-            if edges * self.count_bands(&row) <= MAX_ROW_WORK {
+            let work = edges * self.count_bands(row);
+            if work <= MAX_ROW_WORK && work * edges <= row.spare_work {
+                row.spare_work -= work * edges;
                 self.sweep(row);
                 return;
             }
         }
         let sampled = SampledRow {
-            edges: self.tables.in_row,
+            edges: self.tables.ranges.edge.part(row.first, row.end),
             edge_count: edges,
             event_y: self.tables.events.y,
             event_count: row.events,
-            top,
+            top: row.top,
+            outside: row.outside,
         };
         sampled.add(&self.bands);
     }
 
     #[inline(always)]
-    fn list_events(&self, row: &mut Row) {
+    pub fn list_events(&self, row: &mut Row) {
         let below = row.top + 1.0;
-        for index in 0..row.edges {
-            let edge = self.tables.in_row.get(index);
+        row.active = 0;
+        row.events = 0;
+        for index in row.first..row.end {
+            let edge = self.tables.ranges.edge.get(index);
             let y0 = self.bands.edges.y0.get(edge as usize);
             let y1 = self.bands.edges.y1.get(edge as usize);
             if y0 <= row.top {
@@ -202,6 +236,7 @@ impl Rows {
                 self.add_event(row, y1, edge, false);
             }
         }
+        sort(&self.tables.events, row.events);
     }
 
     #[inline(always)]
@@ -222,7 +257,7 @@ impl Rows {
     }
 
     #[inline(always)]
-    fn sweep(&self, mut row: Row) {
+    fn sweep(&self, row: &mut Row) {
         let events = &self.tables.events;
         let below = row.top + 1.0;
         let mut top = row.top;
@@ -233,15 +268,16 @@ impl Rows {
                 bottom = at_most(events.y.get(event), below);
             }
             if bottom > top && row.active > 0 {
-                self.bands.add(row.active, Band { top, bottom }, row.top);
+                self.bands
+                    .add(row.active, Band { top, bottom }, row.top, row.outside);
             }
             top = bottom;
             while event < row.events && events.y.get(event) <= top {
                 let edge = events.edge.get(event);
                 if events.starts.get(event) == 1 {
-                    self.activate(&mut row, edge);
+                    self.activate(row, edge);
                 } else {
-                    self.deactivate(&mut row, edge);
+                    self.deactivate(row, edge);
                 }
                 event += 1;
             }

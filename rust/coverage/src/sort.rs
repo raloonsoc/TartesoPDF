@@ -1,6 +1,7 @@
 use crate::table::Table;
 
 const MAX_INSERTED: usize = 32;
+const MAX_SWAPS_PER_ITEM: usize = 8;
 
 pub trait Sortable {
     fn key(&self, index: usize) -> f64;
@@ -44,6 +45,23 @@ pub fn sort(items: &impl Sortable, count: usize) {
         insert_in_order(items, count);
     } else {
         heap_sort(items, count);
+    }
+}
+
+#[inline(never)]
+pub fn sort_nearly_ordered(items: &impl Sortable, count: usize) {
+    let mut swaps = count * MAX_SWAPS_PER_ITEM;
+    for index in 1..count {
+        let mut place = index;
+        while place > 0 && items.key(place - 1) > items.key(place) {
+            if swaps == 0 {
+                heap_sort(items, count);
+                return;
+            }
+            items.swap(place - 1, place);
+            place -= 1;
+            swaps -= 1;
+        }
     }
 }
 

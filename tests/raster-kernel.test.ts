@@ -229,3 +229,61 @@ test('una superficie sin nada que rellenar no compila ningún módulo', async ()
   const child = Bun.spawn([process.execPath, '-e', script], { stdout: 'pipe', stderr: 'inherit' });
   expect(await new Response(child.stdout).text()).toBe('0 1');
 });
+
+function box(left: number, top: number, right: number, bottom: number): Point[] {
+  return [
+    [left, top],
+    [right, top],
+    [right, bottom],
+    [left, bottom],
+  ];
+}
+
+function boxShare(left: number, top: number, right: number, bottom: number, cell: number): number {
+  const x = cell % WIDTH;
+  const y = Math.floor(cell / WIDTH);
+  const across = Math.max(0, Math.min(right, x + 1) - Math.max(left, x));
+  return across * Math.max(0, Math.min(bottom, y + 1) - Math.max(top, y));
+}
+
+test.each([false, true])(
+  'los huecos separados de una misma figura no se tapan (par-impar: %p)',
+  (evenOdd) => {
+    const frame = [0.3, 0.4, 15.6, 11.7] as const;
+    const holes = [0, 1, 2, 3, 4].map(
+      (index) => [1.2 + index * 3, 1.3 + index, 2.7 + index * 3, 6.6 + index] as const,
+    );
+    const inner = holes.map(([left, top, right, bottom]) =>
+      box(left, top, right, bottom).reverse(),
+    );
+
+    const coverage = coverageOf(edgesOf([box(...frame), ...inner]), evenOdd);
+
+    for (const [cell, value] of coverage.entries()) {
+      const expected = holes.reduce(
+        (left, hole) => left - boxShare(...hole, cell),
+        boxShare(...frame, cell),
+      );
+      expect(value).toBeCloseTo(expected, 9);
+    }
+  },
+);
+
+test('una fila con muchas figuras sueltas se mide sin muestrear', () => {
+  const step = WIDTH / 60;
+  const slivers = Array.from({ length: 60 }, (_, index): Point[] => [
+    [index * step, 0.1],
+    [index * step + step * 0.9, 0.35],
+    [index * step + step * 0.2, 0.93],
+  ]);
+
+  const together = coverageOf(edgesOf(slivers), false);
+
+  const apart = new Float64Array(WIDTH * HEIGHT);
+  for (const sliver of slivers) {
+    for (const [cell, value] of coverageOf(edgesOf([sliver]), false).entries()) {
+      apart[cell] = (apart[cell] ?? 0) + value;
+    }
+  }
+  expect(largestDifference(together, apart)).toBeLessThan(1e-9);
+});

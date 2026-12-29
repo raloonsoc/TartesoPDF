@@ -4,6 +4,7 @@ mod band;
 mod cells;
 mod edges;
 mod float;
+mod groups;
 mod layout;
 mod rows;
 mod sampled;

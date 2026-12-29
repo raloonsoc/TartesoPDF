@@ -40,6 +40,14 @@ impl<Item: Copy> Table<Item> {
         self.set(second, item);
     }
 
+    pub fn part(self, start: usize, end: usize) -> Self {
+        assert!(start <= end && end <= self.length);
+        Self {
+            first: self.first.wrapping_add(start),
+            length: end - start,
+        }
+    }
+
     pub fn address(self) -> usize {
         self.first as usize
     }
