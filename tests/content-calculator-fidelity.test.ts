@@ -8,7 +8,8 @@ import { parseCalculatorProgram } from '../src/content/calculator-program.ts';
 import { differences, generate } from './calculator-differential.ts';
 import { openPage, stream } from './page-fixtures.ts';
 
-const PROGRAMS = 4000;
+const LOTS = 8;
+const PROGRAMS_PER_LOT = 500;
 const UNIT = [0, 1];
 const encode = (source: string) => new TextEncoder().encode(source);
 
@@ -74,23 +75,29 @@ describe('la función compilada no da por cierto lo que no está demostrado', ()
 });
 
 describe('programas generados con una semilla fija', () => {
-  test('dan bit a bit lo mismo que el intérprete, por lotes', () => {
-    const found: string[] = [];
-    let compiled = 0;
-    for (let seed = 1; seed <= PROGRAMS; seed++) {
-      const { source, domain, outputCount, batch } = generate(seed);
-      try {
-        for (const difference of differences(source, domain, outputCount, batch)) {
-          found.push(`semilla ${seed}: ${source} en [${domain}] ${difference}`);
+  const lots = Array.from({ length: LOTS }, (_, lot) => lot * PROGRAMS_PER_LOT);
+
+  test.each(lots)(
+    'dan bit a bit lo mismo que el intérprete tras la semilla %d',
+    (base) => {
+      const found: string[] = [];
+      let compiled = 0;
+      for (let seed = base + 1; seed <= base + PROGRAMS_PER_LOT; seed++) {
+        const { source, domain, outputCount, batch } = generate(seed);
+        try {
+          for (const difference of differences(source, domain, outputCount, batch)) {
+            found.push(`semilla ${seed}: ${source} en [${domain}] ${difference}`);
+          }
+          compiled += 1;
+        } catch (error) {
+          if (!(error instanceof UncompilableError)) throw error;
         }
-        compiled += 1;
-      } catch (error) {
-        if (!(error instanceof UncompilableError)) throw error;
       }
-    }
-    expect(found.slice(0, 5)).toEqual([]);
-    expect(compiled).toBeGreaterThan(PROGRAMS / 2);
-  }, 60_000);
+      expect(found.slice(0, 5)).toEqual([]);
+      expect(compiled).toBeGreaterThan(PROGRAMS_PER_LOT / 2);
+    },
+    60_000,
+  );
 });
 
 describe('el plazo de la página y la función compilada', () => {

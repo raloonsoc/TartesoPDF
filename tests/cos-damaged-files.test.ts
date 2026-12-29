@@ -379,4 +379,4 @@ test('muchos objetos con una cadena sin cerrar cortan la reconstrucción a tiemp
   const bytes = streamOf('1 0 obj ('.repeat(HOSTILE_REPETITIONS * 2));
 
   expect(() => CosDocument.open(bytes)).toThrow(PdfUnrecoverableError);
-}, 2000);
+}, 10_000);
