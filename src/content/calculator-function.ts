@@ -1,5 +1,6 @@
 import type { CosDocument } from '../cos/document.ts';
 import type { PdfStream } from '../cos/objects.ts';
+import { calculatorSteepness } from './calculator-steepness.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { UncompilableError } from './calculator-graph.ts';
 import {
@@ -91,6 +92,7 @@ export function compileCalculatorFunction(
     evaluateBatch(inputs, outputs, count) {
       evaluator(count)(inputs, outputs, count);
     },
+    steepness: () => calculatorSteepness(program, domain, outputCount),
   };
 }
 

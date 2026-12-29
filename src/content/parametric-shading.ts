@@ -4,11 +4,12 @@ import { PdfError } from '../cos/pdf-error.ts';
 import { CHANNEL_MAX, toChannel, writeRgb } from './color-space.ts';
 import { IDENTITY, invert, type Matrix } from './matrix.ts';
 import { compileFunction } from './pdf-function.ts';
-import type { ParametricShading, ShadingHeader } from './shading.ts';
+import type { ParametricShading, ShadingHeader, ShadingRamp } from './shading.ts';
 import { readFixedNumbers } from './shading-entries.ts';
 import { readShadingRow } from './shading-ramp.ts';
 import { backgroundSample, outsideShadingBBox } from './shading-sample.ts';
 
+const UNMEASURED: ShadingRamp = { kind: 'unmeasured' };
 const SINGLE_WORD = new Int32Array(1);
 
 export function resolveParametricShading(
@@ -50,7 +51,7 @@ export function resolveParametricShading(
       extend: [false, false],
       inputs: new Float64Array(2),
       outputs: new Float64Array(componentCount),
-      ramp: undefined,
+      ramp: UNMEASURED,
     };
   }
 
@@ -75,7 +76,7 @@ export function resolveParametricShading(
       extend,
       inputs: new Float64Array(1),
       outputs: new Float64Array(componentCount),
-      ramp: undefined,
+      ramp: UNMEASURED,
     };
   }
   const coords = readCoords(document, dictionary, 6);
@@ -99,7 +100,7 @@ export function resolveParametricShading(
     extend,
     inputs: new Float64Array(1),
     outputs: new Float64Array(componentCount),
-    ramp: undefined,
+    ramp: UNMEASURED,
   };
 }
 

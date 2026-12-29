@@ -20,6 +20,10 @@ export type ShadingHeader = {
   readonly bbox: FormBBox | undefined;
 };
 
+export type ShadingRamp =
+  | { readonly kind: 'unmeasured' | 'exact' }
+  | { readonly kind: 'table'; readonly colors: Int32Array };
+
 export type ParametricShading = ShadingHeader & {
   readonly kind: 'function' | 'axial' | 'radial';
   readonly function: CompiledFunction;
@@ -30,7 +34,7 @@ export type ParametricShading = ShadingHeader & {
   readonly extend: readonly [boolean, boolean];
   readonly inputs: Float64Array;
   readonly outputs: Float64Array;
-  ramp: Int32Array | undefined;
+  ramp: ShadingRamp;
 };
 
 export type MeshShading = ShadingHeader & {

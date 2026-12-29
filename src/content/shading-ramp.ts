@@ -1,8 +1,10 @@
 import { CHANNEL_MAX, toChannel, writeRgb } from './color-space.ts';
-import type { ParametricShading } from './shading.ts';
+import { colorGain } from './function-steepness.ts';
+import type { ParametricShading, ShadingRamp } from './shading.ts';
 import { outsideShadingBBox } from './shading-sample.ts';
 
-const LAST_STEP = 1 << 14;
+const MIN_TABLE_STEPS = 1 << 14;
+const MAX_TABLE_STEPS = 1 << 18;
 const BACKGROUND = -1;
 const EMPTY = -2;
 const OPAQUE = CHANNEL_MAX << 24;
@@ -15,7 +17,21 @@ export type ShadingLine = {
   readonly stepY: number;
 };
 
-let positions = new Int32Array(0);
+const EXACT: ShadingRamp = { kind: 'exact' };
+
+let positions = new Float64Array(0);
+
+function createRamp(shading: ParametricShading): ShadingRamp {
+  const [low = 0, high = 1] = shading.domain;
+  const steepness = shading.function.steepness?.();
+  const gain = colorGain(shading.colorSpace);
+  if (steepness === undefined || gain === undefined) return EXACT;
+  const steepest = steepness * gain * Math.abs(high - low);
+  const needed = steepest * CHANNEL_MAX;
+  if (!(needed <= MAX_TABLE_STEPS)) return EXACT;
+  const steps = needed <= MIN_TABLE_STEPS ? MIN_TABLE_STEPS : 2 ** Math.ceil(Math.log2(needed));
+  return { kind: 'table', colors: new Int32Array(steps + 1) };
+}
 
 export function readShadingRow(
   shading: ParametricShading,
@@ -28,25 +44,25 @@ export function readShadingRow(
     words.fill(0);
     return;
   }
-  if (positions.length < count) positions = new Int32Array(count);
+  if (positions.length < count) positions = new Float64Array(count);
   if (shading.kind === 'axial') locateAxialRow(shading, line, positions, count);
   else locateRadialRow(shading, line, positions, count);
   if (shading.bbox !== undefined) clearOutsideBBox(shading, line, positions, count);
-  shading.ramp ??= new Int32Array(LAST_STEP + 1);
+  if (shading.ramp.kind === 'unmeasured') shading.ramp = createRamp(shading);
   const { ramp } = shading;
-  fillMissingColors(shading, ramp, positions, count);
+  if (ramp.kind === 'table') writeRampColors(shading, ramp.colors, positions, words);
+  else writeExactColors(shading, positions, words);
   const background = allowBackground ? backgroundWord(shading) : 0;
   for (let index = 0; index < count; index++) {
     const position = positions[index] ?? EMPTY;
-    if (position >= 0) words[index] = ramp[position] ?? 0;
-    else words[index] = position === BACKGROUND ? background : 0;
+    if (position < 0) words[index] = position === BACKGROUND ? background : 0;
   }
 }
 
 function locateAxialRow(
   shading: ParametricShading,
   line: ShadingLine,
-  output: Int32Array,
+  output: Float64Array,
   count: number,
 ): void {
   const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = shading.coords;
@@ -58,18 +74,18 @@ function locateAxialRow(
     return;
   }
   const before = shading.extend[0] ? 0 : BACKGROUND;
-  const after = shading.extend[1] ? LAST_STEP : BACKGROUND;
+  const after = shading.extend[1] ? 1 : BACKGROUND;
   const start = (dx * (line.x - x0) + dy * (line.y - y0)) / lengthSquared;
   const step = (dx * line.stepX + dy * line.stepY) / lengthSquared;
   for (let index = 0; index < count; index++) {
-    output[index] = stepAt(start + index * step, before, after);
+    output[index] = ratioAt(start + index * step, before, after);
   }
 }
 
 function locateRadialRow(
   shading: ParametricShading,
   line: ShadingLine,
-  output: Int32Array,
+  output: Float64Array,
   count: number,
 ): void {
   const [x0 = 0, y0 = 0, r0 = 0, x1 = 0, y1 = 0, r1 = 0] = shading.coords;
@@ -82,14 +98,14 @@ function locateRadialRow(
     return;
   }
   const before = shading.extend[0] ? 0 : BACKGROUND;
-  const after = shading.extend[1] ? LAST_STEP : BACKGROUND;
+  const after = shading.extend[1] ? 1 : BACKGROUND;
   const startX = line.x - x0;
   const startY = line.y - y0;
   if (centers === 0) {
     for (let index = 0; index < count; index++) {
       const qx = startX + index * line.stepX;
       const qy = startY + index * line.stepY;
-      output[index] = stepAt((Math.sqrt(qx * qx + qy * qy) - r0) / dr, before, after);
+      output[index] = ratioAt((Math.sqrt(qx * qx + qy * qy) - r0) / dr, before, after);
     }
     return;
   }
@@ -123,20 +139,20 @@ function locateRadialRow(
       const paints = r0 + largest * dr >= 0 && largest >= lowest && largest <= highest;
       circle = paints ? largest : Math.min(first, second);
     }
-    output[index] = r0 + circle * dr < 0 ? BACKGROUND : stepAt(circle, before, after);
+    output[index] = r0 + circle * dr < 0 ? BACKGROUND : ratioAt(circle, before, after);
   }
 }
 
-function stepAt(ratio: number, before: number, after: number): number {
+function ratioAt(ratio: number, before: number, after: number): number {
   if (ratio < 0) return before;
   if (ratio > 1) return after;
-  return (ratio * LAST_STEP + 0.5) | 0;
+  return ratio;
 }
 
 function clearOutsideBBox(
   { bbox }: ParametricShading,
   line: ShadingLine,
-  output: Int32Array,
+  output: Float64Array,
   count: number,
 ): void {
   for (let index = 0; index < count; index++) {
@@ -155,40 +171,106 @@ function packColor(red: number, green: number, blue: number): number {
   return OPAQUE | (blue << 16) | (green << 8) | red;
 }
 
-function fillMissingColors(
+function writeExactColors(
+  shading: ParametricShading,
+  ratios: Float64Array,
+  words: Int32Array,
+): void {
+  const count = words.length;
+  const inputs = new Float64Array(count);
+  let pending = 0;
+  let previous = EMPTY;
+  for (let index = 0; index < count; index++) {
+    const ratio = ratios[index] ?? EMPTY;
+    if (ratio >= 0 && ratio !== previous) inputs[pending++] = ratio;
+    previous = ratio;
+  }
+  if (pending === 0) return;
+  const colors = new Int32Array(pending);
+  evaluateColors(shading, inputs, colors);
+  let color = -1;
+  previous = EMPTY;
+  for (let index = 0; index < count; index++) {
+    const ratio = ratios[index] ?? EMPTY;
+    if (ratio >= 0) {
+      if (ratio !== previous) color += 1;
+      words[index] = colors[color] ?? 0;
+    }
+    previous = ratio;
+  }
+}
+
+function writeRampColors(
   shading: ParametricShading,
   ramp: Int32Array,
-  steps: Int32Array,
-  count: number,
+  ratios: Float64Array,
+  words: Int32Array,
 ): void {
+  const count = words.length;
+  const last = ramp.length - 1;
   let missing = 0;
   let previous = EMPTY;
   for (let index = 0; index < count; index++) {
-    const step = steps[index] ?? EMPTY;
+    const step = stepOf(ratios[index] ?? EMPTY, last);
     if (step === previous) continue;
     previous = step;
     if (step >= 0 && ramp[step] === 0) missing++;
   }
-  if (missing === 0) return;
-  const { function: fn, rgb, outputs } = shading;
+  if (missing > 0) fillMissingColors(shading, ramp, ratios, count, missing);
+  for (let index = 0; index < count; index++) {
+    const step = stepOf(ratios[index] ?? EMPTY, last);
+    if (step >= 0) words[index] = ramp[step] ?? 0;
+  }
+}
+
+function stepOf(ratio: number, last: number): number {
+  return ratio < 0 ? EMPTY : (ratio * last + 0.5) | 0;
+}
+
+function fillMissingColors(
+  shading: ParametricShading,
+  ramp: Int32Array,
+  ratios: Float64Array,
+  count: number,
+  missing: number,
+): void {
+  const last = ramp.length - 1;
   const pending = new Int32Array(missing);
   const inputs = new Float64Array(missing);
-  const [low = 0, high = 1] = shading.domain;
   let next = 0;
-  previous = EMPTY;
+  let previous = EMPTY;
   for (let index = 0; index < count; index++) {
-    const step = steps[index] ?? EMPTY;
+    const step = stepOf(ratios[index] ?? EMPTY, last);
     if (step === previous) continue;
     previous = step;
     if (step < 0 || ramp[step] !== 0) continue;
     pending[next] = step;
-    inputs[next] = low + ((high - low) * step) / LAST_STEP;
+    inputs[next] = step / last;
     next++;
   }
-  const size = outputs.length;
-  const batch = fn.evaluateBatch === undefined ? undefined : new Float64Array(missing * size);
-  if (batch !== undefined) fn.evaluateBatch?.(inputs, batch, missing);
+  const colors = new Int32Array(missing);
+  evaluateColors(shading, inputs, colors);
   for (let index = 0; index < missing; index++) {
+    ramp[pending[index] ?? 0] = colors[index] ?? 0;
+  }
+}
+
+function evaluateColors(
+  shading: ParametricShading,
+  ratios: Float64Array,
+  colors: Int32Array,
+): void {
+  const { function: fn, rgb, outputs } = shading;
+  const [low = 0, high = 1] = shading.domain;
+  const count = colors.length;
+  const inputs = new Float64Array(count);
+  for (let index = 0; index < count; index++) {
+    inputs[index] = low + (high - low) * (ratios[index] ?? 0);
+  }
+  const size = outputs.length;
+  const batch = fn.evaluateBatch === undefined ? undefined : new Float64Array(count * size);
+  if (batch !== undefined) fn.evaluateBatch?.(inputs, batch, count);
+  for (let index = 0; index < count; index++) {
     if (batch === undefined) {
       shading.inputs[0] = inputs[index] ?? 0;
       fn.evaluate(shading.inputs, outputs, 0);
@@ -196,7 +278,7 @@ function fillMissingColors(
       outputs.set(batch.subarray(index * size, (index + 1) * size));
     }
     writeRgb(shading.colorSpace, outputs, rgb);
-    ramp[pending[index] ?? 0] = packColor(
+    colors[index] = packColor(
       toChannel(rgb[0] ?? 0),
       toChannel(rgb[1] ?? 0),
       toChannel(rgb[2] ?? 0),

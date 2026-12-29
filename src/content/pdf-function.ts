@@ -2,6 +2,7 @@
 import type { PdfDictionary, PdfObject } from '../cos/objects.ts';
 import { PdfError } from '../cos/pdf-error.ts';
 import { compileCalculatorFunction } from './calculator-function.ts';
+import { arraySteepness, exponentialSteepness, stitchedSteepness } from './function-steepness.ts';
 import {
   MAX_FUNCTION_OUTPUTS,
   type CompileBudget,
@@ -21,6 +22,7 @@ export type CompiledFunction = {
   readonly outputCount: number;
   readonly evaluate: (inputs: Float64Array, outputs: Float64Array, outputOffset: number) => void;
   readonly evaluateBatch?: (inputs: Float64Array, outputs: Float64Array, count: number) => void;
+  readonly steepness?: () => number | undefined;
 };
 
 type CompiledNode = {
@@ -155,6 +157,7 @@ function compileFunctionArray(
         if (child !== undefined) child.evaluate(inputs, outputs, outputOffset + index);
       }
     },
+    steepness: () => arraySteepness(children),
   };
 }
 
@@ -201,6 +204,7 @@ function compileExponentialFunction(
       }
       if (range !== undefined) clampRange(outputs, outputOffset, componentCount, range);
     },
+    steepness: () => exponentialSteepness(c0, c1, exponent, domain),
   };
 }
 
@@ -261,6 +265,7 @@ function compileStitchingFunction(
       if (child !== undefined) child.evaluate(input, outputs, outputOffset);
       if (range !== undefined) clampRange(outputs, outputOffset, outputCount, range);
     },
+    steepness: () => stitchedSteepness(children, bounds, encode, domain),
   };
 }
 
