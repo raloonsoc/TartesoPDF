@@ -13,6 +13,8 @@ const MAX_NUMBER_LENGTH = 64;
 const MAX_RUN_OPERANDS = 6;
 const DECIMAL_BASE = 10;
 const PLUS = 0x2b;
+const NO_POINT = -1;
+const MAX_SMALL = 1e8;
 const MINUS = 0x2d;
 const DOT = 0x2e;
 const ZERO = 0x30;
@@ -36,10 +38,13 @@ export type PathRun = {
   operators: number;
 };
 
-const WHITESPACE = new Uint8Array(256);
-for (let byte = 0; byte < WHITESPACE.length; byte += 1) {
-  if (isWhitespace(byte)) WHITESPACE[byte] = 1;
-}
+const OTHER = 0;
+const SEPARATOR = 1;
+const NUMBER_START = 2;
+const BYTE_KINDS = Uint8Array.from({ length: 256 }, (_, byte) => {
+  if (isWhitespace(byte)) return SEPARATOR;
+  return isNumberStart(byte) ? NUMBER_START : OTHER;
+});
 const POWERS = Float64Array.from(
   { length: MAX_NUMBER_LENGTH },
   (_, index) => DECIMAL_BASE ** index,
@@ -56,18 +61,20 @@ export function readPathRun(
   run: PathRun,
 ): void {
   const limit = Math.min(maxOperators, MAX_RUN_OPERATORS);
+  const { length } = bytes;
   let position = start;
   let count = 0;
+  let operators = 0;
   run.end = start;
   run.operators = 0;
-  while (run.operators < limit) {
-    if (position >= bytes.length) return;
+  while (operators < limit && position < length) {
     const byte = bytes[position] ?? 0;
-    if (WHITESPACE[byte] === 1) {
+    const kind = BYTE_KINDS[byte] ?? OTHER;
+    if (kind === SEPARATOR) {
       position += 1;
       continue;
     }
-    if (isNumberStart(byte)) {
+    if (kind === NUMBER_START) {
       if (count === MAX_RUN_OPERANDS) return;
       const value = scanNumber(bytes, position);
       if (Number.isNaN(value)) return;
@@ -76,14 +83,14 @@ export function readPathRun(
       position = numberEnd;
       continue;
     }
-    const length = byte === LOWER_R ? 2 : 1;
-    const end = position + length;
-    if (!isSeparator(bytes[end])) return;
+    const end = position + (byte === LOWER_R ? 2 : 1);
+    if (end >= length || BYTE_KINDS[bytes[end] ?? 0] !== SEPARATOR) return;
     if (!applyOperator(sink, byte, bytes[position + 1] ?? 0, count)) return;
     position = end;
     count = 0;
+    operators += 1;
     run.end = end;
-    run.operators += 1;
+    run.operators = operators;
   }
 }
 
@@ -134,41 +141,36 @@ function applyOperator(sink: PathSink, first: number, second: number, count: num
 function scanNumber(bytes: Uint8Array, start: number): number {
   const { length } = bytes;
   let position = start;
-  let sign = 1;
-  const first = bytes[position];
-  if (first === PLUS) position += 1;
-  else if (first === MINUS) {
-    sign = -1;
-    position += 1;
-  }
-  let digits = 0;
-  let fraction = 0;
-  let dotted = false;
+  let byte = bytes[position] ?? 0;
+  const negative = byte === MINUS;
+  if (negative || byte === PLUS) position += 1;
+  const first = position;
+  let point = NO_POINT;
+  let small = 0;
   let significand = 0;
-  while (position < length) {
-    const byte = bytes[position] ?? 0;
-    if (byte >= ZERO && byte <= NINE) {
-      digits += 1;
-      significand = significand * DECIMAL_BASE + (byte - ZERO);
-      if (dotted) fraction += 1;
-    } else if (byte === DOT && !dotted) {
-      dotted = true;
+  for (; position < length; position += 1) {
+    byte = bytes[position] ?? 0;
+    const digit = byte - ZERO;
+    if (digit >= 0 && digit < DECIMAL_BASE) {
+      if (small < MAX_SMALL) {
+        small = small * DECIMAL_BASE + digit;
+        significand = small;
+      } else {
+        significand = significand * DECIMAL_BASE + digit;
+      }
+    } else if (byte === DOT && point === NO_POINT) {
+      point = position;
     } else {
       break;
     }
-    position += 1;
   }
+  const digits = position - first - (point === NO_POINT ? 0 : 1);
   if (digits === 0 || position - start >= MAX_NUMBER_LENGTH) return Number.NaN;
-  if (!isSeparator(bytes[position])) return Number.NaN;
+  if (position >= length || BYTE_KINDS[byte] !== SEPARATOR) return Number.NaN;
   numberEnd = position;
-  const value =
-    fraction === 0 ? sign * significand : (sign * significand) / (POWERS[fraction] ?? 1);
-  if (!Number.isFinite(value)) return Number.NaN;
-  return value === 0 ? 0 : value;
-}
-
-function isSeparator(byte: number | undefined): boolean {
-  return byte !== undefined && WHITESPACE[byte] === 1;
+  const fraction = point === NO_POINT ? 0 : position - point - 1;
+  const size = fraction === 0 ? significand : significand / (POWERS[fraction] ?? 1);
+  return negative && size !== 0 ? -size : size;
 }
 
 function isNumberStart(byte: number): boolean {
