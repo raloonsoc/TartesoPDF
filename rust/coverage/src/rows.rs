@@ -1,5 +1,6 @@
 use crate::band::{Band, Bands, MAX_CROSSINGS};
 use crate::charge;
+use crate::crowded::{CrowdedRow, MIN_CROWD};
 use crate::edges::Bounds;
 use crate::float::at_most;
 use crate::groups::Ranges;
@@ -125,7 +126,7 @@ impl Rows {
             self.enter(row);
             let edges = self.collect(f64::from(row));
             let paints = self.stripes.paints(row);
-            if paints && edges > PAIR {
+            if paints && edges > PAIR && edges < MIN_CROWD {
                 self.order_edges(f64::from(row), edges);
             }
             self.retire(row);
@@ -186,6 +187,15 @@ impl Rows {
         self.bands
             .cells
             .clear(self.bounds.min_column, self.bounds.max_column);
+        if edges >= MIN_CROWD {
+            let crowd = CrowdedRow {
+                edges: self.tables.ranges.edge,
+                edge_count: edges,
+                top,
+            };
+            crowd.add(&self.bands);
+            return;
+        }
         if edges > PAIR {
             self.paint_groups(top, edges);
             return;

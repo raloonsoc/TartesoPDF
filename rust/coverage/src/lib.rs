@@ -2,6 +2,7 @@
 
 mod band;
 mod cells;
+mod crowded;
 mod edges;
 mod float;
 mod groups;

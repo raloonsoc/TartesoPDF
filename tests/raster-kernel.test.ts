@@ -133,7 +133,33 @@ test('una franja más fina que una muestra conserva su altura aunque se repita c
     const once = coverageOf(edgesOf([strip(top, bottom)]), false);
     const repeated = coverageOf(edgesOf(Array(300).fill(strip(top, bottom))), false);
     expect(largestDifference(once, repeated)).toBeLessThan(1e-9);
+    const crowded = coverageOf(edgesOf(Array(1500).fill(strip(top, bottom))), false);
+    expect(largestDifference(once, crowded)).toBeLessThan(1e-4);
   }
+});
+
+test('miles de agujas en la misma fila tapan lo mismo que una muestra a mano', () => {
+  const needles = Array.from({ length: 2000 }, (): Point[] => {
+    const top = random() * WIDTH;
+    const bottom = random() * WIDTH;
+    return [
+      [top, -1],
+      [top + 0.004, -1],
+      [bottom, HEIGHT + 1],
+    ];
+  });
+  const solid: Point[] = [
+    [2, 2],
+    [5, 2],
+    [5, 9],
+    [2, 9],
+  ];
+  const polygons = [...needles, solid];
+  for (const evenOdd of [false, true]) {
+    const dense = coverageOf(edgesOf(polygons), evenOdd);
+    expect(largestDifference(dense, sampledCoverage(polygons, evenOdd))).toBeLessThan(0.2);
+  }
+  expect(coverageOf(edgesOf(polygons), false)[4 * WIDTH + 3]).toBeCloseTo(1, 5);
 });
 
 test('un relleno dentro de otro no altera las filas del de fuera', () => {
