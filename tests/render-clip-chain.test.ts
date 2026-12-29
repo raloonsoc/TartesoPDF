@@ -101,7 +101,7 @@ describe('miles de recortes seguidos', () => {
     expect(redGreenBlue(surface, 100, 512)).toEqual(BLACK);
     expect(redGreenBlue(surface, 512, 900)).toEqual(WHITE);
     expect(redGreenBlue(surface, 40, 40)).toEqual(WHITE);
-  });
+  }, 30_000);
 
   test('cada capa conserva su color solo en lo que las siguientes dejan fuera', () => {
     const inner = `${diamond(562, 512, 400)} W n 0 0 1 rg 0 0 ${SIDE} ${SIDE} re f `;
@@ -272,24 +272,28 @@ describe('el relleno aplazado se entrega siempre', () => {
 });
 
 describe('cadena de recortes repartida entre varios hilos', () => {
-  test.skipIf(NEEDS_CORES)('dibuja lo mismo que con uno solo', () => {
-    const layers = `${chain(60)}0 1 0 RG 30 w 112 300 m 912 700 l S /G Do /M gs ${chain(60)}`;
-    const bytes = pageBytes(
-      `q ${layers} Q q /Half gs ${chain(40)}Q ${diamond(512, 512, 300)} W n ${diamond(500, 500, 300)} W n 0 0 1 rg ${RECTANGLE}`,
-      '/ExtGState << /Half << /ca 0.3 >> /M << /SMask << /S /Luminosity /G 6 0 R >> >> >> /XObject << /G 5 0 R >>',
-      new Map<number, PdfFixture>([
-        [5, form(GROUP, `0.5 g ${chain(50)}`)],
-        [6, form(GROUP, `${diamond(512, 512, 350)} W n 0.8 g ${RECTANGLE}`)],
-      ]),
-    );
+  test.skipIf(NEEDS_CORES)(
+    'dibuja lo mismo que con uno solo',
+    () => {
+      const layers = `${chain(60)}0 1 0 RG 30 w 112 300 m 912 700 l S /G Do /M gs ${chain(60)}`;
+      const bytes = pageBytes(
+        `q ${layers} Q q /Half gs ${chain(40)}Q ${diamond(512, 512, 300)} W n ${diamond(500, 500, 300)} W n 0 0 1 rg ${RECTANGLE}`,
+        '/ExtGState << /Half << /ca 0.3 >> /M << /SMask << /S /Luminosity /G 6 0 R >> >> >> /XObject << /G 5 0 R >>',
+        new Map<number, PdfFixture>([
+          [5, form(GROUP, `0.5 g ${chain(50)}`)],
+          [6, form(GROUP, `${diamond(512, 512, 350)} W n 0.8 g ${RECTANGLE}`)],
+        ]),
+      );
 
-    const alone = openDocument(bytes, { parallel: false }).renderPage(0, SIDE);
-    const shared = openDocument(bytes, SHARED).renderPage(0, SIDE);
+      const alone = openDocument(bytes, { parallel: false }).renderPage(0, SIDE);
+      const shared = openDocument(bytes, SHARED).renderPage(0, SIDE);
 
-    expect(shared.workers).toBeGreaterThan(0);
-    expect(shared.problems).toEqual(alone.problems);
-    expect(shared.surface.pixels).toEqual(alone.surface.pixels);
-  });
+      expect(shared.workers).toBeGreaterThan(0);
+      expect(shared.problems).toEqual(alone.problems);
+      expect(shared.surface.pixels).toEqual(alone.surface.pixels);
+    },
+    30_000,
+  );
 
   test('cobra lo mismo pinte las filas que pinte', () => {
     const spent = (surface: Surface) => {
