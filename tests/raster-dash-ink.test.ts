@@ -119,6 +119,19 @@ describe('guiones mucho más finos que un píxel', () => {
   });
 });
 
+test('cientos de trazos atenuados que cubren la página se pintan a tiempo', () => {
+  const side = 1000;
+  const surface = createSurface(side, side, WHITE);
+  const across = polyline([0, side / 2], [side, side / 2]);
+  const dashed = style([0.001, 0.003], 'butt', 2 * side);
+  strokePath(surface, across, dashed, IDENTITY, BLACK);
+  expectRowInk(surface, 0, 0.25);
+  for (let index = 0; index < 300; index++) {
+    strokePath(surface, across, dashed, IDENTITY, BLACK);
+  }
+  expect(ink(surface, 500, 999)).toBeGreaterThan(0.99);
+}, 2000);
+
 describe('un trazo que mezcla tramos densos y visibles', () => {
   const squeezedX: Matrix = { ...IDENTITY, a: 0.01 };
   const corner = polyline([0, 120], [1003, 120], [1003, 250]);

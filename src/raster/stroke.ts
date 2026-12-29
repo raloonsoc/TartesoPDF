@@ -5,6 +5,7 @@ import { dashSubpaths } from './dash.ts';
 import { fillPathExactly } from './fill.ts';
 import { fillPathWithSource, sourceSink } from './fill-source.ts';
 import { fillInked } from './inked-fill.ts';
+import { blendsPlainly } from './pixel-module.ts';
 import type { PixelSource } from './paint-source.ts';
 import { chargeFlattening, FLATTEN_TOLERANCE_PX, flattenPath, type Subpath } from './flatten.ts';
 import { buildOutline, transformJoins, transformSubpaths } from './outline.ts';
@@ -13,6 +14,13 @@ import { RasterError } from './raster-error.ts';
 import { circleSides, dashVerbs, dotVerbs, type Join, type Turn, vertexVerbs } from './shape.ts';
 import { simplifySubpath } from './simplify.ts';
 import { type Color, type Surface, validateColor } from './surface.ts';
+
+const PLAIN_PAINT: PaintOptions = {
+  opacity: 1,
+  blendMode: 'normal',
+  softMask: undefined,
+  knockout: undefined,
+};
 
 export type StrokeStyle = {
   readonly width: number;
@@ -112,6 +120,11 @@ export function strokePath(
   const faded = dashed.ink > 0 ? outlinePath(dashed.dense) : undefined;
   if (faded === undefined) {
     if (full !== undefined) fill(full);
+    return;
+  }
+  if (full === undefined && paintSource === undefined && blendsPlainly(paint)) {
+    const thinned = { ...PLAIN_PAINT, opacity: (paint?.opacity ?? 1) * dashed.ink };
+    fillPathExactly(surface, faded, 'nonzero', color, clip, thinned, charge);
     return;
   }
   const sink =
