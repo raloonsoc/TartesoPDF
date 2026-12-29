@@ -3,7 +3,7 @@ use crate::outline::Bounds;
 use crate::stripes::Stripes;
 use core::arch::wasm32::*;
 
-const FULL_COVERAGE: f32 = 1.0 - 1e-4;
+pub const FULL_COVERAGE: f32 = 1.0 - 1e-4;
 pub const OPAQUE: u32 = 0xff00_0000;
 const LEAST_ALPHA: u32 = 0x0100_0000;
 const MAX_CHANNEL: f32 = 255.0;

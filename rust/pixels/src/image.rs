@@ -1,10 +1,17 @@
-use crate::blend::Ink;
-use crate::layout::{self, ImageLines, SOURCE_PADDING};
+use crate::blend::{FULL_COVERAGE, Ink, OPAQUE as OPAQUE_ALPHA};
+use crate::layout::{self, ImageLines, channels_of};
 use crate::mix::{self, NORMAL, unit};
 use core::arch::wasm32::*;
+use core::ops::Range;
+use core::slice;
 
 const STENCIL: usize = 1;
+const OPAQUE: usize = 3;
 const TRANSLUCENT: usize = 4;
+const FIELD: u64 = (1 << 21) - 1;
+const SECOND_FIELD: u32 = 21;
+const THIRD_FIELD: u32 = 42;
+const MAX_PACKED_PIXELS: usize = 1 << 13;
 const MAX_CHANNEL: f32 = 255.0;
 
 #[repr(C)]
@@ -27,62 +34,83 @@ pub struct Line {
 }
 
 pub fn resample(lines: &mut ImageLines, channels: usize, slot: usize) {
-    let source = lines.source;
-    for (span, output) in lines.spans.iter().zip(lines.slots[slot].iter_mut()) {
+    let outputs = channels_of(lines.slots[slot]);
+    match channels {
+        STENCIL => average_stencil(lines.spans, outputs, lines.source),
+        TRANSLUCENT => average_colors::<TRANSLUCENT>(lines.spans, outputs, lines.source),
+        _ => average_colors::<OPAQUE>(lines.spans, outputs, lines.source),
+    }
+}
+
+#[inline(never)]
+fn average_stencil(spans: &[Span], outputs: &mut [[f32; 4]], source: &[u8]) {
+    for (span, output) in spans.iter().zip(outputs) {
         if span.coverage <= 0.0 {
             continue;
         }
-        let from = span.first as usize * channels;
-        let to = span.last as usize * channels;
-        assert!(from <= to && to + SOURCE_PADDING <= source.len());
-        *output = if channels == STENCIL {
-            stencil_mean(source, from, to, span)
+        let (from, to) = (span.first as usize, span.last as usize);
+        let middle: u32 = source[(from + 1).min(to)..to]
+            .iter()
+            .map(|&value| u32::from(value))
+            .sum();
+        let edges = f32::from(source[from]) * span.leading + f32::from(source[to]) * span.trailing;
+        output[0] = 0.0;
+        output[1] = 0.0;
+        output[2] = 0.0;
+        output[3] = (middle as f32 + edges) * span.scale / MAX_CHANNEL;
+    }
+}
+
+#[inline(never)]
+fn average_colors<const CHANNELS: usize>(spans: &[Span], outputs: &mut [[f32; 4]], source: &[u8]) {
+    for (span, output) in spans.iter().zip(outputs) {
+        if span.coverage <= 0.0 {
+            continue;
+        }
+        let from = span.first as usize * CHANNELS;
+        let to = span.last as usize * CHANNELS;
+        let first = &source[from..from + CHANNELS];
+        let last = &source[to..to + CHANNELS];
+        let middle = if to > from + CHANNELS {
+            sum_pixels::<CHANNELS>(&source[from + CHANNELS..to])
         } else {
-            color_mean(source, from, to, channels, span)
+            [0; 4]
+        };
+        for channel in 0..CHANNELS {
+            let mut sum = f32::from(first[channel]) * span.leading;
+            if to > from {
+                sum += middle[channel] as f32;
+                sum += f32::from(last[channel]) * span.trailing;
+            }
+            output[channel] = sum * span.scale;
+        }
+        output[3] = if CHANNELS == TRANSLUCENT {
+            output[3] * (1.0 / MAX_CHANNEL)
+        } else {
+            1.0
         };
     }
 }
 
-fn stencil_mean(source: &[u8], from: usize, to: usize, span: &Span) -> v128 {
-    let middle: u32 = source[(from + 1).min(to)..to]
-        .iter()
-        .map(|&value| u32::from(value))
-        .sum();
-    let edges = f32::from(source[from]) * span.leading + f32::from(source[to]) * span.trailing;
-    let alpha = (middle as f32 + edges) * span.scale / MAX_CHANNEL;
-    f32x4_replace_lane::<3>(f32x4_splat(0.0), alpha)
-}
-
-fn color_mean(source: &[u8], from: usize, to: usize, channels: usize, span: &Span) -> v128 {
-    let mut sum = f32x4_mul(
-        f32x4_convert_u32x4(pixel_at(source, from)),
-        f32x4_splat(span.leading),
-    );
-    if to > from {
-        let mut middle = u32x4_splat(0);
-        let mut offset = from + channels;
-        while offset < to {
-            middle = u32x4_add(middle, pixel_at(source, offset));
-            offset += channels;
+#[inline(always)]
+fn sum_pixels<const CHANNELS: usize>(pixels: &[u8]) -> [u32; 4] {
+    let mut sums = [0; 4];
+    for pixels in pixels.chunks(MAX_PACKED_PIXELS * CHANNELS) {
+        let (mut packed, mut alpha) = (0, 0);
+        for pixel in pixels.chunks_exact(CHANNELS) {
+            packed += u64::from(pixel[0])
+                | u64::from(pixel[1]) << SECOND_FIELD
+                | u64::from(pixel[2]) << THIRD_FIELD;
+            if CHANNELS == TRANSLUCENT {
+                alpha += u32::from(pixel[3]);
+            }
         }
-        let trailing = f32x4_mul(
-            f32x4_convert_u32x4(pixel_at(source, to)),
-            f32x4_splat(span.trailing),
-        );
-        sum = f32x4_add(f32x4_add(f32x4_convert_u32x4(middle), sum), trailing);
+        sums[0] += (packed & FIELD) as u32;
+        sums[1] += (packed >> SECOND_FIELD & FIELD) as u32;
+        sums[2] += (packed >> THIRD_FIELD) as u32;
+        sums[3] += alpha;
     }
-    let mean = f32x4_mul(sum, f32x4_splat(span.scale));
-    if channels == TRANSLUCENT {
-        f32x4_mul(mean, f32x4(1.0, 1.0, 1.0, 1.0 / MAX_CHANNEL))
-    } else {
-        f32x4_replace_lane::<3>(mean, 1.0)
-    }
-}
-
-fn pixel_at(source: &[u8], offset: usize) -> v128 {
-    debug_assert!(offset + SOURCE_PADDING <= source.len());
-    let bytes = unsafe { v128_load32_zero(source.as_ptr().add(offset).cast()) };
-    u32x4_extend_low_u16x8(u16x8_extend_low_u8x16(bytes))
+    sums
 }
 
 pub fn accumulate(lines: &mut ImageLines, slot: usize, weight: f32, begins: bool) {
@@ -97,9 +125,61 @@ pub fn accumulate(lines: &mut ImageLines, slot: usize, weight: f32, begins: bool
     }
 }
 
+#[inline(never)]
+fn replace(lines: &ImageLines, surface: &mut [u32], line: &Line) -> Range<usize> {
+    let covers = |span: &Span| span.coverage * line.coverage >= FULL_COVERAGE;
+    let first = lines.spans.iter().take_while(|span| !covers(span)).count();
+    let pixels = surface[line.start..].iter_mut().step_by(line.step);
+    let cells = lines.spans.iter().zip(totals(lines)).zip(pixels);
+    let mut end = first;
+    for ((span, total), pixel) in cells.skip(first) {
+        if !covers(span) {
+            break;
+        }
+        let byte = |value: f32| (value + 0.5) as u32;
+        *pixel = byte(total[0]) | byte(total[1]) << 8 | byte(total[2]) << 16 | OPAQUE_ALPHA;
+        end += 1;
+    }
+    first..end
+}
+
+fn totals(lines: &ImageLines) -> &[[f32; 4]] {
+    unsafe { slice::from_raw_parts(lines.total.as_ptr().cast(), lines.total.len()) }
+}
+
 pub fn blend(lines: &ImageLines, surface: &mut [u32], channels: usize, line: &Line, color: u32) {
+    let replaces = channels == OPAQUE
+        && line.mode == NORMAL
+        && line.opacity >= 1.0
+        && !line.masked
+        && line.coverage >= FULL_COVERAGE;
+    let replaced = if replaces {
+        replace(lines, surface, line)
+    } else {
+        0..0
+    };
+    blend_cells(lines, surface, channels, line, color, 0..replaced.start);
+    blend_cells(
+        lines,
+        surface,
+        channels,
+        line,
+        color,
+        replaced.end..lines.spans.len(),
+    );
+}
+
+fn blend_cells(
+    lines: &ImageLines,
+    surface: &mut [u32],
+    channels: usize,
+    line: &Line,
+    color: u32,
+    cells: Range<usize>,
+) {
     let flat = Ink::new(color, line.opacity);
-    for (index, (span, &total)) in lines.spans.iter().zip(lines.total.iter()).enumerate() {
+    for index in cells {
+        let (span, total) = (&lines.spans[index], lines.total[index]);
         let mut coverage = span.coverage * line.coverage;
         if line.masked {
             coverage *= lines.weights[index];
