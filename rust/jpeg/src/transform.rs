@@ -1,7 +1,8 @@
+use crate::average::{self, Points};
 use crate::layout::BLOCK_AREA;
 use core::arch::wasm32::*;
 
-const SIDE: usize = 8;
+pub const SIDE: usize = 8;
 const LEVEL_SHIFT: i32 = 128;
 const ROUNDED_LEVEL_SHIFT: f32 = 128.5;
 const COS_1: f32 = 0.490_392_64;
@@ -12,19 +13,26 @@ const COS_5: f32 = 0.277_785_12;
 const COS_6: f32 = 0.191_341_72;
 const COS_7: f32 = 0.097_545_16;
 
-type Lanes = [v128; SIDE];
+pub type Lanes = [v128; SIDE];
 
-pub fn flat(coefficient: i16, quantization: u16, samples: &mut [u8], stride: usize) {
+pub fn flat(
+    coefficient: i16,
+    quantization: u16,
+    points: Points,
+    samples: &mut [u8],
+    stride: usize,
+) {
     let scaled = i32::from(coefficient).saturating_mul(i32::from(quantization));
     let value = ((scaled.saturating_add(4) >> 3) + LEVEL_SHIFT).clamp(0, 255) as u8;
-    for line in samples.chunks_mut(stride).take(SIDE) {
-        line[..SIDE].fill(value);
+    for line in samples.chunks_mut(stride).take(points.down) {
+        line[..points.across].fill(value);
     }
 }
 
 pub fn inverse(
     block: &[i16; BLOCK_AREA],
     quantization: &[u16; BLOCK_AREA],
+    points: Points,
     samples: &mut [u8],
     stride: usize,
 ) {
@@ -32,6 +40,10 @@ pub fn inverse(
     let mut right = left;
     for row in 0..SIDE {
         (left[row], right[row]) = dequantized(block, quantization, row);
+    }
+    if !points.are_whole() {
+        average::inverse(left, right, points, samples, stride);
+        return;
     }
     let left = transform(left);
     let right = transform(right);
@@ -75,7 +87,7 @@ fn weighted(terms: [(v128, f32); 4]) -> v128 {
     )
 }
 
-fn transform(c: Lanes) -> Lanes {
+pub fn transform(c: Lanes) -> Lanes {
     let quarter = f32x4_splat(COS_4);
     let sum = f32x4_mul(f32x4_add(c[0], c[4]), quarter);
     let difference = f32x4_mul(f32x4_sub(c[0], c[4]), quarter);
@@ -116,7 +128,7 @@ fn transform(c: Lanes) -> Lanes {
     ]
 }
 
-fn transposed(left: &[v128], right: &[v128]) -> Lanes {
+pub fn transposed(left: &[v128], right: &[v128]) -> Lanes {
     let near = square([left[0], left[1], left[2], left[3]]);
     let far = square([right[0], right[1], right[2], right[3]]);
     [
@@ -138,14 +150,21 @@ fn square(rows: [v128; 4]) -> [v128; 4] {
 }
 
 fn store(columns: &Lanes, samples: &mut [u8], stride: usize) {
+    for (row, line) in rows(columns).iter().zip(samples.chunks_mut(stride)) {
+        line[..SIDE].copy_from_slice(&row.to_le_bytes());
+    }
+}
+
+pub fn rows(columns: &Lanes) -> [u64; 4] {
     let left = square([columns[0], columns[1], columns[2], columns[3]]);
     let right = square([columns[4], columns[5], columns[6], columns[7]]);
     let shift = f32x4_splat(ROUNDED_LEVEL_SHIFT);
-    for (row, line) in samples.chunks_mut(stride).take(4).enumerate() {
+    let mut bytes = [0; 4];
+    for (row, bytes) in bytes.iter_mut().enumerate() {
         let near = i32x4_trunc_sat_f32x4(f32x4_add(left[row], shift));
         let far = i32x4_trunc_sat_f32x4(f32x4_add(right[row], shift));
         let words = i16x8_narrow_i32x4(near, far);
-        let bytes = u8x16_narrow_i16x8(words, words);
-        line[..SIDE].copy_from_slice(&u64x2_extract_lane::<0>(bytes).to_le_bytes());
+        *bytes = u64x2_extract_lane::<0>(u8x16_narrow_i16x8(words, words));
     }
+    bytes
 }

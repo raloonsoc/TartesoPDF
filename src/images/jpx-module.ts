@@ -25,17 +25,22 @@ export type BlockPlacement = {
   readonly delta: number;
 };
 
-type Exports = {
+type Operation = (...values: number[]) => number;
+
+const OPERATIONS = [
+  'begin_block',
+  'decode_segment',
+  'place_block',
+  'spread_row',
+  'synthesize_row',
+  'scale_row',
+  'lift_row',
+  'transform_colors',
+  'store_samples',
+] as const;
+
+type Exports = Readonly<Record<(typeof OPERATIONS)[number], Operation>> & {
   readonly memory: WebAssembly.Memory;
-  readonly begin_block: (...values: number[]) => void;
-  readonly decode_segment: (length: number, passes: number) => number;
-  readonly place_block: (...values: number[]) => void;
-  readonly spread_row: (from: number, to: number, width: number) => void;
-  readonly synthesize_row: (...values: number[]) => void;
-  readonly scale_row: (address: number, width: number, high: number) => void;
-  readonly lift_row: (...values: number[]) => void;
-  readonly transform_colors: (...values: number[]) => void;
-  readonly store_samples: (...values: number[]) => void;
 };
 
 export type JpxModule = {
@@ -169,7 +174,7 @@ function instantiate(): Exports {
   const { exports } = new WebAssembly.Instance(compiled);
   if (
     !(exports.memory instanceof WebAssembly.Memory) ||
-    typeof exports.begin_block !== 'function'
+    OPERATIONS.some((name) => typeof exports[name] !== 'function')
   ) {
     throw new ImageError('El módulo de JPEG 2000 no exporta lo que se esperaba');
   }

@@ -84,7 +84,8 @@ export function createMaskedRows(
   const base = baseRows.rows();
   const alpha = masks.rows();
   const matte = masks.matte;
-  const colors = new Uint8Array(matte === undefined ? width * CHANNELS : 0);
+  const keepsColors = space === 'rgb' && components === CHANNELS;
+  const colors = new Uint8Array(matte === undefined && !keepsColors ? width * CHANNELS : 0);
   return {
     next(): IteratorResult<Uint8Array> {
       const baseNext = base.next();
@@ -103,8 +104,8 @@ export function createMaskedRows(
       }
       const output = new Uint8Array(width * RGBA_CHANNELS);
       if (matte === undefined) {
-        writeColorRow(row, colors, width, components, space);
-        premultiplyRow(colors, alphaRow, output, width);
+        if (!keepsColors) writeColorRow(row, colors, width, components, space);
+        premultiplyRow(keepsColors ? row : colors, alphaRow, output, width);
         return { done: false, value: output };
       }
       for (let x = 0; x < width; x++) {

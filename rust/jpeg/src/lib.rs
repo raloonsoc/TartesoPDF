@@ -1,5 +1,6 @@
 #![no_std]
 
+mod average;
 mod color;
 mod entropy;
 mod layout;

@@ -20,6 +20,7 @@ import { clearRowsFrom } from './missing-rows.ts';
 export type ImageMaskSet = ImagePlane & {
   readonly matte: readonly number[] | undefined;
   readonly declared: ImageDimensions;
+  readonly opaque?: boolean;
 };
 
 export function readImageMasks(
@@ -179,6 +180,7 @@ function readSoftMask(
     matte,
     extent,
     declared: size,
+    opaque: rows.problem === undefined && rows.isSaturated?.() === true,
   };
 }
 

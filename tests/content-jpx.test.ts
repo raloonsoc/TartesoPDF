@@ -206,12 +206,12 @@ describe('imágenes JPXDecode dentro del PDF', () => {
   test('una /SMask explícita gana a la opacidad del fichero', () => {
     const mask: Extra = [
       5,
-      { dictionary: `${RAW_GRAY} /Width 16 /Height 12`, data: new Uint8Array(192).fill(255) },
+      { dictionary: `${RAW_GRAY} /Width 16 /Height 12`, data: new Uint8Array(192).fill(200) },
     ];
 
     const { rows } = drawJpx(ALPHA, '/SMaskInData 1 /SMask 5 0 R', 16, 12, [mask]);
 
-    expect(rows[1]?.[11]).toBe(255);
+    expect(rows[1]?.[11]).toBe(200);
   });
 
   test('una imagen JPXDecode sirve de /SMask', () => {

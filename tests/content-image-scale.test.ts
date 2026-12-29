@@ -148,7 +148,7 @@ describe('reducción de las imágenes que no caben', () => {
   test(
     'promedia sobre la rejilla de la imagen reducida una máscara del mismo tamaño que cabe',
     () => {
-      const data = deflateSync(new Uint8Array(WIDTH * HEIGHT).fill(255));
+      const data = deflateSync(new Uint8Array(WIDTH * HEIGHT).fill(200));
       const mask = softMask(WIDTH, HEIGHT, FLATE, data);
 
       const source = load(
@@ -163,7 +163,7 @@ describe('reducción de las imágenes que no caben', () => {
         HEIGHT / 2,
         undefined,
       ]);
-      expect([row?.[0], row?.[3]]).toEqual([128, 255]);
+      expect([row?.[0], row?.[3]]).toEqual([100, 200]);
     },
     TIMEOUT_MILLISECONDS,
   );

@@ -1,8 +1,8 @@
+use crate::average::Points;
 use crate::entropy::Reader;
 use crate::layout::{self, BLOCK_AREA, Component, Huffman, MAX_COMPONENTS, Scan, State};
-use crate::transform;
+use crate::transform::{self, SIDE};
 
-const BLOCK_SIDE: usize = 8;
 const MAX_DC_CATEGORY: u32 = 16;
 const ZERO_RUN: u32 = 0xf0;
 const ZIGZAG: [u8; BLOCK_AREA] = [
@@ -16,19 +16,25 @@ struct Plane {
     dc: &'static Huffman,
     ac: &'static Huffman,
     quantization: &'static [u16; BLOCK_AREA],
+    points: Points,
     samples: &'static mut [u8],
     stride: usize,
 }
 
 impl Plane {
     fn new(component: Component) -> Self {
-        let stride = component.blocks_wide as usize * BLOCK_SIDE;
-        let rows = component.vertical as usize * BLOCK_SIDE;
+        let points = Points {
+            across: (component.points_across as usize).min(SIDE),
+            down: (component.points_down as usize).min(SIDE),
+        };
+        let stride = component.blocks_wide as usize * points.across;
+        let rows = component.vertical as usize * points.down;
         Self {
             component,
             dc: layout::huffman(component.dc_table),
             ac: layout::huffman(component.ac_table),
             quantization: layout::quantization(component.quantization),
+            points,
             samples: layout::bytes_mut(component.plane as usize, stride * rows),
             stride,
         }
@@ -73,12 +79,24 @@ fn decode_unit(
             if x >= plane.component.blocks_wide as usize {
                 continue;
             }
-            let start = vertical * BLOCK_SIDE * plane.stride + x * BLOCK_SIDE;
+            let start = vertical * plane.points.down * plane.stride + x * plane.points.across;
             let samples = &mut plane.samples[start..];
             if last == 0 {
-                transform::flat(block[0], plane.quantization[0], samples, plane.stride);
+                transform::flat(
+                    block[0],
+                    plane.quantization[0],
+                    plane.points,
+                    samples,
+                    plane.stride,
+                );
             } else {
-                transform::inverse(&block, plane.quantization, samples, plane.stride);
+                transform::inverse(
+                    &block,
+                    plane.quantization,
+                    plane.points,
+                    samples,
+                    plane.stride,
+                );
             }
         }
     }

@@ -22,6 +22,8 @@ pub struct Component {
     pub dc_table: u32,
     pub ac_table: u32,
     pub quantization: u32,
+    pub points_across: u32,
+    pub points_down: u32,
 }
 
 #[repr(C)]

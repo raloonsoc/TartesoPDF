@@ -206,8 +206,12 @@ export function unpackRow(
   components: number,
   decode: Float64Array,
 ): Uint8Array {
+  if (bitsPerComponent === BITS_PER_BYTE && keepsSamples(decode)) {
+    const row = data.slice(rowStart, rowStart + sampleCount);
+    if (row.length === sampleCount) return row;
+  }
   const output = new Uint8Array(sampleCount);
-  if (bitsPerComponent === 8) {
+  if (bitsPerComponent === BITS_PER_BYTE) {
     for (let index = 0; index < sampleCount; index++) {
       const component = index % components;
       const normalized = (data[rowStart + index] ?? 0) / 255;
@@ -242,6 +246,13 @@ export function unpackRow(
     output[index] = applyDecode(sample / maxSample, component, decode, 255);
   }
   return output;
+}
+
+function keepsSamples(decode: Float64Array): boolean {
+  for (let index = 0; index < decode.length; index++) {
+    if (decode[index] !== index % 2) return false;
+  }
+  return true;
 }
 
 function unpackBilevel(

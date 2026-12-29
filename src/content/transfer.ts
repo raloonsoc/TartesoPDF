@@ -47,7 +47,11 @@ export function markTranslucentCell(state: GraphicsState): void {
 
 export function transferImage(table: TransferTable, image: DrawImage): DrawImage {
   const stride = image.format === 'rgb' ? RGB_BYTES : RGBA_BYTES;
-  return { ...image, rows: () => transferRows(table, stride, image.rows()) };
+  return {
+    ...image,
+    averaged: undefined,
+    rows: () => transferRows(table, stride, image.rows()),
+  };
 }
 
 function transferRows(

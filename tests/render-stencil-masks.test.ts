@@ -483,7 +483,7 @@ describe('Máscaras de tamaño distinto al de la imagen', () => {
         '/Width 65535 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8',
         new Uint8Array(65535),
         '/Width 1 /Height 65535',
-        new Uint8Array(65535).fill(255),
+        new Uint8Array(65535).fill(200),
       ),
     );
     expect(problems).toHaveLength(1);

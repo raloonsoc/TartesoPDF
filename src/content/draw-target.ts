@@ -138,6 +138,7 @@ export type DrawImage = ImagePlane & {
   readonly coverage?: ImagePlane | undefined;
   readonly shownRows?: number | undefined;
   readonly oversized?: boolean | undefined;
+  readonly averaged?: ((halvings: number) => DrawImage | undefined) | undefined;
 };
 
 export type DrawTarget = {

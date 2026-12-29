@@ -1,7 +1,7 @@
 import { ImageError } from './image-error.ts';
 import { chooseChromaLayout, type ChromaLayout, convertYcc } from './jpeg-color.ts';
 import { BLOCK_SIDE } from './jpeg-coefficients.ts';
-import { idctBlock, idctReducedBlock } from './jpeg-idct.ts';
+import { idctAveragedBlock, idctBlock, idctReducedBlock } from './jpeg-idct.ts';
 import type { JpegModule } from './jpeg-module.ts';
 import type { JpegScale } from './jpeg-scale.ts';
 import { BLOCK_AREA } from './jpeg-scan-common.ts';
@@ -9,6 +9,8 @@ import type { JpegFrame } from './jpeg-types.ts';
 
 const MAX_ROW_BUFFER_BYTES = 256 * 1024 * 1024;
 const MAX_CHANNEL = 255;
+
+type BlockReduction = 'averaged' | 'truncated';
 
 export type JpegRowBuffers = {
   readonly frame: JpegFrame;
@@ -28,6 +30,7 @@ export type JpegRowBuffers = {
 export function createJpegRowBuffers(
   frame: JpegFrame,
   scale: JpegScale,
+  reduction: BlockReduction,
   module?: JpegModule,
 ): JpegRowBuffers {
   const buffers: Uint8Array[] = [];
@@ -64,6 +67,20 @@ export function createJpegRowBuffers(
       const y = blockRowInMcu * pointsY;
       if (pointsX * pointsY === BLOCK_AREA) {
         idctBlock(coefficients, offset, quantization, destination, stride, x, y);
+        return;
+      }
+      if (reduction === 'averaged') {
+        idctAveragedBlock(
+          coefficients,
+          offset,
+          quantization,
+          pointsX,
+          pointsY,
+          destination,
+          stride,
+          x,
+          y,
+        );
         return;
       }
       idctReducedBlock(

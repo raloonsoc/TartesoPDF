@@ -2,14 +2,23 @@ import { expect, test } from 'bun:test';
 import { ImageError } from '../src/images/image-error.ts';
 import { decodeJpeg } from '../src/images/jpeg.ts';
 import { chooseChromaLayout, convertYcc } from '../src/images/jpeg-color.ts';
+import { idctAveragedBlock, idctBlock } from '../src/images/jpeg-idct.ts';
 import { openJpegModule } from '../src/images/jpeg-module.ts';
 import { parseJpegHeader } from '../src/images/jpeg-parse.ts';
+import { fullScale } from '../src/images/jpeg-scale.ts';
 import { encodeGrayJpeg } from './cold/jpeg-encoder.ts';
-import { bytesFromBase64, CMYK_BASELINE, RESTART_RGB } from './jpeg-fixtures.ts';
+import { buildFlatJpeg } from './jpeg-flat.ts';
+import {
+  BASELINE_CHECKS_420,
+  bytesFromBase64,
+  CMYK_BASELINE,
+  RESTART_RGB,
+} from './jpeg-fixtures.ts';
 
 const WIDTH = 40;
 const HEIGHT = 64;
 const MAX_CODEC_ERROR = 2;
+const CLIPPED_ERROR = 4;
 
 function gradient(): Uint8Array {
   return Uint8Array.from(
@@ -30,7 +39,8 @@ function rowsUntilFailure(data: Uint8Array): { rows: Uint8Array[]; failure: unkn
 }
 
 function requireModule(data: Uint8Array) {
-  const module = openJpegModule(data, parseJpegHeader(data));
+  const header = parseJpegHeader(data);
+  const module = openJpegModule(data, header, fullScale(header.frame));
   if (module === undefined) throw new Error('El módulo no acepta el JPEG de prueba');
   return module;
 }
@@ -132,4 +142,119 @@ test('una fila YCCK sale con las tintas complementadas y el negro tal cual', () 
   expect([...row]).toEqual(
     Array.from({ length: frame.width }, (_, x) => [55, 55, 55, 3 * x + 1]).flat(),
   );
+});
+
+test('un JPEG con demasiados bloques se rechaza antes de decodificar su primera fila', () => {
+  const width = 65_535;
+  const height = 32_768;
+  const flat = buildFlatJpeg([128, 128, 128]);
+  const frame = flat.findIndex((byte, index) => byte === 0xff && flat[index + 1] === 0xc0);
+  const header = flat.slice(0, -2);
+  header.set([height >> 8, height & 0xff, width >> 8, width & 0xff], frame + 5);
+  const rowBytes = Math.ceil((8192 * 3 * 5) / 8);
+  const bytes = new Uint8Array(header.length + rowBytes);
+  bytes.set(header);
+
+  expect(() => decodeJpeg(bytes).rows().next()).toThrow(
+    new ImageError('Trabajo de decodificación JPEG excesivo'),
+  );
+});
+
+function noise(width: number, height: number): Uint8Array {
+  let seed = 7;
+  return Uint8Array.from({ length: width * height }, () => {
+    seed = (seed * 1103515245 + 12345) % 2 ** 31;
+    return 64 + ((seed >> 8) % 128);
+  });
+}
+
+function blockMean(
+  rows: readonly Uint8Array[],
+  x: number,
+  y: number,
+  factor: number,
+  channels: number,
+  channel: number,
+): number {
+  let sum = 0;
+  for (let row = y * factor; row < (y + 1) * factor; row++) {
+    for (let column = x * factor; column < (x + 1) * factor; column++) {
+      sum += rows[row]?.[column * channels + channel] ?? 0;
+    }
+  }
+  return sum / factor ** 2;
+}
+
+function expectMeans(data: Uint8Array, halvings: number, tolerance: number): void {
+  const whole = decodeJpeg(data);
+  const reduced = whole.averaged(halvings);
+  if (reduced === undefined) throw new Error('El JPEG no se deja promediar');
+  const rows = [...{ [Symbol.iterator]: () => whole.rows() }];
+  const means = [...{ [Symbol.iterator]: () => reduced.rows() }];
+  const factor = 2 ** halvings;
+  expect(means).toHaveLength(Math.ceil(whole.height / factor));
+  const { components } = whole;
+  for (let y = 0; (y + 1) * factor <= whole.height; y++) {
+    for (let x = 0; (x + 1) * factor <= whole.width; x++) {
+      for (let channel = 0; channel < components; channel++) {
+        const expected = blockMean(rows, x, y, factor, components, channel);
+        const actual = means[y]?.[x * components + channel] ?? -1;
+        expect(Math.abs(actual - expected)).toBeLessThanOrEqual(tolerance);
+      }
+    }
+  }
+}
+
+test.each([1, 2, 3])(
+  'al reducir un JPEG %i veces a la mitad cada muestra es la media de las que sustituye',
+  (halvings) => {
+    expectMeans(encodeGrayJpeg(noise(WIDTH, HEIGHT), WIDTH, HEIGHT), halvings, 1);
+    expectMeans(bytesFromBase64(RESTART_RGB), halvings, MAX_CODEC_ERROR);
+  },
+);
+
+test('con la crominancia a la mitad, la luminosidad también se promedia', () => {
+  const luma = (row: Uint8Array | undefined, x: number): number =>
+    0.299 * (row?.[3 * x] ?? 0) + 0.587 * (row?.[3 * x + 1] ?? 0) + 0.114 * (row?.[3 * x + 2] ?? 0);
+  const whole = decodeJpeg(bytesFromBase64(BASELINE_CHECKS_420));
+  const reduced = whole.averaged(1);
+  const rows = [...{ [Symbol.iterator]: () => whole.rows() }];
+  const means = [...{ [Symbol.iterator]: () => reduced?.rows() ?? whole.rows() }];
+
+  expect(means).toHaveLength(16);
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      const cell = [rows[2 * y], rows[2 * y + 1]];
+      const expected = cell.reduce((sum, row) => sum + luma(row, 2 * x) + luma(row, 2 * x + 1), 0);
+      expect(Math.abs(luma(means[y], x) - expected / 4)).toBeLessThanOrEqual(CLIPPED_ERROR);
+    }
+  }
+});
+
+test('un JPEG de medidas que no son múltiplo del factor conserva su extensión exacta', () => {
+  const reduced = decodeJpeg(encodeGrayJpeg(noise(37, 21), 37, 21)).averaged(2);
+
+  expect(reduced).toMatchObject({ width: 10, height: 6 });
+  expect(reduced?.extent).toEqual({ left: 0, top: 0, width: 9.25, height: 5.25 });
+});
+
+test('sin el módulo, un bloque reducido vale lo mismo', () => {
+  const coefficients = new Int16Array(64);
+  for (let index = 0; index < 64; index++) coefficients[index] = ((index * 37) % 23) - 11;
+  const quantization = new Uint16Array(64).fill(6);
+  const whole = new Uint8Array(64);
+  const reduced = new Uint8Array(8);
+
+  idctBlock(coefficients, 0, quantization, whole, 8, 0, 0);
+  idctAveragedBlock(coefficients, 0, quantization, 4, 2, reduced, 4, 0, 0);
+
+  for (let y = 0; y < 2; y++) {
+    for (let x = 0; x < 4; x++) {
+      let sum = 0;
+      for (let row = y * 4; row < y * 4 + 4; row++) {
+        sum += (whole[row * 8 + x * 2] ?? 0) + (whole[row * 8 + x * 2 + 1] ?? 0);
+      }
+      expect(reduced[y * 4 + x]).toBe(Math.round(sum / 8));
+    }
+  }
 });

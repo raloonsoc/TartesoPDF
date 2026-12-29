@@ -1,9 +1,12 @@
 import { ImageError } from './image-error.ts';
 import { JPEG_CODE } from './jpeg-code.ts';
 import type { HuffmanTable } from './jpeg-huffman.ts';
+import { BLOCK_SIDE, type BlockShape } from './jpeg-coefficients.ts';
 import type { ParsedJpegHeader } from './jpeg-parse.ts';
+import type { JpegScale } from './jpeg-scale.ts';
 import { BLOCK_AREA } from './jpeg-scan-common.ts';
 
+const WHOLE_BLOCK: BlockShape = { pointsX: BLOCK_SIDE, pointsY: BLOCK_SIDE };
 const PAGE_BYTES = 65536;
 const SCAN_ADDRESS = 128 * 1024;
 const STATE_ADDRESS = SCAN_ADDRESS + 1024;
@@ -70,13 +73,19 @@ type ScanComponentTables = {
 let compiled: WebAssembly.Module | undefined;
 const idle: Exports[] = [];
 
-export function openJpegModule(data: Uint8Array, header: ParsedJpegHeader): JpegModule | undefined {
+export function openJpegModule(
+  data: Uint8Array,
+  header: ParsedJpegHeader,
+  scale: JpegScale,
+): JpegModule | undefined {
   const { frame, tables, firstScan } = header;
   const components = scanComponents(header);
   if (components === undefined) return undefined;
-  const planeBytes = frame.components.map(
-    (component) => component.blocksWide * component.v * BLOCK_AREA,
-  );
+  const { width, shapes } = scale;
+  const planeBytes = frame.components.map((component, index) => {
+    const { pointsX, pointsY } = shapes[index] ?? WHOLE_BLOCK;
+    return component.blocksWide * component.v * pointsX * pointsY;
+  });
   let end = HEAP_ADDRESS;
   const reserve = (bytes: number): number => {
     const address = end;
@@ -84,9 +93,9 @@ export function openJpegModule(data: Uint8Array, header: ParsedJpegHeader): Jpeg
     return address;
   };
   const planeAddresses = planeBytes.map(reserve);
-  const rowBytes = frame.width * RGB_CHANNELS;
+  const rowBytes = width * RGB_CHANNELS;
   const output = reserve(rowBytes);
-  const inkBytes = frame.components.length === INK_CHANNELS ? frame.width * INK_CHANNELS : 0;
+  const inkBytes = frame.components.length === INK_CHANNELS ? width * INK_CHANNELS : 0;
   const inks = reserve(inkBytes);
   const scanData = data.subarray(firstScan.dataStart);
   const input = reserve(scanData.length);
@@ -105,15 +114,20 @@ export function openJpegModule(data: Uint8Array, header: ParsedJpegHeader): Jpeg
     frame.mcuCols,
     tables.restartInterval,
     components.length,
-    ...components.flatMap((component) => [
-      component.h,
-      component.v,
-      component.blocksWide,
-      planeAddresses[component.componentIndex] ?? 0,
-      component.dcTable,
-      AC_TABLES + component.acTable,
-      component.quantizationId,
-    ]),
+    ...components.flatMap((component) => {
+      const { pointsX, pointsY } = shapes[component.componentIndex] ?? WHOLE_BLOCK;
+      return [
+        component.h,
+        component.v,
+        component.blocksWide,
+        planeAddresses[component.componentIndex] ?? 0,
+        component.dcTable,
+        AC_TABLES + component.acTable,
+        component.quantizationId,
+        pointsX,
+        pointsY,
+      ];
+    }),
   ]);
   for (const component of components) {
     writeHuffman(buffer, component.dcTable, component.dc);
@@ -127,7 +141,7 @@ export function openJpegModule(data: Uint8Array, header: ParsedJpegHeader): Jpeg
       (planeAddresses[1] ?? 0) + blue,
       (planeAddresses[2] ?? 0) + red,
       output,
-      frame.width,
+      width,
       halved ? 1 : 0,
     );
   return {
@@ -141,7 +155,7 @@ export function openJpegModule(data: Uint8Array, header: ParsedJpegHeader): Jpeg
     },
     convertInkRow(luma, blue, red, black, halved) {
       convertColors(luma, blue, red, halved);
-      exports.complement_row(output, (planeAddresses[3] ?? 0) + black, inks, frame.width);
+      exports.complement_row(output, (planeAddresses[3] ?? 0) + black, inks, width);
       return bytes.slice(inks, inks + inkBytes);
     },
     release() {

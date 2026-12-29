@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { ImageError } from '../src/images/image-error.ts';
 import { synthesize } from '../src/images/jpx-dwt.ts';
-import { openJpxModule } from '../src/images/jpx-module.ts';
+import { LIFTS as LIFT_CODES, openJpxModule } from '../src/images/jpx-module.ts';
 
 const SCALE = 1.230174104914001;
 const LIFTS = [0.443506852043971, 0.882911075530934, -0.052980118572961, -1.586134342059924];
@@ -142,4 +143,31 @@ describe('muestras guardadas por el módulo de JPEG 2000', () => {
 
     expect([...output]).toEqual([0, 0, 131, 132, 133, 0]);
   });
+});
+
+test('un módulo al que le faltan funciones se rechaza al abrirlo', () => {
+  const held = openJpxModule(1);
+  const memory = new WebAssembly.Memory({ initial: 32 });
+  const Instance = WebAssembly.Instance;
+  const incomplete = () => ({ exports: { memory, begin_block: () => 0 } });
+  Reflect.set(WebAssembly, 'Instance', function IncompleteInstance() {
+    return incomplete();
+  });
+
+  try {
+    expect(() => openJpxModule(1)).toThrow(ImageError);
+  } finally {
+    Reflect.set(WebAssembly, 'Instance', Instance);
+    held.release();
+  }
+});
+
+test('una rejilla de dos filas usa la misma fila como vecina de arriba y de abajo', () => {
+  const module = openJpxModule(6);
+  const samples = module.reserve(6, true);
+  samples.set([10, 20, 5, 7, 0, 0]);
+  module.liftRow(samples, 0, 2, 2, 2, LIFT_CODES.update);
+
+  expect([...samples.subarray(0, 4)]).toEqual([7, 16, 5, 7]);
+  module.release();
 });

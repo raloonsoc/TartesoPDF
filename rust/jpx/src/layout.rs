@@ -35,6 +35,16 @@ pub fn integers(address: usize, length: usize) -> &'static mut [i32] {
     unsafe { slice::from_raw_parts_mut(address as *mut i32, length) }
 }
 
+pub fn read_integers(address: usize, length: usize) -> &'static [i32] {
+    check(address, length);
+    unsafe { slice::from_raw_parts(address as *const i32, length) }
+}
+
+pub fn read_floats(address: usize, length: usize) -> &'static [f32] {
+    check(address, length);
+    unsafe { slice::from_raw_parts(address as *const f32, length) }
+}
+
 pub fn floats(address: usize, length: usize) -> &'static mut [f32] {
     check(address, length);
     unsafe { slice::from_raw_parts_mut(address as *mut f32, length) }

@@ -96,19 +96,19 @@ pub extern "C" fn lift_row(target: usize, above: usize, below: usize, width: usi
     match Lift::new(lift) {
         Lift::Scaled(factor) => wavelet::lift_floats(
             layout::floats(target, width),
-            layout::floats(above, width),
-            layout::floats(below, width),
+            layout::read_floats(above, width),
+            layout::read_floats(below, width),
             factor,
         ),
         Lift::Update => wavelet::update(
             layout::integers(target, width),
-            layout::integers(above, width),
-            layout::integers(below, width),
+            layout::read_integers(above, width),
+            layout::read_integers(below, width),
         ),
         Lift::Predict => wavelet::predict(
             layout::integers(target, width),
-            layout::integers(above, width),
-            layout::integers(below, width),
+            layout::read_integers(above, width),
+            layout::read_integers(below, width),
         ),
     }
 }
