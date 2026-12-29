@@ -1,6 +1,6 @@
 # 0012. Lectura del fichero por trozos
 
-- Estado: Propuesto
+- Estado: Aceptado
 - Fecha: 2026-12-29
 
 ## Contexto

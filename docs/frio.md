@@ -53,7 +53,9 @@ El techo de cada tarea es la parte de la pared que desaparecería si su trabajo 
 
 ## Bytecode (2026-12-27, provisional)
 
-`dist/tartesopdf` se compila con `--bytecode --format=esm`, para no analizar el JavaScript en cada arranque. Sin `--format=esm`, Bun 1.4.5 usa CommonJS en cuanto hay bytecode. El binario de perfil lleva las mismas dos opciones y, con ellas, sus muestras se siguen atribuyendo a `src/`.
+Desde la 0.2.0, `dist/tartesopdf` se compila con `--aot` en vez de `--bytecode` ([ADR 0011](adr/0011-bucles-criticos-en-rust-y-compilacion-anticipada.md)); lo que sigue es la medición de entonces.
+
+`dist/tartesopdf` se compilaba con `--bytecode --format=esm`, para no analizar el JavaScript en cada arranque. Sin `--format=esm`, Bun 1.4.5 usa CommonJS en cuanto hay bytecode. El binario de perfil llevaba las mismas dos opciones y, con ellas, sus muestras se seguían atribuyendo a `src/`.
 
 Medianas en ms de 25 procesos en frío por caso, alternando los dos binarios, en un Apple M4 con una carga media de 6 a 8:
 

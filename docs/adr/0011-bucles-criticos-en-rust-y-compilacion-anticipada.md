@@ -1,6 +1,6 @@
 # 0011. Bucles críticos en Rust y compilación anticipada
 
-- Estado: Propuesto. Cambia los ADR 0001, 0003 y 0004
+- Estado: Aceptado. Cambia los ADR 0001, 0003 y 0004
 - Fecha: 2026-12-29
 
 ## Contexto

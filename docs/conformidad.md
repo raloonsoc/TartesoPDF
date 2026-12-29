@@ -4,13 +4,13 @@
 
 ## Cómo repetirla
 
-Hacen falta el clon de la arena en el commit `3453051618f302b865bfc7dd30c3c4d9ca463e5f`, los corpus generados con la semilla `525608750` y `uv` o un Python con `numpy`.
+Hacen falta el clon de la arena en el commit `d3f74f60f3a176f4cf82412c42544994e88bfb4b`, los corpus generados con la semilla `290612026` y `uv` o un Python con `numpy`.
 
 ```bash
 git clone https://github.com/devruso-php-caca/pdf-arena.git RUTA
-git -C RUTA checkout 3453051618f302b865bfc7dd30c3c4d9ca463e5f
-(cd RUTA && python3 conforme.py todos --semilla 525608750)
-(cd RUTA && python3 hostil.py todos --semilla 525608750)
+git -C RUTA checkout d3f74f60f3a176f4cf82412c42544994e88bfb4b
+(cd RUTA && python3 conforme.py todos --semilla 290612026)
+(cd RUTA && python3 hostil.py todos --semilla 290612026)
 just conformidad RUTA
 just conformidad RUTA --estabilidad
 ```
@@ -19,16 +19,16 @@ Antes de medir se comprueba que los corpus están enteros (cada prueba, sus obje
 
 La estabilidad solo vigila el tope de memoria en macOS, porque así lo hace la arena.
 
-## Nota actual (2026-12-28)
+## Nota actual (2026-12-29)
 
-Apple M4 con 16 GB, Bun 1.4.5, motor de `a99f7bc`.
+Apple M4 con 16 GB, Bun 1.5.0, versión 0.2.0.
 
 | Prueba | Nota | Fallan |
 |---|---:|---|
 | Conformidad | 124 de 124 (100 %) | Ninguno |
-| Estabilidad | 359 de 361 (99,4 %) | `mosaico_estirado` e `ida_y_vuelta`, por tiempo |
+| Estabilidad | 361 de 361 (100 %) | Ninguno |
 
-La estabilidad se midió con la compilación anterior a cobrar por partes las funciones muestreadas y con el equipo muy cargado. `mosaico_estirado` no termina ni con 200 s, y el comando da 84 s a cada página ([ADR 0010](adr/0010-un-solo-plazo-por-pagina.md)). `ida_y_vuelta`, sola, termina en 30 s; en un equipo más lento puede pasar de los 45 s de la arena.
+De los casos lentos que vigilamos, los que más tardan son `mascara_cambiada`, que alterna dos máscaras suaves 4.000 veces, e `ida_y_vuelta`: unos 14 s cada uno, lanzados solos.
 
 La prueba de la arena no cubre todo el estándar: las tablas siguientes salen de dibujar PDFs mínimos propios y de leer el motor.
 
