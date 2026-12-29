@@ -14,6 +14,7 @@ mod outline;
 mod paper;
 mod phases;
 mod row;
+mod runs;
 mod stripes;
 mod tiny;
 
@@ -276,6 +277,37 @@ pub extern "C" fn blend_colors(
     let lines = layout::image_lines(capacity, 0);
     let target = &mut layout::surface(surface_pixels)[start..start + count];
     row::blend_colors(target, lines.total, lines.weights, opacity, mode);
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn paint_runs(
+    words: usize,
+    color: u32,
+    opacity: f32,
+    width: usize,
+    height: usize,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    masked: i32,
+) {
+    let target = Target {
+        width,
+        height,
+        left: left.max(0),
+        top: top.max(0),
+        right: right.min(width as i32),
+        bottom: bottom.min(height as i32),
+        stripes: Stripes {
+            index: 0,
+            count: 1,
+            offset: 0,
+        },
+        masked: masked != 0,
+    };
+    runs::paint(&target, layout::cells(words), color, opacity);
 }
 
 #[unsafe(no_mangle)]

@@ -39,6 +39,8 @@ type Exports = {
     stripeOffset: number,
   ) => number;
   readonly nextRow: () => number;
+  readonly nextRuns: () => number;
+  readonly runsAddress: () => number;
   readonly minColumn: () => number;
   readonly maxColumn: () => number;
   readonly countVisible: (
@@ -59,6 +61,8 @@ function checkedExports(exports: object): Exports {
     cells_address: cellsAddress,
     begin,
     next_row: nextRow,
+    next_runs: nextRuns,
+    runs_address: runsAddress,
     min_column: minColumn,
     max_column: maxColumn,
     count_visible: countVisible,
@@ -71,6 +75,8 @@ function checkedExports(exports: object): Exports {
     typeof cellsAddress !== 'function' ||
     typeof begin !== 'function' ||
     typeof nextRow !== 'function' ||
+    typeof nextRuns !== 'function' ||
+    typeof runsAddress !== 'function' ||
     typeof minColumn !== 'function' ||
     typeof maxColumn !== 'function' ||
     typeof countVisible !== 'function'
@@ -85,6 +91,8 @@ function checkedExports(exports: object): Exports {
     cellsAddress,
     begin,
     nextRow,
+    nextRuns,
+    runsAddress,
     minColumn,
     maxColumn,
     countVisible,
@@ -182,6 +190,12 @@ export class RasterKernel {
 
   nextRow(): number {
     return this.exports.nextRow();
+  }
+
+  nextRuns(): Float32Array {
+    const { nextRuns, runsAddress, memory } = this.exports;
+    const words = nextRuns();
+    return new Float32Array(memory.buffer, runsAddress(), words);
   }
 
   private load(edges: Edges, first: number, end: number): void {

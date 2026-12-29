@@ -114,7 +114,18 @@ fn paint_wide_line(pixels: &mut [u32], coverages: &[f32], ink: &Ink) {
 fn paint_pixels(pixels: &mut [u32], coverages: &[f32], ink: &Ink) {
     paint_line(
         pixels,
-        coverages,
+        coverages.iter().copied(),
+        ink,
+        levels(ink.color),
+        is_gray(ink.color),
+    );
+}
+
+#[inline(never)]
+pub fn wash(pixels: &mut [u32], coverage: f32, ink: &Ink) {
+    paint_line(
+        pixels,
+        core::iter::repeat(coverage),
         ink,
         levels(ink.color),
         is_gray(ink.color),
@@ -122,9 +133,15 @@ fn paint_pixels(pixels: &mut [u32], coverages: &[f32], ink: &Ink) {
 }
 
 #[inline(always)]
-fn paint_line(pixels: &mut [u32], coverages: &[f32], ink: &Ink, levels: [f32; 3], gray: bool) {
+fn paint_line(
+    pixels: &mut [u32],
+    coverages: impl Iterator<Item = f32>,
+    ink: &Ink,
+    levels: [f32; 3],
+    gray: bool,
+) {
     for (pixel, coverage) in pixels.iter_mut().zip(coverages) {
-        if *coverage <= MIN_COVERAGE {
+        if coverage <= MIN_COVERAGE {
             continue;
         }
         let alpha = coverage * ink.opacity;
@@ -138,7 +155,7 @@ fn paint_line(pixels: &mut [u32], coverages: &[f32], ink: &Ink, levels: [f32; 3]
             continue;
         }
         if backdrop < OPAQUE {
-            *pixel = ink.over_any(backdrop, *coverage);
+            *pixel = ink.over_any(backdrop, coverage);
             continue;
         }
         let mixed = |channel: usize| {
@@ -215,7 +232,7 @@ pub fn paint(target: &Target, cells: &mut [f32], bounds: &Bounds, ink: &Ink) {
             if to - from >= WIDE_LINE {
                 paint_wide_line(pixels, &line[from..to], ink);
             } else {
-                paint_line(pixels, &line[from..to], ink, levels, gray);
+                paint_line(pixels, line[from..to].iter().copied(), ink, levels, gray);
             }
         }
     }

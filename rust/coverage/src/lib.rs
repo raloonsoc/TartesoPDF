@@ -7,6 +7,7 @@ mod float;
 mod groups;
 mod layout;
 mod rows;
+mod runs;
 mod sampled;
 mod sort;
 mod stripes;
@@ -14,6 +15,7 @@ mod table;
 
 use layout::{Capacity, Layout};
 use rows::{NO_ROW, Rows};
+use runs::{Runs, Tail};
 use stripes::Stripes;
 
 static mut LAYOUT: Option<Layout> = None;
@@ -135,6 +137,30 @@ pub extern "C" fn begin(
 #[unsafe(no_mangle)]
 pub extern "C" fn next_row() -> i32 {
     current().as_mut().map_or(NO_ROW, Rows::advance)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn runs_address() -> usize {
+    layout().map_or(0, |layout| layout.runs.words.address())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn next_runs() -> usize {
+    let (Some(layout), Some(rows)) = (layout().as_ref(), current().as_mut()) else {
+        return 0;
+    };
+    let cells = &rows.bands.cells;
+    let room = Runs::capacity(cells.width as usize) - Runs::row_words(cells.width as usize);
+    let mut tail = Tail::new();
+    while tail.used <= room {
+        let row = rows.advance();
+        if row == NO_ROW {
+            break;
+        }
+        let cells = &rows.bands.cells;
+        layout.runs.write_row(&mut tail, row, cells, &rows.bounds);
+    }
+    tail.used
 }
 
 #[unsafe(no_mangle)]

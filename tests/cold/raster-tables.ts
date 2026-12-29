@@ -17,6 +17,7 @@ const AREAS = {
     'pixel-code',
     'pixel-module',
     'pixel-words',
+    'run-fill',
     'solid-span',
     'paper',
   ],

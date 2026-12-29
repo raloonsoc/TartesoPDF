@@ -3,6 +3,7 @@ use crate::cells::{BLOCK_CELLS, Cells};
 use crate::edges::Edges;
 use crate::groups::Ranges;
 use crate::rows::{Events, RowTables};
+use crate::runs::Runs;
 use crate::table::Table;
 
 const ALIGNMENT: u64 = 8;
@@ -24,6 +25,7 @@ pub struct Capacity {
 pub struct Layout {
     pub bands: Bands,
     pub tables: RowTables,
+    pub runs: Runs,
     pub end: u64,
 }
 
@@ -94,9 +96,13 @@ impl Layout {
                 starts: shelf.table(events),
             },
         };
+        let runs = Runs {
+            words: shelf.table(Runs::capacity(width)),
+        };
         Self {
             bands,
             tables,
+            runs,
             end: shelf.end,
         }
     }

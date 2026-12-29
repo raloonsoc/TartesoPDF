@@ -13,10 +13,12 @@ const VERBS_ADDRESS = 128 * 1024;
 const MAX_VERBS = 1024;
 const MAX_COORDINATES = MAX_VERBS * 6;
 const POINTS_ADDRESS = VERBS_ADDRESS + MAX_VERBS;
+const CELLS_ADDRESS = POINTS_ADDRESS + MAX_COORDINATES * Float64Array.BYTES_PER_ELEMENT;
 const MASK_ADDRESS = 448 * 1024;
 export const MAX_MASK_CELLS = 1 << 16;
 export const SURFACE_ADDRESS = 704 * 1024;
 const CHANNELS = 4;
+const MIN_COPIED_CELLS = 32;
 
 type Operation = (...values: number[]) => number;
 
@@ -31,6 +33,7 @@ export type PixelOperations = {
   readonly blend: Operation;
   readonly paintTiny: Operation;
   readonly tint: Operation;
+  readonly paintRuns: Operation;
   readonly blendColors: Operation;
   readonly blendBytes: Operation;
   readonly mergeBytes: Operation;
@@ -43,6 +46,7 @@ export type PixelMemory = {
   readonly memory: WebAssembly.Memory;
   readonly verbs: Uint8Array;
   readonly points: Float64Array;
+  readonly cells: Float32Array;
   readonly mask: Float32Array;
   clip: Clip | undefined;
   operations: PixelOperations | undefined;
@@ -75,6 +79,7 @@ export function createPixelMemory(length: number): PixelMemory {
     memory,
     verbs: new Uint8Array(memory.buffer, VERBS_ADDRESS, MAX_VERBS),
     points: new Float64Array(memory.buffer, POINTS_ADDRESS, MAX_COORDINATES),
+    cells: new Float32Array(memory.buffer, CELLS_ADDRESS, MAX_MASK_CELLS),
     mask: new Float32Array(memory.buffer, MASK_ADDRESS, MAX_MASK_CELLS),
     clip: undefined,
     operations: undefined,
@@ -206,6 +211,11 @@ function copyMask(
   let index = 0;
   for (let row = top; row < bottom; row++) {
     const start = maskRowStart(clip, row);
+    if (right - left >= MIN_COPIED_CELLS) {
+      mask.set(source.subarray(start + left, start + right), index);
+      index += right - left;
+      continue;
+    }
     for (let column = left; column < right; column++) mask[index++] = source[start + column] ?? 0;
   }
 }
@@ -231,6 +241,7 @@ function instantiate(target: PixelMemory): PixelOperations {
     blend: operation(exports, 'blend'),
     paintTiny: operation(exports, 'paint_tiny'),
     tint: operation(exports, 'tint'),
+    paintRuns: operation(exports, 'paint_runs'),
     blendColors: operation(exports, 'blend_colors'),
     blendBytes: operation(exports, 'blend_bytes'),
     mergeBytes: operation(exports, 'merge_bytes'),

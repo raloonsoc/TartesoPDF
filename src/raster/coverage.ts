@@ -2,6 +2,7 @@ import { type Clip, clipCoverageAt } from './clip-region.ts';
 import { compositePixel, type PaintOptions } from './composite.ts';
 import type { Edges } from './edge-list.ts';
 import { acquireKernel, releaseKernel, type WorkCharge } from './kernel.ts';
+import { fillEdgesInRuns } from './run-fill.ts';
 import { paintSolidSpan, type SolidInk, solidInk } from './solid-span.ts';
 import type { Color, Stripes, Surface } from './surface.ts';
 
@@ -29,6 +30,7 @@ export function fillEdges(
   charge?: WorkCharge,
 ): void {
   if (edges.count === 0) return;
+  if (fillEdgesInRuns(surface, edges, evenOdd, color, clip, paint, charge)) return;
   const sink = fillSink(surface, color, clip, paint);
   rasterizeEdges(
     edges,
