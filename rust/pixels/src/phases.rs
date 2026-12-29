@@ -3,7 +3,7 @@ use crate::layout::{self, SOURCE_PADDING};
 
 const OPAQUE_CHANNELS: usize = 3;
 const MAX_PHASES: usize = 128;
-const WHOLE: u32 = 1 << 13;
+const WHOLE: u16 = 1 << 13;
 const FIELD: u64 = (1 << 21) - 1;
 const SECOND_FIELD: u32 = 21;
 const THIRD_FIELD: u32 = 42;
@@ -36,7 +36,7 @@ struct Place {
 impl Axis {
     fn new(low: f64, high: f64) -> Self {
         Self {
-            cells: (high - low) as usize + SPARE_CELLS,
+            cells: ((high - low) as usize).saturating_add(SPARE_CELLS),
             first: [0; MAX_PHASES],
         }
     }
@@ -57,9 +57,10 @@ impl Grid {
         let mut columns = Axis::new(footprint.low_x, footprint.high_x);
         let mut rows = Axis::new(footprint.low_y, footprint.high_y);
         let cells = columns.cells.checked_mul(rows.cells)?;
-        let bytes = cells.checked_mul(size_of::<u16>())? + 1;
+        let bytes = cells.checked_mul(size_of::<u16>())?.checked_add(1)?;
         let mut per_axis = MAX_PHASES;
-        while per_axis > 0 && per_axis * per_axis * bytes > layout::PHASE_BYTES {
+        let most = layout::PHASE_BYTES / bytes;
+        while per_axis * per_axis > most {
             per_axis -= 1;
         }
         if per_axis == 0 {
@@ -107,19 +108,20 @@ impl Grid {
         let v = centre(row, self.per_axis) - f64::from(self.rows.first[row]);
         let columns = self.columns.cells;
         let whole = self.footprint.area.abs();
+        let mut covered = 0.0;
         let mut shared = 0;
         let mut heaviest = 0;
         for index in 0..weights.len() {
             let (column, row) = (index % columns, index / columns);
-            let area = self.footprint.cell_area(u, v, column, row);
-            weights[index] = (area / whole * WHOLE as f32 + 0.5) as u16;
-            shared += i32::from(weights[index]);
+            covered += self.footprint.cell_area(u, v, column, row);
+            let reached = ((covered / whole * f32::from(WHOLE) + 0.5) as u16).clamp(shared, WHOLE);
+            weights[index] = reached - shared;
+            shared = reached;
             if weights[index] > weights[heaviest] {
                 heaviest = index;
             }
         }
-        let missing = WHOLE as i32 - shared;
-        weights[heaviest] = (i32::from(weights[heaviest]) + missing) as u16;
+        weights[heaviest] += WHOLE - shared;
     }
 }
 
@@ -204,5 +206,5 @@ fn spread(bytes: &[u8]) -> u64 {
 
 #[inline(always)]
 fn field(sum: u64) -> f32 {
-    (sum & FIELD) as f32 / WHOLE as f32
+    (sum & FIELD) as f32 / f32::from(WHOLE)
 }

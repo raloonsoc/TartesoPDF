@@ -12,8 +12,16 @@ const LUMINANCE_BLUE = 0.11;
 export type MaskKind = 'alpha' | 'luminosity';
 
 export function luminanceOf({ red, green, blue }: Color): number {
-  const luminance = LUMINANCE_RED * red + LUMINANCE_GREEN * green + LUMINANCE_BLUE * blue;
-  return Math.max(0, Math.min(1, luminance / MAX_CHANNEL));
+  return Math.fround(luminance(red, green, blue));
+}
+
+function luminance(red: number, green: number, blue: number): number {
+  return Math.min(
+    1,
+    LUMINANCE_RED * (red / MAX_CHANNEL) +
+      LUMINANCE_GREEN * (green / MAX_CHANNEL) +
+      LUMINANCE_BLUE * (blue / MAX_CHANNEL),
+  );
 }
 
 export function turnIntoMask(surface: Surface, kind: MaskKind): Float32Array {
@@ -36,12 +44,10 @@ function measurePixels({ width, height, pixels }: Surface, kind: MaskKind): Floa
       values[index] = (pixels[offset + 3] ?? 0) / MAX_CHANNEL;
       continue;
     }
-    const red = (pixels[offset] ?? 0) / MAX_CHANNEL;
-    const green = (pixels[offset + 1] ?? 0) / MAX_CHANNEL;
-    const blue = (pixels[offset + 2] ?? 0) / MAX_CHANNEL;
-    values[index] = Math.min(
-      1,
-      LUMINANCE_RED * red + LUMINANCE_GREEN * green + LUMINANCE_BLUE * blue,
+    values[index] = luminance(
+      pixels[offset] ?? 0,
+      pixels[offset + 1] ?? 0,
+      pixels[offset + 2] ?? 0,
     );
   }
   return values;

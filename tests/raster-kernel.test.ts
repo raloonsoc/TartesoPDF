@@ -313,3 +313,42 @@ test('una fila con muchas figuras sueltas se mide sin muestrear', () => {
   }
   expect(largestDifference(together, apart)).toBeLessThan(1e-9);
 });
+
+test.each([1, 16])(
+  'una fila con miles de aristas y muchos cortes conserva la media cobertura (%d capas)',
+  (layers) => {
+    const box = (left: number, top: number, right: number, bottom: number): Point[] => [
+      [left, top],
+      [right, top],
+      [right, bottom],
+      [left, bottom],
+    ];
+    const bands = Array.from({ length: 1024 * layers }, (_, index) => {
+      const left = 8 + (index % 128) / 64;
+      const top = (Math.floor(index / 128) % 8) / 8 + 1 / 64;
+      return box(left, top, left + 1 / 64, top + 1 / 16);
+    });
+    const extra = Array.from({ length: 20 }, (_, index) =>
+      box(0, index / 64 + 0.001, 0.1, index / 64 + 0.003),
+    );
+    const coverage = coverageOf(edgesOf([...bands, ...extra]), false);
+    expect(Math.abs((coverage[8] ?? 0) - 0.5)).toBeLessThan(0.05);
+  },
+);
+
+test('las filas que pasan por fuera también se cobran', () => {
+  const chargedWith = (height: number): number => {
+    const sides = Array.from({ length: 1000 }, (_, index): Point[] => [
+      [0, 0],
+      [2 * height, height],
+      [2 * height + 1 + index, height],
+    ]);
+    let charged = 0;
+    const charge = (units: number): void => {
+      charged += units;
+    };
+    rasterizeEdges(edgesOf(sides), false, 1, height, { writeRow() {} }, 0, height, charge);
+    return charged;
+  };
+  expect(chargedWith(4000)).toBeGreaterThan(chargedWith(10) * 20);
+});

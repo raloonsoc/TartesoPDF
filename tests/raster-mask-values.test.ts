@@ -1,9 +1,15 @@
 import { expect, test } from 'bun:test';
 import { intersectPathClip } from '../src/raster/clip.ts';
 import { clipCoverageAt } from '../src/raster/clip-region.ts';
-import { clipMask, type MaskKind, transferMask, turnIntoMask } from '../src/raster/mask-values.ts';
+import {
+  clipMask,
+  luminanceOf,
+  type MaskKind,
+  transferMask,
+  turnIntoMask,
+} from '../src/raster/mask-values.ts';
 import { PathVerb } from '../src/raster/path.ts';
-import { createTransparentSurface } from '../src/raster/surface.ts';
+import { createSurface, createTransparentSurface } from '../src/raster/surface.ts';
 
 const SIDES = [20, 200];
 
@@ -58,5 +64,19 @@ test('fuera del recorte la máscara vale lo que vale el exterior', () => {
   for (const [index, value] of values.entries()) {
     const weight = clipCoverageAt(clip, index % side, Math.floor(index / side));
     expect(value).toBeCloseTo(0.25 + 0.5 * weight, 6);
+  }
+});
+
+test('el color de fondo vale lo mismo dentro y fuera de la máscara', () => {
+  const colors = Array.from({ length: 4096 }, (_, index) => ({
+    red: (index * 7) % 256,
+    green: (index * 171) % 256,
+    blue: (index * 251) % 256,
+  }));
+  for (const side of [1, 128]) {
+    for (const color of side === 1 ? colors : colors.slice(0, 200)) {
+      const [inside] = turnIntoMask(createSurface(side, side, color), 'luminosity');
+      expect(luminanceOf(color)).toBe(inside ?? Number.NaN);
+    }
   }
 });

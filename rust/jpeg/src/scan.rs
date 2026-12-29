@@ -48,7 +48,7 @@ impl Plane {
 pub fn list_whole_codes(scan: &Scan) {
     for component in &scan.components[..scan.component_count as usize] {
         let table = layout::huffman(component.ac_table);
-        codes::list_whole_codes(table, layout::whole_codes(component.ac_table));
+        layout::store_whole_codes(component.ac_table, codes::list_whole_codes(table));
     }
 }
 

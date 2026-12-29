@@ -8,6 +8,8 @@ pub const MAX_PIECES: usize = 256;
 pub const PIECE_SLOTS: usize = MAX_PIECES + 4;
 
 const MAX_EXTENT: f64 = 1.0;
+const MAX_SPLIT_EXTENT: f64 = 0.25;
+const FULL_SHARE: f64 = 0.99;
 
 #[derive(Clone, Copy)]
 pub struct Corners {
@@ -52,6 +54,14 @@ impl Corners {
     #[inline(always)]
     pub fn fits_a_pixel(&self) -> bool {
         self.max.x - self.min.x <= MAX_EXTENT && self.max.y - self.min.y <= MAX_EXTENT
+    }
+
+    #[inline(always)]
+    fn splits_evenly(&self, ink: f64) -> bool {
+        let width = self.max.x - self.min.x;
+        let height = self.max.y - self.min.y;
+        (width <= MAX_SPLIT_EXTENT && height <= MAX_SPLIT_EXTENT)
+            || ink >= width * height * FULL_SHARE
     }
 
     fn overlaps(&self, other: &Self) -> bool {
@@ -100,6 +110,9 @@ pub fn paint(speck: &Speck, matrix: &Matrix, target: &Target, color: u32, opacit
     };
     let near_x = near_share(placed.min.x, placed.max.x, column);
     let near_y = near_share(placed.min.y, placed.max.y, row);
+    if (near_x < 1.0 || near_y < 1.0) && !placed.splits_evenly(ink) {
+        return false;
+    }
     let cover = |right: i32, below: i32, coverage: f64| {
         window.cover(column + right, row + below, coverage, color, opacity);
     };

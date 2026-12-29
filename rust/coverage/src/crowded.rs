@@ -6,7 +6,13 @@ use crate::sort::sort;
 use crate::table::Table;
 
 pub const MIN_CROWD: usize = 2048;
+const MAX_FINE_CROWD: usize = 16_384;
 const SAMPLES: f64 = 8.0;
+const FINE_SAMPLES: usize = 16;
+const UNEVEN_CENTERS: [f64; SAMPLES as usize] = [
+    0.0625, 0.5625, 0.3125, 0.8125, 0.1875, 0.6875, 0.4375, 0.9375,
+];
+const EVEN_CENTER: f64 = 0.5;
 const MAX_BREAKS: usize = 32;
 const DIGIT_BITS: u32 = 11;
 const DIGITS: usize = 1 << DIGIT_BITS;
@@ -28,7 +34,14 @@ struct Counts {
 impl CrowdedRow {
     #[inline(never)]
     pub fn add(&self, bands: &Bands) {
-        let breaks = self.collect_breaks(bands);
+        let Some(breaks) = self.collect_breaks(bands) else {
+            if self.edge_count > MAX_FINE_CROWD {
+                self.add_lines(bands, UNEVEN_CENTERS);
+            } else {
+                self.add_lines(bands, [EVEN_CENTER; FINE_SAMPLES]);
+            }
+            return;
+        };
         bands.splits.set(breaks, self.top + 1.0);
         for band in 0..breaks {
             let from = bands.splits.get(band);
@@ -37,13 +50,20 @@ impl CrowdedRow {
             let height = (to - from) / f64::from(samples);
             for sample in 0..samples {
                 let start = from - self.top + f64::from(sample) * height;
-                self.add_line(bands, start, height);
+                self.add_line(bands, start, height, EVEN_CENTER);
             }
         }
     }
 
+    fn add_lines<const COUNT: usize>(&self, bands: &Bands, centers: [f64; COUNT]) {
+        let height = 1.0 / COUNT as f64;
+        for (sample, center) in centers.into_iter().enumerate() {
+            self.add_line(bands, sample as f64 * height, height, center);
+        }
+    }
+
     #[inline(never)]
-    fn collect_breaks(&self, bands: &Bands) -> usize {
+    fn collect_breaks(&self, bands: &Bands) -> Option<usize> {
         let breaks = bands.splits;
         breaks.set(0, self.top);
         let mut count = 1;
@@ -55,22 +75,22 @@ impl CrowdedRow {
                     continue;
                 }
                 if count >= MAX_BREAKS {
-                    return 1;
+                    return None;
                 }
                 breaks.set(count, y);
                 count += 1;
             }
         }
         sort(&breaks, count);
-        count
+        Some(count)
     }
 
-    fn add_line(&self, bands: &Bands, start: f64, height: f64) {
+    fn add_line(&self, bands: &Bands, start: f64, height: f64, center: f64) {
         let mut counts = Counts {
             low: [0; DIGITS],
             high: [0; DIGITS],
         };
-        let center = self.top + start + height * 0.5;
+        let center = self.top + start + height * center;
         let scale = f64::from(1_u32 << PLACE_BITS) / (f64::from(bands.cells.width) + 1.0);
         let count = self.place(bands, center, scale, &mut counts);
         charge(count as i32);

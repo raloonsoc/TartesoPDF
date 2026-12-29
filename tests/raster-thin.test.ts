@@ -322,3 +322,23 @@ function extendCubic(corners: readonly number[]): number[] {
     }),
   );
 }
+
+test('una forma en L entre dos píxeles no reparte su tinta a partes iguales', () => {
+  const shape = path(
+    [
+      PathVerb.move,
+      PathVerb.line,
+      PathVerb.line,
+      PathVerb.line,
+      PathVerb.line,
+      PathVerb.line,
+      PathVerb.close,
+    ],
+    [0.5, 0, 1.5, 0, 1.5, 0.125, 1, 0.125, 1, 1, 0.5, 1],
+  );
+  const speck = createWhitePage(SIZE, SIZE);
+  if (!fillSpeck(speck, shape, IDENTITY, BLACK)) fillPath(speck, shape, 'nonzero', BLACK);
+
+  expect(Math.abs(ink(speck, 0, 0) - 0.5 * 255)).toBeLessThanOrEqual(1);
+  expect(Math.abs(ink(speck, 1, 0) - 0.0625 * 255)).toBeLessThanOrEqual(1);
+});

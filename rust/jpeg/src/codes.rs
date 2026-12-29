@@ -67,8 +67,6 @@ pub fn signed(raw: u32, size: u32) -> i32 {
     }
 }
 
-pub fn list_whole_codes(table: &Huffman, codes: &mut WholeCodes) {
-    for (window, (code, entry)) in codes.iter_mut().zip(table.lookup).enumerate() {
-        *code = WholeCode::read(window as u32, u32::from(entry));
-    }
+pub fn list_whole_codes(table: &Huffman) -> WholeCodes {
+    core::array::from_fn(|window| WholeCode::read(window as u32, u32::from(table.lookup[window])))
 }

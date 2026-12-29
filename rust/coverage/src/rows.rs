@@ -129,12 +129,16 @@ impl Rows {
             if paints && edges > PAIR && edges < MIN_CROWD {
                 self.order_edges(f64::from(row), edges);
             }
+            let skipped = self.alive - edges;
             self.retire(row);
             if edges == 0 {
+                if skipped > 0 {
+                    charge(skipped as i32);
+                }
                 continue;
             }
             let columns = self.bounds.max_column - self.bounds.min_column;
-            charge((edges * ROW_EDGE_WORK) as i32 + columns);
+            charge((skipped + edges * ROW_EDGE_WORK) as i32 + columns);
             if paints {
                 self.paint(f64::from(row), edges);
                 return row;

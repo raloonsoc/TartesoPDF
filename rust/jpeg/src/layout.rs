@@ -85,10 +85,18 @@ pub fn huffman(index: u32) -> &'static Huffman {
     unsafe { &*(HUFFMAN_ADDRESS as *const Huffman).add(index as usize) }
 }
 
-pub fn whole_codes(ac_table: u32) -> &'static mut WholeCodes {
+fn whole_codes_of(ac_table: u32) -> *mut WholeCodes {
     let index = ac_table as usize - TABLES;
     assert!(index < TABLES);
-    unsafe { &mut *(WHOLE_CODES_ADDRESS as *mut WholeCodes).add(index) }
+    unsafe { (WHOLE_CODES_ADDRESS as *mut WholeCodes).add(index) }
+}
+
+pub fn whole_codes(ac_table: u32) -> &'static WholeCodes {
+    unsafe { &*whole_codes_of(ac_table) }
+}
+
+pub fn store_whole_codes(ac_table: u32, codes: WholeCodes) {
+    unsafe { *whole_codes_of(ac_table) = codes }
 }
 
 pub fn quantization(index: u32) -> &'static [u16; BLOCK_AREA] {
