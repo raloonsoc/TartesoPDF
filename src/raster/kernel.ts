@@ -1,21 +1,16 @@
 import type { Edges } from './edge-list.ts';
 import { KERNEL_CODE } from './kernel-code.ts';
-import {
-  ARRAY_NAMES,
-  type ArrayName,
-  MAX_CROSSING_PAIRS,
-  MAX_KERNEL_PAGES,
-  PAGE_BYTES,
-} from './kernel-layout.ts';
 import { RasterError } from './raster-error.ts';
 import type { Stripes } from './surface.ts';
 
 export type WorkCharge = (units: number) => void;
 
+const PAGE_BYTES = 65536;
+const MAX_KERNEL_PAGES = 32768;
+const DOUBLE_BYTES = Float64Array.BYTES_PER_ELEMENT;
+const BLOCK_CELLS = 32;
 const RETAINED_KERNEL_BYTES = 64 * 1024 * 1024;
 const MAX_IDLE_KERNELS = 4;
-const HEADER_BYTES = 8;
-const ALIGNMENT = 8;
 const MINIMUM_EDGE_CAPACITY = 256;
 const DOUBLING_EDGE_LIMIT = 65536;
 
@@ -28,7 +23,10 @@ type Capacity = {
 
 type Exports = {
   readonly memory: WebAssembly.Memory;
-  readonly configure: (...offsets: number[]) => void;
+  readonly bytesNeeded: (edges: number, active: number, width: number, height: number) => number;
+  readonly arrange: (edges: number, active: number, width: number, height: number) => void;
+  readonly edgesAddress: () => number;
+  readonly cellsAddress: () => number;
   readonly begin: (
     edgeCount: number,
     width: number,
@@ -41,7 +39,9 @@ type Exports = {
     stripeOffset: number,
   ) => number;
   readonly nextRow: () => number;
-  readonly countVisibleEdges: (
+  readonly minColumn: () => number;
+  readonly maxColumn: () => number;
+  readonly countVisible: (
     count: number,
     width: number,
     height: number,
@@ -51,51 +51,44 @@ type Exports = {
 };
 
 function checkedExports(exports: object): Exports {
-  const { memory, configure, begin, nextRow, countVisibleEdges } = exports as Partial<
-    Record<keyof Exports, unknown>
-  >;
+  const {
+    memory,
+    bytes_needed: bytesNeeded,
+    arrange,
+    edges_address: edgesAddress,
+    cells_address: cellsAddress,
+    begin,
+    next_row: nextRow,
+    min_column: minColumn,
+    max_column: maxColumn,
+    count_visible: countVisible,
+  } = exports as Readonly<Record<string, unknown>>;
   if (
     !(memory instanceof WebAssembly.Memory) ||
-    typeof configure !== 'function' ||
+    typeof bytesNeeded !== 'function' ||
+    typeof arrange !== 'function' ||
+    typeof edgesAddress !== 'function' ||
+    typeof cellsAddress !== 'function' ||
     typeof begin !== 'function' ||
     typeof nextRow !== 'function' ||
-    typeof countVisibleEdges !== 'function'
+    typeof minColumn !== 'function' ||
+    typeof maxColumn !== 'function' ||
+    typeof countVisible !== 'function'
   ) {
     throw new RasterError('El módulo de rasterizado no exporta lo que se esperaba');
   }
-  return { memory, configure, begin, nextRow, countVisibleEdges } as Exports;
-}
-
-function arrayBytes(capacity: Capacity): Readonly<Record<ArrayName, number>> {
-  const { edges, active, width, height } = capacity;
-  const doubles = edges * 8;
-  const integers = edges * 4;
-  const activeDoubles = active * 8;
-  const activeIntegers = active * 4;
   return {
-    x0: doubles,
-    y0: doubles,
-    x1: doubles,
-    y1: doubles,
-    direction: edges,
-    rowArea: width * 8,
-    rowCover: (width + 1) * 8,
-    splitYs: MAX_CROSSING_PAIRS * 8,
-    rowHead: height * 4,
-    nextEdge: integers,
-    endRow: integers,
-    rowPos: integers,
-    activeEdges: activeIntegers,
-    rowEdges: activeIntegers,
-    sweepActive: activeIntegers,
-    bandEdges: activeIntegers,
-    keys: activeDoubles,
-    xTop: activeDoubles,
-    xBottom: activeDoubles,
-    eventY: activeDoubles * 2,
-    eventEdge: activeIntegers * 2,
-    eventKind: activeIntegers * 2,
-  };
+    memory,
+    bytesNeeded,
+    arrange,
+    edgesAddress,
+    cellsAddress,
+    begin,
+    nextRow,
+    minColumn,
+    maxColumn,
+    countVisible,
+  } as Exports;
 }
 
 function allocating<Value>(purpose: string, allocate: () => Value): Value {
@@ -119,7 +112,6 @@ export class RasterKernel {
   readonly meter: WorkMeter;
   private readonly exports: Exports;
   private capacity: Capacity = { edges: 0, active: 0, width: 0, height: 0 };
-  private header = new Int32Array(0);
   private edgeViews = emptyEdgeViews();
   rowArea = new Float64Array(0);
   rowCover = new Float64Array(0);
@@ -148,11 +140,11 @@ export class RasterKernel {
   }
 
   get minColumn(): number {
-    return this.header[0] ?? 0;
+    return this.exports.minColumn();
   }
 
   get maxColumn(): number {
-    return this.header[1] ?? 0;
+    return this.exports.maxColumn();
   }
 
   begin(
@@ -216,7 +208,7 @@ export class RasterKernel {
     for (let first = 0; first < edges.count; first += this.capacity.edges) {
       const end = Math.min(edges.count, first + this.capacity.edges);
       this.load(edges, first, end);
-      visible += this.exports.countVisibleEdges(end - first, width, height, rowStart, rowEnd);
+      visible += this.exports.countVisible(end - first, width, height, rowStart, rowEnd);
     }
     return visible;
   }
@@ -238,14 +230,8 @@ export class RasterKernel {
   }
 
   private layOut(capacity: Capacity): void {
-    const sizes = arrayBytes(capacity);
-    let end = HEADER_BYTES;
-    const offsets = ARRAY_NAMES.map((name) => {
-      const offset = end;
-      end += Math.ceil(sizes[name] / ALIGNMENT) * ALIGNMENT;
-      return offset;
-    });
-    const pages = Math.ceil(end / PAGE_BYTES);
+    const { edges, active, width, height } = capacity;
+    const pages = Math.ceil(this.exports.bytesNeeded(edges, active, width, height) / PAGE_BYTES);
     if (pages > MAX_KERNEL_PAGES) {
       throw new RasterError(
         `El relleno necesita más de ${MAX_KERNEL_PAGES * PAGE_BYTES} bytes de trabajo`,
@@ -256,19 +242,22 @@ export class RasterKernel {
     if (missing > 0) {
       allocating('ampliar la memoria del rasterizador', () => linear.grow(missing));
     }
-    this.exports.configure(...offsets);
-    const at = (name: ArrayName): number => offsets[ARRAY_NAMES.indexOf(name)] ?? 0;
+    this.exports.arrange(edges, active, width, height);
     const buffer = linear.buffer;
-    this.header = new Int32Array(buffer, 0, HEADER_BYTES / 4);
+    const first = this.exports.edgesAddress();
+    const coordinates = (index: number) =>
+      new Float64Array(buffer, first + index * edges * DOUBLE_BYTES, edges);
     this.edgeViews = {
-      x0: new Float64Array(buffer, at('x0'), capacity.edges),
-      y0: new Float64Array(buffer, at('y0'), capacity.edges),
-      x1: new Float64Array(buffer, at('x1'), capacity.edges),
-      y1: new Float64Array(buffer, at('y1'), capacity.edges),
-      direction: new Int8Array(buffer, at('direction'), capacity.edges),
+      x0: coordinates(0),
+      y0: coordinates(1),
+      x1: coordinates(2),
+      y1: coordinates(3),
+      direction: new Int8Array(buffer, first + 4 * edges * DOUBLE_BYTES, edges),
     };
-    this.rowArea = new Float64Array(buffer, at('rowArea'), capacity.width);
-    this.rowCover = new Float64Array(buffer, at('rowCover'), capacity.width + 1);
+    const cells = (Math.floor(width / BLOCK_CELLS) + 1) * BLOCK_CELLS;
+    const area = this.exports.cellsAddress();
+    this.rowArea = new Float64Array(buffer, area, cells);
+    this.rowCover = new Float64Array(buffer, area + cells * DOUBLE_BYTES, cells);
     this.capacity = capacity;
   }
 }

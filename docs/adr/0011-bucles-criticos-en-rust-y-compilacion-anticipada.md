@@ -13,13 +13,14 @@ El ADR 0001 dejaba los bucles críticos para WebAssembly con su propio ADR. El 0
 
 - **El ejecutable se compila con `--aot`** y Bun 1.5.0.
 - **Los bucles por píxel, muestra o bit se escriben en Rust** y se compilan a WebAssembly con SIMD. Todo lo demás sigue en TypeScript: objetos del PDF, fuentes, intérprete de contenidos, límites y decisiones.
-- **Un módulo por tarea** en `rust/`: `pixels` (relleno, imágenes y composición), `jpeg`, `jpx`, `inks` (tintas CMYK) y `calculator` (funciones PostScript). Ninguno usa paquetes externos ni la biblioteca estándar.
+- **Un módulo por tarea** en `rust/`: `pixels` (relleno de contornos simples, formas diminutas, imágenes y composición), `coverage` (cobertura del resto de contornos), `jpeg`, `jpx`, `inks` (tintas CMYK) y `calculator` (funciones PostScript). Ninguno usa paquetes externos ni la biblioteca estándar.
 - **El módulo se guarda generado**, en base64, junto a quien lo usa (`src/raster/pixel-code.ts` y similares). Se escribe con `bun scripts/generate-rust-modules.ts`. Quien no toque Rust no necesita instalarlo, y Bun compila a código máquina los módulos que encuentra en base64.
 - **La superficie de la página vive en la memoria del módulo** `pixels`, para no copiar filas. Las capas de menos de 65 536 píxeles siguen en memoria corriente.
 - **Las funciones PostScript ya no generan WebAssembly.** Un intérprete en Rust ejecuta el programa preparado por `content`. El seno y el coseno son propios, iguales en Rust y en TypeScript, así que no dependen del sistema.
 - **El camino en TypeScript se conserva donde el módulo no llega**: recorte por objeto, grupos con recorte entre elementos, modos de fusión no separables y capas pequeñas.
 - **`pixels` solo rellena contornos que demuestra simples.** Suma áreas con signo, que solo valen si el contorno no se cruza ni se solapa. La demostración es geométrica, se guarda por glifo y, si no se consigue, el relleno va por el camino general.
-- **Las reglas de dependencias no cambian.** Cada módulo de Rust pertenece a la carpeta que lo carga.
+- **Desaparece el ensamblador propio.** `src/wasm` y la cobertura escrita con él (ADR 0003) se sustituyen por `coverage`, que hace las mismas operaciones en el mismo orden. Solo cambia el desempate entre aristas que caen en el mismo punto.
+- **Cada módulo de Rust pertenece a la carpeta que lo carga.** `raster` y `content` dejan de depender de `wasm`; las demás reglas de dependencias no cambian.
 
 ## Ficheros hostiles
 
@@ -27,7 +28,7 @@ Rust no ve el PDF: recibe tamaños que TypeScript ya ha validado y limitado. Aun
 
 ## Alternativas descartadas
 
-- **Seguir con el ensamblador propio:** sin SIMD ni optimizador, cada bucle nuevo cuesta demasiado. Se conserva para la cobertura de contornos grandes, que ya estaba escrita.
+- **Seguir con el ensamblador propio:** sin SIMD ni optimizador, cada bucle nuevo cuesta demasiado.
 - **Pasar todo el motor a otro lenguaje:** obligaría a reescribirlo entero para ganar en bucles que ya están en Rust.
 - **Bibliotecas nativas con `bun:ffi`:** un binario por plataforma y sin el aislamiento de WebAssembly.
 
@@ -38,5 +39,6 @@ Rust no ve el PDF: recibe tamaños que TypeScript ya ha validado y limitado. Aun
   - El código escalar que más se repite (contornos, segmentos, píxeles de las letras, Huffman) vive en funciones propias, sin `v128` y con `#[inline(never)]` para que no se mezcle con el resto.
   - El SIMD se reserva para lo que procesa cuatro o más valores a la vez, o dos con muchas operaciones. Con dos valores de 64 bits y pocas operaciones no gana nada.
   - La vectorización automática de LLVM está desactivada en `rust/.cargo/config.toml`, porque metía SIMD donde no se había pedido.
+- **`--aot` frena los bucles largos de TypeScript.** Nadie los vuelve a optimizar mientras se ejecutan, y una página que repite millones de veces lo mismo puede tardar más que con el compilador en caliente. Esos bucles son candidatos a pasar a Rust.
 - **Los dibujos cambian como mucho un par de niveles** por la aritmética de 32 bits, salvo píxeles sueltos en los modos de fusión que dividen.
 - Los tests comparan cada módulo con una respuesta calculada aparte: el área exacta, la fórmula de la norma o la versión en TypeScript.

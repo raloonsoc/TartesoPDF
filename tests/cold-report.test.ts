@@ -18,9 +18,9 @@ const TOTALS: ProfileTotals = {
   open: new Map(),
   outside: new Map(),
   rasterFunctions: [
-    { file: 'src/raster/kernel-sweep.ts', name: 'processBand', micros: 20 },
+    { file: 'src/raster/kernel.ts', name: 'processBand', micros: 20 },
     { file: 'src/raster/composite.ts', name: 'compositePixel', micros: 10 },
-    { file: 'src/raster/kernel-sort.ts', name: 'siftEdges', micros: 10 },
+    { file: 'src/raster/edges.ts', name: 'siftEdges', micros: 10 },
   ],
 };
 
@@ -100,7 +100,7 @@ describe('informe en frío', () => {
     expect(text).toMatch(/cobertura y barrido\s+20\.0 %/);
     expect(text).toMatch(/ordenación de aristas\s+10\.0 %/);
     expect(text).toMatch(/composición y relleno\s+10\.0 %/);
-    expect(text).toMatch(/processBand\s+kernel-sweep\.ts\s+20\.0\s+50\.0 %\s+texto/);
+    expect(text).toMatch(/processBand\s+kernel\.ts\s+20\.0\s+50\.0 %\s+texto/);
   });
 
   test('el documento postscript informa de #33 y no entra en la mediana de los normales', () => {

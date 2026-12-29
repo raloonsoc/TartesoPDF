@@ -15,7 +15,6 @@ Un solo paquete, sin dependencias en ejecución. **Una responsabilidad por módu
 | `fonts` | Programas de fuente (TrueType, CFF, Type 1), codificaciones y CMaps. Convierte códigos de carácter en contornos y avances. |
 | `images` | Códecs de imagen (JPEG y, más adelante, otros) y desempaquetado de muestras. |
 | `content` | Intérprete de content streams: operadores, estado gráfico, recursos, espacios de color y funciones. |
-| `wasm` | Ensamblador mínimo de WebAssembly: instrucciones, funciones y módulo binario. **No sabe nada de PDF ni de píxeles.** |
 | `raster` | Píxeles: aplanado de paths, cobertura, trazos, recorte, fusión y composición. **No sabe nada de PDF.** |
 | `render` | Dibuja una página: conecta `content` con `raster` y gestiona límites, cachés y workers. |
 | `cli` | El comando `tartesopdf`: argumentos, protocolo de la arena y salida PPM. Lo más fino posible. |
@@ -27,10 +26,9 @@ Los bucles por píxel, muestra o bit están en Rust, en `rust/`, y se guardan co
 ### Reglas de dependencias (obligatorias)
 
 - `cli -> render -> {cos, content, fonts, images, raster}`
-- `content -> {cos, fonts, images, wasm}`
-- `raster -> wasm`
+- `content -> {cos, fonts, images}`
 - `cos -> filters`
-- `filters`, `fonts`, `images` y `wasm` no importan ningún otro módulo.
+- `filters`, `fonts`, `images` y `raster` no importan ningún otro módulo.
 - `src/` no importa ningún paquete de npm; solo lo que traen `bun:` y `node:`.
 
 `tests/architecture.test.ts` hace cumplir estas reglas. Cambiar su tabla es una decisión de arquitectura y necesita un ADR.

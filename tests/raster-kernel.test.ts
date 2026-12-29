@@ -3,7 +3,6 @@ import { resolve } from 'node:path';
 import { type CoverageSink, rasterizeEdges } from '../src/raster/coverage.ts';
 import type { Edges } from '../src/raster/edge-list.ts';
 import { KERNEL_CODE } from '../src/raster/kernel-code.ts';
-import { assembleKernel } from '../src/raster/kernel-module.ts';
 import { RasterError } from '../src/raster/raster-error.ts';
 import { workLimit } from './work-limit.ts';
 
@@ -154,6 +153,21 @@ test('un relleno dentro de otro no altera las filas del de fuera', () => {
   expect(rows(true)).toEqual(rows(false));
 });
 
+test('una figura estrecha dibujada tras otra ancha no arrastra restos de la primera', () => {
+  const wide = edgesOf([polygon(9)]);
+  const narrow: Point[] = [
+    [6, 1],
+    [7.5, 1],
+    [7.5, 11],
+    [6, 11],
+  ];
+  const alone = coverageOf(edgesOf([narrow]), false);
+  coverageOf(wide, false);
+  expect(coverageOf(edgesOf([narrow]), false)).toEqual(alone);
+  coverageOf(edgesOf([narrow]), false);
+  expect(largestDifference(alone, sampledCoverage([narrow], false))).toBeLessThan(0.07);
+});
+
 test('el cobro de trabajo corta un relleno a medias y el siguiente sale entero', () => {
   const edges = edgesOf([
     [
@@ -184,10 +198,6 @@ test('un relleno que no cabe en el tope de memoria se rechaza sin reservarla', (
   expect(
     largestDifference(coverageOf(edgesOf([points]), false), sampledCoverage([points], false)),
   ).toBeLessThan(0.07);
-});
-
-test('el módulo guardado coincide con su fuente: regenéralo con bun scripts/generate-raster-kernel.ts', () => {
-  expect(KERNEL_CODE).toBe(assembleKernel().toBase64());
 });
 
 test('el módulo generado es WebAssembly válido', () => {

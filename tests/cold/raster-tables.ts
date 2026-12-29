@@ -4,21 +4,8 @@ import { formatTable } from '../arena/table.ts';
 import type { RasterFunction } from './profile.ts';
 
 const AREAS = {
-  'cobertura y barrido': [
-    'coverage',
-    'edge-list',
-    'kernel',
-    'kernel-area',
-    'kernel-code',
-    'kernel-geometry',
-    'kernel-layout',
-    'kernel-loops',
-    'kernel-module',
-    'kernel-rows',
-    'kernel-state',
-    'kernel-sweep',
-  ],
-  'ordenación de aristas': ['edges', 'kernel-sort'],
+  'cobertura y barrido': ['coverage', 'edge-list', 'kernel', 'kernel-code'],
+  'ordenación de aristas': ['edges'],
   'composición y relleno': [
     'composite',
     'blend',

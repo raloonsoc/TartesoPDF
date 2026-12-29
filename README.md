@@ -67,9 +67,8 @@ Admite documentos de hasta 64 MiB y 10.000 páginas. El resto de límites y su f
 ```
 cli ──► render ──► content ──► cos ──► filters
            │          ├──────► fonts
-           │          ├──────► images
-           │          └──────► wasm
-           └──► raster ──────► wasm
+           │          └──────► images
+           └──► raster
 ```
 
 El visor vive en `viewer/`, fuera del motor, y lo usa directamente, sin pasar por el comando; el diseño está en el [ADR 0007](docs/adr/0007-visor-local-en-navegador.md).
