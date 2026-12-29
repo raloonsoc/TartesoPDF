@@ -147,7 +147,7 @@ function writeFillRow(
   }
 }
 
-export function constantEnd(
+function constantEnd(
   rowArea: Float64Array,
   rowCover: Float64Array,
   from: number,
