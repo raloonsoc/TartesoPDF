@@ -25,6 +25,8 @@ export type PixelOperations = {
   readonly proveSimple: Operation;
   readonly paper: Operation;
   readonly resample: Operation;
+  readonly unpack: Operation;
+  readonly direct: Operation;
   readonly accumulate: Operation;
   readonly blend: Operation;
   readonly paintTiny: Operation;
@@ -223,6 +225,8 @@ function instantiate(target: PixelMemory): PixelOperations {
     proveSimple: operation(exports, 'prove_simple'),
     paper: operation(exports, 'paper'),
     resample: operation(exports, 'resample'),
+    unpack: operation(exports, 'unpack'),
+    direct: operation(exports, 'direct'),
     accumulate: operation(exports, 'accumulate'),
     blend: operation(exports, 'blend'),
     paintTiny: operation(exports, 'paint_tiny'),

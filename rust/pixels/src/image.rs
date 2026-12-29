@@ -16,12 +16,12 @@ const MAX_CHANNEL: f32 = 255.0;
 
 #[repr(C)]
 pub struct Span {
-    first: u32,
-    last: u32,
-    leading: f32,
-    trailing: f32,
-    scale: f32,
-    coverage: f32,
+    pub first: u32,
+    pub last: u32,
+    pub leading: f32,
+    pub trailing: f32,
+    pub scale: f32,
+    pub coverage: f32,
 }
 
 pub struct Line {

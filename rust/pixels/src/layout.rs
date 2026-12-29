@@ -1,4 +1,5 @@
 use crate::contours::{Reach, Segment};
+use crate::direct::{MAX_ROWS, RING_ROWS, Row};
 use crate::image::Span;
 use crate::outline::Point;
 use core::arch::wasm32::v128;
@@ -20,6 +21,8 @@ const MASK_ADDRESS: usize = 448 * 1024;
 const SURFACE_ADDRESS: usize = 704 * 1024;
 const IMAGE_ADDRESS: usize = 192 * 1024;
 const IMAGE_CELL_BYTES: usize = 3 * size_of::<v128>() + size_of::<Span>() + size_of::<f32>();
+
+const RING_ROW_WORDS: usize = 3 * size_of::<v128>() / size_of::<u32>() / RING_ROWS;
 
 const REACHES_ADDRESS: usize = CELLS_ADDRESS + MAX_SEGMENTS * size_of::<Segment>();
 
@@ -126,6 +129,44 @@ pub fn image_lines(count: usize, source_bytes: usize) -> ImageLines {
             source: slice::from_raw_parts(source as *const u8, source_length),
         }
     }
+}
+
+pub struct DirectLines {
+    rows: [Row<'static>; MAX_ROWS],
+    row_count: usize,
+    pub spans: &'static [Span],
+    pub weights: &'static [f32],
+}
+
+impl DirectLines {
+    pub fn rows(&self) -> &[Row<'static>] {
+        &self.rows[..self.row_count]
+    }
+}
+
+pub fn direct_lines(
+    count: usize,
+    first: usize,
+    row_count: usize,
+    weights: [f32; MAX_ROWS],
+) -> DirectLines {
+    let lines = image_lines(count, 0);
+    DirectLines {
+        rows: core::array::from_fn(|index| Row {
+            pixels: ring_row(count, first + index),
+            weight: weights[index],
+        }),
+        row_count,
+        spans: lines.spans,
+        weights: lines.weights,
+    }
+}
+
+pub fn ring_row(count: usize, index: usize) -> &'static mut [u32] {
+    assert!(count <= MAX_CELLS);
+    let words = count * RING_ROW_WORDS;
+    let address = IMAGE_ADDRESS + (index % RING_ROWS) * words * size_of::<u32>();
+    unsafe { slice::from_raw_parts_mut(address as *mut u32, words) }
 }
 
 impl ImageLines {

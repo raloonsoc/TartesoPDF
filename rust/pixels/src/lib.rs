@@ -4,6 +4,7 @@ mod area;
 mod blend;
 mod contours;
 mod covered;
+mod direct;
 mod float;
 mod footprint;
 mod image;
@@ -186,6 +187,39 @@ pub extern "C" fn resample(count: usize, source_bytes: usize, channels: usize, s
         &mut layout::image_lines(count, source_bytes),
         channels,
         slot,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn unpack(count: usize, source_bytes: usize, row: usize) {
+    let lines = layout::image_lines(count, source_bytes);
+    direct::unpack(&lines.source[..source_bytes], layout::ring_row(count, row));
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn direct(
+    count: usize,
+    surface_pixels: usize,
+    start: usize,
+    step: usize,
+    coverage: f32,
+    masked: i32,
+    first: usize,
+    rows: usize,
+    upper: f32,
+    middle: f32,
+    lower: f32,
+) {
+    direct::draw(
+        &layout::direct_lines(count, first, rows, [upper, middle, lower]),
+        layout::surface(surface_pixels),
+        &direct::Placement {
+            start,
+            step,
+            coverage,
+            masked: masked != 0,
+        },
     );
 }
 
