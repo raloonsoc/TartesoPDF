@@ -22,7 +22,7 @@ import {
   type Rectangle,
 } from './clip-rectangle.ts';
 import { type Clip, emptyClip, maskRowStart } from './clip-region.ts';
-import { type CoverageSink, rasterizeEdges } from './coverage.ts';
+import { constantEnd, type CoverageSink, rasterizeEdges } from './coverage.ts';
 import type { Edges } from './edge-list.ts';
 import { buildPathEdges } from './edges.ts';
 import type { FillRule } from './fill.ts';
@@ -294,14 +294,20 @@ function intersectEdgesClip(
   const sink: CoverageSink = {
     writeRow(row, rowArea, rowCover, startColumn, endColumn) {
       if (row < bounds.top || row >= bounds.bottom) return;
+      const first = (row - bounds.top) * width - bounds.left;
+      const stop = Math.min(endColumn, bounds.right);
       let running = 0;
-      for (let column = startColumn; column < endColumn; column++) {
+      for (let column = startColumn; column < stop; column++) {
         running += rowCover[column] ?? 0;
-        if (column < bounds.left || column >= bounds.right) continue;
-        let coverage = running + (rowArea[column] ?? 0);
-        if (coverage <= 0) continue;
-        if (coverage > 1) coverage = 1;
-        mask[(row - bounds.top) * width + (column - bounds.left)] = coverage;
+        const coverage = Math.min(1, running + (rowArea[column] ?? 0));
+        if (running <= 0 || running >= 1) {
+          const end = constantEnd(rowArea, rowCover, column + 1, stop);
+          if (running >= 1) mask.fill(1, first + Math.max(column + 1, bounds.left), first + end);
+          if (coverage > 0 && column >= bounds.left) mask[first + column] = coverage;
+          column = end - 1;
+          continue;
+        }
+        if (coverage > 0 && column >= bounds.left) mask[first + column] = coverage;
       }
     },
   };

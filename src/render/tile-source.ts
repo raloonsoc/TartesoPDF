@@ -6,6 +6,7 @@ import type { Surface } from '../raster/surface.ts';
 
 const CHANNELS = 4;
 const MAX_CHANNEL = 255;
+const MIN_COPIED_RUN = 16;
 
 export type TileGrid = {
   readonly inverse: Matrix;
@@ -33,27 +34,76 @@ export function createTileSource(tile: Surface, grid: TileGrid): PixelSource {
   };
   const words = pixelWords(pixels);
   if (words === undefined) return { sample };
+  if (b === 0 && c === 0) {
+    const columnAt = (x: number): number => positionAt(x + 0.5, 0.5) % width;
+    const lineAt = (row: number): number => {
+      const start = positionAt(0.5, row + 0.5);
+      return start - (start % width);
+    };
+    return { sample, readRow: createStraightReader(words, columnAt, lineAt) };
+  }
   return {
     sample,
     readRow(row, from, output) {
       const y = row + 0.5;
-      const count = output.length;
-      if (b !== 0) {
-        for (let index = 0; index < count; index++) {
-          output[index] = words[positionAt(from + index + 0.5, y)] ?? 0;
-        }
-        return;
-      }
-      const start = positionAt(from + 0.5, y);
-      const line = start - (start % width);
-      const offset = c * y + e - originU;
-      for (let index = 0; index < count; index++) {
-        const u = a * (from + index + 0.5) + offset;
-        const column = Math.floor((u - Math.floor(u / xStep) * xStep) * scaleX);
-        output[index] = words[line + clampIndex(column, width)] ?? 0;
+      for (let index = 0; index < output.length; index++) {
+        output[index] = words[positionAt(from + index + 0.5, y)] ?? 0;
       }
     },
   };
+}
+
+type ColumnRuns = {
+  readonly from: number;
+  readonly to: number;
+  readonly columns: Int32Array;
+  readonly ends: Int32Array;
+};
+
+function createStraightReader(
+  words: Int32Array,
+  columnAt: (x: number) => number,
+  lineAt: (row: number) => number,
+): NonNullable<PixelSource['readRow']> {
+  let runs = measureRuns(0, 0, columnAt);
+  return (row, from, output) => {
+    const to = from + output.length;
+    if (from < runs.from || to > runs.to) {
+      const known = runs.to > runs.from;
+      runs = measureRuns(
+        known ? Math.min(from, runs.from) : from,
+        known ? Math.max(to, runs.to) : to,
+        columnAt,
+      );
+    }
+    const { columns, ends } = runs;
+    const line = lineAt(row);
+    const last = to - runs.from;
+    let cell = from - runs.from;
+    while (cell < last) {
+      const start = line + (columns[cell] ?? 0);
+      const length = Math.min(ends[cell] ?? last, last) - cell;
+      const target = cell + runs.from - from;
+      if (length >= MIN_COPIED_RUN) output.set(words.subarray(start, start + length), target);
+      else
+        for (let index = 0; index < length; index++)
+          output[target + index] = words[start + index] ?? 0;
+      cell += length;
+    }
+  };
+}
+
+function measureRuns(from: number, to: number, columnAt: (x: number) => number): ColumnRuns {
+  const count = to - from;
+  const columns = new Int32Array(count);
+  const ends = new Int32Array(count);
+  for (let cell = 0; cell < count; cell++) columns[cell] = columnAt(from + cell);
+  let end = count;
+  for (let cell = count - 1; cell >= 0; cell--) {
+    ends[cell] = end;
+    if (cell > 0 && columns[cell] !== (columns[cell - 1] ?? 0) + 1) end = cell;
+  }
+  return { from, to, columns, ends };
 }
 
 export function createWindowSource(surface: Surface, { left, top }: PixelWindow): PixelSource {
