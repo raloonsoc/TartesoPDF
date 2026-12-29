@@ -9,6 +9,8 @@ const SECOND_FIELD: u32 = 21;
 const THIRD_FIELD: u32 = 42;
 const MIN_AREA: f32 = 1.0;
 const SPARE_CELLS: usize = 2;
+const MAX_CELLS: usize = 1 << 12;
+const SCATTER: u32 = 0x9e37_79b1;
 const READY: u8 = 1;
 pub const PENDING: f32 = -1.0;
 
@@ -56,7 +58,10 @@ impl Grid {
         }
         let mut columns = Axis::new(footprint.low_x, footprint.high_x);
         let mut rows = Axis::new(footprint.low_y, footprint.high_y);
-        let cells = columns.cells.checked_mul(rows.cells)?;
+        let cells = columns
+            .cells
+            .checked_mul(rows.cells)
+            .filter(|cells| *cells <= MAX_CELLS)?;
         let bytes = cells.checked_mul(size_of::<u16>())?.checked_add(1)?;
         let mut per_axis = MAX_PHASES;
         let most = layout::PHASE_BYTES / bytes;
@@ -108,20 +113,39 @@ impl Grid {
         let v = centre(row, self.per_axis) - f64::from(self.rows.first[row]);
         let columns = self.columns.cells;
         let whole = self.footprint.area.abs();
-        let mut covered = 0.0;
-        let mut shared = 0;
+        let mut left = i32::from(WHOLE);
         let mut heaviest = 0;
         for index in 0..weights.len() {
             let (column, row) = (index % columns, index / columns);
-            covered += self.footprint.cell_area(u, v, column, row);
-            let reached = ((covered / whole * f32::from(WHOLE) + 0.5) as u16).clamp(shared, WHOLE);
-            weights[index] = reached - shared;
-            shared = reached;
+            let share = self.footprint.cell_area(u, v, column, row) / whole;
+            let share = f64::from(share * f32::from(WHOLE)) + scattered(index);
+            weights[index] = share as u16;
+            left -= i32::from(weights[index]);
             if weights[index] > weights[heaviest] {
                 heaviest = index;
             }
         }
-        weights[heaviest] += WHOLE - shared;
+        settle(weights, left);
+    }
+}
+
+fn scattered(index: usize) -> f64 {
+    let mixed = (index as u32 + 1).wrapping_mul(SCATTER);
+    let mixed = (mixed ^ mixed >> 15).wrapping_mul(SCATTER);
+    f64::from(mixed ^ mixed >> 13) / (f64::from(u32::MAX) + 1.0)
+}
+
+fn settle(weights: &mut [u16], mut left: i32) {
+    let count = weights.len();
+    let mut index = 0;
+    while left != 0 && count > 0 {
+        let weight = &mut weights[(scattered(index) * count as f64) as usize];
+        if *weight > 0 {
+            let change = left.signum();
+            *weight = (i32::from(*weight) + change) as u16;
+            left -= change;
+        }
+        index += 1;
     }
 }
 

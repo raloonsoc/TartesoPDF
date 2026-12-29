@@ -336,6 +336,37 @@ test.each([1, 16])(
   },
 );
 
+test.each([
+  ['casi regular', 2049, 4, (column: number) => 0.24 + (column % 5) * 0.002],
+  ['muy fina', 500, 16, () => 0.3],
+] as const)(
+  'una trama %s de figuras sueltas conserva la media cobertura',
+  (_, columns, bands, shift) => {
+    const figures = Array.from({ length: columns * bands }, (_, index): Point[] => {
+      const left = index % columns;
+      const top = (Math.floor(index / columns) + shift(left)) / bands;
+      const bottom = top + 0.5 / bands;
+      return [
+        [left, top],
+        [left + 1, top],
+        [left + 1, bottom],
+        [left, bottom],
+      ];
+    });
+    const row = new Float64Array(columns);
+    const writeRow: CoverageSink['writeRow'] = (_, area, cover, first, end) => {
+      let running = 0;
+      for (let column = first; column < end; column++) {
+        running += cover[column] ?? 0;
+        row[column] = running + (area[column] ?? 0);
+      }
+    };
+    rasterizeEdges(edgesOf(figures), false, columns, 1, { writeRow });
+    const worst = row.reduce((largest, value) => Math.max(largest, Math.abs(value - 0.5)), 0);
+    expect(worst).toBeLessThan(0.02);
+  },
+);
+
 test('las filas que pasan por fuera también se cobran', () => {
   const chargedWith = (height: number): number => {
     const sides = Array.from({ length: 1000 }, (_, index): Point[] => [

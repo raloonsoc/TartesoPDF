@@ -8,10 +8,7 @@ use crate::table::Table;
 pub const MIN_CROWD: usize = 2048;
 const MAX_FINE_CROWD: usize = 16_384;
 const SAMPLES: f64 = 8.0;
-const FINE_SAMPLES: usize = 16;
-const UNEVEN_CENTERS: [f64; SAMPLES as usize] = [
-    0.0625, 0.5625, 0.3125, 0.8125, 0.1875, 0.6875, 0.4375, 0.9375,
-];
+const FINE_SAMPLES: f64 = 16.0;
 const EVEN_CENTER: f64 = 0.5;
 const MAX_BREAKS: usize = 32;
 const DIGIT_BITS: u32 = 11;
@@ -35,11 +32,12 @@ impl CrowdedRow {
     #[inline(never)]
     pub fn add(&self, bands: &Bands) {
         let Some(breaks) = self.collect_breaks(bands) else {
-            if self.edge_count > MAX_FINE_CROWD {
-                self.add_lines(bands, UNEVEN_CENTERS);
+            let samples = if self.edge_count > MAX_FINE_CROWD {
+                SAMPLES
             } else {
-                self.add_lines(bands, [EVEN_CENTER; FINE_SAMPLES]);
-            }
+                FINE_SAMPLES
+            };
+            self.add_uneven_lines(bands, samples);
             return;
         };
         bands.splits.set(breaks, self.top + 1.0);
@@ -55,10 +53,11 @@ impl CrowdedRow {
         }
     }
 
-    fn add_lines<const COUNT: usize>(&self, bands: &Bands, centers: [f64; COUNT]) {
-        let height = 1.0 / COUNT as f64;
-        for (sample, center) in centers.into_iter().enumerate() {
-            self.add_line(bands, sample as f64 * height, height, center);
+    fn add_uneven_lines(&self, bands: &Bands, samples: f64) {
+        let height = 1.0 / samples;
+        for sample in 0..samples as usize {
+            let start = sample as f64 * height;
+            self.add_line(bands, start, height, start + height * 0.5);
         }
     }
 

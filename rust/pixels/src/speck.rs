@@ -8,7 +8,6 @@ pub const MAX_PIECES: usize = 256;
 pub const PIECE_SLOTS: usize = MAX_PIECES + 4;
 
 const MAX_EXTENT: f64 = 1.0;
-const MAX_SPLIT_EXTENT: f64 = 0.25;
 const FULL_SHARE: f64 = 0.99;
 
 #[derive(Clone, Copy)]
@@ -60,8 +59,7 @@ impl Corners {
     fn splits_evenly(&self, ink: f64) -> bool {
         let width = self.max.x - self.min.x;
         let height = self.max.y - self.min.y;
-        (width <= MAX_SPLIT_EXTENT && height <= MAX_SPLIT_EXTENT)
-            || ink >= width * height * FULL_SHARE
+        ink >= width * height * FULL_SHARE
     }
 
     fn overlaps(&self, other: &Self) -> bool {
