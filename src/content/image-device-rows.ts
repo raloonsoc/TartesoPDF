@@ -73,9 +73,9 @@ function writeRgbRow(row: Uint8Array, output: Uint8Array, width: number, compone
   for (let x = 0; x < width; x++) {
     const source = x * components;
     const destination = x * CHANNELS;
-    output[destination] = toByte((row[source] ?? 0) / MAX_COMPONENT_VALUE);
-    output[destination + 1] = toByte((row[source + 1] ?? 0) / MAX_COMPONENT_VALUE);
-    output[destination + 2] = toByte((row[source + 2] ?? 0) / MAX_COMPONENT_VALUE);
+    output[destination] = row[source] ?? 0;
+    output[destination + 1] = row[source + 1] ?? 0;
+    output[destination + 2] = row[source + 2] ?? 0;
   }
 }
 
@@ -90,6 +90,7 @@ export function createMaskedRows(
   const alpha = masks.rows();
   const matte = masks.matte;
   const keepsColors = space === 'rgb' && components === CHANNELS;
+  const blackMatte = matte?.every((component) => component === 0) ?? false;
   const colors = new Uint8Array(matte === undefined && !keepsColors ? width * CHANNELS : 0);
   return {
     next(): IteratorResult<Uint8Array> {
@@ -111,6 +112,10 @@ export function createMaskedRows(
       if (matte === undefined) {
         if (!keepsColors) writeColorRow(row, colors, width, components, space);
         premultiplyRow(keepsColors ? row : colors, alphaRow, output, width);
+        return { done: false, value: output };
+      }
+      if (keepsColors && blackMatte) {
+        limitToAlpha(row, alphaRow, output, width);
         return { done: false, value: output };
       }
       for (let x = 0; x < width; x++) {
@@ -172,6 +177,24 @@ export function premultiplyRow(
         : scaledPair(redBlue, alpha) |
           (scaledPair(green, alpha) << GREEN_SHIFT) |
           (alpha << ALPHA_SHIFT);
+  }
+}
+
+function limitToAlpha(
+  colors: Uint8Array,
+  alphaRow: Uint8Array,
+  output: Uint8Array<ArrayBuffer>,
+  width: number,
+): void {
+  const words = new Int32Array(output.buffer, output.byteOffset, width);
+  for (let x = 0; x < width; x++) {
+    const alpha = alphaRow[x] ?? 0;
+    if (alpha === 0) continue;
+    const source = x * CHANNELS;
+    const red = Math.min(colors[source] ?? 0, alpha);
+    const green = Math.min(colors[source + 1] ?? 0, alpha);
+    const blue = Math.min(colors[source + 2] ?? 0, alpha);
+    words[x] = red | (green << GREEN_SHIFT) | (blue << BLUE_SHIFT) | (alpha << ALPHA_SHIFT);
   }
 }
 
