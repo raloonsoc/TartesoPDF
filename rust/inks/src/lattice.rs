@@ -1,10 +1,10 @@
-use crate::layout::{self, NODES};
-use core::arch::wasm32::*;
+use crate::layout::{self, INKS, NODES};
 
 const MAX_LEVEL: u32 = 255;
 const HALF_NODE: u32 = 0xff00 / 2;
 const READY_SHIFT: u32 = 48;
 const NODE_BITS: u32 = 8;
+const LEVEL_BITS: u32 = 8;
 const LEVEL_RECIPROCAL: u32 = 0x8081;
 const LEVEL_RECIPROCAL_BITS: u32 = 23;
 const LAST_CELL: u32 = NODES as u32 - 2;
@@ -12,76 +12,81 @@ const CELL_BITS: u32 = 3;
 const OPAQUE: u32 = 0xff00_0000;
 const STRIDE_BITS: u32 = 10;
 const STRIDE_MASK: u32 = (1 << STRIDE_BITS) - 1;
-const STRIDES: v128 = u32x4(729, 81, 9, 1);
+const STRIDES: [u32; INKS] = [729, 81, 9, 1];
+const OUTER_CHANNELS: u64 = 0x0000_ffff_0000_ffff;
+const MIDDLE_CHANNEL: u64 = 0xffff;
+const CHANNEL_BITS: u32 = 16;
+const OUTER_HALVES: u64 = HALF_NODE as u64 * 0x0000_0001_0000_0001;
 
 #[link(wasm_import_module = "lattice")]
 unsafe extern "C" {
     fn fill_node(index: usize);
 }
 
-fn node(index: u32) -> v128 {
+fn node(index: u32) -> u64 {
     let index = index as usize;
-    let node = layout::node(index);
+    let node = layout::node(index).cast::<u64>();
     unsafe {
-        let mut packed = node.cast::<u64>().read();
-        if packed >> READY_SHIFT == 0 {
-            fill_node(index);
-            packed = node.cast::<u64>().read_volatile();
+        let packed = node.read();
+        if packed >> READY_SHIFT != 0 {
+            return packed;
         }
-        u32x4_extend_low_u16x8(u64x2_splat(packed))
+        fill_node(index);
+        node.read_volatile()
     }
 }
 
-fn divided_by_level(values: v128) -> v128 {
-    u32x4_shr(
-        u32x4_mul(values, u32x4_splat(LEVEL_RECIPROCAL)),
-        LEVEL_RECIPROCAL_BITS,
-    )
+fn divided_by_level(value: u32) -> u32 {
+    (value * LEVEL_RECIPROCAL) >> LEVEL_RECIPROCAL_BITS
 }
 
-fn sorted(ranks: v128) -> v128 {
-    let swapped = i32x4_shuffle::<1, 0, 3, 2>(ranks, ranks);
-    let high = u32x4_max(ranks, swapped);
-    let low = u32x4_min(ranks, swapped);
-    let pairs = i32x4_shuffle::<0, 4, 2, 6>(high, low);
-    let crossed = i32x4_shuffle::<2, 3, 0, 1>(pairs, pairs);
-    let above = u32x4_max(pairs, crossed);
-    let below = u32x4_min(pairs, crossed);
-    let ends = i32x4_shuffle::<0, 1, 4, 5>(above, below);
-    let turned = i32x4_shuffle::<0, 2, 1, 3>(ends, ends);
-    i32x4_shuffle::<0, 1, 6, 7>(u32x4_max(ends, turned), u32x4_min(ends, turned))
+struct Sum {
+    outer: u64,
+    middle: u32,
 }
 
+impl Sum {
+    fn add(&mut self, node: u64, weight: u32) {
+        self.outer += (node & OUTER_CHANNELS) * u64::from(weight);
+        self.middle += (node >> CHANNEL_BITS & MIDDLE_CHANNEL) as u32 * weight;
+    }
+
+    fn color(&self) -> u32 {
+        let red = divided_by_level(self.outer as u32 >> NODE_BITS);
+        let green = divided_by_level(self.middle >> NODE_BITS);
+        let blue = divided_by_level((self.outer >> u32::BITS) as u32 >> NODE_BITS);
+        red | green << LEVEL_BITS | blue << (2 * LEVEL_BITS) | OPAQUE
+    }
+}
+
+#[inline(never)]
 pub fn convert(inks: u32) -> u32 {
-    let packed = u32x4_splat(inks);
-    let levels = u32x4_extend_low_u16x8(u16x8_extend_low_u8x16(packed));
-    let scaled = u32x4_shl(levels, CELL_BITS);
-    let cells = u32x4_min(divided_by_level(scaled), u32x4_splat(LAST_CELL));
-    let inside = u32x4_sub(scaled, u32x4_mul(cells, u32x4_splat(MAX_LEVEL)));
-    let steps = sorted(v128_or(u32x4_shl(inside, STRIDE_BITS), STRIDES));
-    let offsets = u32x4_mul(cells, STRIDES);
-    let mut corner = u32x4_extract_lane::<0>(offsets)
-        + u32x4_extract_lane::<1>(offsets)
-        + u32x4_extract_lane::<2>(offsets)
-        + u32x4_extract_lane::<3>(offsets);
-    let mut sum = u32x4_splat(HALF_NODE);
+    let mut corner = 0;
+    let mut rank = |axis: usize| {
+        let scaled = (inks >> (axis as u32 * LEVEL_BITS) & MAX_LEVEL) << CELL_BITS;
+        let cell = divided_by_level(scaled).min(LAST_CELL);
+        corner += cell * STRIDES[axis];
+        (scaled - cell * MAX_LEVEL) << STRIDE_BITS | STRIDES[axis]
+    };
+    let (cyan, magenta, yellow, black) = (rank(0), rank(1), rank(2), rank(3));
+    let (high, low) = (cyan.max(magenta), cyan.min(magenta));
+    let (upper, lower) = (yellow.max(black), yellow.min(black));
+    let (middle, other) = (high.min(upper), low.max(lower));
+    let mut sum = Sum {
+        outer: OUTER_HALVES,
+        middle: HALF_NODE,
+    };
     let mut remaining = MAX_LEVEL;
-    for step in [
-        u32x4_extract_lane::<0>(steps),
-        u32x4_extract_lane::<1>(steps),
-        u32x4_extract_lane::<2>(steps),
-        u32x4_extract_lane::<3>(steps),
-    ] {
+    let mut advance = |step: u32| {
         let weight = step >> STRIDE_BITS;
-        sum = u32x4_add(
-            sum,
-            u32x4_mul(node(corner), u32x4_splat(remaining - weight)),
-        );
+        sum.add(node(corner), remaining - weight);
         remaining = weight;
         corner += step & STRIDE_MASK;
-    }
-    sum = u32x4_add(sum, u32x4_mul(node(corner), u32x4_splat(remaining)));
-    let color = divided_by_level(u32x4_shr(sum, NODE_BITS));
-    let words = u16x8_narrow_i32x4(color, color);
-    u32x4_extract_lane::<0>(u8x16_narrow_i16x8(words, words)) | OPAQUE
+    };
+    advance(high.max(upper));
+    advance(middle.max(other));
+    advance(middle.min(other));
+    advance(low.min(lower));
+    sum.add(node(corner), remaining);
+    sum.color()
 }

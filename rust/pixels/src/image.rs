@@ -97,7 +97,7 @@ fn sum_pixels<const CHANNELS: usize>(pixels: &[u8]) -> [u32; 4] {
     let mut sums = [0; 4];
     for pixels in pixels.chunks(MAX_PACKED_PIXELS * CHANNELS) {
         let (mut packed, mut alpha) = (0, 0);
-        for pixel in pixels.chunks_exact(CHANNELS) {
+        for pixel in pixels.as_chunks::<CHANNELS>().0 {
             packed += u64::from(pixel[0])
                 | u64::from(pixel[1]) << SECOND_FIELD
                 | u64::from(pixel[2]) << THIRD_FIELD;
