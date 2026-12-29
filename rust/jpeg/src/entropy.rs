@@ -1,12 +1,14 @@
-use crate::layout::{CODE_LENGTHS, Huffman, State};
+use crate::codes::{WholeCode, WholeCodes, signed};
+use crate::layout::{CODE_LENGTHS, Huffman, LOOKUP_BITS, LOOKUP_SIZE, State};
 
 const MARKER: u8 = 0xff;
 const STUFFED: u8 = 0x00;
 const FIRST_RESTART: u8 = 0xd0;
 const LAST_RESTART: u8 = 0xd7;
-const LOOKUP_BITS: u32 = 9;
 const REFILL_LIMIT: u32 = 56;
 const ENOUGH_BITS: u32 = 32;
+const LOWEST_BITS: u64 = 0x0101_0101_0101_0101;
+const HIGHEST_BITS: u64 = LOWEST_BITS << 7;
 
 pub struct Reader<'a> {
     data: &'a [u8],
@@ -50,9 +52,27 @@ impl<'a> Reader<'a> {
 
     #[inline(always)]
     fn refill(&mut self) {
+        if self.count >= ENOUGH_BITS {
+            return;
+        }
+        match self.data[self.position..].first_chunk() {
+            Some(chunk) if !chunk_has_marker(chunk) => {
+                let bytes = (u64::BITS - 1 - self.count) / 8;
+                let bits = bytes * 8;
+                let added = u64::from_be_bytes(*chunk) >> (u64::BITS - bits);
+                self.bits = (self.bits << bits) | added;
+                self.count += bits;
+                self.position += bytes as usize;
+            }
+            _ => *self = self.detached().refilled_by_byte(),
+        }
+    }
+
+    #[inline(never)]
+    fn refilled_by_byte(mut self) -> Self {
         while self.count <= REFILL_LIMIT {
             let Some(&value) = self.data.get(self.position) else {
-                return;
+                break;
             };
             let mut next = self.position + 1;
             if value == MARKER {
@@ -60,7 +80,7 @@ impl<'a> Reader<'a> {
                     next += 1;
                 }
                 if self.data.get(next) != Some(&STUFFED) {
-                    return;
+                    break;
                 }
                 next += 1;
             }
@@ -68,6 +88,23 @@ impl<'a> Reader<'a> {
             self.count += 8;
             self.position = next;
         }
+        self
+    }
+
+    #[inline(always)]
+    pub fn whole_coefficient(&mut self, table: &WholeCodes) -> Option<WholeCode> {
+        self.refill();
+        if self.count < LOOKUP_BITS {
+            return None;
+        }
+        let code = table[self.window()];
+        self.count -= code.bits();
+        code.is_known().then_some(code)
+    }
+
+    #[inline(always)]
+    fn window(&self) -> usize {
+        (self.bits >> (self.count - LOOKUP_BITS)) as usize & (LOOKUP_SIZE - 1)
     }
 
     #[inline(always)]
@@ -81,12 +118,9 @@ impl<'a> Reader<'a> {
 
     #[inline(always)]
     pub fn symbol(&mut self, table: &Huffman) -> Option<u32> {
-        if self.count < ENOUGH_BITS {
-            self.refill();
-        }
+        self.refill();
         if self.count >= LOOKUP_BITS {
-            let window = (self.bits >> (self.count - LOOKUP_BITS)) as usize;
-            let entry = u32::from(table.lookup[window & (table.lookup.len() - 1)]);
+            let entry = u32::from(table.lookup[self.window()]);
             let length = entry >> 8;
             if length > 0 {
                 self.count -= length;
@@ -120,15 +154,12 @@ impl<'a> Reader<'a> {
         if category == 0 {
             return Some(0);
         }
-        let bits = self.take(category)? as i32;
-        if bits >= 1 << (category - 1) {
-            return Some(bits);
-        }
-        Some(bits - (1 << category) + 1)
+        Some(signed(self.take(category)?, category))
     }
 
+    #[inline(never)]
     pub fn restart(&mut self) -> Option<()> {
-        self.refill();
+        *self = self.detached().refilled_by_byte();
         if self.count >= 8 || self.data.get(self.position) != Some(&MARKER) {
             return None;
         }
@@ -144,4 +175,10 @@ impl<'a> Reader<'a> {
         self.count = 0;
         Some(())
     }
+}
+
+#[inline(always)]
+fn chunk_has_marker(chunk: &[u8; size_of::<u64>()]) -> bool {
+    let inverted = !u64::from_be_bytes(*chunk);
+    inverted.wrapping_sub(LOWEST_BITS) & !inverted & HIGHEST_BITS != 0
 }

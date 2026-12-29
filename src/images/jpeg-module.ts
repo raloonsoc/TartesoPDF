@@ -31,6 +31,7 @@ const MAX_IDLE_MODULES = 2;
 
 type Exports = {
   readonly memory: WebAssembly.Memory;
+  readonly begin_scan: () => void;
   readonly decode_row: () => number;
   readonly convert_row: (
     luma: number,
@@ -135,6 +136,7 @@ export function openJpegModule(
     const address = QUANTIZATION_ADDRESS + component.quantizationId * BLOCK_AREA * 2;
     new Uint16Array(buffer, address, BLOCK_AREA).set(component.quantization);
   }
+  exports.begin_scan();
   const convertColors = (luma: number, blue: number, red: number, halved: boolean): void =>
     exports.convert_row(
       (planeAddresses[0] ?? 0) + luma,
@@ -214,15 +216,17 @@ function writeHuffman(buffer: ArrayBufferLike, index: number, table: HuffmanTabl
 
 function instantiate(): Exports {
   compiled ??= new WebAssembly.Module(Uint8Array.fromBase64(JPEG_CODE));
-  const { memory, decode_row, convert_row, complement_row } = new WebAssembly.Instance(compiled)
-    .exports;
+  const { memory, begin_scan, decode_row, convert_row, complement_row } = new WebAssembly.Instance(
+    compiled,
+  ).exports;
   if (
     !(memory instanceof WebAssembly.Memory) ||
+    typeof begin_scan !== 'function' ||
     typeof decode_row !== 'function' ||
     typeof convert_row !== 'function' ||
     typeof complement_row !== 'function'
   ) {
     throw new ImageError('El módulo de JPEG no exporta lo que se esperaba');
   }
-  return { memory, decode_row, convert_row, complement_row } as Exports;
+  return { memory, begin_scan, decode_row, convert_row, complement_row } as Exports;
 }

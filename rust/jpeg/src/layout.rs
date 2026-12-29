@@ -1,7 +1,9 @@
+use crate::codes::WholeCodes;
 use core::slice;
 
 pub const MAX_COMPONENTS: usize = 4;
-pub const LOOKUP_SIZE: usize = 512;
+pub const LOOKUP_BITS: u32 = 9;
+pub const LOOKUP_SIZE: usize = 1 << LOOKUP_BITS;
 pub const CODE_LENGTHS: usize = 17;
 pub const SYMBOLS: usize = 256;
 pub const BLOCK_AREA: usize = 64;
@@ -10,7 +12,9 @@ const SCAN_ADDRESS: usize = 128 * 1024;
 const STATE_ADDRESS: usize = SCAN_ADDRESS + 1024;
 const HUFFMAN_ADDRESS: usize = SCAN_ADDRESS + 2048;
 const QUANTIZATION_ADDRESS: usize = SCAN_ADDRESS + 32 * 1024;
-const TABLES: usize = 4;
+const WHOLE_CODES_ADDRESS: usize = SCAN_ADDRESS + 40 * 1024;
+const PLANES_ADDRESS: usize = 192 * 1024;
+pub const TABLES: usize = 4;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -60,6 +64,10 @@ const _: () = assert!(size_of::<Scan>() <= STATE_ADDRESS - SCAN_ADDRESS);
 const _: () = assert!(size_of::<State>() <= HUFFMAN_ADDRESS - STATE_ADDRESS);
 const _: () = assert!(size_of::<Huffman>() * TABLES * 2 <= QUANTIZATION_ADDRESS - HUFFMAN_ADDRESS);
 
+const _: () =
+    assert!(QUANTIZATION_ADDRESS + TABLES * size_of::<[u16; BLOCK_AREA]>() <= WHOLE_CODES_ADDRESS);
+const _: () = assert!(WHOLE_CODES_ADDRESS + TABLES * size_of::<WholeCodes>() <= PLANES_ADDRESS);
+
 pub fn scan() -> &'static Scan {
     unsafe { &*(SCAN_ADDRESS as *const Scan) }
 }
@@ -75,6 +83,12 @@ pub fn store_state(state: State) {
 pub fn huffman(index: u32) -> &'static Huffman {
     assert!((index as usize) < TABLES * 2);
     unsafe { &*(HUFFMAN_ADDRESS as *const Huffman).add(index as usize) }
+}
+
+pub fn whole_codes(ac_table: u32) -> &'static mut WholeCodes {
+    let index = ac_table as usize - TABLES;
+    assert!(index < TABLES);
+    unsafe { &mut *(WHOLE_CODES_ADDRESS as *mut WholeCodes).add(index) }
 }
 
 pub fn quantization(index: u32) -> &'static [u16; BLOCK_AREA] {

@@ -1,6 +1,8 @@
 #![no_std]
 
 mod average;
+mod block;
+mod codes;
 mod color;
 mod entropy;
 mod layout;
@@ -10,6 +12,11 @@ mod transform;
 #[panic_handler]
 fn stop(_: &core::panic::PanicInfo) -> ! {
     core::arch::wasm32::unreachable()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn begin_scan() {
+    scan::list_whole_codes(layout::scan());
 }
 
 #[unsafe(no_mangle)]
