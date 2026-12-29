@@ -69,6 +69,7 @@ const AREAS = {
   transparencia: ['transparency', 'layer-module', 'object-backdrop', 'opaque-object'],
   'mallas y otros': [
     'mesh',
+    'mask-values',
     'mesh-canvas',
     'mesh-code',
     'mesh-module',

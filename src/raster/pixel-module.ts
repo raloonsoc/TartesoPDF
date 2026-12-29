@@ -34,6 +34,7 @@ export type PixelOperations = {
   readonly paintTiny: Operation;
   readonly tint: Operation;
   readonly paintRuns: Operation;
+  readonly measureMask: Operation;
   readonly blendColors: Operation;
   readonly blendBytes: Operation;
   readonly mergeBytes: Operation;
@@ -243,6 +244,7 @@ function instantiate(target: PixelMemory): PixelOperations {
     paintTiny: operation(exports, 'paint_tiny'),
     tint: operation(exports, 'tint'),
     paintRuns: operation(exports, 'paint_runs'),
+    measureMask: operation(exports, 'measure_mask'),
     blendColors: operation(exports, 'blend_colors'),
     blendBytes: operation(exports, 'blend_bytes'),
     mergeBytes: operation(exports, 'merge_bytes'),

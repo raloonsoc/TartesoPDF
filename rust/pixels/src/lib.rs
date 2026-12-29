@@ -9,6 +9,7 @@ mod float;
 mod footprint;
 mod image;
 mod layout;
+mod luminance;
 mod mix;
 mod outline;
 mod paper;
@@ -314,6 +315,16 @@ pub extern "C" fn paint_runs(
 pub extern "C" fn tint(count: usize, surface_pixels: usize, start: usize, color: u32) {
     let target = &mut layout::surface(surface_pixels)[start..start + count];
     blend::tint(target, layout::mask(count), &Ink::new(color, 1.0));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn measure_mask(pixels: usize, alpha: i32) {
+    let surface = layout::surface(pixels);
+    if alpha != 0 {
+        luminance::measure_alphas(surface);
+    } else {
+        luminance::measure_colors(surface);
+    }
 }
 
 #[unsafe(no_mangle)]
