@@ -16,7 +16,7 @@ El ADR 0001 dejaba los bucles críticos para WebAssembly con su propio ADR. El 0
 - **Un módulo por tarea** en `rust/`: `pixels` (relleno, imágenes y composición), `jpeg`, `jpx`, `inks` (tintas CMYK) y `calculator` (funciones PostScript). Ninguno usa paquetes externos ni la biblioteca estándar.
 - **El módulo se guarda generado**, en base64, junto a quien lo usa (`src/raster/pixel-code.ts` y similares). Se escribe con `bun scripts/generate-rust-modules.ts`. Quien no toque Rust no necesita instalarlo, y Bun compila a código máquina los módulos que encuentra en base64.
 - **La superficie de la página vive en la memoria del módulo** `pixels`, para no copiar filas. Las capas de menos de 65 536 píxeles siguen en memoria corriente.
-- **Las funciones PostScript ya no generan WebAssembly.** Un intérprete en Rust ejecuta el programa preparado por `content`.
+- **Las funciones PostScript ya no generan WebAssembly.** Un intérprete en Rust ejecuta el programa preparado por `content`. El seno y el coseno son propios, iguales en Rust y en TypeScript, así que no dependen del sistema.
 - **El camino en TypeScript se conserva donde el módulo no llega**: recorte por objeto, grupos con recorte entre elementos, modos de fusión no separables y capas pequeñas.
 - **`pixels` solo rellena contornos que demuestra simples.** Suma áreas con signo, que solo valen si el contorno no se cruza ni se solapa. La demostración es geométrica, se guarda por glifo y, si no se consigue, el relleno va por el camino general.
 - **Las reglas de dependencias no cambian.** Cada módulo de Rust pertenece a la carpeta que lo carga.
@@ -34,6 +34,9 @@ Rust no ve el PDF: recibe tamaños que TypeScript ya ha validado y limitado. Aun
 ## Consecuencias
 
 - **Hay dos lenguajes.** Cambiar un módulo exige Rust, en la versión de `rust/rust-toolchain.toml`, y regenerar su código. El CI todavía no comprueba que lo guardado coincida con su fuente.
-- **Bun compila WebAssembly con su compilador rápido.** Guarda cada variable en la pila, así que el mismo código va a la mitad de velocidad que con el compilador en caliente (17 frente a 8 ns por píxel en las tintas). Al escribir Rust compensa evitar saltos y variables intermedias, y medir siempre el binario final.
+- **Una sola instrucción SIMD deja sin optimizar toda su función.** Con `--aot`, Bun optimiza las funciones de WebAssembly que no usan `v128` y compila las demás con su compilador rápido, que va casi a la mitad de velocidad (4,8 frente a 2,5 ns por seno con el mismo código escalar). Por eso:
+  - El código escalar que más se repite (contornos, segmentos, píxeles de las letras, Huffman) vive en funciones propias, sin `v128` y con `#[inline(never)]` para que no se mezcle con el resto.
+  - El SIMD se reserva para lo que procesa cuatro o más valores a la vez, o dos con muchas operaciones. Con dos valores de 64 bits y pocas operaciones no gana nada.
+  - La vectorización automática de LLVM está desactivada en `rust/.cargo/config.toml`, porque metía SIMD donde no se había pedido.
 - **Los dibujos cambian como mucho un par de niveles** por la aritmética de 32 bits, salvo píxeles sueltos en los modos de fusión que dividen.
 - Los tests comparan cada módulo con una respuesta calculada aparte: el área exacta, la fórmula de la norma o la versión en TypeScript.

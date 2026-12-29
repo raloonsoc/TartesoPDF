@@ -1,4 +1,4 @@
-use crate::contours::Segment;
+use crate::contours::{Reach, Segment};
 use crate::image::Span;
 use crate::outline::Point;
 use core::arch::wasm32::v128;
@@ -23,7 +23,7 @@ const REACHES_ADDRESS: usize = CELLS_ADDRESS + MAX_SEGMENTS * size_of::<Segment>
 
 const _: () = assert!(POINTS_ADDRESS.is_multiple_of(size_of::<Point>()));
 const _: () = assert!(CELLS_ADDRESS.is_multiple_of(size_of::<v128>()));
-const _: () = assert!(REACHES_ADDRESS + MAX_SEGMENTS * size_of::<v128>() <= MASK_ADDRESS);
+const _: () = assert!(REACHES_ADDRESS + MAX_SEGMENTS * size_of::<Reach>() <= MASK_ADDRESS);
 const _: () = assert!(CELLS_ADDRESS + MAX_CELLS * 4 <= MASK_ADDRESS);
 const _: () = assert!(MASK_ADDRESS + MAX_CELLS * 4 <= SURFACE_ADDRESS);
 
@@ -44,14 +44,14 @@ pub fn cells(count: usize) -> &'static mut [f32] {
 
 pub struct ProofLines {
     pub segments: &'static mut [Segment],
-    pub reaches: &'static mut [v128],
+    pub reaches: &'static mut [Reach],
 }
 
 pub fn proof_lines() -> ProofLines {
     unsafe {
         ProofLines {
             segments: slice::from_raw_parts_mut(CELLS_ADDRESS as *mut Segment, MAX_SEGMENTS),
-            reaches: slice::from_raw_parts_mut(REACHES_ADDRESS as *mut v128, MAX_SEGMENTS),
+            reaches: slice::from_raw_parts_mut(REACHES_ADDRESS as *mut Reach, MAX_SEGMENTS),
         }
     }
 }

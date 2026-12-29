@@ -1,9 +1,10 @@
-use crate::float::Rounding;
+use crate::float::whole_above;
 use core::arch::wasm32::*;
 
 const LANES: usize = 4;
 const NOTHING: v128 = f32x4(0.0, 0.0, 0.0, 0.0);
 
+#[inline(always)]
 pub fn add_line(cells: &mut [f32], stride: usize, from: (f32, f32), to: (f32, f32)) {
     if from.1 == to.1 {
         return;
@@ -27,7 +28,7 @@ pub fn add_line(cells: &mut [f32], stride: usize, from: (f32, f32), to: (f32, f3
     let mut x = (upper.0 + slope * height).clamp(0.0, limit);
     add_row(&mut cells[start..], upper.0, x, height * direction);
     start += stride;
-    let last = lower.1.round_up() as usize - 1;
+    let last = whole_above(f64::from(lower.1)) as usize - 1;
     for _ in first + 1..last {
         let next = (x + slope).clamp(0.0, limit);
         add_row(&mut cells[start..], x, next, direction);
@@ -38,6 +39,7 @@ pub fn add_line(cells: &mut [f32], stride: usize, from: (f32, f32), to: (f32, f3
     add_row(&mut cells[start..], x, lower.0, height);
 }
 
+#[inline(always)]
 fn add_row(line: &mut [f32], from: f32, to: f32, height: f32) {
     let (left, right) = if from < to { (from, to) } else { (to, from) };
     let first = left as usize;
@@ -47,7 +49,7 @@ fn add_row(line: &mut [f32], from: f32, to: f32, height: f32) {
         line[first + 1] += far;
         return;
     }
-    let end = right.round_up() as usize;
+    let end = whole_above(f64::from(right)) as usize;
     let share = 1.0 / (right - left);
     let entry = 1.0 - (left - first as f32);
     let exit = right - (end - 1) as f32;
@@ -68,6 +70,18 @@ fn add_row(line: &mut [f32], from: f32, to: f32, height: f32) {
     line[end] += height * last_area;
 }
 
+#[inline(never)]
+pub fn clear(cells: &mut [f32]) {
+    let (blocks, rest) = cells.as_chunks_mut::<LANES>();
+    for block in blocks {
+        store(block, NOTHING);
+    }
+    for cell in rest {
+        *cell = 0.0;
+    }
+}
+
+#[inline(never)]
 pub fn integrate(cells: &mut [f32], stride: usize) {
     for line in cells.chunks_exact_mut(stride) {
         let mut winding = NOTHING;

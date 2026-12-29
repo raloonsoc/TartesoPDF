@@ -31,6 +31,24 @@ impl<'a> Reader<'a> {
         state.bit_count = self.count;
     }
 
+    #[inline(always)]
+    pub fn detached(&self) -> Self {
+        Self {
+            data: self.data,
+            position: self.position,
+            bits: self.bits,
+            count: self.count,
+        }
+    }
+
+    #[inline(always)]
+    pub fn resume(&mut self, ahead: &Self) {
+        self.position = ahead.position;
+        self.bits = ahead.bits;
+        self.count = ahead.count;
+    }
+
+    #[inline(always)]
     fn refill(&mut self) {
         while self.count <= REFILL_LIMIT {
             let Some(&value) = self.data.get(self.position) else {
@@ -52,6 +70,7 @@ impl<'a> Reader<'a> {
         }
     }
 
+    #[inline(always)]
     fn take(&mut self, count: u32) -> Option<u32> {
         if self.count < count {
             return None;
@@ -60,6 +79,7 @@ impl<'a> Reader<'a> {
         Some((self.bits >> self.count) as u32 & ((1 << count) - 1))
     }
 
+    #[inline(always)]
     pub fn symbol(&mut self, table: &Huffman) -> Option<u32> {
         if self.count < ENOUGH_BITS {
             self.refill();
@@ -76,6 +96,8 @@ impl<'a> Reader<'a> {
         self.symbol_by_bit(table)
     }
 
+    #[cold]
+    #[inline(never)]
     fn symbol_by_bit(&mut self, table: &Huffman) -> Option<u32> {
         let mut code = 0;
         for length in 1..CODE_LENGTHS {
@@ -93,6 +115,7 @@ impl<'a> Reader<'a> {
         None
     }
 
+    #[inline(always)]
     pub fn extended(&mut self, category: u32) -> Option<i32> {
         if category == 0 {
             return Some(0);

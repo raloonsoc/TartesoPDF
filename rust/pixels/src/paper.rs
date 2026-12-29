@@ -1,4 +1,3 @@
-use crate::float::round_down;
 use crate::layout;
 use crate::stripes::Stripes;
 use core::arch::wasm32::*;
@@ -16,30 +15,26 @@ pub fn compose(width: usize, height: usize, color: u32, stripes: &Stripes) {
         }
         let (blocks, rest) = line.as_chunks_mut::<LANES>();
         for block in blocks {
-            compose_block(block, paper);
+            let pixels = unsafe { v128_load(block.as_ptr().cast()) };
+            let alpha = v128_and(pixels, u32x4_splat(OPAQUE));
+            if !v128_any_true(alpha) {
+                unsafe { v128_store(block.as_mut_ptr().cast(), u32x4_splat(paper)) };
+            } else if !u32x4_all_true(u32x4_eq(alpha, u32x4_splat(OPAQUE))) {
+                compose_pixels(block, paper);
+            }
         }
-        for pixel in rest {
-            *pixel = over_paper(*pixel, paper);
-        }
+        compose_pixels(rest, paper);
     }
 }
 
-fn compose_block(block: &mut [u32; LANES], paper: u32) {
-    let [a, b, c, d] = *block;
-    let pixels = u32x4(a, b, c, d);
-    let alpha = v128_and(pixels, u32x4_splat(OPAQUE));
-    if u32x4_all_true(u32x4_eq(alpha, u32x4_splat(OPAQUE))) {
-        return;
-    }
-    if !v128_any_true(alpha) {
-        block.fill(paper);
-        return;
-    }
-    for pixel in block {
+#[inline(never)]
+fn compose_pixels(pixels: &mut [u32], paper: u32) {
+    for pixel in pixels {
         *pixel = over_paper(*pixel, paper);
     }
 }
 
+#[inline(always)]
 fn over_paper(pixel: u32, paper: u32) -> u32 {
     match pixel >> 24 {
         0 => paper,
@@ -49,7 +44,7 @@ fn over_paper(pixel: u32, paper: u32) -> u32 {
             let channel = |shift: u32| {
                 let ink = f64::from(pixel >> shift & 0xff);
                 let below = f64::from(paper >> shift & 0xff);
-                (round_down(ink * alpha + below * (1.0 - alpha) + 0.5) as u32) << shift
+                ((ink * alpha + below * (1.0 - alpha) + 0.5) as u32) << shift
             };
             channel(0) | channel(8) | channel(16) | OPAQUE
         }

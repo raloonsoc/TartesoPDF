@@ -103,12 +103,14 @@ fn decode_unit(
     Some(())
 }
 
+#[inline(never)]
 fn decode_block(
-    reader: &mut Reader,
+    shared: &mut Reader,
     plane: &Plane,
     predictor: &mut i32,
     block: &mut [i16; BLOCK_AREA],
 ) -> Option<usize> {
+    let mut reader = shared.detached();
     let category = reader.symbol(plane.dc)?;
     if category > MAX_DC_CATEGORY {
         return None;
@@ -134,5 +136,6 @@ fn decode_block(
         last = index;
         index += 1;
     }
+    shared.resume(&reader);
     Some(last)
 }

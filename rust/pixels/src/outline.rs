@@ -1,14 +1,14 @@
 use crate::area;
-use crate::float::{Rounding, square_root};
+use crate::float::{whole_above, whole_below};
 use crate::layout::MAX_CELLS;
-use core::arch::wasm32::*;
+use core::ops::{Add, Mul, Sub};
 
 const FLATTEN_TOLERANCE: f64 = 0.1;
-const MAX_CURVE_SEGMENTS: f64 = 512.0;
+const QUADRATIC_BEND: f64 = square(0.25 / FLATTEN_TOLERANCE);
+const CUBIC_BEND: f64 = square(0.75 / FLATTEN_TOLERANCE);
+const MAX_CURVE_SEGMENTS: usize = 512;
 const MAX_POSITION: f64 = 1e6;
 const SPARE_COLUMNS: usize = 2;
-const LOWEST: v128 = f64x2(f64::NEG_INFINITY, f64::NEG_INFINITY);
-const HIGHEST: v128 = f64x2(f64::INFINITY, f64::INFINITY);
 
 const MOVE: u8 = 0;
 const LINE: u8 = 1;
@@ -16,9 +16,57 @@ const QUADRATIC: u8 = 2;
 const CUBIC: u8 = 3;
 const CLOSE: u8 = 4;
 
-pub type Point = v128;
+#[derive(Clone, Copy, PartialEq)]
+#[repr(C)]
+pub struct Point {
+    pub x: f64,
+    pub y: f64,
+}
 
-pub const ORIGIN: Point = f64x2(0.0, 0.0);
+pub const ORIGIN: Point = Point { x: 0.0, y: 0.0 };
+
+impl Add for Point {
+    type Output = Self;
+
+    #[inline(always)]
+    fn add(self, other: Self) -> Self {
+        Self {
+            x: self.x + other.x,
+            y: self.y + other.y,
+        }
+    }
+}
+
+impl Sub for Point {
+    type Output = Self;
+
+    #[inline(always)]
+    fn sub(self, other: Self) -> Self {
+        Self {
+            x: self.x - other.x,
+            y: self.y - other.y,
+        }
+    }
+}
+
+impl Mul<f64> for Point {
+    type Output = Self;
+
+    #[inline(always)]
+    fn mul(self, factor: f64) -> Self {
+        Self {
+            x: self.x * factor,
+            y: self.y * factor,
+        }
+    }
+}
+
+impl Point {
+    #[inline(always)]
+    fn square_length(self) -> f64 {
+        self.x * self.x + self.y * self.y
+    }
+}
 
 pub trait Pen {
     fn start(&mut self, at: Point);
@@ -48,48 +96,58 @@ pub struct Reach {
     high: Point,
 }
 
+const fn square(value: f64) -> f64 {
+    value * value
+}
+
+#[inline(never)]
 pub fn place(points: &mut [Point], matrix: &Matrix) -> Option<Bounds> {
     let reach = transform(points, matrix)?;
-    let first = f64x2_floor(reach.low);
-    let size = f64x2_sub(f64x2_ceil(reach.high), first);
-    let stride = f64x2_extract_lane::<0>(size) as usize + SPARE_COLUMNS;
-    let rows = f64x2_extract_lane::<1>(size) as usize;
+    let left = whole_below(reach.low.x);
+    let top = whole_below(reach.low.y);
+    let stride = (whole_above(reach.high.x) - left) as usize + SPARE_COLUMNS;
+    let rows = (whole_above(reach.high.y) - top) as usize;
     let cells = stride.checked_mul(rows)?;
     if cells > MAX_CELLS {
         return None;
     }
     Some(Bounds {
-        left: f64x2_extract_lane::<0>(first) as i32,
-        top: f64x2_extract_lane::<1>(first) as i32,
+        left,
+        top,
         stride,
         rows,
         cells,
     })
 }
 
+#[inline(always)]
 pub fn transform(points: &mut [Point], matrix: &Matrix) -> Option<Reach> {
     if points.is_empty() {
         return None;
     }
-    let across = f64x2(matrix.a, matrix.b);
-    let down = f64x2(matrix.c, matrix.d);
-    let shift = f64x2(matrix.e, matrix.f);
-    let limit = f64x2_splat(MAX_POSITION);
     let mut reach = Reach {
-        low: HIGHEST,
-        high: LOWEST,
+        low: Point {
+            x: f64::INFINITY,
+            y: f64::INFINITY,
+        },
+        high: Point {
+            x: f64::NEG_INFINITY,
+            y: f64::NEG_INFINITY,
+        },
     };
-    let mut near = u64x2_splat(u64::MAX);
     for point in points {
-        let x = i64x2_shuffle::<0, 0>(*point, *point);
-        let y = i64x2_shuffle::<1, 1>(*point, *point);
-        let placed = f64x2_add(f64x2_add(f64x2_mul(across, x), f64x2_mul(down, y)), shift);
-        near = v128_and(near, f64x2_lt(f64x2_abs(placed), limit));
-        reach.low = f64x2_pmin(reach.low, placed);
-        reach.high = f64x2_pmax(reach.high, placed);
-        *point = placed;
+        let x = matrix.a * point.x + matrix.c * point.y + matrix.e;
+        let y = matrix.b * point.x + matrix.d * point.y + matrix.f;
+        if !(x.abs() < MAX_POSITION && y.abs() < MAX_POSITION) {
+            return None;
+        }
+        reach.low.x = if x < reach.low.x { x } else { reach.low.x };
+        reach.low.y = if y < reach.low.y { y } else { reach.low.y };
+        reach.high.x = if x > reach.high.x { x } else { reach.high.x };
+        reach.high.y = if y > reach.high.y { y } else { reach.high.y };
+        *point = Point { x, y };
     }
-    i64x2_all_true(near).then_some(reach)
+    Some(reach)
 }
 
 struct CellPen<'a> {
@@ -118,20 +176,20 @@ impl Pen for CellPen<'_> {
 }
 
 fn narrow(point: Point) -> (f32, f32) {
-    let narrowed = f32x4_demote_f64x2_zero(point);
-    (
-        f32x4_extract_lane::<0>(narrowed),
-        f32x4_extract_lane::<1>(narrowed),
-    )
+    (point.x as f32, point.y as f32)
 }
 
+#[inline(never)]
 pub fn accumulate(
     verbs: &[u8],
     points: &[Point],
     bounds: &Bounds,
     cells: &mut [f32],
 ) -> Option<usize> {
-    let origin = f64x2(f64::from(bounds.left), f64::from(bounds.top));
+    let origin = Point {
+        x: f64::from(bounds.left),
+        y: f64::from(bounds.top),
+    };
     let mut pen = CellPen {
         cells,
         bounds,
@@ -146,7 +204,7 @@ pub fn trace(verbs: &[u8], points: &[Point], origin: Point, pen: &mut impl Pen) 
     if verbs.first() != Some(&MOVE) {
         return None;
     }
-    let mut placed = points.iter().map(|point| f64x2_sub(*point, origin));
+    let mut placed = points.iter().map(|point| *point - origin);
     let mut start = ORIGIN;
     let mut current = start;
     for verb in verbs {
@@ -184,27 +242,25 @@ fn close(pen: &mut impl Pen, start: Point) -> Option<()> {
 }
 
 fn bend(first: Point, middle: Point, last: Point) -> Point {
-    f64x2_sub(f64x2_add(first, last), f64x2_add(middle, middle))
+    first + last - (middle + middle)
 }
 
-fn segment_count(deviation: f64) -> usize {
-    square_root(deviation * (1.0 / FLATTEN_TOLERANCE))
-        .round_up()
-        .clamp(1.0, MAX_CURVE_SEGMENTS) as usize
+fn segment_count(fourth_power: f64) -> usize {
+    let mut count = 1;
+    while count < MAX_CURVE_SEGMENTS && square(square(count as f64)) < fourth_power {
+        count += 1;
+    }
+    count
 }
 
 fn quadratic_to(pen: &mut impl Pen, start: Point, control: Point, end: Point) -> Option<Point> {
     let square = bend(start, control, end);
-    let slope = f64x2_sub(control, start);
-    let slope = f64x2_add(slope, slope);
-    let lengths = f64x2_mul(square, square);
-    let length = f64x2_extract_lane::<0>(lengths) + f64x2_extract_lane::<1>(lengths);
-    let count = segment_count(square_root(length) * 0.25);
+    let slope = (control - start) * 2.0;
+    let count = segment_count(square.square_length() * QUADRATIC_BEND);
     let step = 1.0 / count as f64;
     for index in 1..count {
-        let t = f64x2_splat(index as f64 * step);
-        let rise = f64x2_add(f64x2_mul(square, t), slope);
-        pen.line(f64x2_add(f64x2_mul(rise, t), start))?;
+        let t = index as f64 * step;
+        pen.line((square * t + slope) * t + start)?;
     }
     pen.line(end)?;
     Some(end)
@@ -217,23 +273,17 @@ fn cubic_to(
     second: Point,
     end: Point,
 ) -> Option<Point> {
-    let three = f64x2_splat(3.0);
     let early = bend(start, first, second);
     let late = bend(first, second, end);
-    let cube = f64x2_sub(late, early);
-    let square = f64x2_mul(early, three);
-    let slope = f64x2_mul(f64x2_sub(first, start), three);
-    let across = i64x2_shuffle::<0, 2>(early, late);
-    let down = i64x2_shuffle::<1, 3>(early, late);
-    let lengths = f64x2_add(f64x2_mul(across, across), f64x2_mul(down, down));
-    let length = f64x2_extract_lane::<0>(lengths).max(f64x2_extract_lane::<1>(lengths));
-    let count = segment_count(square_root(length) * 0.75);
+    let cube = late - early;
+    let square = early * 3.0;
+    let slope = (first - start) * 3.0;
+    let length = early.square_length().max(late.square_length());
+    let count = segment_count(length * CUBIC_BEND);
     let step = 1.0 / count as f64;
     for index in 1..count {
-        let t = f64x2_splat(index as f64 * step);
-        let rise = f64x2_add(f64x2_mul(cube, t), square);
-        let rise = f64x2_add(f64x2_mul(rise, t), slope);
-        pen.line(f64x2_add(f64x2_mul(rise, t), start))?;
+        let t = index as f64 * step;
+        pen.line(((cube * t + square) * t + slope) * t + start)?;
     }
     pen.line(end)?;
     Some(end)

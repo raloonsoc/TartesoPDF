@@ -1,21 +1,21 @@
 use crate::layout::{self, ProofLines};
-use crate::outline::{Pen, Point};
-use core::arch::wasm32::*;
-
-type Place = (f64, f64);
+use crate::outline::{ORIGIN, Pen, Point};
 
 const MAX_CONTOURS: usize = 128;
 const GROUP: usize = 8;
 const MAX_GROUP_PAIRS: usize = 2048;
 const CERTAINTY: f64 = 1e-12;
 const BOX_MARGIN: f32 = 3e-7;
-const NOWHERE: v128 = f32x4(f32::INFINITY, f32::INFINITY, f32::INFINITY, f32::INFINITY);
+const NOWHERE: Reach = Reach([f32::INFINITY; 4]);
+
+#[derive(Clone, Copy)]
+pub struct Reach([f32; 4]);
 
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Segment {
-    from: Place,
-    to: Place,
+    from: Point,
+    to: Point,
 }
 
 #[derive(Clone, Copy)]
@@ -23,7 +23,7 @@ struct Contour {
     start: usize,
     end: usize,
     area: f64,
-    reach: v128,
+    reach: Reach,
 }
 
 const EMPTY: Contour = Contour {
@@ -35,7 +35,7 @@ const EMPTY: Contour = Contour {
 
 pub struct Contours {
     lines: ProofLines,
-    at: Place,
+    at: Point,
     count: usize,
     contours: [Contour; MAX_CONTOURS],
     finished: usize,
@@ -44,11 +44,11 @@ pub struct Contours {
 
 impl Pen for Contours {
     fn start(&mut self, at: Point) {
-        self.at = place_of(at);
+        self.at = at;
     }
 
     fn line(&mut self, to: Point) -> Option<()> {
-        let (from, to) = (self.at, place_of(to));
+        let (from, to) = (self.at, to);
         if from == to {
             return Some(());
         }
@@ -56,8 +56,8 @@ impl Pen for Contours {
         *self.lines.segments.get_mut(self.count)? = Segment { from, to };
         let reach = reach_of(from, to);
         self.lines.reaches[self.count] = reach;
-        self.open.reach = f32x4_min(self.open.reach, reach);
-        self.open.area += from.0 * to.1 - to.0 * from.1;
+        self.open.reach = self.open.reach.joined(&reach);
+        self.open.area += from.x * to.y - to.x * from.y;
         self.count += 1;
         Some(())
     }
@@ -84,7 +84,7 @@ impl Contours {
     pub fn new() -> Self {
         Self {
             lines: layout::proof_lines(),
-            at: (0.0, 0.0),
+            at: ORIGIN,
             count: 0,
             contours: [EMPTY; MAX_CONTOURS],
             finished: 0,
@@ -102,13 +102,13 @@ impl Contours {
         let mut group_reaches = [NOWHERE; layout::MAX_SEGMENTS / GROUP];
         for (whole, members) in group_reaches.iter_mut().zip(reaches.chunks(GROUP)) {
             for reach in members {
-                *whole = f32x4_min(*whole, *reach);
+                *whole = whole.joined(reach);
             }
         }
         let mut remaining = MAX_GROUP_PAIRS;
         for first in 0..groups {
             for second in first..groups {
-                if !meet(group_reaches[first], group_reaches[second]) {
+                if !meet(&group_reaches[first], &group_reaches[second]) {
                     continue;
                 }
                 if remaining == 0 || !self.groups_are_apart(first * GROUP, second * GROUP) {
@@ -124,7 +124,7 @@ impl Contours {
         let reaches = &self.lines.reaches[..self.count];
         for left in first..self.count.min(first + GROUP) {
             for right in second.max(left + 1)..self.count.min(second + GROUP) {
-                if meet(reaches[left], reaches[right])
+                if meet(&reaches[left], &reaches[right])
                     && !self.are_neighbours(left, right)
                     && !apart(&self.lines.segments[left], &self.lines.segments[right])
                 {
@@ -146,8 +146,8 @@ impl Contours {
         };
         let (before, corner, after) = shared;
         side(before, corner, after) != 0
-            || (corner.0 - before.0) * (after.0 - corner.0)
-                + (corner.1 - before.1) * (after.1 - corner.1)
+            || (corner.x - before.x) * (after.x - corner.x)
+                + (corner.y - before.y) * (after.y - corner.y)
                 > 0.0
     }
 
@@ -159,7 +159,7 @@ impl Contours {
             let reach = reach_of(point, point);
             let mut winding = 0;
             for (other, around) in contours.iter().enumerate() {
-                if other != index && meet(around.reach, reach) {
+                if other != index && meet(&around.reach, &reach) {
                     winding += self.turns(around, point);
                 }
             }
@@ -170,11 +170,11 @@ impl Contours {
         highest - lowest <= 1
     }
 
-    fn turns(&self, contour: &Contour, point: Place) -> i32 {
+    fn turns(&self, contour: &Contour, point: Point) -> i32 {
         let mut winding = 0;
         for segment in &self.lines.segments[contour.start..contour.end] {
-            let below = segment.from.1 <= point.1;
-            if below == (segment.to.1 <= point.1) {
+            let below = segment.from.y <= point.y;
+            if below == (segment.to.y <= point.y) {
                 continue;
             }
             let turn = cross(segment.from, segment.to, point);
@@ -188,26 +188,51 @@ impl Contours {
     }
 }
 
-fn place_of(point: Point) -> Place {
-    (
-        f64x2_extract_lane::<0>(point),
-        f64x2_extract_lane::<1>(point),
-    )
+impl Reach {
+    #[inline(always)]
+    fn joined(&self, other: &Self) -> Self {
+        let (Self(own), Self(theirs)) = (self, other);
+        let least = |side: usize| {
+            if own[side] < theirs[side] {
+                own[side]
+            } else {
+                theirs[side]
+            }
+        };
+        Self([least(0), least(1), least(2), least(3)])
+    }
 }
 
-fn reach_of(from: Place, to: Place) -> v128 {
-    let low = f64x2_min(f64x2(from.0, from.1), f64x2(to.0, to.1));
-    let high = f64x2_max(f64x2(from.0, from.1), f64x2(to.0, to.1));
-    let reach = i64x2_shuffle::<0, 2>(
-        f32x4_demote_f64x2_zero(low),
-        f32x4_demote_f64x2_zero(f64x2_neg(high)),
-    );
-    f32x4_sub(reach, f32x4_mul(f32x4_abs(reach), f32x4_splat(BOX_MARGIN)))
+#[inline(always)]
+fn reach_of(from: Point, to: Point) -> Reach {
+    let (left, right) = if from.x < to.x {
+        (from.x, to.x)
+    } else {
+        (to.x, from.x)
+    };
+    let (top, bottom) = if from.y < to.y {
+        (from.y, to.y)
+    } else {
+        (to.y, from.y)
+    };
+    let widened = |side: f64| {
+        let side = side as f32;
+        side - side.abs() * BOX_MARGIN
+    };
+    Reach([
+        widened(left),
+        widened(top),
+        widened(-right),
+        widened(-bottom),
+    ])
 }
 
-fn meet(first: v128, second: v128) -> bool {
-    let opposite = f32x4_neg(i32x4_shuffle::<2, 3, 0, 1>(second, second));
-    u32x4_all_true(f32x4_le(first, opposite))
+#[inline(always)]
+fn meet(Reach(first): &Reach, Reach(second): &Reach) -> bool {
+    first[0] <= -second[2]
+        && first[2] <= -second[0]
+        && first[1] <= -second[3]
+        && first[3] <= -second[1]
 }
 
 fn apart(first: &Segment, second: &Segment) -> bool {
@@ -218,13 +243,13 @@ fn on_one_side(line: &Segment, other: &Segment) -> bool {
     side(line.from, line.to, other.from) * side(line.from, line.to, other.to) > 0
 }
 
-fn cross(from: Place, to: Place, point: Place) -> f64 {
-    (to.0 - from.0) * (point.1 - from.1) - (to.1 - from.1) * (point.0 - from.0)
+fn cross(from: Point, to: Point, point: Point) -> f64 {
+    (to.x - from.x) * (point.y - from.y) - (to.y - from.y) * (point.x - from.x)
 }
 
-fn side(from: Place, to: Place, point: Place) -> i32 {
-    let along = (to.0 - from.0) * (point.1 - from.1);
-    let across = (to.1 - from.1) * (point.0 - from.0);
+fn side(from: Point, to: Point, point: Point) -> i32 {
+    let along = (to.x - from.x) * (point.y - from.y);
+    let across = (to.y - from.y) * (point.x - from.x);
     let margin = CERTAINTY * (along.abs() + across.abs());
     let turn = along - across;
     if turn > margin {

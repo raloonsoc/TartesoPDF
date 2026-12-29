@@ -64,7 +64,7 @@ pub extern "C" fn fill(
         return REJECTED;
     };
     let cells = layout::cells(bounds.cells);
-    cells.fill(0.0);
+    area::clear(cells);
     let Some(segments) = outline::accumulate(verbs, points, &bounds, cells) else {
         return REJECTED;
     };

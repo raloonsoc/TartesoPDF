@@ -5,8 +5,11 @@ use core::arch::wasm32::*;
 
 const FULL_COVERAGE: f32 = 1.0 - 1e-4;
 const OPAQUE: u32 = 0xff00_0000;
+const LEAST_ALPHA: u32 = 0x0100_0000;
 const MAX_CHANNEL: f32 = 255.0;
 const LANES: usize = 4;
+const WIDE_LINE: usize = 64;
+const GRAY_UNIT: u32 = 0x01_0101;
 
 #[link(wasm_import_module = "env")]
 unsafe extern "C" {
@@ -48,34 +51,12 @@ impl Ink {
         }
     }
 
-    fn cover(&self, pixel: &mut u32, coverage: f32) {
-        if coverage > MIN_COVERAGE {
-            *pixel = self.over(*pixel, coverage);
-        }
+    #[inline(never)]
+    fn over_any(&self, backdrop: u32, coverage: f32) -> u32 {
+        self.over(backdrop, coverage)
     }
 
-    pub fn paint(&self, pixels: &mut [u32], coverages: &[f32]) {
-        let (blocks, rest) = pixels.as_chunks_mut::<LANES>();
-        let (cells, last) = coverages.as_chunks::<LANES>();
-        for (block, cells) in blocks.iter_mut().zip(cells) {
-            let coverage = unsafe { v128_load(cells.as_ptr().cast()) };
-            if !v128_any_true(f32x4_gt(coverage, f32x4_splat(MIN_COVERAGE))) {
-                continue;
-            }
-            if self.opacity >= 1.0 && u32x4_all_true(f32x4_ge(coverage, f32x4_splat(FULL_COVERAGE)))
-            {
-                block.fill(self.color | OPAQUE);
-                continue;
-            }
-            for (pixel, coverage) in block.iter_mut().zip(cells) {
-                self.cover(pixel, *coverage);
-            }
-        }
-        for (pixel, coverage) in rest.iter_mut().zip(last) {
-            self.cover(pixel, *coverage);
-        }
-    }
-
+    #[inline(always)]
     pub fn over(&self, backdrop: u32, coverage: f32) -> u32 {
         let alpha = coverage * self.opacity;
         if alpha >= FULL_COVERAGE {
@@ -104,6 +85,82 @@ impl Ink {
     }
 }
 
+#[inline(never)]
+fn paint_wide_line(pixels: &mut [u32], coverages: &[f32], ink: &Ink) {
+    let (blocks, rest) = pixels.as_chunks_mut::<LANES>();
+    let (cells, last) = coverages.as_chunks::<LANES>();
+    let solid = u32x4_splat(ink.color | OPAQUE);
+    for (block, cells) in blocks.iter_mut().zip(cells) {
+        let coverage = unsafe { v128_load(cells.as_ptr().cast()) };
+        let alpha = f32x4_mul(coverage, f32x4_splat(ink.opacity));
+        if u32x4_all_true(f32x4_ge(alpha, f32x4_splat(FULL_COVERAGE))) {
+            unsafe { v128_store(block.as_mut_ptr().cast(), solid) };
+        } else if v128_any_true(f32x4_gt(coverage, f32x4_splat(MIN_COVERAGE))) {
+            paint_pixels(block, cells, ink);
+        }
+    }
+    paint_pixels(rest, last, ink);
+}
+
+#[inline(never)]
+fn paint_pixels(pixels: &mut [u32], coverages: &[f32], ink: &Ink) {
+    paint_line(
+        pixels,
+        coverages,
+        ink,
+        levels(ink.color),
+        is_gray(ink.color),
+    );
+}
+
+#[inline(always)]
+fn paint_line(pixels: &mut [u32], coverages: &[f32], ink: &Ink, levels: [f32; 3], gray: bool) {
+    for (pixel, coverage) in pixels.iter_mut().zip(coverages) {
+        if *coverage <= MIN_COVERAGE {
+            continue;
+        }
+        let alpha = coverage * ink.opacity;
+        if alpha >= FULL_COVERAGE {
+            *pixel = ink.color | OPAQUE;
+            continue;
+        }
+        let backdrop = *pixel;
+        if backdrop < LEAST_ALPHA {
+            *pixel = ink.color | (((alpha * MAX_CHANNEL + 0.5) as u32) << 24);
+            continue;
+        }
+        if backdrop < OPAQUE {
+            *pixel = ink.over_any(backdrop, *coverage);
+            continue;
+        }
+        let mixed = |channel: usize| {
+            let below = level(backdrop, channel);
+            (below + (levels[channel] - below) * alpha + 0.5) as u32
+        };
+        let color = if gray && is_gray(backdrop) {
+            mixed(0) * GRAY_UNIT
+        } else {
+            mixed(0) | (mixed(1) << 8) | (mixed(2) << 16)
+        };
+        *pixel = color | OPAQUE;
+    }
+}
+
+#[inline(always)]
+fn levels(color: u32) -> [f32; 3] {
+    [level(color, 0), level(color, 1), level(color, 2)]
+}
+
+#[inline(always)]
+fn level(color: u32, channel: usize) -> f32 {
+    ((color >> (8 * channel)) & 0xff) as f32
+}
+
+#[inline(always)]
+fn is_gray(color: u32) -> bool {
+    (color ^ (color >> 8)) & 0xffff == 0
+}
+
 pub fn channels(color: u32) -> v128 {
     let bytes = u32x4_splat(color);
     f32x4_convert_u32x4(u32x4_extend_low_u16x8(u16x8_extend_low_u8x16(bytes)))
@@ -115,6 +172,7 @@ pub fn packed(values: v128) -> u32 {
     u32x4_extract_lane::<0>(u8x16_narrow_i16x8(words, words))
 }
 
+#[inline(never)]
 pub fn paint(target: &Target, cells: &mut [f32], bounds: &Bounds, ink: &Ink) {
     let left = target.left.max(0).max(bounds.left);
     let right = target
@@ -138,17 +196,24 @@ pub fn paint(target: &Target, cells: &mut [f32], bounds: &Bounds, ink: &Ink) {
         mask(left, top, right, bottom);
         weigh(visible, bounds.stride, from, to);
     }
+    let origin = top as usize * target.width + left as usize;
+    let levels = levels(ink.color);
+    let gray = is_gray(ink.color);
     let surface = layout::surface(target.width * target.height);
     for (index, line) in visible.chunks_exact(bounds.stride).enumerate() {
-        let row = top + index as i32;
-        if !target.stripes.paints(row) {
-            continue;
+        if target.stripes.paints(top + index as i32) {
+            let start = origin + index * target.width;
+            let pixels = &mut surface[start..start + to - from];
+            if to - from >= WIDE_LINE {
+                paint_wide_line(pixels, &line[from..to], ink);
+            } else {
+                paint_line(pixels, &line[from..to], ink, levels, gray);
+            }
         }
-        let start = row as usize * target.width + left as usize;
-        ink.paint(&mut surface[start..start + to - from], &line[from..to]);
     }
 }
 
+#[inline(never)]
 fn weigh(visible: &mut [f32], stride: usize, from: usize, to: usize) {
     let width = to - from;
     let weights = layout::mask(visible.len() / stride * width);
