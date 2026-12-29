@@ -127,11 +127,39 @@ export class FakeElement extends FakeListeners implements ViewerElement {
   releasePointerCapture(): void {}
 }
 
-export function withFakePage<T>(run: (page: FakeListeners) => T): T {
-  const page = new FakeListeners();
+export type FakePage = FakeListeners & {
+  readonly created: readonly FakeElement[];
+  getElementById(id: string): FakeElement;
+};
+
+function createFakePage(): FakePage {
+  const created: FakeElement[] = [];
+  const known = new Map<string, FakeElement>();
+  return Object.assign(new FakeListeners(), {
+    created,
+    createElement(): FakeElement {
+      const element = new FakeElement();
+      created.push(element);
+      return element;
+    },
+    getElementById(id: string): FakeElement {
+      const element = known.get(id) ?? new FakeElement();
+      known.set(id, element);
+      return element;
+    },
+  });
+}
+
+export function withFakePage<T>(run: (page: FakePage) => T): T {
+  const page = createFakePage();
   const values = {
-    document: Object.assign(page, { createElement: () => new FakeElement() }),
-    window: Object.assign(new FakeListeners(), { devicePixelRatio: 1 }),
+    document: page,
+    window: Object.assign(new FakeListeners(), {
+      devicePixelRatio: 1,
+      setTimeout,
+      clearTimeout,
+      requestAnimationFrame: (callback: () => void) => setTimeout(callback, 0),
+    }),
     ImageData: class {},
   };
   const previous = Object.entries(values).map(([name, value]) => {

@@ -17,7 +17,7 @@ type OutlineState =
 type OutlineView = {
   render(state: OutlineState): void;
   measure(offsetOf: (destination: LinkDestination) => number | undefined): void;
-  follow(scrollTop: number): void;
+  follow(position: number): void;
   reveal(): void;
 };
 
@@ -39,19 +39,33 @@ export function readingLine(
   return arrival?.position ?? scrollTop + viewportHeight * READING_LINE;
 }
 
-export function currentOutlineIndex(
-  offsets: readonly (number | undefined)[],
-  scrollTop: number,
-): number | undefined {
-  let current: number | undefined;
-  let nearest = Number.NEGATIVE_INFINITY;
-  for (let index = 0; index < offsets.length; index += 1) {
-    const offset = offsets[index];
-    if (offset === undefined || offset > scrollTop || offset <= nearest) continue;
-    nearest = offset;
-    current = index;
+type OutlineMark = {
+  readonly offset: number;
+  readonly index: number;
+};
+
+export function outlineMarks(offsets: readonly (number | undefined)[]): readonly OutlineMark[] {
+  const firstIndex = new Map<number, number>();
+  for (const [index, offset] of offsets.entries()) {
+    if (offset !== undefined && !firstIndex.has(offset)) firstIndex.set(offset, index);
   }
-  return current;
+  return [...firstIndex]
+    .map(([offset, index]) => ({ offset, index }))
+    .sort((left, right) => left.offset - right.offset);
+}
+
+export function currentOutlineIndex(
+  marks: readonly OutlineMark[],
+  position: number,
+): number | undefined {
+  let low = 0;
+  let high = marks.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if ((marks[middle]?.offset ?? Number.POSITIVE_INFINITY) <= position) low = middle + 1;
+    else high = middle;
+  }
+  return marks[low - 1]?.index;
 }
 
 export function createOutlineView(
@@ -60,7 +74,7 @@ export function createOutlineView(
 ): OutlineView {
   const { nav, status } = elements;
   let rows: OutlineRow[] = [];
-  let offsets: (number | undefined)[] = [];
+  let marks: readonly OutlineMark[] = [];
   let currentRow: OutlineRow | undefined;
 
   function showStatus(message: string): void {
@@ -122,7 +136,7 @@ export function createOutlineView(
     render(state) {
       nav.textContent = '';
       rows = [];
-      offsets = [];
+      marks = [];
       currentRow = undefined;
       showStatus('');
       if (state.kind === 'empty') return;
@@ -145,10 +159,10 @@ export function createOutlineView(
       );
     },
     measure(offsetOf) {
-      offsets = rows.map((row) => offsetOf(row.destination));
+      marks = outlineMarks(rows.map((row) => offsetOf(row.destination)));
     },
-    follow(scrollTop) {
-      const index = currentOutlineIndex(offsets, scrollTop);
+    follow(position) {
+      const index = currentOutlineIndex(marks, position);
       const next = index === undefined ? undefined : rows[index];
       if (next === currentRow) return;
       currentRow?.button.removeAttribute('aria-current');

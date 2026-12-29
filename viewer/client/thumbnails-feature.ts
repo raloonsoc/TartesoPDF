@@ -20,7 +20,7 @@ type Thumbnail = {
   readonly paper: ViewerElement;
 };
 
-function initThumbnails(viewer: Viewer): void {
+export function initThumbnails(viewer: Viewer): void {
   const panel = needElement('pages-panel');
   const grid = needElement('thumbnail-grid');
   const mounted = new Map<number, Thumbnail>();

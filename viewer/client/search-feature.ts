@@ -42,7 +42,7 @@ export function mergeSearchPageResults(
   };
 }
 
-function initSearch(viewer: Viewer): void {
+export function initSearch(viewer: Viewer): void {
   const input = needElement('search-input');
   const clear = needElement('search-clear');
   const navigation = needElement('search-navigation');
