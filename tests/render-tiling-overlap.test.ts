@@ -84,3 +84,15 @@ test('un mosaico ampliado 10¹⁸ veces conserva en su sitio el origen de la cel
   expect(page.colorAt(47, 53)).toEqual([...WHITE]);
   expect(page.colorAt(53, 47)).toEqual([...WHITE]);
 });
+
+test('un patrón con miles de millones de celdas a la vista se descarta enseguida', () => {
+  const page = renderTiling({
+    bbox: '0 0 1 1',
+    step: '/XStep 1 /YStep 1',
+    matrix: '/Matrix [0.0000001 0 0 1000000 0 0]',
+    content: '0 0 m 1 0 l 0 1 l f',
+  });
+  expect(page.problems.join()).toContain('El paso de un patrón es demasiado pequeño');
+  expect(page.completion).toEqual({ kind: 'complete' });
+  expect(page.colorAt(95, 95)).toEqual([0, 255, 0]);
+});

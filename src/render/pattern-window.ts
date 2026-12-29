@@ -14,6 +14,7 @@ const PATTERN_ROW_WORK = 64;
 const WINDOW_PIXEL_WORK = 4;
 const STEP_TOLERANCE = 1e-9;
 const MAX_SNAPPED_POSITION = 2 ** 31;
+const MAX_PATTERN_CELLS = 2 ** 26;
 
 export function createWindowPixelSource(
   source: TilingPaintSource,
@@ -71,7 +72,11 @@ function paintPatternCells(
   const firstRow = Math.floor((minV - bbox.top) / yStep) + 1;
   const lastRow = Math.ceil((maxV - bbox.bottom) / yStep) - 1;
   if (lastColumn < firstColumn || lastRow < firstRow) return true;
-  if (![firstColumn, lastColumn, firstRow, lastRow].every(Number.isSafeInteger)) {
+  const cells = (lastColumn - firstColumn + 1) * (lastRow - firstRow + 1);
+  if (
+    cells > MAX_PATTERN_CELLS ||
+    ![firstColumn, lastColumn, firstRow, lastRow].every(Number.isSafeInteger)
+  ) {
     throw new PdfError('El paso de un patrón es demasiado pequeño para recorrer sus celdas');
   }
   const origin: Matrix = {
