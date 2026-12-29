@@ -101,9 +101,9 @@ export class MeshCanvas {
     this.pendingWork += (right - left) * (bottom - top) * MESH_PIXEL_WORK;
     if (this.pendingWork >= WORK_BATCH) this.flush();
     const sign = area > 0 ? 1 : -1;
-    const slackAb = -EDGE_TOLERANCE_PIXELS * Math.hypot(bx - ax, by - ay);
-    const slackBc = -EDGE_TOLERANCE_PIXELS * Math.hypot(cx - bx, cy - by);
-    const slackCa = -EDGE_TOLERANCE_PIXELS * Math.hypot(ax - cx, ay - cy);
+    const slackAb = edgeSlack(bx - ax, by - ay);
+    const slackBc = edgeSlack(cx - bx, cy - by);
+    const slackCa = edgeSlack(ax - cx, ay - cy);
     for (let row = top; row < bottom; row++) {
       if (!paintsRow(this.rows, row)) continue;
       const y = row + 0.5;
@@ -183,4 +183,8 @@ export class MeshCanvas {
         u * (1 - v) * (corners[3 * components + index] ?? 0);
     }
   }
+}
+
+function edgeSlack(deltaX: number, deltaY: number): number {
+  return -EDGE_TOLERANCE_PIXELS * Math.sqrt(deltaX * deltaX + deltaY * deltaY);
 }
