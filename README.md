@@ -3,6 +3,7 @@
 ![Logo de TartesoPDF: una cara tallada en piedra, con tocado y pendientes](docs/brand/readme-header.png)
 
 [![CI](https://github.com/raloonsoc/TartesoPDF/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/raloonsoc/TartesoPDF/actions/workflows/ci.yml)
+[![Última versión](https://img.shields.io/github/v/release/raloonsoc/TartesoPDF?label=versi%C3%B3n&color=4a1942)](https://github.com/raloonsoc/TartesoPDF/releases/latest)
 [![Licencia: MIT o Apache 2.0](https://img.shields.io/badge/licencia-MIT%20o%20Apache%202.0-4a1942)](#licencia)
 [![PDF arena](https://img.shields.io/badge/PDF%20arena-participante-4a1942)](https://pdf-arena.com/)
 
@@ -19,22 +20,23 @@
 
 ## Resultados
 
-TartesoPDF compite en [PDF arena](https://pdf-arena.com/), una comparativa pública de lectores de PDF. Esta es la medición de la versión 0.1.0 que hizo la arena el 28 de diciembre de 2026, con la semilla 171601609:
+TartesoPDF compite en [PDF arena](https://pdf-arena.com/), una comparativa pública de lectores de PDF. Esta es la medición de la versión 0.2.0 que hizo la arena el 30 de diciembre de 2026, con la semilla 736113116:
 
 | Prueba | Superadas |
 |---|---:|
-| Conformidad con el estándar | 124 de 124 |
-| Estabilidad con ficheros hostiles | 210 de 211 |
-| Páginas corrientes | 399 de 400 |
-| PDFs reales | 783 de 795 |
-| PDFs de internet | 2.424 de 2.425 |
-| Monstruos (páginas extremas) | 13 de 16 |
+| Conformidad con el estándar | 230 de 239 |
+| Estabilidad con ficheros hostiles | 271 de 277 |
+| Páginas corrientes | 408 de 408 |
+| Texto | 174 de 177 |
+| PDFs reales | 788 de 800 |
+| PDFs de internet, elegidos por sorteo | 1.290 de 1.292 |
+| Monstruos (páginas extremas) | 15 de 16 |
 
-Los datos salen del [registro de mediciones de la arena](https://github.com/devruso-php-caca/pdf-arena/blob/main/LECTORES.md), que también detalla los fallos. La clasificación al día está en [pdf-arena.com](https://pdf-arena.com/).
+Los datos salen del [registro de mediciones de la arena](https://github.com/devruso-php-caca/pdf-arena/blob/main/LECTORES.md), que también detalla los fallos. La arena añade pruebas a menudo: la clasificación al día está en [pdf-arena.com](https://pdf-arena.com/).
 
-### Qué cambia en la 0.2.0
+### Qué mejora desde la 0.1.0
 
-La 0.2.0 lleva los bucles críticos en Rust y se compila por adelantado. La arena todavía no la ha medido: estas son mediciones propias, hechas el 29 de diciembre de 2026 en un Apple M4:
+La 0.2.0 lleva los bucles críticos en Rust y se compila por adelantado. Estas son mediciones propias, hechas el 29 de diciembre de 2026 en un Apple M4:
 
 | Mediana | 0.1.0 | 0.2.0 |
 |---|---:|---:|
@@ -44,7 +46,7 @@ La 0.2.0 lleva los bucles críticos en Rust y se compila por adelantado. La aren
 | Abrir y ver una página | 50 ms | 7,6 ms |
 | Ampliar | 98 ms | 19 ms |
 
-Las dos primeras filas son de 371 PDFs reales a 1.000 px; las otras tres, de las sesiones de lectura con PDFs de internet que define la arena. En el mismo equipo, la 0.2.0 también supera los 16 monstruos, aunque el más pesado puede agotar su plazo si otros programas ocupan el procesador.
+Las dos primeras filas son de 371 PDFs reales a 1.000 px; las otras tres, de las sesiones de lectura con PDFs de internet que define la arena.
 
 ## Primeros pasos
 
@@ -150,7 +152,7 @@ El motor trata igual los PDFs de la arena que cualquier otro:
 
 - **No reconoce las pruebas.** Nada depende de la semilla, el nombre, el tamaño ni la forma en que la arena escribe sus ficheros. Cada ruta rápida comprueba sus condiciones en cualquier PDF y, si no se cumplen, sigue el camino general.
 - **Corta por tiempo y lo dice.** Cada página tiene un plazo de 84 segundos. Las de un mismo proceso se reparten 86 y, cuando se acaban, a cada una de las que falten le queda 1. Al agotarse, escribe lo dibujado hasta entonces y avisa por la salida de errores. El plazo se eligió a partir de los 90 segundos por sesión de la arena ([ADR 0010](docs/adr/0010-un-solo-plazo-por-pagina.md)).
-- **Declara lo que toma de otros.** No lleva código de otros lectores. Los recursos incluidos, las ideas de otros proyectos y los colores medidos en otros lectores para ajustar el CMYK están en [`docs/licencias-de-terceros.md`](docs/licencias-de-terceros.md).
+- **Declara lo que toma de otros.** No lleva código de otros lectores. Los recursos incluidos, la aritmética de fdlibm, las ideas de otros proyectos y los colores medidos en otros lectores para ajustar el CMYK están en [`docs/licencias-de-terceros.md`](docs/licencias-de-terceros.md).
 
 Para repetir las mediciones en tu equipo, con un clon de la arena:
 
@@ -162,7 +164,7 @@ Para repetir las mediciones en tu equipo, con un clon de la arena:
 
 ## Contribuir
 
-Lee [`CONTRIBUTING.md`](CONTRIBUTING.md) para conocer el flujo de trabajo y [`AGENTS.md`](AGENTS.md) para las reglas de ingeniería. `just release-preflight` ejecuta lo mismo que el CI. Los cambios de cada versión están en [`CHANGELOG.md`](CHANGELOG.md), y las vulnerabilidades se comunican en privado, como explica [`SECURITY.md`](.github/SECURITY.md).
+Lee [`CONTRIBUTING.md`](CONTRIBUTING.md) para conocer el flujo de trabajo y [`AGENTS.md`](AGENTS.md) para las reglas de ingeniería. `just release-preflight` ejecuta lo mismo que el CI. Los cambios de cada versión están en [`CHANGELOG.md`](CHANGELOG.md) y en las [publicaciones](https://github.com/raloonsoc/TartesoPDF/releases), y las vulnerabilidades se comunican en privado, como explica [`SECURITY.md`](.github/SECURITY.md).
 
 ## Autores
 
