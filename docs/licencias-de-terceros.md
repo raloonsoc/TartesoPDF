@@ -1,6 +1,6 @@
 # Licencias de lo que va en el ejecutable
 
-El motor es código propio, sin paquetes de npm ni piezas de otros lectores de PDF. El ejecutable lleva además estos recursos, cada uno con su licencia.
+El motor es código propio, sin paquetes de npm ni piezas de otros lectores de PDF, salvo el cálculo del seno y el coseno, que se basa en fdlibm. El ejecutable lleva además estos recursos, cada uno con su licencia.
 
 | Recurso | Para qué | Licencia | Texto |
 |---|---|---|---|
@@ -14,6 +14,12 @@ El motor es código propio, sin paquetes de npm ni piezas de otros lectores de P
 | Tablas de CID a Unicode de Adobe | Recuperar el texto CJK | BSD de 3 cláusulas | [`LICENSE-mapping-resources-pdf.txt`](../src/fonts/cid-unicode/LICENSE-mapping-resources-pdf.txt) |
 | Lista de glifos de Adobe (`agl-aglfn`) | Pasar de nombres de glifo a Unicode | BSD de 3 cláusulas | [`LICENSE-agl-aglfn.md`](../src/fonts/LICENSE-agl-aglfn.md) |
 | Tabla `dingbat-to-unicode` | Interpretar Wingdings, Webdings y similares | BSD de 2 cláusulas | [`LICENSE-dingbat-to-unicode.txt`](../src/fonts/LICENSE-dingbat-to-unicode.txt) |
+
+## Código basado en otros proyectos
+
+| Proyecto | Qué se usa | Dónde | Licencia | Texto |
+|---|---|---|---|---|
+| [fdlibm](https://www.netlib.org/fdlibm/), de Sun Microsystems | Los coeficientes y el método para calcular el seno y el coseno en las funciones PostScript | `src/content/circular-functions.ts` y `rust/calculator/src/circular.rs` | Permisiva: uso, copia y cambios libres si se conserva el aviso | [`LICENSE-fdlibm.txt`](../src/content/LICENSE-fdlibm.txt) |
 
 ## Recursos del visor
 

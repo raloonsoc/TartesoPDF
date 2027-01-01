@@ -4,6 +4,10 @@ Todo lo que cambia para quien usa TartesoPDF, versión a versión. El formato si
 
 ## [Sin publicar]
 
+### Corregido
+
+- La lista de licencias cita fdlibm, de Sun Microsystems, en el que se basa el cálculo del seno y el coseno de las funciones PostScript, e incluye su aviso.
+
 ## [0.2.0] - 2026-12-29
 
 ### Añadido
